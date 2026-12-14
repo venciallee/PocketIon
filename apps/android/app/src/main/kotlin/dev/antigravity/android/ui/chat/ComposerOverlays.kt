@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -115,6 +116,25 @@ fun PermissionsPresetOverlayScreen(
         isRemote = isRemote,
         summaryOverride = activeSummary?.permissionPreset,
     )
+
+    LaunchedEffect(Unit) {
+        val conn = coordinator.connectionState.value
+        val curSettings = coordinator.settingsStore.state.value
+        if (!coordinator.isVerificationMode &&
+            (conn.hasPairedBackend || conn.isConnected) &&
+            !curSettings.isSyncingPermissions &&
+            !curSettings.isUpdatingLocalPermission &&
+            !curSettings.isUpdatingRemotePermission
+        ) {
+            try {
+                coordinator.refreshPermissionSettings()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Surfaced via settingsState.permissionSyncError
+            }
+        }
+    }
 
     BackHandler(onBack = onDismiss)
 
@@ -292,6 +312,35 @@ fun PermissionsPresetOverlayScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     color = colorScheme.outlineVariant,
                 )
+
+                settingsState.permissionSyncError?.takeIf { it.isNotBlank() }?.let { syncErr ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.statusWaiting.copy(alpha = 0.14f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("permissions-popover-sync-error"),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = colors.statusWaiting,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(14.dp),
+                        )
+                        Text(
+                            text = syncErr,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                            color = colors.statusWaiting,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
 
                 Text(
                     text = tr("Default for new turns: Settings > Permissions", "新轮次默认策略：设置 > 权限"),

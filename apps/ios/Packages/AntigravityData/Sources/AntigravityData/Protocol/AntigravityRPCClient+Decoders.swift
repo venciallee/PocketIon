@@ -2487,7 +2487,14 @@ extension AntigravityRPCClient {
             ?? userConfig?["user_settings"]?.objectValue
             ?? root["userSettings"]?.objectValue
             ?? root["user_settings"]?.objectValue else {
-            return nil
+            // `JetboxSubscribeToState` always emits a non-empty snapshot envelope (`state`/`appState`/`userConfig`).
+            // On a fresh default Desktop config, proto3 omits all zero-valued fields including `userSettings`, which
+            // means `.defaultPolicy`. Empty `{}` payloads (like `JetboxReadUserConfigResponse`) still return `nil`.
+            let hasStateSnapshotEnvelope = userConfig != nil
+                || stateObj != nil
+                || root["appState"]?.objectValue != nil
+                || root["app_state"]?.objectValue != nil
+            return hasStateSnapshotEnvelope ? .defaultPolicy : nil
         }
 
         if let explicitPreset = parseAgentPermissionPreset(

@@ -640,9 +640,13 @@ extension AntigravitySessionStore {
             return (uuid, activeHost.hostname)
         }
         let reachable = availableRelayInstances.filter(\.status.isReachable)
-        if let override = instanceUuidOverride, !override.isEmpty,
-           let matched = reachable.first(where: { $0.uuid == override }) {
-            return (matched.uuid, matched.name)
+        if let override = instanceUuidOverride, !override.isEmpty {
+            if let matched = reachable.first(where: { $0.uuid == override }) {
+                return (matched.uuid, matched.name)
+            }
+            if activeHost.isOnline && activeHost.instanceId == override {
+                return (activeHost.instanceId, activeHost.hostname)
+            }
         }
         if case .localHost(let selectedId, let selectedName) = selectedHostScope {
             if let matched = reachable.first(where: {
@@ -665,10 +669,16 @@ extension AntigravitySessionStore {
     }
 
     /// Applies a fetched `SyncedPermissionSettingsSnapshot` into store state and persists last-known local cache.
-    public func applySyncedPermissionSnapshot(_ snapshot: SyncedPermissionSettingsSnapshot) {
+    public func applySyncedPermissionSnapshot(
+        _ snapshot: SyncedPermissionSettingsSnapshot,
+        markLocalHostDisconnected: Bool = false
+    ) {
         if snapshot.localSyncedFromHost, let rawLocal = snapshot.localPreset {
             let resolvedLocal = rawLocal.resolvedForRuntime(isRemote: false)
             localPermissionPreset = resolvedLocal
+            if draftLocalPermissionOverride == resolvedLocal {
+                draftLocalPermissionOverride = nil
+            }
             appearancePreferences.globalPermissionPreset = resolvedLocal
             appearancePreferences.terminalSandboxEnabled = resolvedLocal.usesTerminalSandbox
             if !isVerificationMode {
@@ -676,10 +686,15 @@ extension AntigravitySessionStore {
                 saveAppearancePreferences()
             }
             localPermissionSyncedFromHost = true
+        } else if markLocalHostDisconnected {
+            localPermissionSyncedFromHost = false
         }
         if snapshot.remoteSyncedFromHost, let rawRemote = snapshot.remotePreset {
             let resolvedRemote = rawRemote.resolvedForRuntime(isRemote: true)
             remotePermissionPreset = resolvedRemote
+            if draftRemotePermissionOverride == resolvedRemote {
+                draftRemotePermissionOverride = nil
+            }
             if !isVerificationMode {
                 preferencesStore.set(resolvedRemote.rawValue, forKey: Self.remotePermissionDefaultsKey)
             }
@@ -695,10 +710,12 @@ extension AntigravitySessionStore {
     }
 
     /// Pulls synced global `This Computer` (`JetboxReadUserConfig`/`JetboxSubscribeToState`) and
-    /// `Remote` (`GetPermissionSettings`) presets from the paired Desktop host.
+    /// `Remote` (`GetPermissionSettings`) presets from the paired Desktop host or Antigravity Cloud.
     public func refreshPermissionSettings(instanceUuidOverride: String? = nil) async {
         guard !isVerificationMode || hasPairedBackend || isLiveBackendConnected else { return }
-        guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride) else {
+        let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride)
+        let canSyncRemoteViaCloud = activeHost.channel == .cloudRelay && isCloudOnline && !isCloudReauthRequired
+        guard target != nil || canSyncRemoteViaCloud else {
             markPermissionsHostDisconnected()
             return
         }
@@ -711,17 +728,18 @@ extension AntigravitySessionStore {
         do {
             let snapshot: SyncedPermissionSettingsSnapshot?
             if let engine = kmpEngine, engine.supportsNativePermissionSync {
-                snapshot = try await engine.fetchSyncedPermissionSettings(instanceUuidOverride: target.instanceUuid)
+                snapshot = try await engine.fetchSyncedPermissionSettings(instanceUuidOverride: target?.instanceUuid)
             } else if let client = rpcClient {
                 snapshot = try await client.fetchSyncedPermissionSettings(
-                    instanceUuidOverride: target.instanceUuid,
-                    originHostName: target.hostName
+                    instanceUuidOverride: target?.instanceUuid,
+                    originHostName: target?.hostName ?? (canSyncRemoteViaCloud ? "Antigravity Cloud" : nil),
+                    skipLocalDesktopFetch: target == nil
                 )
             } else {
                 snapshot = nil
             }
             if let snapshot {
-                applySyncedPermissionSnapshot(snapshot)
+                applySyncedPermissionSnapshot(snapshot, markLocalHostDisconnected: target == nil)
             } else {
                 isSyncingPermissions = false
             }
@@ -734,8 +752,8 @@ extension AntigravitySessionStore {
     }
 
     /// Updates global `This Computer` (`isRemote = false`) or `Remote` (`isRemote = true`) permission preset.
-    /// In live mode, syncs to the paired Desktop host (`JetboxWriteState` / `UpdatePermissionSettings`) and
-    /// rolls back with a transparent inline error if the paired PC is offline or rejects the write.
+    /// In live mode, syncs to the paired Desktop host (`JetboxWriteState` / `UpdatePermissionSettings`) or
+    /// Direct OnePlatform Cloud (for `Remote` when Desktop is offline) and rolls back with a transparent inline error on failure.
     @discardableResult
     public func updateGlobalPermissionPreset(
         _ preset: AgentPermissionPreset,
@@ -746,15 +764,27 @@ extension AntigravitySessionStore {
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         if !isLive {
             setActivePermissionPreset(resolved, isRemoteOverride: isRemote)
+            if isRemote {
+                draftRemotePermissionOverride = nil
+            } else {
+                draftLocalPermissionOverride = nil
+            }
             permissionSyncError = nil
             return true
         }
-        guard let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride),
+        let target = resolveOnlineDesktopTargetForPermissions(instanceUuidOverride: instanceUuidOverride)
+        let canWriteRemoteViaCloud = isRemote && activeHost.channel == .cloudRelay && isCloudOnline && !isCloudReauthRequired
+        guard (target != nil || canWriteRemoteViaCloud),
               (kmpEngine != nil || rpcClient != nil) else {
-            let offlineMsg = appearancePreferences.language.t(
-                "Paired Mac/PC is offline. Connect it to sync permission settings.",
-                "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。"
-            )
+            let offlineMsg = isRemote
+                ? appearancePreferences.language.t(
+                    "Antigravity Cloud and paired Mac/PC are offline. Connect to sync Remote permission settings.",
+                    "Antigravity Cloud 与已配对 Mac/PC 当前离线，连接后才能同步远程权限设置。"
+                )
+                : appearancePreferences.language.t(
+                    "Paired Mac/PC is offline. Connect it to sync permission settings.",
+                    "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。"
+                )
             permissionSyncError = offlineMsg
             presentCompatibilityNotice(offlineMsg)
             return false
@@ -762,14 +792,18 @@ extension AntigravitySessionStore {
 
         let previousLocal = localPermissionPreset
         let previousRemote = remotePermissionPreset
+        let previousDraftLocal = draftLocalPermissionOverride
+        let previousDraftRemote = draftRemotePermissionOverride
         let previousAppearance = appearancePreferences
 
         permissionSyncError = nil
         if isRemote {
             remotePermissionPreset = resolved
+            draftRemotePermissionOverride = nil
             isUpdatingRemotePermission = true
         } else {
             localPermissionPreset = resolved
+            draftLocalPermissionOverride = nil
             appearancePreferences.globalPermissionPreset = resolved
             appearancePreferences.terminalSandboxEnabled = resolved.usesTerminalSandbox
             isUpdatingLocalPermission = true
@@ -780,7 +814,7 @@ extension AntigravitySessionStore {
                 let res = try await engine.updateGlobalPermissionPreset(
                     resolved,
                     isRemote: isRemote,
-                    instanceUuidOverride: target.instanceUuid
+                    instanceUuidOverride: target?.instanceUuid
                 )
                 if !res.succeeded {
                     let msg = res.errorMessage ?? appearancePreferences.language.t(
@@ -789,9 +823,11 @@ extension AntigravitySessionStore {
                     )
                     if isRemote {
                         remotePermissionPreset = previousRemote
+                        draftRemotePermissionOverride = previousDraftRemote
                         isUpdatingRemotePermission = false
                     } else {
                         localPermissionPreset = previousLocal
+                        draftLocalPermissionOverride = previousDraftLocal
                         appearancePreferences = previousAppearance
                         isUpdatingLocalPermission = false
                     }
@@ -801,9 +837,13 @@ extension AntigravitySessionStore {
                 }
             } else if let client = rpcClient {
                 if isRemote {
-                    try await client.writeRemotePermissionPreset(resolved, instanceUuidOverride: target.instanceUuid)
+                    try await client.writeRemotePermissionPreset(
+                        resolved,
+                        instanceUuidOverride: target?.instanceUuid,
+                        hasOnlineDesktop: target != nil
+                    )
                 } else {
-                    try await client.writeLocalPermissionPreset(resolved, instanceUuidOverride: target.instanceUuid)
+                    try await client.writeLocalPermissionPreset(resolved, instanceUuidOverride: target?.instanceUuid)
                 }
                 await refreshHostCapabilitiesFromClient()
             }
@@ -818,15 +858,17 @@ extension AntigravitySessionStore {
                 preferencesStore.set(resolved.rawValue, forKey: Self.localPermissionDefaultsKey)
                 saveAppearancePreferences()
             }
-            syncedPermissionHostName = target.hostName
+            syncedPermissionHostName = target?.hostName ?? (canWriteRemoteViaCloud ? "Antigravity Cloud" : syncedPermissionHostName)
             permissionSyncError = nil
             return true
         } catch is CancellationError {
             if isRemote {
                 remotePermissionPreset = previousRemote
+                draftRemotePermissionOverride = previousDraftRemote
                 isUpdatingRemotePermission = false
             } else {
                 localPermissionPreset = previousLocal
+                draftLocalPermissionOverride = previousDraftLocal
                 appearancePreferences = previousAppearance
                 isUpdatingLocalPermission = false
             }
@@ -834,9 +876,11 @@ extension AntigravitySessionStore {
         } catch {
             if isRemote {
                 remotePermissionPreset = previousRemote
+                draftRemotePermissionOverride = previousDraftRemote
                 isUpdatingRemotePermission = false
             } else {
                 localPermissionPreset = previousLocal
+                draftLocalPermissionOverride = previousDraftLocal
                 appearancePreferences = previousAppearance
                 isUpdatingLocalPermission = false
             }
@@ -880,6 +924,21 @@ extension AntigravitySessionStore {
                 }
                 if let idx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                     summaries[idx].permissionPreset = nextOverride
+                }
+            }
+            // Mirror draft selection into the KMP engine immediately so `sendMessage` writes the
+            // per-conversation `UpdateConversationAnnotations` / `UpsertConversationConfig` before Turn 1.
+            if let engine = kmpEngine, engine.supportsNativePermissionSync {
+                do {
+                    _ = try await engine.updateConversationPermissionPreset(
+                        cascadeId: cid.isEmpty ? nil : cid,
+                        preset: resolved,
+                        isRemote: isRemote,
+                        instanceUuidOverride: nil
+                    )
+                } catch {
+                    // Draft selection is strictly in-memory; Swift state already holds the selection
+                    // and `sendMessage` also passes `permissionPreset` explicitly as a fallback.
                 }
             }
             permissionSyncError = nil
@@ -937,7 +996,8 @@ extension AntigravitySessionStore {
                 try await client.setConversationPermissionPresetAnnotation(
                     cascadeId: cid,
                     preset: nextOverride,
-                    instanceUuidOverride: targetOriginUuid
+                    instanceUuidOverride: targetOriginUuid,
+                    isCloud: isRemote
                 )
                 await refreshHostCapabilitiesFromClient()
             }

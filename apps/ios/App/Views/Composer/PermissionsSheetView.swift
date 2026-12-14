@@ -279,22 +279,55 @@ public struct PermissionsSheetView: View {
             .padding(.bottom, 8)
 
             ScrollView(.vertical, showsIndicators: false) {
-                PermissionsPresetListCard(
-                    store: store,
-                    isRemoteOverride: resolvedIsRemote,
-                    isGlobalSettings: false,
-                    conversationCascadeId: resolvedCascadeId,
-                    isInsideGlassSheet: true
-                )
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
+                VStack(alignment: .leading, spacing: 12) {
+                    PermissionsPresetListCard(
+                        store: store,
+                        isRemoteOverride: resolvedIsRemote,
+                        isGlobalSettings: false,
+                        conversationCascadeId: resolvedCascadeId,
+                        isInsideGlassSheet: true
+                    )
+
+                    if let syncError = store.permissionSyncError, !syncError.isEmpty {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(AntigravityTheme.statusWaiting)
+                                .padding(.top, 1.5)
+                            Text(syncError)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(AntigravityTheme.statusWaiting)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(AntigravityTheme.surfaceAmberTint)
+                        )
+                        .accessibilityIdentifier("permissions-sheet-sync-error")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
             .antigravitySoftVerticalScrollEdges()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .task {
+            if !store.isVerificationMode
+                && !store.isInteractiveDemoMode
+                && (store.hasPairedBackend || store.isLiveBackendConnected)
+                && !store.isSyncingPermissions
+                && !store.isUpdatingLocalPermission
+                && !store.isUpdatingRemotePermission {
+                await store.refreshPermissionSettings()
+            }
+        }
     }
 }
 
@@ -456,6 +489,22 @@ public struct PermissionsPresetPopoverView: View {
                         .overlay(AntigravityTheme.subtleDivider)
                         .padding(.top, 4)
 
+                    if let syncError = store.permissionSyncError, !syncError.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AntigravityTheme.statusWaiting)
+                                .padding(.top, 1.5)
+                            Text(syncError)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(AntigravityTheme.statusWaiting)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .accessibilityIdentifier("permissions-popover-sync-error")
+                    }
+
                     Button {
                         if let onOpenSettings {
                             onOpenSettings()
@@ -502,6 +551,16 @@ public struct PermissionsPresetPopoverView: View {
             }
         }
         .background((showHomeBackdrop ? AntigravityTheme.canvasObsidian : Color.clear).ignoresSafeArea())
+        .task {
+            if !store.isVerificationMode
+                && !store.isInteractiveDemoMode
+                && (store.hasPairedBackend || store.isLiveBackendConnected)
+                && !store.isSyncingPermissions
+                && !store.isUpdatingLocalPermission
+                && !store.isUpdatingRemotePermission {
+                await store.refreshPermissionSettings()
+            }
+        }
     }
 }
 

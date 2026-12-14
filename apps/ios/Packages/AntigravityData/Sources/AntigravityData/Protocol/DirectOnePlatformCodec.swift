@@ -278,6 +278,7 @@ public enum DirectOnePlatformCodec: Sendable {
         var isPinned = false
         var markedAsUnread = false
         var lastUserViewTime: Date? = nil
+        var permissionPreset: AgentPermissionPreset? = nil
         var annotProjectId: String? = nil
         var metaProjectId: String? = nil
         var killed = false
@@ -327,6 +328,10 @@ public enum DirectOnePlatformCodec: Sendable {
                             markedAsUnread = (ar.readVarint() ?? 0) != 0
                         case (12, 0):
                             isPinned = (ar.readVarint() ?? 0) != 0
+                        case (19, 0):
+                            let rawPreset = Int(ar.readVarint() ?? 0)
+                            permissionPreset = AgentPermissionPreset.fromProtoValue(rawInt: rawPreset)?
+                                .resolvedForRuntime(isRemote: true)
                         case (23, 2):
                             let p = (ar.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                             if !p.isEmpty { annotProjectId = p }
@@ -477,6 +482,7 @@ public enum DirectOnePlatformCodec: Sendable {
             originInstanceUuid: nil,
             originHostName: "Antigravity",
             lastUserViewTime: lastUserViewTime,
+            permissionPreset: permissionPreset,
             hasResolvedTitle: hasResolvedTitle,
             hasAuthoritativeAnnotations: true
         )
@@ -1387,10 +1393,11 @@ public enum DirectOnePlatformCodec: Sendable {
         isModelAlias: Bool = false,
         deliveryStrategy: Int = 0,
         clientMessageId: String? = nil,
-        includeConfigOverrides: Bool = true
+        includeConfigOverrides: Bool = true,
+        permissionPreset: AgentPermissionPreset? = nil
     ) -> Data {
         let cfg = includeConfigOverrides
-            ? encodeConfigOverrides(modelId: modelId, isModelAlias: isModelAlias, permissionPreset: nil)
+            ? encodeConfigOverrides(modelId: modelId, isModelAlias: isModelAlias, permissionPreset: permissionPreset)
             : Data()
         var w = ProtoWriter()
         w.writeStringField(1, cascadeId)
@@ -1609,7 +1616,9 @@ public enum DirectOnePlatformCodec: Sendable {
         pinned: Bool? = nil,
         archived: Bool? = nil,
         title: String? = nil,
-        lastUserViewTime: Date? = nil
+        lastUserViewTime: Date? = nil,
+        includePermissionPreset: Bool = false,
+        permissionPreset: AgentPermissionPreset? = nil
     ) -> Data {
         var paths: [String] = []
         var cfg = ProtoWriter()
@@ -1630,11 +1639,108 @@ public enum DirectOnePlatformCodec: Sendable {
             cfg.writeTimestampField(6, date: lastUserViewTime)
             paths.append("last_user_view_time")
         }
+        if includePermissionPreset {
+            let resolvedPreset: AgentPermissionPreset? = {
+                guard let permissionPreset, permissionPreset != .inheritGlobal else { return nil }
+                return permissionPreset.resolvedForRuntime(isRemote: true)
+            }()
+            cfg.writeInt32Field(8, permissionPresetEnumNumber(resolvedPreset), writeIfZero: true)
+            paths.append("permission_preset")
+        }
         var mask = ProtoWriter()
         for p in paths { mask.writeStringField(1, p) }
         var req = ProtoWriter()
         req.writeMessageField(1, cfg.data)
         req.writeMessageField(2, mask.data)
+        return req.data
+    }
+
+    /// Encodes `google.gca.aicode.v1main.GetPermissionSettingsRequest`:
+    /// - field 1 (`string`): `project_id` (omitted for global Remote settings)
+    public static func encodeGetPermissionSettingsRequest(projectId: String? = nil) -> Data {
+        var w = ProtoWriter()
+        if let projectId {
+            let trimmed = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                w.writeStringField(1, trimmed)
+            }
+        }
+        return w.data
+    }
+
+    /// Decodes `google.gca.aicode.v1main.GetPermissionSettingsResponse`:
+    /// - field 1 (`PermissionSettings`): `global` -> field 2 (`AgentPermissionPreset`): `permission_preset`
+    /// Matches Antigravity Web's remote fallback semantics (`UNSPECIFIED`/`NONE`/omitted -> `TURBO`).
+    public static func decodeGetPermissionSettingsResponse(_ data: Data) -> AgentPermissionPreset {
+        var r = Reader(data: data)
+        var rawPreset: Int? = nil
+        while r.hasRemaining {
+            guard let (field, wire) = r.readTag() else { break }
+            if field == 1 && wire == 2, let settingsBytes = r.readLengthDelimited() {
+                var sr = Reader(data: settingsBytes)
+                while sr.hasRemaining {
+                    guard let (sf, sw) = sr.readTag() else { break }
+                    if sf == 2 && sw == 0 {
+                        rawPreset = Int(sr.readVarint() ?? 0)
+                    } else {
+                        sr.skipField(wireType: sw)
+                    }
+                }
+            } else {
+                r.skipField(wireType: wire)
+            }
+        }
+        switch AgentPermissionPreset.fromProtoValue(rawInt: rawPreset) {
+        case .requestReview:
+            return .requestReview
+        case .defaultPolicy, .auto:
+            return .defaultPolicy
+        case .turbo, .inheritGlobal, .none:
+            return .turbo
+        }
+    }
+
+    /// Encodes `google.gca.aicode.v1main.UpdatePermissionSettingsRequest`:
+    /// - field 1 (`PermissionSettingsScope`): `scope` (`1 = GLOBAL`, `2 = PROJECT`)
+    /// - field 2 (`string`): `project_id`
+    /// - field 3 (`PermissionSettings`): `settings` (`#2 permission_preset`)
+    /// - field 4 (`FieldMask`): `update_mask` (`#1 paths = "permission_preset"`)
+    public static func encodeUpdatePermissionSettingsRequest(
+        preset: AgentPermissionPreset,
+        projectId: String? = nil
+    ) -> Data {
+        let resolved = preset.resolvedForRuntime(isRemote: true)
+        let trimmedProjectId = projectId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveProjectId = (trimmedProjectId?.isEmpty == false) ? trimmedProjectId : nil
+        let scope = (effectiveProjectId == nil) ? 1 : 2
+        var settings = ProtoWriter()
+        settings.writeInt32Field(2, permissionPresetEnumNumber(resolved), writeIfZero: true)
+        var mask = ProtoWriter()
+        mask.writeStringField(1, "permission_preset")
+        var req = ProtoWriter()
+        req.writeInt32Field(1, scope)
+        req.writeStringField(2, effectiveProjectId)
+        req.writeMessageField(3, settings.data)
+        req.writeMessageField(4, mask.data)
+        return req.data
+    }
+
+    /// Encodes `google.gca.aicode.v1main.SetPermissionPresetRequest`:
+    /// - field 1 (`PermissionSettingsScope`): `scope` (`1 = GLOBAL`, `2 = PROJECT`)
+    /// - field 2 (`string`): `project_id`
+    /// - field 3 (`AgentPermissionPreset`): `preset`
+    public static func encodeSetPermissionPresetRequest(
+        preset: AgentPermissionPreset,
+        projectId: String? = nil
+    ) -> Data {
+        let resolved = preset.resolvedForRuntime(isRemote: true)
+        let trimmedProjectId = projectId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveProjectId = (trimmedProjectId?.isEmpty == false) ? trimmedProjectId : nil
+        let scope = (effectiveProjectId == nil) ? 1 : 2
+        var req = ProtoWriter()
+        req.writeInt32Field(1, scope)
+        req.writeStringField(2, effectiveProjectId)
+        req.writeInt32Field(3, permissionPresetEnumNumber(resolved), writeIfZero: true)
         return req.data
     }
 

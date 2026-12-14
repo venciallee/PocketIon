@@ -2703,7 +2703,16 @@ public object JsonStepAndSummaryDecoder {
             ?: userConfig?.obj("user_settings")
             ?: root.obj("userSettings")
             ?: root.obj("user_settings")
-            ?: return null
+        if (userSettings == null) {
+            // `JetboxSubscribeToState` always emits a non-empty snapshot envelope (`state`/`appState`/`userConfig`).
+            // On a fresh default Desktop config, proto3 omits all zero-valued fields including `userSettings`, which
+            // means `DEFAULT_POLICY`. Empty `{}` payloads (like `JetboxReadUserConfigResponse`) still return `null`.
+            val hasStateSnapshotEnvelope = userConfig != null ||
+                stateObj != null ||
+                root.obj("appState") != null ||
+                root.obj("app_state") != null
+            return if (hasStateSnapshotEnvelope) AgentPermissionPreset.DEFAULT_POLICY else null
+        }
 
         val explicitPreset = parseAgentPermissionPreset(
             userSettings["permissionPreset"] ?: userSettings["permission_preset"],

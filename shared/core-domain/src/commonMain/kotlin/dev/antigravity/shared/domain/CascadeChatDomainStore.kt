@@ -2167,6 +2167,7 @@ public class CascadeChatDomainStore(
         deliveryStrategy: MessageDeliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
         preserveDraftInput: Boolean = false,
         onCascadeIdAllocated: ((oldId: String, newId: String) -> Unit)? = null,
+        onBeforeFirstSend: (suspend (client: AntigravityKmpRpcClient, cascadeId: String) -> Unit)? = null,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
         clientMessageId: String? = null,
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
@@ -2423,6 +2424,13 @@ public class CascadeChatDomainStore(
                     projectionStorage.enqueueOutbox(currentOutboxEntry)
                     onCascadeIdAllocated?.invoke(previousId, createdId)
                 }
+                if (!directCloudAtomicSent &&
+                    didAllocateServerCascade &&
+                    targetCascadeId.isNotEmpty() &&
+                    !isOptimisticLocalDraftId(targetCascadeId)
+                ) {
+                    onBeforeFirstSend?.invoke(resolvedClient, targetCascadeId)
+                }
             }
 
             suspend fun dispatchSend(cid: String) = coroutineScope {
@@ -2519,6 +2527,9 @@ public class CascadeChatDomainStore(
                             onCascadeIdAllocated?.invoke(previousId, freshId)
                         }
                         if (!directCloudAtomicSent) {
+                            if (freshId.isNotEmpty() && !isOptimisticLocalDraftId(targetCascadeId)) {
+                                onBeforeFirstSend?.invoke(resolvedClient, targetCascadeId)
+                            }
                             dispatchSend(targetCascadeId)
                         }
                     } else {

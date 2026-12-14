@@ -1106,10 +1106,16 @@ public struct RemotePairingViewController: View {
         let selected = store.permissionPreset(isRemote: isRemoteTab)
         let isLivePaired = !store.isVerificationMode && !store.isInteractiveDemoMode && (store.hasPairedBackend || store.isLiveBackendConnected)
         let onlineDesktop = store.resolveOnlineDesktopTargetForPermissions()
-        let isHostOnlineForSync = !isLivePaired || onlineDesktop != nil
+        let canSyncRemoteViaCloud = isRemoteTab
+            && store.activeHost.channel == .cloudRelay
+            && store.isCloudOnline
+            && !store.isCloudReauthRequired
+        let isHostOnlineForSync = !isLivePaired || onlineDesktop != nil || canSyncRemoteViaCloud
         let isSynced = isRemoteTab ? store.remotePermissionSyncedFromHost : store.localPermissionSyncedFromHost
         let isUpdating = store.isSyncingPermissions || (isRemoteTab ? store.isUpdatingRemotePermission : store.isUpdatingLocalPermission)
-        let syncedHostName = store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? store.activeHost.hostname
+        let syncedHostName = (onlineDesktop == nil && canSyncRemoteViaCloud)
+            ? "Antigravity Cloud"
+            : (store.syncedPermissionHostName ?? onlineDesktop?.hostName ?? store.activeHost.hostname)
         let badgeAccent: Color = (selected == .turbo) ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle
 
         let subtitleText: String = {
@@ -1117,7 +1123,9 @@ public struct RemotePairingViewController: View {
                 return lang.t("Synced policy for local & remote agents", "本地与云端代理的同步审批策略")
             }
             if !isHostOnlineForSync {
-                return lang.t("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步")
+                return isRemoteTab
+                    ? lang.t("Offline · Connect to sync Remote settings", "当前离线 · 连接后可同步云端设置")
+                    : lang.t("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步")
             }
             if isUpdating {
                 return lang.t("Syncing with \(syncedHostName)…", "正在与 \(syncedHostName) 同步…")
@@ -1130,10 +1138,15 @@ public struct RemotePairingViewController: View {
 
         let footerText: String = {
             if isLivePaired && !isHostOnlineForSync {
-                return lang.t(
-                    "Your paired Mac/PC is offline. Connect it to sync permission settings.",
-                    "已配对的 Mac/PC 当前离线，连接后即可同步权限设置。"
-                )
+                return isRemoteTab
+                    ? lang.t(
+                        "Antigravity Cloud and paired Mac/PC are offline. Connect to sync Remote permission settings.",
+                        "Antigravity Cloud 与已配对 Mac/PC 当前离线，连接后即可同步云端权限设置。"
+                    )
+                    : lang.t(
+                        "Your paired Mac/PC is offline. Connect it to sync permission settings.",
+                        "已配对的 Mac/PC 当前离线，连接后即可同步权限设置。"
+                    )
             }
             if isRemoteTab {
                 return lang.t(

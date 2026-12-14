@@ -648,6 +648,15 @@ extension AntigravitySessionStore {
                         self.migrateCascadeSession(from: targetCascadeId, to: resolvedId, fallbackSteps: currentSteps)
                         targetCascadeId = resolvedId
                     }
+                    if let self, let draftOverride = pendingDraftPermissionOverride, !targetCascadeId.isEmpty {
+                        if outcome.dispatchedLive || outcome.queuedInOutbox {
+                            self.conversationPermissionPresets[targetCascadeId] = draftOverride
+                            if let idx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                                self.summaries[idx].permissionPreset = draftOverride
+                                self.summaries[idx].hasAuthoritativeAnnotations = true
+                            }
+                        }
+                    }
                     if !outcome.dispatchedLive {
                         await preSendPersistTask.value
                         if outcome.queuedInOutbox && !(summaryIsCloud && (self?.isDeviceNetworkReachable ?? true)) {
@@ -771,8 +780,7 @@ extension AntigravitySessionStore {
                         if let self,
                            let draftOverride = pendingDraftPermissionOverride,
                            !targetCascadeId.isEmpty,
-                           !targetCascadeId.hasPrefix("cas-"),
-                           !directCloudAtomicSent {
+                           !targetCascadeId.hasPrefix("cas-") {
                             self.conversationPermissionPresets[targetCascadeId] = draftOverride
                             if let idx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                                 self.summaries[idx].permissionPreset = draftOverride
@@ -782,7 +790,8 @@ extension AntigravitySessionStore {
                                 try await clientRef.setConversationPermissionPresetAnnotation(
                                     cascadeId: targetCascadeId,
                                     preset: draftOverride,
-                                    instanceUuidOverride: summaryOriginUuid
+                                    instanceUuidOverride: summaryOriginUuid,
+                                    isCloud: summaryIsCloud
                                 )
                             } catch is CancellationError {
                                 throw CancellationError()
@@ -791,6 +800,7 @@ extension AntigravitySessionStore {
                                 if let idx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                                     self.summaries[idx].permissionPreset = nil
                                 }
+                                self.permissionSyncError = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                                 await self.handleLiveCapabilityWriteError(
                                     error,
                                     capability: .conversationAnnotations,

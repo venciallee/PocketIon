@@ -451,6 +451,13 @@ extension AntigravitySessionStore {
             }
             return "Ready for instructions..."
         }()
+        let initialDraftPermissionOverride: AgentPermissionPreset? = {
+            let globalPreset = permissionPreset(isRemote: isCloudProj)
+            let draft = isCloudProj ? draftRemotePermissionOverride : draftLocalPermissionOverride
+            guard let draft, draft != .inheritGlobal else { return nil }
+            let resolved = draft.resolvedForRuntime(isRemote: isCloudProj)
+            return resolved == globalPreset ? nil : resolved
+        }()
         let newSummary = CascadeSummary(
             cascadeId: optimisticId,
             title: title,
@@ -474,9 +481,13 @@ extension AntigravitySessionStore {
             localProjectId: localProjId,
             originInstanceUuid: originUuid,
             originHostName: resolvedOriginHostName,
+            permissionPreset: initialDraftPermissionOverride,
             hasResolvedTitle: true,
-            hasAuthoritativeAnnotations: displayOptions.autoPinOnMessage
+            hasAuthoritativeAnnotations: displayOptions.autoPinOnMessage || initialDraftPermissionOverride != nil
         )
+        if let initialDraftPermissionOverride {
+            conversationPermissionPresets[optimisticId] = initialDraftPermissionOverride
+        }
         if displayOptions.autoPinOnMessage {
             recordPendingPinOverride(cascadeId: optimisticId, isPinned: true)
         }

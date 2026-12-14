@@ -1921,6 +1921,140 @@ class ExtendedDomainStoresTest {
     }
 
     @Test
+    fun coordinatorWritesDraftPermissionAnnotationBeforeSendAndRefreshesOnForeground() = runTest {
+        val rpcOrder = mutableListOf<String>()
+        val annotationPayloads = mutableListOf<String>()
+        var desktopPermissionPreset = 3 // TURBO initially
+        val serverCascadeId = "7c8e9102-1b4e-41c8-8d6a-0f1122334455"
+
+        val mockEngine = io.ktor.client.engine.mock.MockEngine { request ->
+            val path = request.url.encodedPath
+            val bodyText = runCatching { request.body.toByteArray().decodeToString() }.getOrDefault("")
+            val payload = when {
+                path.endsWith("/GetWorkspaceInfos") ->
+                    """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/code/demo-repo","displayName":"demo-repo","activeBranch":"main"}]}"""
+                path.endsWith("/GetAllCascadeTrajectories") ->
+                    """{"trajectorySummaries":{}}"""
+                path.endsWith("/JetboxReadUserConfig") ->
+                    """{"userConfig":{"userSettings":{"permissionPreset":$desktopPermissionPreset}}}"""
+                path.endsWith("/GetPermissionSettings") ->
+                    """{"globalPreset":3}"""
+                path.endsWith("/JetboxWriteState") -> {
+                    rpcOrder.add("JetboxWriteState")
+                    """{}"""
+                }
+                path.endsWith("/StartCascade") -> {
+                    rpcOrder.add("StartCascade")
+                    """{"cascadeId":"$serverCascadeId"}"""
+                }
+                path.endsWith("/UpdateConversationAnnotations") -> {
+                    rpcOrder.add("UpdateConversationAnnotations")
+                    annotationPayloads.add(bodyText)
+                    """{}"""
+                }
+                path.endsWith("/SendUserCascadeMessage") -> {
+                    rpcOrder.add("SendUserCascadeMessage")
+                    """{}"""
+                }
+                else -> """{}"""
+            }
+            respond(
+                content = payload,
+                status = io.ktor.http.HttpStatusCode.OK,
+                headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+            )
+        }
+
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+            clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                dev.antigravity.shared.protocol.AntigravityKmpRpcClient(
+                    host = host,
+                    csrfToken = csrf,
+                    sessionCookie = cookie,
+                    authUser = authUser,
+                    resolvedInstanceUuid = resolvedUuid,
+                    relayApiKey = relayApiKey,
+                    tlsConfig = tlsConfig,
+                    httpClientOverride = io.ktor.client.HttpClient(mockEngine),
+                )
+            },
+        )
+        try {
+            coordinator.connectDirectLan(
+                endpointUrlString = "http://127.0.0.1:42100",
+                csrfToken = "csrf-perm-order",
+                hostName = "demo-mac",
+                startSummaryStream = false,
+            )
+            coordinator.refreshPermissionSettings()
+            assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.localPermissionPreset)
+            assertTrue(coordinator.settingsStore.state.value.localPermissionSyncedFromHost)
+
+            // 1. Send a brand-new draft where the caller passes an explicit non-global preset
+            //    (matching iOS Home -> KMP sendMessage), without even needing prior draft store mutation.
+            val outcome = coordinator.sendMessage(
+                cascadeId = "",
+                message = "Check turn 1 permission ordering",
+                workspaceUri = "file:///Users/dev/code/demo-repo",
+                isCloud = false,
+                permissionPreset = AgentPermissionPreset.REQUEST_REVIEW,
+                isOptimisticDraft = true,
+            )
+            assertTrue(outcome.dispatchedLive)
+            assertEquals(serverCascadeId, outcome.resolvedCascadeId)
+
+            val startIdx = rpcOrder.indexOf("StartCascade")
+            val annotIdx = rpcOrder.indexOf("UpdateConversationAnnotations")
+            val sendIdx = rpcOrder.indexOf("SendUserCascadeMessage")
+            assertTrue(startIdx >= 0, "StartCascade must be invoked: $rpcOrder")
+            assertTrue(annotIdx > startIdx, "UpdateConversationAnnotations must run after StartCascade: $rpcOrder")
+            assertTrue(sendIdx > annotIdx, "UpdateConversationAnnotations MUST run BEFORE SendUserCascadeMessage so Turn 1 enforces it: $rpcOrder")
+            assertEquals(1, annotationPayloads.size, "Must not send duplicate post-send UpdateConversationAnnotations")
+            assertTrue(annotationPayloads.single().contains(""""cascadeIds":["$serverCascadeId"]"""))
+            assertTrue(annotationPayloads.single().contains(""""permissionPreset":2"""))
+            assertEquals(
+                AgentPermissionPreset.REQUEST_REVIEW,
+                coordinator.effectivePermissionPresetFor(cascadeId = serverCascadeId, isRemote = false),
+            )
+
+            // 2. Selecting a draft override then changing global Settings clears the stale draft override
+            coordinator.updateConversationPermissionPreset(
+                cascadeId = null,
+                preset = AgentPermissionPreset.AUTO,
+                isRemote = false,
+            )
+            assertEquals(AgentPermissionPreset.AUTO, coordinator.settingsStore.state.value.draftLocalPermissionOverride)
+            val globalRes = coordinator.updateGlobalPermissionPreset(
+                preset = AgentPermissionPreset.DEFAULT_POLICY,
+                isRemote = false,
+            )
+            assertTrue(globalRes.succeeded)
+            assertNull(coordinator.settingsStore.state.value.draftLocalPermissionOverride)
+            assertEquals(
+                AgentPermissionPreset.DEFAULT_POLICY,
+                coordinator.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
+            )
+
+            // 3. Foreground resume refreshes permission settings even after localPermissionSyncedFromHost == true
+            desktopPermissionPreset = 2 // Changed on Antigravity Desktop to REQUEST_REVIEW while mobile was backgrounded
+            coordinator.onForeground()
+            for (i in 0 until 60) {
+                if (coordinator.settingsStore.state.value.localPermissionPreset == AgentPermissionPreset.REQUEST_REVIEW) break
+                kotlinx.coroutines.delay(25)
+            }
+            assertEquals(
+                AgentPermissionPreset.REQUEST_REVIEW,
+                coordinator.settingsStore.state.value.localPermissionPreset,
+                "onForeground must re-sync updated Desktop permission preset even after initial sync",
+            )
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun coordinatorEmitsApprovalNotificationEventsAcrossStreamBatchAndBackgroundStates() = runTest {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,

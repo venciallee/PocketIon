@@ -383,7 +383,14 @@ public class SettingsAndCustomizationStore(
         _state.update { it.copy(permissionSyncError = null) }
     }
 
-    public fun applySyncedPermissionSnapshot(snapshot: SyncedPermissionSettingsSnapshot) {
+    public fun recordPermissionSyncError(message: String?) {
+        _state.update { it.copy(permissionSyncError = message?.takeIf { msg -> msg.isNotBlank() }) }
+    }
+
+    public fun applySyncedPermissionSnapshot(
+        snapshot: SyncedPermissionSettingsSnapshot,
+        markLocalHostDisconnected: Boolean = false,
+    ) {
         var nextLocalToPersist: AgentPermissionPreset? = null
         var nextRemoteToPersist: AgentPermissionPreset? = null
         var nextAppearanceToPersist: AppAppearancePreferences? = null
@@ -407,13 +414,30 @@ public class SettingsAndCustomizationStore(
             } else {
                 prev.appearance
             }
+            val nextDraftLocal = if (snapshot.localSyncedFromHost && prev.draftLocalPermissionOverride == nextLocal) {
+                null
+            } else {
+                prev.draftLocalPermissionOverride
+            }
+            val nextDraftRemote = if (snapshot.remoteSyncedFromHost && prev.draftRemotePermissionOverride == nextRemote) {
+                null
+            } else {
+                prev.draftRemotePermissionOverride
+            }
+            val nextLocalSynced = if (markLocalHostDisconnected) {
+                false
+            } else {
+                snapshot.localSyncedFromHost || prev.localPermissionSyncedFromHost
+            }
             prev.copy(
                 activePermissionPreset = nextLocal,
                 localPermissionPreset = nextLocal,
                 remotePermissionPreset = nextRemote,
+                draftLocalPermissionOverride = nextDraftLocal,
+                draftRemotePermissionOverride = nextDraftRemote,
                 appearance = nextAppearance,
                 isSyncingPermissions = false,
-                localPermissionSyncedFromHost = snapshot.localSyncedFromHost || prev.localPermissionSyncedFromHost,
+                localPermissionSyncedFromHost = nextLocalSynced,
                 remotePermissionSyncedFromHost = snapshot.remoteSyncedFromHost || prev.remotePermissionSyncedFromHost,
                 syncedPermissionHostName = snapshot.hostName?.takeIf { it.isNotBlank() } ?: prev.syncedPermissionHostName,
                 permissionSyncError = if (snapshot.localSyncedFromHost || snapshot.remoteSyncedFromHost) null else prev.permissionSyncError,
@@ -441,6 +465,7 @@ public class SettingsAndCustomizationStore(
         client: AntigravityKmpRpcClient?,
         instanceUuidOverride: String? = null,
         originHostName: String? = null,
+        skipLocalDesktopFetch: Boolean = false,
     ): SyncedPermissionSettingsSnapshot? {
         if (client == null) {
             markPermissionsHostDisconnected()
@@ -451,8 +476,12 @@ public class SettingsAndCustomizationStore(
             val snapshot = client.fetchSyncedPermissionSettings(
                 instanceUuidOverride = instanceUuidOverride,
                 originHostName = originHostName,
+                skipLocalDesktopFetch = skipLocalDesktopFetch,
             )
-            applySyncedPermissionSnapshot(snapshot)
+            applySyncedPermissionSnapshot(
+                snapshot = snapshot,
+                markLocalHostDisconnected = skipLocalDesktopFetch,
+            )
             snapshot
         } catch (c: CancellationException) {
             throw c
@@ -470,7 +499,8 @@ public class SettingsAndCustomizationStore(
     /**
      * Updates the global `This Computer` (`isRemote = false`) or `Remote` (`isRemote = true`)
      * permission preset. In live mode, writes to the paired PC via `JetboxWriteState` or
-     * `UpdatePermissionSettings` and rolls back with a transparent error if the PC is offline or rejects the write.
+     * `UpdatePermissionSettings` (or Direct OnePlatform Cloud for `Remote` when Desktop is offline)
+     * and rolls back with a transparent error if unreachable or rejected.
      */
     @Throws(Throwable::class)
     public suspend fun updateGlobalPermissionPreset(
@@ -480,19 +510,33 @@ public class SettingsAndCustomizationStore(
         instanceUuidOverride: String? = null,
         isHostOnline: Boolean = true,
         isLiveMode: Boolean = true,
+        hasOnlineDesktop: Boolean = isHostOnline,
     ): PermissionPresetWriteResult {
         val resolved = preset.resolveForRuntime(isRemote = isRemote)
         if (!isLiveMode) {
             selectPermissionPreset(preset = resolved, isRemote = isRemote)
-            _state.update { it.copy(permissionSyncError = null) }
+            _state.update { prev ->
+                prev.copy(
+                    draftLocalPermissionOverride = if (isRemote) prev.draftLocalPermissionOverride else null,
+                    draftRemotePermissionOverride = if (isRemote) null else prev.draftRemotePermissionOverride,
+                    permissionSyncError = null,
+                )
+            }
             return PermissionPresetWriteResult(succeeded = true)
         }
         if (!isHostOnline || client == null) {
             val lang = _state.value.appearance.language
-            val offlineMsg = lang.t(
-                "Paired Mac/PC is offline. Connect it to sync permission settings.",
-                "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。",
-            )
+            val offlineMsg = if (isRemote) {
+                lang.t(
+                    "Antigravity Cloud and paired Mac/PC are offline. Connect to sync Remote permission settings.",
+                    "Antigravity Cloud 与已配对 Mac/PC 当前离线，连接后才能同步远程权限设置。",
+                )
+            } else {
+                lang.t(
+                    "Paired Mac/PC is offline. Connect it to sync permission settings.",
+                    "已配对的 Mac/PC 当前离线，连接后才能同步修改权限设置。",
+                )
+            }
             _state.update { it.copy(permissionSyncError = offlineMsg) }
             recordCapabilityError(offlineMsg)
             return PermissionPresetWriteResult(succeeded = false, errorMessage = offlineMsg)
@@ -504,6 +548,7 @@ public class SettingsAndCustomizationStore(
             if (isRemote) {
                 prev.copy(
                     remotePermissionPreset = resolved,
+                    draftRemotePermissionOverride = null,
                     isUpdatingRemotePermission = true,
                     permissionSyncError = null,
                     lastCapabilityError = null,
@@ -514,6 +559,7 @@ public class SettingsAndCustomizationStore(
                 prev.copy(
                     activePermissionPreset = resolved,
                     localPermissionPreset = resolved,
+                    draftLocalPermissionOverride = null,
                     appearance = nextApp,
                     isUpdatingLocalPermission = true,
                     permissionSyncError = null,
@@ -539,6 +585,8 @@ public class SettingsAndCustomizationStore(
                         activePermissionPreset = previousState.activePermissionPreset,
                         localPermissionPreset = previousState.localPermissionPreset,
                         remotePermissionPreset = previousState.remotePermissionPreset,
+                        draftLocalPermissionOverride = previousState.draftLocalPermissionOverride,
+                        draftRemotePermissionOverride = previousState.draftRemotePermissionOverride,
                         appearance = previousState.appearance,
                         isUpdatingLocalPermission = false,
                         isUpdatingRemotePermission = false,
@@ -550,6 +598,7 @@ public class SettingsAndCustomizationStore(
                 rpc.writeRemotePermissionPreset(
                     preset = resolved,
                     instanceUuidOverride = instanceUuidOverride,
+                    hasOnlineDesktop = hasOnlineDesktop,
                 )
             } else {
                 rpc.writeLocalPermissionPreset(
@@ -713,6 +762,7 @@ public class SettingsAndCustomizationStore(
                 cascadeId = cid,
                 preset = nextOverride,
                 instanceUuidOverride = instanceUuidOverride,
+                isCloud = isRemote,
             )
         }
         return PermissionPresetWriteResult(

@@ -7174,9 +7174,12 @@ public class AntigravityKmpRpcClient(
         archived: Boolean? = null,
         title: String? = null,
         lastUserViewTimeEpochMs: Long? = null,
+        includePermissionPreset: Boolean = false,
+        permissionPreset: AgentPermissionPreset? = null,
+        forceDirectCloud: Boolean = false,
     ): Boolean {
         if (channel != RemoteConnectionChannel.CLOUD_RELAY) return false
-        if (!isKnownCloudCascade(cascadeId)) return false
+        if (!forceDirectCloud && !isKnownCloudCascade(cascadeId)) return false
         val allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
         val disabled = stateMutex.withLock {
             directOnePlatformCloudUnsupported || "UpsertConversationConfig" in unsupportedDirectOnePlatformMethods
@@ -7199,6 +7202,8 @@ public class AntigravityKmpRpcClient(
                 archived = archived,
                 title = title,
                 lastUserViewTimeEpochMs = lastUserViewTimeEpochMs,
+                includePermissionPreset = includePermissionPreset,
+                permissionPreset = permissionPreset,
             )
             try {
                 when (
@@ -10251,6 +10256,9 @@ public class AntigravityKmpRpcClient(
                         isModelAlias = isModelAlias,
                         fetchCatalogIfMissing = false,
                     )
+                    val directCloudPermissionPreset = permissionPreset
+                        ?.takeUnless { it == AgentPermissionPreset.INHERIT_GLOBAL }
+                        ?.resolveForRuntime(isRemote = true)
                     var allNotFound = candidates.isNotEmpty()
                     for (candidate in candidates) {
                         val reqWithConfig = DirectOnePlatformCodec.encodeSendUserCascadeMessageRequest(
@@ -10262,6 +10270,7 @@ public class AntigravityKmpRpcClient(
                             deliveryStrategy = deliveryStrategy.protoInt,
                             clientMessageId = resolvedClientMessageId,
                             includeConfigOverrides = true,
+                            permissionPreset = directCloudPermissionPreset,
                         )
                         val reqWithoutConfig = DirectOnePlatformCodec.encodeSendUserCascadeMessageRequest(
                             cascadeId = candidate,
@@ -12967,90 +12976,158 @@ public class AntigravityKmpRpcClient(
         )
     }
 
+    private suspend fun tryFetchRemotePermissionPresetDirectCloud(): AgentPermissionPreset? {
+        if (channel != RemoteConnectionChannel.CLOUD_RELAY) return null
+        val res = callDirectOnePlatformUnary(
+            rpcMethod = "GetPermissionSettings",
+            requestBody = DirectOnePlatformCodec.encodeGetPermissionSettingsRequest(),
+            perCallTimeoutMs = 6_000L,
+        )
+        return when (res) {
+            is DirectOnePlatformUnaryResult.Ok ->
+                DirectOnePlatformCodec.decodeGetPermissionSettingsResponse(res.payload)
+            is DirectOnePlatformUnaryResult.Unavailable -> {
+                if (res.reason == "no-cookie" || res.reason.startsWith("auth-401") || res.reason.startsWith("auth-403")) {
+                    throw toDirectCloudRpcError("fetch remote permission settings", res.reason)
+                }
+                null
+            }
+            is DirectOnePlatformUnaryResult.NotFound -> null
+        }
+    }
+
+    private suspend fun writeRemotePermissionPresetDirectCloud(
+        preset: AgentPermissionPreset,
+    ) {
+        val updateRes = callDirectOnePlatformUnary(
+            rpcMethod = "UpdatePermissionSettings",
+            requestBody = DirectOnePlatformCodec.encodeUpdatePermissionSettingsRequest(preset),
+            perCallTimeoutMs = 10_000L,
+        )
+        when (updateRes) {
+            is DirectOnePlatformUnaryResult.Ok -> return
+            is DirectOnePlatformUnaryResult.Unavailable -> {
+                if (updateRes.reason == "no-cookie" || updateRes.reason.startsWith("auth-401") || updateRes.reason.startsWith("auth-403")) {
+                    throw toDirectCloudRpcError("update remote permission settings", updateRes.reason)
+                }
+            }
+            is DirectOnePlatformUnaryResult.NotFound -> Unit
+        }
+        val fallbackRes = callDirectOnePlatformUnary(
+            rpcMethod = "SetPermissionPreset",
+            requestBody = DirectOnePlatformCodec.encodeSetPermissionPresetRequest(preset),
+            perCallTimeoutMs = 10_000L,
+        )
+        when (fallbackRes) {
+            is DirectOnePlatformUnaryResult.Ok -> return
+            is DirectOnePlatformUnaryResult.NotFound ->
+                throw toDirectCloudRpcError("update remote permission settings", fallbackRes.detail)
+            is DirectOnePlatformUnaryResult.Unavailable ->
+                throw toDirectCloudRpcError(
+                    operation = "update remote permission settings",
+                    reason = fallbackRes.reason,
+                    timedOut = fallbackRes.reason == "timeout",
+                )
+        }
+    }
+
     /**
-     * Reads synced global permission settings from the paired Antigravity Desktop host:
+     * Reads synced global permission settings from the paired Antigravity Desktop host (and direct
+     * Antigravity Cloud OnePlatform fallback for `Remote` settings when Desktop is offline/older):
      * - `This Computer` (`localPreset`): unary `JetboxReadUserConfig({})`, falling back to a 1-frame
-     *   `JetboxSubscribeToState({})` snapshot when `JetboxReadUserConfig` is absent/empty.
-     * - `Remote` (`remotePreset`): unary `GetPermissionSettings({})`.
+     *   `JetboxSubscribeToState({})` snapshot when `JetboxReadUserConfig` returns `{}` or is absent.
+     * - `Remote` (`remotePreset`): unary `GetPermissionSettings({})` (Desktop or Direct OnePlatform Cloud).
      * Never swallows `401`/`403` Unauthorized errors.
      */
     @Throws(Throwable::class)
     public suspend fun fetchSyncedPermissionSettings(
         instanceUuidOverride: String? = null,
         originHostName: String? = null,
+        skipLocalDesktopFetch: Boolean = false,
     ): SyncedPermissionSettingsSnapshot {
         val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         val effectiveHostName = originHostName?.takeIf { it.isNotBlank() } ?: host.hostname
 
         var localPreset: AgentPermissionPreset? = null
         var localSynced = false
-        try {
-            val resp = callUnaryJson(
-                method = "JetboxReadUserConfig",
-                body = JsonObject(emptyMap()),
-                instanceUuidOverride = instanceUuidOverride,
-                allowCrossHostFailover = false,
-                perCallTimeoutMs = 6_000L,
-            )
-            val parsed = JsonStepAndSummaryDecoder.decodeLocalPermissionPresetFromUserConfig(resp)
-            if (parsed != null) {
-                localPreset = parsed
-                localSynced = true
-            }
-        } catch (c: CancellationException) {
-            throw c
-        } catch (auth: AntigravityRpcError.Unauthorized) {
-            throw auth
-        } catch (_: Throwable) {
-            // Fall through to 1-frame JetboxSubscribeToState snapshot below.
-        }
-
-        if (!localSynced) {
+        if (!skipLocalDesktopFetch) {
             try {
-                withSafeTimeoutOrNull(3_000L) {
-                    subscribeEnvelopeStream(
-                        method = "JetboxSubscribeToState",
-                        body = JsonObject(emptyMap()),
-                        instanceUuidOverride = instanceUuidOverride,
-                        allowCrossHostFailover = false,
-                    ).collect { stateFrame ->
-                        val parsed = JsonStepAndSummaryDecoder.decodeLocalPermissionPresetFromUserConfig(stateFrame)
-                        if (parsed != null) {
-                            localPreset = parsed
-                            localSynced = true
-                            throw SnapshotCompleteSignal()
-                        }
-                    }
+                val resp = callUnaryJson(
+                    method = "JetboxReadUserConfig",
+                    body = JsonObject(emptyMap()),
+                    instanceUuidOverride = instanceUuidOverride,
+                    allowCrossHostFailover = false,
+                    perCallTimeoutMs = 6_000L,
+                )
+                val parsed = JsonStepAndSummaryDecoder.decodeLocalPermissionPresetFromUserConfig(resp)
+                if (parsed != null) {
+                    localPreset = parsed
+                    localSynced = true
                 }
-            } catch (_: SnapshotCompleteSignal) {
-                // Received initial state snapshot; close stream cleanly.
             } catch (c: CancellationException) {
                 throw c
             } catch (auth: AntigravityRpcError.Unauthorized) {
                 throw auth
             } catch (_: Throwable) {
-                // Best-effort read; leave localSynced = false so UI knows local settings were not read.
+                // Fall through to 1-frame JetboxSubscribeToState snapshot below.
+            }
+
+            if (!localSynced) {
+                try {
+                    withSafeTimeoutOrNull(8_000L) {
+                        subscribeEnvelopeStream(
+                            method = "JetboxSubscribeToState",
+                            body = JsonObject(emptyMap()),
+                            instanceUuidOverride = instanceUuidOverride,
+                            allowCrossHostFailover = false,
+                        ).collect { stateFrame ->
+                            val parsed = JsonStepAndSummaryDecoder.decodeLocalPermissionPresetFromUserConfig(stateFrame)
+                            if (parsed != null) {
+                                localPreset = parsed
+                                localSynced = true
+                                throw SnapshotCompleteSignal()
+                            }
+                        }
+                    }
+                } catch (_: SnapshotCompleteSignal) {
+                    // Received initial state snapshot; close stream cleanly.
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (auth: AntigravityRpcError.Unauthorized) {
+                    throw auth
+                } catch (_: Throwable) {
+                    // Best-effort read; leave localSynced = false so UI knows local settings were not read.
+                }
             }
         }
 
         var remotePreset: AgentPermissionPreset? = null
         var remoteSynced = false
-        try {
-            val remoteResp = callUnaryJson(
-                method = "GetPermissionSettings",
-                body = JsonObject(emptyMap()),
-                instanceUuidOverride = instanceUuidOverride,
-                allowCrossHostFailover = false,
-                perCallTimeoutMs = 6_000L,
-            )
-            remotePreset = JsonStepAndSummaryDecoder.decodeRemotePermissionPresetFromSettings(remoteResp)
-            remoteSynced = true
-        } catch (c: CancellationException) {
-            throw c
-        } catch (auth: AntigravityRpcError.Unauthorized) {
-            throw auth
-        } catch (_: Throwable) {
-            // Older hosts without GetPermissionSettings leave remoteSynced = false.
+        if (!skipLocalDesktopFetch) {
+            try {
+                val remoteResp = callUnaryJson(
+                    method = "GetPermissionSettings",
+                    body = JsonObject(emptyMap()),
+                    instanceUuidOverride = instanceUuidOverride,
+                    allowCrossHostFailover = false,
+                    perCallTimeoutMs = 6_000L,
+                )
+                remotePreset = JsonStepAndSummaryDecoder.decodeRemotePermissionPresetFromSettings(remoteResp)
+                remoteSynced = true
+            } catch (c: CancellationException) {
+                throw c
+            } catch (auth: AntigravityRpcError.Unauthorized) {
+                throw auth
+            } catch (_: Throwable) {
+                // Older hosts or offline Desktop fall back to Direct OnePlatform Cloud below.
+            }
+        }
+        if (!remoteSynced && channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            val directCloudRemote = tryFetchRemotePermissionPresetDirectCloud()
+            if (directCloudRemote != null) {
+                remotePreset = directCloudRemote
+                remoteSynced = true
+            }
         }
 
         return SyncedPermissionSettingsSnapshot(
@@ -13107,32 +13184,53 @@ public class AntigravityKmpRpcClient(
     }
 
     /**
-     * Writes the `Remote` global permission preset via `UpdatePermissionSettings({ "preset": <int> })`
-     * matching Antigravity Web.
+     * Writes the `Remote` global permission preset via Desktop `UpdatePermissionSettings({ "preset": <int> })`
+     * (so Desktop invalidates its cached remote preset), falling back to Direct OnePlatform Cloud
+     * `UpdatePermissionSettings` / `SetPermissionPreset` when Desktop is offline or unavailable.
      */
     @Throws(Throwable::class)
     public suspend fun writeRemotePermissionPreset(
         preset: AgentPermissionPreset,
         instanceUuidOverride: String? = null,
+        hasOnlineDesktop: Boolean = true,
     ) {
         val resolved = preset.resolveForRuntime(isRemote = true)
-        callUnaryJson(
-            method = "UpdatePermissionSettings",
-            body = buildJsonObject {
-                put("preset", resolved.protoEnumInt)
-            },
-            instanceUuidOverride = instanceUuidOverride,
-            allowCrossHostFailover = false,
-            allowStripUnknownFields = false,
-            perCallTimeoutMs = 10_000L,
-        )
+        if (!hasOnlineDesktop && channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            writeRemotePermissionPresetDirectCloud(resolved)
+            return
+        }
+        try {
+            callUnaryJson(
+                method = "UpdatePermissionSettings",
+                body = buildJsonObject {
+                    put("preset", resolved.protoEnumInt)
+                },
+                instanceUuidOverride = instanceUuidOverride,
+                allowCrossHostFailover = false,
+                allowStripUnknownFields = false,
+                perCallTimeoutMs = 10_000L,
+            )
+        } catch (c: CancellationException) {
+            throw c
+        } catch (auth: AntigravityRpcError.Unauthorized) {
+            throw auth
+        } catch (e: Throwable) {
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                ProtocolCompatibilityEngine.isMethodUnimplementedError(e)
+            ) {
+                writeRemotePermissionPresetDirectCloud(resolved)
+                return
+            }
+            throw e
+        }
     }
 
     /**
-     * Updates a conversation's per-conversation `annotations.permissionPreset` via
-     * `UpdateConversationAnnotations` (matching Antigravity Web's `cascadeIds` + `mergeAnnotations: true`),
-     * falling back to singular `cascadeId` if an older host rejects `cascadeIds`, and to legacy
-     * `SetPermissionPreset` if `UpdateConversationAnnotations` is unimplemented.
+     * Updates a conversation's per-conversation `annotations.permissionPreset` via Direct OnePlatform
+     * Cloud `UpsertConversationConfig` (for Cloud conversations) or Desktop `UpdateConversationAnnotations`
+     * (matching Antigravity Web's `cascadeIds` + `mergeAnnotations: true`), falling back to singular
+     * `cascadeId` if an older host rejects `cascadeIds`, and to legacy `SetPermissionPreset` if
+     * `UpdateConversationAnnotations` is unimplemented.
      * Pass `preset = null` or `AgentPermissionPreset.INHERIT_GLOBAL` to clear the override (`UNSPECIFIED = 0`).
      */
     @Throws(Throwable::class)
@@ -13140,7 +13238,17 @@ public class AntigravityKmpRpcClient(
         cascadeId: String,
         preset: AgentPermissionPreset?,
         instanceUuidOverride: String? = null,
+        isCloud: Boolean = false,
     ) {
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY && (isCloud || isKnownCloudCascade(cascadeId))) {
+            val updatedDirect = tryUpsertConversationConfigDirectCloud(
+                cascadeId = cascadeId,
+                includePermissionPreset = true,
+                permissionPreset = preset,
+                forceDirectCloud = isCloud,
+            )
+            if (updatedDirect) return
+        }
         val effectiveInstanceUuid = if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
             pinnedInstanceForCascade(cascadeId) ?: instanceUuidOverride
         } else {

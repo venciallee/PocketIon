@@ -1702,10 +1702,13 @@ extension AntigravityRPCClient {
         title: String? = nil,
         isArchived: Bool? = nil,
         isPinned: Bool? = nil,
-        lastUserViewTime: Date? = nil
+        lastUserViewTime: Date? = nil,
+        includePermissionPreset: Bool = false,
+        permissionPreset: AgentPermissionPreset? = nil,
+        forceDirectCloud: Bool = false
     ) async throws -> Bool {
         guard channel == .cloudRelay,
-              isKnownCloudCascade(cascadeId) else {
+              forceDirectCloud || isKnownCloudCascade(cascadeId) else {
             return false
         }
         let allowDesktopFallback = shouldFallbackCloudToDesktopRelay()
@@ -1731,7 +1734,9 @@ extension AntigravityRPCClient {
                 pinned: isPinned,
                 archived: isArchived,
                 title: title,
-                lastUserViewTime: lastUserViewTime
+                lastUserViewTime: lastUserViewTime,
+                includePermissionPreset: includePermissionPreset,
+                permissionPreset: permissionPreset
             )
             do {
                 let res = try await callDirectOnePlatformUnary(
@@ -6012,6 +6017,10 @@ extension AntigravityRPCClient {
                         isModelAlias: isModelAlias,
                         fetchCatalogIfMissing: false
                     )
+                    let directCloudPermissionPreset: AgentPermissionPreset? = {
+                        guard let permissionPreset, permissionPreset != .inheritGlobal else { return nil }
+                        return permissionPreset.resolvedForRuntime(isRemote: true)
+                    }()
                     var allNotFound = !candidates.isEmpty
                     for candidate in candidates {
                         if Task.isCancelled { throw CancellationError() }
@@ -6023,7 +6032,8 @@ extension AntigravityRPCClient {
                             isModelAlias: isModelAlias && resolvedCloudModel != nil,
                             deliveryStrategy: deliveryStrategy.protoInt,
                             clientMessageId: resolvedClientMessageId,
-                            includeConfigOverrides: true
+                            includeConfigOverrides: true,
+                            permissionPreset: directCloudPermissionPreset
                         )
                         let bodyWithoutConfig = DirectOnePlatformCodec.encodeSendUserCascadeMessageRequest(
                             cascadeId: candidate,

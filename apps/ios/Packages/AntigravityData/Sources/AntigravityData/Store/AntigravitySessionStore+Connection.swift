@@ -2192,8 +2192,14 @@ extension AntigravitySessionStore {
                 await self?.refreshUserProfile()
             }
         }
-        if !localPermissionSyncedFromHost &&
-            (activeHost.channel != .cloudRelay || isLiveBackendConnected || hasAnyOnlineLocalHost) {
+        let canSyncPermissionsOnResume = activeHost.channel != .cloudRelay
+            || isLiveBackendConnected
+            || hasAnyOnlineLocalHost
+            || (isCloudOnline && !isCloudReauthRequired)
+        if canSyncPermissionsOnResume
+            && !isSyncingPermissions
+            && !isUpdatingLocalPermission
+            && !isUpdatingRemotePermission {
             Task { [weak self] in
                 await self?.refreshPermissionSettings()
             }
@@ -3851,6 +3857,9 @@ extension AntigravitySessionStore {
                         await self?.replayPendingOutbox()
                     }
                 } else if isCloudRelay && cloudOnline {
+                    group.addTask { [weak self] in
+                        await self?.refreshPermissionSettings()
+                    }
                     group.addTask { [weak self] in
                         await self?.refreshModelCatalog()
                     }

@@ -296,6 +296,7 @@ public object DirectOnePlatformCodec {
         var isPinned = false
         var markedAsUnread = false
         var lastUserViewTimeMs: Long? = null
+        var permissionPreset: AgentPermissionPreset? = null
         var annotProjectId: String? = null
         var metaProjectId: String? = null
         var killed = false
@@ -347,6 +348,11 @@ public object DirectOnePlatformCodec {
                             }
                             af == 8 && aw == 0 -> markedAsUnread = (ar.readVarint() ?: 0UL) != 0UL
                             af == 12 && aw == 0 -> isPinned = (ar.readVarint() ?: 0UL) != 0UL
+                            af == 19 && aw == 0 -> {
+                                val rawPreset = ar.readVarint()?.toInt() ?: 0
+                                permissionPreset = AgentPermissionPreset.fromProtoValue(rawInt = rawPreset)
+                                    ?.resolveForRuntime(isRemote = true)
+                            }
                             af == 23 && aw == 2 -> {
                                 val p = ar.readString()?.trim()
                                 if (!p.isNullOrEmpty()) annotProjectId = p
@@ -482,6 +488,7 @@ public object DirectOnePlatformCodec {
             originHostName = "Antigravity",
             hasResolvedTitle = hasResolvedTitle,
             lastUserViewTimeEpochMs = lastUserViewTimeMs,
+            permissionPreset = permissionPreset,
             hasAuthoritativeAnnotations = true,
         )
     }
@@ -1372,12 +1379,13 @@ public object DirectOnePlatformCodec {
         deliveryStrategy: Int = 0,
         clientMessageId: String? = null,
         includeConfigOverrides: Boolean = true,
+        permissionPreset: AgentPermissionPreset? = null,
     ): ByteArray {
         val configOverrides = if (includeConfigOverrides) {
             encodeConfigOverrides(
                 modelId = modelId,
                 isModelAlias = isModelAlias,
-                permissionPreset = null,
+                permissionPreset = permissionPreset,
             )
         } else {
             ByteArray(0)
@@ -1609,6 +1617,8 @@ public object DirectOnePlatformCodec {
         archived: Boolean? = null,
         title: String? = null,
         lastUserViewTimeEpochMs: Long? = null,
+        includePermissionPreset: Boolean = false,
+        permissionPreset: AgentPermissionPreset? = null,
     ): ByteArray {
         val paths = mutableListOf<String>()
         val cfgBytes = ProtoWriter().apply {
@@ -1629,6 +1639,13 @@ public object DirectOnePlatformCodec {
                 writeTimestampField(6, lastUserViewTimeEpochMs)
                 paths.add("last_user_view_time")
             }
+            if (includePermissionPreset) {
+                val resolvedPreset = permissionPreset
+                    ?.takeUnless { it == AgentPermissionPreset.INHERIT_GLOBAL }
+                    ?.resolveForRuntime(isRemote = true)
+                writeInt32Field(8, permissionPresetEnumNumber(resolvedPreset), writeIfZero = true)
+                paths.add("permission_preset")
+            }
         }.toByteArray()
         val maskBytes = ProtoWriter().apply {
             for (p in paths) writeStringField(1, p)
@@ -1636,6 +1653,101 @@ public object DirectOnePlatformCodec {
         return ProtoWriter().apply {
             writeMessageField(1, cfgBytes)
             writeMessageField(2, maskBytes)
+        }.toByteArray()
+    }
+
+    /**
+     * Encodes `google.gca.aicode.v1main.GetPermissionSettingsRequest`:
+     * - field 1 (`string`): `project_id` (omitted for global Remote settings)
+     */
+    public fun encodeGetPermissionSettingsRequest(projectId: String? = null): ByteArray =
+        ProtoWriter().apply {
+            writeStringField(1, projectId?.trim()?.takeIf { it.isNotEmpty() })
+        }.toByteArray()
+
+    /**
+     * Decodes `google.gca.aicode.v1main.GetPermissionSettingsResponse`:
+     * - field 1 (`PermissionSettings`): `global` -> field 2 (`AgentPermissionPreset`): `permission_preset`
+     * Matches Antigravity Web's remote fallback semantics (`UNSPECIFIED`/`NONE`/omitted -> `TURBO`).
+     */
+    public fun decodeGetPermissionSettingsResponse(data: ByteArray): AgentPermissionPreset {
+        val r = Reader(data)
+        var rawPreset: Int? = null
+        while (r.hasRemaining) {
+            val (field, wire) = r.readTag() ?: break
+            when {
+                field == 1 && wire == 2 -> {
+                    val settingsBytes = r.readLengthDelimited() ?: break
+                    val sr = Reader(settingsBytes)
+                    while (sr.hasRemaining) {
+                        val (sf, sw) = sr.readTag() ?: break
+                        if (sf == 2 && sw == 0) {
+                            rawPreset = sr.readVarint()?.toInt()
+                        } else {
+                            sr.skipField(sw)
+                        }
+                    }
+                }
+                else -> r.skipField(wire)
+            }
+        }
+        return when (AgentPermissionPreset.fromProtoValue(rawInt = rawPreset)) {
+            AgentPermissionPreset.REQUEST_REVIEW -> AgentPermissionPreset.REQUEST_REVIEW
+            AgentPermissionPreset.DEFAULT_POLICY,
+            AgentPermissionPreset.AUTO,
+            -> AgentPermissionPreset.DEFAULT_POLICY
+            AgentPermissionPreset.TURBO,
+            AgentPermissionPreset.INHERIT_GLOBAL,
+            null,
+            -> AgentPermissionPreset.TURBO
+        }
+    }
+
+    /**
+     * Encodes `google.gca.aicode.v1main.UpdatePermissionSettingsRequest`:
+     * - field 1 (`PermissionSettingsScope`): `scope` (`1 = GLOBAL`, `2 = PROJECT`)
+     * - field 2 (`string`): `project_id`
+     * - field 3 (`PermissionSettings`): `settings` (`#2 permission_preset`)
+     * - field 4 (`FieldMask`): `update_mask` (`#1 paths = "permission_preset"`)
+     */
+    public fun encodeUpdatePermissionSettingsRequest(
+        preset: AgentPermissionPreset,
+        projectId: String? = null,
+    ): ByteArray {
+        val resolved = preset.resolveForRuntime(isRemote = true)
+        val trimmedProjectId = projectId?.trim()?.takeIf { it.isNotEmpty() }
+        val scope = if (trimmedProjectId == null) 1 else 2
+        val settingsBytes = ProtoWriter().apply {
+            writeInt32Field(2, permissionPresetEnumNumber(resolved), writeIfZero = true)
+        }.toByteArray()
+        val maskBytes = ProtoWriter().apply {
+            writeStringField(1, "permission_preset")
+        }.toByteArray()
+        return ProtoWriter().apply {
+            writeInt32Field(1, scope)
+            writeStringField(2, trimmedProjectId)
+            writeMessageField(3, settingsBytes)
+            writeMessageField(4, maskBytes)
+        }.toByteArray()
+    }
+
+    /**
+     * Encodes `google.gca.aicode.v1main.SetPermissionPresetRequest`:
+     * - field 1 (`PermissionSettingsScope`): `scope` (`1 = GLOBAL`, `2 = PROJECT`)
+     * - field 2 (`string`): `project_id`
+     * - field 3 (`AgentPermissionPreset`): `preset`
+     */
+    public fun encodeSetPermissionPresetRequest(
+        preset: AgentPermissionPreset,
+        projectId: String? = null,
+    ): ByteArray {
+        val resolved = preset.resolveForRuntime(isRemote = true)
+        val trimmedProjectId = projectId?.trim()?.takeIf { it.isNotEmpty() }
+        val scope = if (trimmedProjectId == null) 1 else 2
+        return ProtoWriter().apply {
+            writeInt32Field(1, scope)
+            writeStringField(2, trimmedProjectId)
+            writeInt32Field(3, permissionPresetEnumNumber(resolved), writeIfZero = true)
         }.toByteArray()
     }
 

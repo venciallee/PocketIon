@@ -730,6 +730,110 @@ class CoreProtocolParityTest {
             value = summaryJson,
         )
         assertEquals(dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW, decodedSummary?.permissionPreset)
+
+        // 6. Empty `{}` (live JetboxReadUserConfigResponse) returns null so client falls through to JetboxSubscribeToState,
+        // while a clean default JetboxSubscribeToState frame without userSettings resolves to DEFAULT_POLICY.
+        val emptyJson = Json.parseToJsonElement("""{}""") as kotlinx.serialization.json.JsonObject
+        assertNull(JsonStepAndSummaryDecoder.decodeLocalPermissionPresetFromUserConfig(emptyJson))
+        val cleanSubscribeFrame = Json.parseToJsonElement("""{"state":{},"userConfig":{}}""") as kotlinx.serialization.json.JsonObject
+        assertEquals(
+            dev.antigravity.shared.model.AgentPermissionPreset.DEFAULT_POLICY,
+            JsonStepAndSummaryDecoder.decodeLocalPermissionPresetFromUserConfig(cleanSubscribeFrame),
+        )
+
+        // 7. Direct OnePlatform Cloud permission wire codecs:
+        //    - SendUserCascadeMessage ConfigOverrides.permission_preset (#7 -> #4)
+        //    - UpsertConversationConfig permission_preset (#1 -> #8 + mask "permission_preset", including explicit 0 clear)
+        //    - ListConversations ConversationAnnotations (#15 -> #19)
+        //    - GetPermissionSettings / UpdatePermissionSettings / SetPermissionPreset
+        val sendWithPreset = DirectOnePlatformCodec.encodeSendUserCascadeMessageRequest(
+            cascadeId = "v1/default/jetski_remote_agents_3p/cid-perm-cloud",
+            messageText = "audit permissions",
+            permissionPreset = dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW,
+        )
+        // Field 7 length-delimited containing field 4 varint = 2 (0x20 0x02) -> tag 0x3a, len 0x02, 0x20, 0x02
+        assertTrue(
+            sendWithPreset.indices.any { i ->
+                i + 3 < sendWithPreset.size &&
+                    sendWithPreset[i] == 0x3a.toByte() &&
+                    sendWithPreset[i + 1] == 0x02.toByte() &&
+                    sendWithPreset[i + 2] == 0x20.toByte() &&
+                    sendWithPreset[i + 3] == 0x02.toByte()
+            },
+            "SendUserCascadeMessage must encode ConfigOverrides.permission_preset = REQUEST_REVIEW (2)",
+        )
+
+        val upsertSet = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId = "v1/default/jetski_remote_agents_3p/cid-perm-cloud",
+            includePermissionPreset = true,
+            permissionPreset = dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW,
+        )
+        assertTrue(upsertSet.decodeToString().contains("permission_preset"))
+        // Field 8 varint = 2 -> tag (8<<3)|0 = 0x40, val 0x02
+        assertTrue(
+            upsertSet.indices.any { i ->
+                i + 1 < upsertSet.size && upsertSet[i] == 0x40.toByte() && upsertSet[i + 1] == 0x02.toByte()
+            },
+        )
+
+        val upsertClear = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId = "v1/default/jetski_remote_agents_3p/cid-perm-cloud",
+            includePermissionPreset = true,
+            permissionPreset = null,
+        )
+        assertTrue(upsertClear.decodeToString().contains("permission_preset"))
+        // Explicit 0 (`UNSPECIFIED`) written with writeIfZero=true -> 0x40 0x00
+        assertTrue(
+            upsertClear.indices.any { i ->
+                i + 1 < upsertClear.size && upsertClear[i] == 0x40.toByte() && upsertClear[i + 1] == 0x00.toByte()
+            },
+        )
+
+        // ListConversations response decoding field 15 -> field 19 (permission_preset = 2 -> REQUEST_REVIEW)
+        val annotBytes = DirectOnePlatformCodec.ProtoWriter().apply {
+            writeStringField(1, "Cloud Permission Task")
+            writeInt32Field(19, 2)
+        }.toByteArray()
+        val convBytes = DirectOnePlatformCodec.ProtoWriter().apply {
+            writeStringField(4, "v1/default/jetski_remote_agents_3p/cid-perm-list")
+            writeInt32Field(2, 3)
+            writeMessageField(15, annotBytes)
+        }.toByteArray()
+        val listRespBytes = DirectOnePlatformCodec.ProtoWriter().apply {
+            writeMessageField(1, convBytes)
+        }.toByteArray()
+        val decodedPage = DirectOnePlatformCodec.decodeListConversationsResponse(listRespBytes)
+        assertEquals(1, decodedPage.summaries.size)
+        assertEquals(
+            dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW,
+            decodedPage.summaries.single().permissionPreset,
+        )
+
+        // GetPermissionSettingsResponse decoding (#1 global -> #2 permission_preset)
+        val permSettingsMsg = DirectOnePlatformCodec.ProtoWriter().apply {
+            writeInt32Field(2, 2) // REQUEST_REVIEW
+        }.toByteArray()
+        val getPermResp = DirectOnePlatformCodec.ProtoWriter().apply {
+            writeMessageField(1, permSettingsMsg)
+        }.toByteArray()
+        assertEquals(
+            dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW,
+            DirectOnePlatformCodec.decodeGetPermissionSettingsResponse(getPermResp),
+        )
+        assertEquals(
+            dev.antigravity.shared.model.AgentPermissionPreset.TURBO,
+            DirectOnePlatformCodec.decodeGetPermissionSettingsResponse(ByteArray(0)),
+        )
+
+        val updatePermReq = DirectOnePlatformCodec.encodeUpdatePermissionSettingsRequest(
+            preset = dev.antigravity.shared.model.AgentPermissionPreset.DEFAULT_POLICY,
+        )
+        assertTrue(updatePermReq.decodeToString().contains("permission_preset"))
+        val setPermReq = DirectOnePlatformCodec.encodeSetPermissionPresetRequest(
+            preset = dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW,
+        )
+        // #1 scope=1 (0x08 0x01), #3 preset=2 (0x18 0x02)
+        assertEquals(listOf(0x08.toByte(), 0x01.toByte(), 0x18.toByte(), 0x02.toByte()), setPermReq.toList())
     }
 
     @Test

@@ -1205,16 +1205,28 @@ private fun SettingsMoreSubpage(
         (connectionState.activeHost?.channel != RemoteConnectionChannel.CLOUD_RELAY && (connectionState.isConnected || connectionState.activeHost?.isOnline == true)) ||
         connectionState.hasAnyOnlineLocalHost ||
         (connectionState.isConnected && connectionState.activeHost?.isOnline == true)
+    val canSyncRemoteViaCloud = connectionState.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+        connectionState.isCloudOnline &&
+        !connectionState.requiresCloudSignIn
+    val isCurrentScopeOnlineForSync = if (isRemoteScope) {
+        isDesktopOnlineForSync || canSyncRemoteViaCloud
+    } else {
+        isDesktopOnlineForSync
+    }
     val activePermissionPreset = settingsState.permissionPresetFor(isRemote = isRemoteScope)
     val isSynced = if (isRemoteScope) settingsState.remotePermissionSyncedFromHost else settingsState.localPermissionSyncedFromHost
     val isUpdating = settingsState.isSyncingPermissions ||
         (if (isRemoteScope) settingsState.isUpdatingRemotePermission else settingsState.isUpdatingLocalPermission)
-    val syncedHostName = settingsState.syncedPermissionHostName
-        ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
-        ?: "Mac/PC"
+    val syncedHostName = if (isRemoteScope && !isDesktopOnlineForSync && canSyncRemoteViaCloud) {
+        "Antigravity Cloud"
+    } else {
+        settingsState.syncedPermissionHostName
+            ?: connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
+            ?: "Mac/PC"
+    }
 
-    LaunchedEffect(isLivePaired, isDesktopOnlineForSync) {
-        if (isLivePaired && isDesktopOnlineForSync) {
+    LaunchedEffect(isLivePaired, isDesktopOnlineForSync, canSyncRemoteViaCloud) {
+        if (isLivePaired && (isDesktopOnlineForSync || canSyncRemoteViaCloud)) {
             try {
                 coordinator.refreshPermissionSettings()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1286,7 +1298,11 @@ private fun SettingsMoreSubpage(
         }
         val permissionsSubtitle = when {
             !isLivePaired -> tr("Synced policy for local & remote agents", "本地与云端代理的同步权限策略")
-            !isDesktopOnlineForSync -> tr("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步")
+            !isCurrentScopeOnlineForSync -> if (isRemoteScope) {
+                tr("Offline · Connect to sync Remote settings", "当前离线 · 连接后可同步云端设置")
+            } else {
+                tr("Paired Mac/PC offline · Connect to sync", "配对电脑离线 · 连接后可同步")
+            }
             isUpdating -> tr("Syncing with $syncedHostName…", "正在与 $syncedHostName 同步…")
             isSynced -> tr("Synced with $syncedHostName", "已与 $syncedHostName 同步")
             else -> tr("Default policy for commands & tools", "命令与工具的默认权限策略")
@@ -1294,7 +1310,7 @@ private fun SettingsMoreSubpage(
         Text(
             text = permissionsSubtitle,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-            color = if (isLivePaired && !isDesktopOnlineForSync) colors.statusWaiting else colors.inkSecondary,
+            color = if (isLivePaired && !isCurrentScopeOnlineForSync) colors.statusWaiting else colors.inkSecondary,
             modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
         )
 
@@ -1370,7 +1386,7 @@ private fun SettingsMoreSubpage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(if (isLivePaired && !isDesktopOnlineForSync) 0.62f else 1f),
+                .alpha(if (isLivePaired && !isCurrentScopeOnlineForSync) 0.62f else 1f),
         ) {
             presets.forEach { (preset, desc) ->
                 val selected = activePermissionPreset == preset
@@ -1448,7 +1464,7 @@ private fun SettingsMoreSubpage(
                         color = colors.statusWaiting,
                         modifier = Modifier.weight(1f),
                     )
-                    if (isDesktopOnlineForSync) {
+                    if (isCurrentScopeOnlineForSync) {
                         TextButton(
                             onClick = {
                                 scope.launch {

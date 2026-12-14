@@ -1575,106 +1575,173 @@ extension AntigravityRPCClient {
         }
     }
 
-    /// Fetches synced global permission settings (`This Computer` + `Remote`) from the paired Desktop host.
+    private func tryFetchRemotePermissionPresetDirectCloud() async throws -> AgentPermissionPreset? {
+        guard channel == .cloudRelay else { return nil }
+        let res = try await callDirectOnePlatformUnary(
+            rpcMethod: "GetPermissionSettings",
+            requestBody: DirectOnePlatformCodec.encodeGetPermissionSettingsRequest(),
+            timeoutInterval: 6.0
+        )
+        switch res {
+        case .ok(let data):
+            return DirectOnePlatformCodec.decodeGetPermissionSettingsResponse(data)
+        case .unavailable(let reason):
+            if reason == "no-cookie" || reason.hasPrefix("auth-401") || reason.hasPrefix("auth-403") {
+                throw makeDirectCloudRPCError(operation: "fetch remote permission settings", reason: reason)
+            }
+            return nil
+        case .notFound:
+            return nil
+        }
+    }
+
+    private func writeRemotePermissionPresetDirectCloud(_ preset: AgentPermissionPreset) async throws {
+        let updateRes = try await callDirectOnePlatformUnary(
+            rpcMethod: "UpdatePermissionSettings",
+            requestBody: DirectOnePlatformCodec.encodeUpdatePermissionSettingsRequest(preset: preset),
+            timeoutInterval: 10.0
+        )
+        switch updateRes {
+        case .ok:
+            return
+        case .unavailable(let reason):
+            if reason == "no-cookie" || reason.hasPrefix("auth-401") || reason.hasPrefix("auth-403") {
+                throw makeDirectCloudRPCError(operation: "update remote permission settings", reason: reason)
+            }
+        case .notFound:
+            break
+        }
+        let fallbackRes = try await callDirectOnePlatformUnary(
+            rpcMethod: "SetPermissionPreset",
+            requestBody: DirectOnePlatformCodec.encodeSetPermissionPresetRequest(preset: preset),
+            timeoutInterval: 10.0
+        )
+        switch fallbackRes {
+        case .ok:
+            return
+        case .notFound(let detail):
+            throw makeDirectCloudRPCError(operation: "update remote permission settings", reason: detail)
+        case .unavailable(let reason):
+            throw makeDirectCloudRPCError(
+                operation: "update remote permission settings",
+                reason: reason,
+                timedOut: reason == "timeout"
+            )
+        }
+    }
+
+    /// Fetches synced global permission settings (`This Computer` + `Remote`) from the paired Desktop host
+    /// (and Direct OnePlatform Cloud fallback for `Remote` when Desktop is offline or older).
     /// Never swallows `401`/`403` Unauthorized errors.
     public func fetchSyncedPermissionSettings(
         instanceUuidOverride: String? = nil,
-        originHostName: String? = nil
+        originHostName: String? = nil,
+        skipLocalDesktopFetch: Bool = false
     ) async throws -> SyncedPermissionSettingsSnapshot {
         let effectiveUuid = instanceUuidOverride ?? resolvedInstanceUuid
         let effectiveHostName = (originHostName?.isEmpty == false) ? originHostName : initialHostName
 
         var localPreset: AgentPermissionPreset?
         var localSynced = false
-        do {
-            let resp = try await callUnaryJSON(
-                method: "JetboxReadUserConfig",
-                body: [:],
-                instanceUuidOverride: instanceUuidOverride,
-                allowCrossHostFailover: false,
-                timeoutInterval: 6.0
-            )
-            if let parsed = Self.decodeLocalPermissionPresetFromUserConfig(resp) {
-                localPreset = parsed
-                localSynced = true
-            }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let auth as AntigravityRPCError {
-            if case .unauthorized = auth { throw auth }
-        } catch {
-            // Fall through to 1-frame JetboxSubscribeToState snapshot below.
-        }
-
-        if !localSynced {
+        if !skipLocalDesktopFetch {
             do {
-                let stream = try subscribeEnvelopeStream(
-                    method: "JetboxSubscribeToState",
-                    requestPayload: [:],
+                let resp = try await callUnaryJSON(
+                    method: "JetboxReadUserConfig",
+                    body: [:],
                     instanceUuidOverride: instanceUuidOverride,
-                    allowCrossHostFailover: false
+                    allowCrossHostFailover: false,
+                    timeoutInterval: 6.0
                 )
-                let box = JetboxStateSnapshotBox()
-                let readerTask = Task {
-                    do {
-                        for try await event in stream {
-                            if let parsed = Self.decodeLocalPermissionPresetFromUserConfig(event) {
-                                await box.setPreset(parsed)
-                                await box.markFinished()
-                                break
-                            }
-                        }
-                        await box.markFinished()
-                    } catch {
-                        await box.markFinished(error: error)
-                    }
-                }
-                defer { readerTask.cancel() }
-
-                let deadline = Date().addingTimeInterval(3.0)
-                while Date() < deadline {
-                    let st = await box.snapshot()
-                    if let preset = st.preset {
-                        localPreset = preset
-                        localSynced = true
-                        break
-                    }
-                    if st.finished {
-                        if let err = st.error,
-                           case AntigravityRPCError.unauthorized = err {
-                            throw err
-                        }
-                        break
-                    }
-                    try? await Task.sleep(nanoseconds: 40_000_000)
+                if let parsed = Self.decodeLocalPermissionPresetFromUserConfig(resp) {
+                    localPreset = parsed
+                    localSynced = true
                 }
             } catch is CancellationError {
                 throw CancellationError()
             } catch let auth as AntigravityRPCError {
                 if case .unauthorized = auth { throw auth }
             } catch {
-                // Best-effort read; leave localSynced = false.
+                // Fall through to 1-frame JetboxSubscribeToState snapshot below.
+            }
+
+            if !localSynced {
+                do {
+                    let stream = try subscribeEnvelopeStream(
+                        method: "JetboxSubscribeToState",
+                        requestPayload: [:],
+                        instanceUuidOverride: instanceUuidOverride,
+                        allowCrossHostFailover: false
+                    )
+                    let box = JetboxStateSnapshotBox()
+                    let readerTask = Task {
+                        do {
+                            for try await event in stream {
+                                if let parsed = Self.decodeLocalPermissionPresetFromUserConfig(event) {
+                                    await box.setPreset(parsed)
+                                    await box.markFinished()
+                                    break
+                                }
+                            }
+                            await box.markFinished()
+                        } catch {
+                            await box.markFinished(error: error)
+                        }
+                    }
+                    defer { readerTask.cancel() }
+
+                    let deadline = Date().addingTimeInterval(8.0)
+                    while Date() < deadline {
+                        let st = await box.snapshot()
+                        if let preset = st.preset {
+                            localPreset = preset
+                            localSynced = true
+                            break
+                        }
+                        if st.finished {
+                            if let err = st.error,
+                               case AntigravityRPCError.unauthorized = err {
+                                throw err
+                            }
+                            break
+                        }
+                        try? await Task.sleep(nanoseconds: 40_000_000)
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let auth as AntigravityRPCError {
+                    if case .unauthorized = auth { throw auth }
+                } catch {
+                    // Best-effort read; leave localSynced = false.
+                }
             }
         }
 
         var remotePreset: AgentPermissionPreset?
         var remoteSynced = false
-        do {
-            let remoteResp = try await callUnaryJSON(
-                method: "GetPermissionSettings",
-                body: [:],
-                instanceUuidOverride: instanceUuidOverride,
-                allowCrossHostFailover: false,
-                timeoutInterval: 6.0
-            )
-            remotePreset = Self.decodeRemotePermissionPresetFromSettings(remoteResp)
-            remoteSynced = true
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let auth as AntigravityRPCError {
-            if case .unauthorized = auth { throw auth }
-        } catch {
-            // Older hosts without GetPermissionSettings leave remoteSynced = false.
+        if !skipLocalDesktopFetch {
+            do {
+                let remoteResp = try await callUnaryJSON(
+                    method: "GetPermissionSettings",
+                    body: [:],
+                    instanceUuidOverride: instanceUuidOverride,
+                    allowCrossHostFailover: false,
+                    timeoutInterval: 6.0
+                )
+                remotePreset = Self.decodeRemotePermissionPresetFromSettings(remoteResp)
+                remoteSynced = true
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let auth as AntigravityRPCError {
+                if case .unauthorized = auth { throw auth }
+            } catch {
+                // Older hosts or offline Desktop fall back to Direct OnePlatform Cloud below.
+            }
+        }
+        if !remoteSynced && channel == .cloudRelay {
+            if let directCloudRemote = try await tryFetchRemotePermissionPresetDirectCloud() {
+                remotePreset = directCloudRemote
+                remoteSynced = true
+            }
         }
 
         return SyncedPermissionSettingsSnapshot(
@@ -1723,29 +1790,63 @@ extension AntigravityRPCClient {
         }
     }
 
-    /// Writes the `Remote` global permission preset via `UpdatePermissionSettings({ "preset": <int> })`.
+    /// Writes the `Remote` global permission preset via Desktop `UpdatePermissionSettings({ "preset": <int> })`
+    /// (falling back to Direct OnePlatform Cloud when Desktop is offline or unavailable).
     public func writeRemotePermissionPreset(
         _ preset: AgentPermissionPreset,
-        instanceUuidOverride: String? = nil
+        instanceUuidOverride: String? = nil,
+        hasOnlineDesktop: Bool = true
     ) async throws {
         let resolved = preset.resolvedForRuntime(isRemote: true)
-        _ = try await callUnaryJSON(
-            method: "UpdatePermissionSettings",
-            body: ["preset": .int(resolved.protoEnumInt)],
-            instanceUuidOverride: instanceUuidOverride,
-            allowCrossHostFailover: false,
-            timeoutInterval: 10.0,
-            allowStripUnknownFields: false
-        )
+        if !hasOnlineDesktop && channel == .cloudRelay {
+            try await writeRemotePermissionPresetDirectCloud(resolved)
+            return
+        }
+        do {
+            _ = try await callUnaryJSON(
+                method: "UpdatePermissionSettings",
+                body: ["preset": .int(resolved.protoEnumInt)],
+                instanceUuidOverride: instanceUuidOverride,
+                allowCrossHostFailover: false,
+                timeoutInterval: 10.0,
+                allowStripUnknownFields: false
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let auth as AntigravityRPCError {
+            if case .unauthorized = auth { throw auth }
+            if channel == .cloudRelay && ProtocolCompatibilityEngine.isMethodUnimplementedError(auth) {
+                try await writeRemotePermissionPresetDirectCloud(resolved)
+                return
+            }
+            throw auth
+        } catch {
+            if channel == .cloudRelay && ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+                try await writeRemotePermissionPresetDirectCloud(resolved)
+                return
+            }
+            throw error
+        }
     }
 
-    /// Updates a conversation's per-conversation `annotations.permissionPreset` via `UpdateConversationAnnotations`
+    /// Updates a conversation's per-conversation `annotations.permissionPreset` via Direct OnePlatform
+    /// Cloud `UpsertConversationConfig` (for Cloud conversations) or Desktop `UpdateConversationAnnotations`
     /// (`cascadeIds` + `mergeAnnotations: true`), falling back to singular `cascadeId` or legacy `SetPermissionPreset`.
     public func setConversationPermissionPresetAnnotation(
         cascadeId: String,
         preset: AgentPermissionPreset?,
-        instanceUuidOverride: String? = nil
+        instanceUuidOverride: String? = nil,
+        isCloud: Bool = false
     ) async throws {
+        if channel == .cloudRelay && (isCloud || isKnownCloudCascade(cascadeId)) {
+            let updatedDirect = try await tryUpsertConversationConfigDirectCloud(
+                cascadeId: cascadeId,
+                includePermissionPreset: true,
+                permissionPreset: preset,
+                forceDirectCloud: isCloud
+            )
+            if updatedDirect { return }
+        }
         let effectiveInstanceUuid = (channel == .cloudRelay)
             ? (pinnedInstance(for: cascadeId) ?? instanceUuidOverride)
             : instanceUuidOverride

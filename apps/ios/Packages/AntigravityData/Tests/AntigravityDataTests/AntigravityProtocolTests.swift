@@ -2647,6 +2647,289 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertFalse(store.hasConversationPermissionOverride(for: "conv-ios-sync-1", isRemoteOverride: false))
         XCTAssertEqual(box.withLock { $0.annotationWrites.count }, 2)
         XCTAssertTrue(box.withLock { $0.annotationWrites[1].contains("\"permissionPreset\":0") })
+
+        // Global update clears stale Home draft override
+        _ = await store.updateConversationPermissionPreset(.auto, for: "", isRemoteOverride: false)
+        XCTAssertEqual(store.draftLocalPermissionOverride, .auto)
+        let globalSwitchOk = await store.updateGlobalPermissionPreset(.defaultPolicy, isRemote: false)
+        XCTAssertTrue(globalSwitchOk)
+        XCTAssertNil(store.draftLocalPermissionOverride)
+        XCTAssertEqual(store.effectivePermissionPreset(for: "", isRemoteOverride: false), .defaultPolicy)
+    }
+
+    @MainActor
+    func testPermissionsDirectCloudCodecsAndIosHomeDraftSurvivesKmpSend() async throws {
+        // 1. Empty `{}` returns nil (JetboxReadUserConfigResponse), while default JetboxSubscribeToState snapshot resolves to .defaultPolicy
+        XCTAssertNil(AntigravityRPCClient.decodeLocalPermissionPresetFromUserConfig([:]))
+        XCTAssertEqual(
+            AntigravityRPCClient.decodeLocalPermissionPresetFromUserConfig([
+                "state": .object([:]),
+                "userConfig": .object([:])
+            ]),
+            .defaultPolicy
+        )
+
+        // 2. Direct OnePlatform Cloud codecs: SendUserCascadeMessage permission_preset, UpsertConversationConfig field 8,
+        //    ListConversations annotation field 19, GetPermissionSettings / UpdatePermissionSettings / SetPermissionPreset
+        let sendWithPreset = DirectOnePlatformCodec.encodeSendUserCascadeMessageRequest(
+            cascadeId: "v1/default/jetski_remote_agents_3p/cid-ios-perm",
+            messageText: "verify permissions",
+            permissionPreset: .requestReview
+        )
+        let sendBytes = [UInt8](sendWithPreset)
+        XCTAssertTrue(
+            sendBytes.indices.contains { i in
+                i + 3 < sendBytes.count
+                    && sendBytes[i] == 0x3a && sendBytes[i + 1] == 0x02
+                    && sendBytes[i + 2] == 0x20 && sendBytes[i + 3] == 0x02
+            },
+            "SendUserCascadeMessage must encode ConfigOverrides.permission_preset = REQUEST_REVIEW (2)"
+        )
+
+        let upsertSet = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId: "v1/default/jetski_remote_agents_3p/cid-ios-perm",
+            includePermissionPreset: true,
+            permissionPreset: .requestReview
+        )
+        XCTAssertTrue(String(decoding: upsertSet, as: UTF8.self).contains("permission_preset"))
+        let upsertClear = DirectOnePlatformCodec.encodeUpsertConversationConfigRequest(
+            interactionId: "v1/default/jetski_remote_agents_3p/cid-ios-perm",
+            includePermissionPreset: true,
+            permissionPreset: nil
+        )
+        let upsertClearBytes = [UInt8](upsertClear)
+        XCTAssertTrue(
+            upsertClearBytes.indices.contains { i in
+                i + 1 < upsertClearBytes.count && upsertClearBytes[i] == 0x40 && upsertClearBytes[i + 1] == 0x00
+            },
+            "UpsertConversationConfig clear must write field 8 = 0 (UNSPECIFIED)"
+        )
+
+        // GetPermissionSettingsResponse decoding (#1 global -> #2 permission_preset = 2)
+        // field 1 (tag 0x0a), len 2, field 2 (tag 0x10), varint 2 (0x02)
+        let getPermData = Data([0x0a, 0x02, 0x10, 0x02])
+        XCTAssertEqual(DirectOnePlatformCodec.decodeGetPermissionSettingsResponse(getPermData), .requestReview)
+        XCTAssertEqual(DirectOnePlatformCodec.decodeGetPermissionSettingsResponse(Data()), .turbo)
+
+        let setPermReq = DirectOnePlatformCodec.encodeSetPermissionPresetRequest(preset: .requestReview)
+        XCTAssertEqual([UInt8](setPermReq), [0x08, 0x01, 0x18, 0x02])
+
+        // 3. iOS AntigravitySessionStore with KmpEnginePort: Home draft override syncs to KMP engine,
+        //    never snaps back on send, and foreground resume re-syncs even when localPermissionSyncedFromHost == true.
+        actor PermissionSyncEngineDouble: AntigravityKmpEnginePort {
+            nonisolated var engineName: String { "PermissionSyncEngineDouble" }
+            nonisolated var lastHandshakeDiagnostic: String { "engine=PermissionSyncEngineDouble" }
+            nonisolated var supportsNativePermissionSync: Bool { true }
+            nonisolated var hasActiveBackendClient: Bool { true }
+
+            var draftPresetCalls: [(cascadeId: String?, preset: AgentPermissionPreset, isRemote: Bool)] = []
+            var sentPresets: [AgentPermissionPreset?] = []
+            var refreshCalls = 0
+            var remoteSnapshotPreset: AgentPermissionPreset = .turbo
+
+            func setRemoteSnapshotPreset(_ preset: AgentPermissionPreset) {
+                remoteSnapshotPreset = preset
+            }
+
+            func connectDirectLan(
+                endpointURLString: String,
+                csrfToken: String,
+                certSHA256: String?,
+                hostName: String,
+                isRestoringSavedSession: Bool
+            ) async throws -> BackendHandshakeResult {
+                BackendHandshakeResult(latencyMs: 5, workspaces: [], summaries: [], isSelectedHostOnline: true)
+            }
+
+            func connectCloudRelay(
+                relayURLString: String,
+                sessionCookie: String,
+                authUser: String?,
+                resolvedInstanceUuid: String?,
+                relayApiKey: String?,
+                hostName: String,
+                isRestoringSavedSession: Bool,
+                strictTargetMatch: Bool
+            ) async throws -> BackendHandshakeResult {
+                BackendHandshakeResult(latencyMs: 5, workspaces: [], summaries: [], isSelectedHostOnline: true)
+            }
+
+            func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+                HostReachabilityProbeResult(latencyMs: 5, isSelectedHostOnline: true)
+            }
+
+            func refreshWorkspacesAndSummaries(
+                hostScope: AgentsHostFilterScope,
+                skipRelayListRefresh: Bool
+            ) async throws -> KmpFederatedSyncResult {
+                KmpFederatedSyncResult(workspaces: [], summaries: [], latencyMs: 5)
+            }
+
+            func syncSteps(
+                cascadeId: String,
+                knownStepCount: Int,
+                isCloud: Bool,
+                instanceUuidOverride: String?
+            ) async throws -> [CascadeStep] { [] }
+
+            func startConversation(
+                workspaceUri: String,
+                initialPrompt: String,
+                modelId: String,
+                cloudProjectId: String?,
+                isCloud: Bool,
+                instanceUuidOverride: String?
+            ) async throws -> String { "server-cid-perm-99" }
+
+            func fetchSyncedPermissionSettings(instanceUuidOverride: String?) async throws -> SyncedPermissionSettingsSnapshot? {
+                refreshCalls += 1
+                return SyncedPermissionSettingsSnapshot(
+                    localPreset: remoteSnapshotPreset,
+                    remotePreset: .turbo,
+                    localSyncedFromHost: true,
+                    remoteSyncedFromHost: true,
+                    hostInstanceId: "inst-demo",
+                    hostName: "demo-mac"
+                )
+            }
+
+            func updateConversationPermissionPreset(
+                cascadeId: String?,
+                preset: AgentPermissionPreset,
+                isRemote: Bool,
+                instanceUuidOverride: String?
+            ) async throws -> PermissionPresetWriteResult {
+                draftPresetCalls.append((cascadeId, preset, isRemote))
+                return PermissionPresetWriteResult(succeeded: true)
+            }
+
+            func sendMessage(
+                cascadeId: String,
+                message: String,
+                workspaceUri: String,
+                attachments: [ComposerAttachmentChip],
+                modelId: String,
+                effort: ThinkingEffortLevel,
+                mode: CascadeExecutionMode,
+                agentPersona: String,
+                isCloud: Bool,
+                cloudProjectId: String?,
+                permissionPreset: AgentPermissionPreset?,
+                instanceUuidOverride: String?,
+                isOptimisticDraft: Bool
+            ) async throws -> KmpSendMessageResult {
+                sentPresets.append(permissionPreset)
+                return KmpSendMessageResult(
+                    resolvedCascadeId: "server-cid-perm-99",
+                    dispatchedLive: true,
+                    queuedInOutbox: false
+                )
+            }
+
+            func sendMessage(
+                cascadeId: String,
+                message: String,
+                workspaceUri: String,
+                attachments: [ComposerAttachmentChip],
+                modelId: String,
+                effort: ThinkingEffortLevel,
+                mode: CascadeExecutionMode,
+                agentPersona: String,
+                isCloud: Bool,
+                cloudProjectId: String?,
+                permissionPreset: AgentPermissionPreset?,
+                instanceUuidOverride: String?,
+                isOptimisticDraft: Bool,
+                localProjectId: String?,
+                deliveryStrategy: MessageDeliveryStrategy,
+                clientMessageId: String?
+            ) async throws -> KmpSendMessageResult {
+                sentPresets.append(permissionPreset)
+                return KmpSendMessageResult(
+                    resolvedCascadeId: "server-cid-perm-99",
+                    dispatchedLive: true,
+                    queuedInOutbox: false
+                )
+            }
+
+            func resolveWaitingInteraction(
+                step: CascadeStep,
+                decision: InteractionDecision,
+                workspaceUri: String?,
+                instanceUuidOverride: String?
+            ) async throws -> CascadeUserInteractionPayload {
+                throw AntigravityRPCError.interactionRejected
+            }
+
+            func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+            func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+            func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+            nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+            nonisolated func onBackground() {}
+            func onForeground() async {}
+            func disconnectAndClearCredentials() async {}
+        }
+
+        let engine = PermissionSyncEngineDouble()
+        let host = RemoteHostInstance(
+            instanceId: "inst-demo",
+            hostname: "demo-mac",
+            version: "2.37.0",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42100")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore.makeLiveStore(preferencesStore: InMemoryPreferencesStore())
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.activeHost = host
+        store.rpcClient = AntigravityRPCClient(host: host, csrfToken: "csrf-demo")
+        store.kmpEngine = engine
+
+        await store.refreshPermissionSettings()
+        XCTAssertEqual(store.localPermissionPreset, .turbo)
+        XCTAssertTrue(store.localPermissionSyncedFromHost)
+
+        // Select Request Review on Home composer (empty cascadeId)
+        let draftSelected = await store.updateConversationPermissionPreset(.requestReview, for: "", isRemoteOverride: false)
+        XCTAssertTrue(draftSelected)
+        let draftCalls = await engine.draftPresetCalls
+        XCTAssertEqual(draftCalls.count, 1, "Home draft permission selection must sync to KMP engine")
+        XCTAssertEqual(draftCalls.first?.preset, .requestReview)
+
+        // Create & send from Home composer
+        let draftCid = store.createConversationInProject("demo-repo", initialPrompt: "Check permissions")
+        XCTAssertEqual(
+            store.effectivePermissionPreset(for: draftCid, isRemoteOverride: false),
+            .requestReview,
+            "Optimistic conversation must immediately preserve draft permission override without snapping back to Turbo"
+        )
+        // Wait for async sendCurrentDraft Task to finish migrating draft -> server-cid-perm-99
+        for _ in 0..<50 {
+            if store.activeCascadeId == "server-cid-perm-99" { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(store.activeCascadeId, "server-cid-perm-99")
+        XCTAssertEqual(
+            store.effectivePermissionPreset(for: "server-cid-perm-99", isRemoteOverride: false),
+            .requestReview,
+            "Created conversation must retain selected permission preset after KMP sendMessage resolves server ID"
+        )
+        let sentPresets = await engine.sentPresets
+        XCTAssertEqual(sentPresets.last ?? nil, .requestReview)
+
+        // Foreground resume refreshes permission settings even though localPermissionSyncedFromHost == true
+        await engine.setRemoteSnapshotPreset(.requestReview)
+        let beforeRefreshCalls = await engine.refreshCalls
+        await store.resumeNetworkingFromForeground()
+        for _ in 0..<50 {
+            if store.localPermissionPreset == .requestReview { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let afterRefreshCalls = await engine.refreshCalls
+        XCTAssertGreaterThan(afterRefreshCalls, beforeRefreshCalls)
+        XCTAssertEqual(store.localPermissionPreset, .requestReview)
     }
 
     @MainActor
