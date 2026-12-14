@@ -1196,7 +1196,7 @@ extension AntigravitySessionStore {
             }
             connectionErrorText = "Google Sign-In required: sign in once to pair with \(fallbackName)."
             connectionStatusText = "Google Sign-In Expired"
-            if !isVerificationMode && hasPairedBackend {
+            if !isVerificationMode && hasPairedBackend && !isAnyCloudSignInSheetPresented {
                 isPresentingCloudReauthSheet = true
             }
             return false
@@ -1568,7 +1568,7 @@ extension AntigravitySessionStore {
                 connectionErrorText = errMsg
                 connectionStatusText = "Google Sign-In Expired"
             }
-            if !isVerificationMode && hasPairedBackend {
+            if !isVerificationMode && hasPairedBackend && !isAnyCloudSignInSheetPresented {
                 isPresentingCloudReauthSheet = true
             }
             return false
@@ -2059,7 +2059,7 @@ extension AntigravitySessionStore {
         recordConnectionDiagnostic(code: "fg-resume", detail: "Resuming foreground networking (wasSuspended=\(wasSuspended))")
         startNetworkPathMonitoringIfNeeded()
 
-        if isPresentingCloudReauthSheet {
+        if isAnyCloudSignInSheetPresented {
             isSyncingLatestSteps = false
             return
         }
@@ -2221,7 +2221,9 @@ extension AntigravitySessionStore {
         }
         guard hasPairedBackend else { return }
 
-        if !userInitiated && isConnectingToBackend {
+        if !userInitiated && (isConnectingToBackend
+            || isAnyCloudSignInSheetPresented
+            || (activeHost.channel == .cloudRelay && isCloudReauthRequired)) {
             return
         }
 

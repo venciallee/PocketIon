@@ -78,6 +78,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.antigravity.android.core.platform.AndroidHeadlessCookieRenewer
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -147,6 +148,7 @@ fun CloudRelaySignInScreen(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val autoRetryGate = remember { CloudRelayAndroidAutoRetryGate() }
     var pendingAutoRetryRunnable by remember { mutableStateOf<Runnable?>(null) }
+    var pendingLoadStallRunnable by remember { mutableStateOf<Runnable?>(null) }
     val stateHolder = remember(targetHost) {
         CloudRelayWebCaptureState(
             targetHost = targetHost,
@@ -163,6 +165,32 @@ fun CloudRelaySignInScreen(
         pendingAutoRetryRunnable = null
     }
 
+    fun cancelLoadStallWatchdog() {
+        pendingLoadStallRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingLoadStallRunnable = null
+    }
+
+    fun scheduleLoadStallWatchdog(host: String) {
+        cancelLoadStallWatchdog()
+        val target = host.ifBlank { targetHost }
+        val runnable = Runnable {
+            pendingLoadStallRunnable = null
+            if (!stateHolder.hasCompleted && isLoading && loadErrorMeta == null) {
+                Log.w(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView navigation timed out host=$target")
+                stateHolder.cancelPendingTimers(mainHandler)
+                runCatching { webViewRef?.stopLoading() }
+                isLoading = false
+                transientStatusHint = null
+                loadErrorMeta = WebViewLoadErrorMeta(
+                    errorCode = WebViewClient.ERROR_TIMEOUT,
+                    rawDescription = "ERR_TIMED_OUT ($target)",
+                )
+            }
+        }
+        pendingLoadStallRunnable = runnable
+        mainHandler.postDelayed(runnable, NAVIGATION_STALL_TIMEOUT_MS)
+    }
+
     fun triggerReload(resetAutoRetryBudget: Boolean) {
         cancelPendingAutoRetry()
         if (resetAutoRetryBudget) {
@@ -173,6 +201,11 @@ fun CloudRelaySignInScreen(
         val reloadTarget = currentUrl.takeIf {
             it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
         } ?: normalizedUrl
+        val reloadHost = runCatching { Uri.parse(reloadTarget).host }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: targetHost
+        scheduleLoadStallWatchdog(reloadHost)
         webViewRef?.loadUrl(reloadTarget)
     }
 
@@ -197,6 +230,7 @@ fun CloudRelaySignInScreen(
     }
 
     DisposableEffect(lifecycleOwner, context, stateHolder) {
+        AndroidHeadlessCookieRenewer.beginInteractiveSignIn()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> autoRetryGate.recordOnPause()
@@ -263,11 +297,13 @@ fun CloudRelaySignInScreen(
         }.getOrDefault(false)
 
         onDispose {
+            AndroidHeadlessCookieRenewer.endInteractiveSignIn()
             lifecycleOwner.lifecycle.removeObserver(observer)
             if (registeredCallback) {
                 runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
             }
             cancelPendingAutoRetry()
+            cancelLoadStallWatchdog()
             stateHolder.cancelPendingTimers(mainHandler)
             webViewRef?.stopLoading()
             webViewRef?.destroy()
@@ -295,6 +331,7 @@ fun CloudRelaySignInScreen(
             Surface(
                 onClick = {
                     cancelPendingAutoRetry()
+                    cancelLoadStallWatchdog()
                     stateHolder.cancelPendingTimers(mainHandler)
                     onCancel()
                 },
@@ -435,6 +472,7 @@ fun CloudRelaySignInScreen(
                         onClick = {
                             overflowMenuExpanded = false
                             cancelPendingAutoRetry()
+                            cancelLoadStallWatchdog()
                             autoRetryGate.resetAfterManualActionOrSuccess()
                             transientStatusHint = lang.t("Clearing Google cookies...", "正在清除 Google Cookie…")
                             loadErrorMeta = null
@@ -443,6 +481,7 @@ fun CloudRelaySignInScreen(
                                 mainHandler.post {
                                     stateHolder.resetForRetry()
                                     transientStatusHint = lang.t("Cookies cleared. Sign in again.", "Cookie 已清除，请重新登录。")
+                                    scheduleLoadStallWatchdog(targetHost)
                                     webViewRef?.loadUrl(normalizedUrl)
                                 }
                             }
@@ -565,6 +604,7 @@ fun CloudRelaySignInScreen(
                                     ?.takeIf { it.isNotBlank() }
                                     ?: targetHost
                                 Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageStarted host=$liveHost")
+                                scheduleLoadStallWatchdog(liveHost)
                                 if (isRelayHostUrl(url)) {
                                     view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
                                     stateHolder.scheduleLoadingSafetyCapture(
@@ -577,9 +617,15 @@ fun CloudRelaySignInScreen(
                                 }
                             }
 
+                            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                super.onPageCommitVisible(view, url)
+                                cancelLoadStallWatchdog()
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 cancelPendingAutoRetry()
+                                cancelLoadStallWatchdog()
                                 autoRetryGate.resetAfterManualActionOrSuccess()
                                 if (!url.isNullOrBlank()) {
                                     currentUrl = url
@@ -608,6 +654,7 @@ fun CloudRelaySignInScreen(
                             ) {
                                 super.onReceivedError(view, request, error)
                                 if (request?.isForMainFrame == true) {
+                                    cancelLoadStallWatchdog()
                                     stateHolder.cancelPendingTimers(mainHandler)
                                     isLoading = false
                                     transientStatusHint = null
@@ -623,6 +670,7 @@ fun CloudRelaySignInScreen(
                             }
                         }
 
+                        scheduleLoadStallWatchdog(targetHost)
                         loadUrl(normalizedUrl)
                     }
                 },
@@ -1472,6 +1520,7 @@ private class CloudRelayWebCaptureState(
 }
 
 private const val AUTO_RETRY_SETTLE_DELAY_MS = 350L
+internal const val NAVIGATION_STALL_TIMEOUT_MS = 15_000L
 private const val CLOUD_RELAY_SIGNIN_LOG_TAG = "CloudRelaySignIn"
 private const val ANDROID_JS_BRIDGE_NAME = "__agAndroidBridge"
 

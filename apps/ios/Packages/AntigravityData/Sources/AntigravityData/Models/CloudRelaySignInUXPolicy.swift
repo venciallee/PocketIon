@@ -23,6 +23,11 @@ public enum CloudRelaySignInUXPolicy {
     public static let minAutoRetryIntervalSeconds: TimeInterval = 1.5
     public static let autoRetrySettleDelayNanoseconds: UInt64 = 350_000_000
 
+    /// Bounded provisional-navigation timeout so blackholed/unreachable VPN routes surface an
+    /// actionable localized Retry banner instead of hanging on a blank WebView for 60 seconds.
+    public static let navigationRequestTimeoutSeconds: TimeInterval = 15.0
+    public static let navigationStallTimeoutNanoseconds: UInt64 = 15_000_000_000
+
     /// WebView capture grace deadlines tuned for high-latency mobile VPNs (~2.5-3.5s RTT) while
     /// still completing immediately the instant `apiServiceVerified` (HTTP 2xx) is observed.
     public static let apiKeyVerifyGraceNanoseconds: UInt64 = 2_000_000_000
@@ -188,6 +193,13 @@ public enum CloudRelaySignInUXPolicy {
 
     public static func localizedClearingCookiesHint(language: AppLanguage) -> String {
         language.t("Clearing Google cookies...", "正在清除 Google Cookie…")
+    }
+
+    public static func localizedWebContentTerminatedMessage(language: AppLanguage) -> String {
+        language.t(
+            "Sign-in page process restarted unexpectedly. Tap Retry to reload.",
+            "登录页面渲染进程意外中断，请点击重试重新加载。"
+        )
     }
 
     /// Bounded, loop-free state machine deciding when `CloudRelaySignInSheet` should automatically

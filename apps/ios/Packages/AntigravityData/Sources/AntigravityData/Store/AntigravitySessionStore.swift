@@ -782,6 +782,33 @@ public final class AntigravitySessionStore {
     public var isCloudReauthRequired: Bool = false
     public var isPresentingCloudReauthSheet: Bool = false
     public var shouldClearCookiesOnNextCloudReauth: Bool = false
+    public private(set) var interactiveCloudSignInSheetCount: Int = 0
+
+    /// Process-wide counter for any interactive `CloudRelaySignInSheet` currently visible (whether
+    /// hosted by `AntigravityShellController` or a local view sheet on Home/Settings/Welcome/Automations).
+    public private(set) static var globalInteractiveCloudSignInSheetCount: Int = 0
+
+    public var isAnyCloudSignInSheetPresented: Bool {
+        isPresentingCloudReauthSheet
+            || interactiveCloudSignInSheetCount > 0
+            || Self.globalInteractiveCloudSignInSheetCount > 0
+    }
+
+    public func beginInteractiveCloudSignInPresentation() {
+        interactiveCloudSignInSheetCount += 1
+    }
+
+    public func endInteractiveCloudSignInPresentation() {
+        interactiveCloudSignInSheetCount = max(0, interactiveCloudSignInSheetCount - 1)
+    }
+
+    public static func beginGlobalInteractiveCloudSignInPresentation() {
+        globalInteractiveCloudSignInSheetCount += 1
+    }
+
+    public static func endGlobalInteractiveCloudSignInPresentation() {
+        globalInteractiveCloudSignInSheetCount = max(0, globalInteractiveCloudSignInSheetCount - 1)
+    }
 
     /// Whether the Home screen should display the amber Google Sign-In expired banner.
     /// Hidden while a connection handshake or host switch is actively in progress so returning from
