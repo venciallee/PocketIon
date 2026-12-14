@@ -12,6 +12,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -210,6 +211,7 @@ fun SandboxedHtmlWidgetWebView(
     htmlContent: String?,
     remoteUrl: String?,
     isDarkMode: Boolean = isSystemInDarkTheme(),
+    allowInternalScroll: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -217,6 +219,7 @@ fun SandboxedHtmlWidgetWebView(
     val signature = remember(htmlContent, remoteUrl, isDarkMode) {
         "$isDarkMode|${htmlContent.orEmpty().hashCode()}|${remoteUrl.orEmpty()}"
     }
+    val surfaceBgColor = if (isDarkMode) 0xFF090A0D.toInt() else 0xFFF4F5F8.toInt()
     var lastLoadedSignature by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) {
@@ -234,7 +237,11 @@ fun SandboxedHtmlWidgetWebView(
         modifier = modifier,
         factory = { ctx ->
             WebView(ctx).apply {
-                setBackgroundColor(AndroidColor.TRANSPARENT)
+                setBackgroundColor(surfaceBgColor)
+                overScrollMode = View.OVER_SCROLL_NEVER
+                isVerticalScrollBarEnabled = allowInternalScroll
+                isHorizontalScrollBarEnabled = allowInternalScroll
+                isNestedScrollingEnabled = allowInternalScroll
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -244,7 +251,7 @@ fun SandboxedHtmlWidgetWebView(
                     allowFileAccessFromFileURLs = false
                     @Suppress("DEPRECATION")
                     allowUniversalAccessFromFileURLs = false
-                    builtInZoomControls = true
+                    builtInZoomControls = allowInternalScroll
                     displayZoomControls = false
                     loadWithOverviewMode = true
                     useWideViewPort = true
@@ -275,6 +282,10 @@ fun SandboxedHtmlWidgetWebView(
             }
         },
         update = { wv ->
+            wv.setBackgroundColor(surfaceBgColor)
+            wv.isVerticalScrollBarEnabled = allowInternalScroll
+            wv.isHorizontalScrollBarEnabled = allowInternalScroll
+            wv.isNestedScrollingEnabled = allowInternalScroll
             if (lastLoadedSignature != signature) {
                 lastLoadedSignature = signature
                 when {
@@ -896,6 +907,7 @@ fun MarkdownAgentEmbedCard(
                         htmlContent = docHtml,
                         remoteUrl = null,
                         isDarkMode = isDark,
+                        allowInternalScroll = expandedHeightMode,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(if (expandedHeightMode) 560.dp else 320.dp)
@@ -908,6 +920,7 @@ fun MarkdownAgentEmbedCard(
                         htmlContent = null,
                         remoteUrl = res.uri,
                         isDarkMode = isDark,
+                        allowInternalScroll = expandedHeightMode,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(if (expandedHeightMode) 560.dp else 320.dp)

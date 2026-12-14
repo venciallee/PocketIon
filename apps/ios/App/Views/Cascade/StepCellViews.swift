@@ -237,6 +237,10 @@ public struct UserPromptContextBubbleView: View {
                     }
                 }
         }
+        .onChange(of: stepIndex) { _, _ in
+            if didCopyPrompt { didCopyPrompt = false }
+            if isConfirmingRevert { isConfirmingRevert = false }
+        }
     }
 
     private var bubbleContent: some View {
@@ -883,6 +887,9 @@ public struct CollapsibleThoughtRowView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
+        }
+        .onChange(of: reasoningSummary) { _, _ in
+            if isExpanded { isExpanded = false }
         }
     }
 }

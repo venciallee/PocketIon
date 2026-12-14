@@ -886,7 +886,7 @@ public final class AntigravitySessionStore {
     internal var isOptimisticInitialPairing: Bool = false
     internal var localSummaryStreamTasks: [String: Task<Void, Never>] = [:]
     internal var cloudSummaryStreamTask: Task<Void, Never>? = nil
-    internal var hasReceivedLocalStreamEvent: Bool = false
+    @ObservationIgnored internal var hasReceivedLocalStreamEvent: Bool = false
     internal var hasReceivedCloudStreamEvent: Bool = false
     internal var summaryPollingTask: Task<Void, Never>? = nil
     internal var stepPollingTask: Task<Void, Never>? = nil {
@@ -1009,7 +1009,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var kmpDeltaOffsetIgnoredHosts: Set<String> = []
     internal var lastNetworkStatus: NetworkReachabilityStatus? = nil
     internal var isNetworkExpensiveOrConstrained: Bool = false
-    internal var lastBackendActivityAt: Date = .distantPast
+    @ObservationIgnored internal var lastBackendActivityAt: Date = .distantPast
     internal var lastRelayTopologyProbeAt: Date = .distantPast
     internal var lastFullSyncAt: Date = .distantPast
     internal var lastCloudActiveSyncAt: Date = .distantPast
@@ -2139,15 +2139,23 @@ public final class AntigravitySessionStore {
                     self.summaries.map { ($0.cascadeId, $0) },
                     uniquingKeysWith: { lhs, rhs in rhs.updatedAt >= lhs.updatedAt ? rhs : lhs }
                 )
+                var bareIdToKey: [String: String] = Dictionary(minimumCapacity: byId.count)
+                for key in byId.keys {
+                    let bare = AntigravityCloudDetector.bareCascadeIdentifier(key)
+                    if !bare.isEmpty, bareIdToKey[bare] == nil {
+                        bareIdToKey[bare] = key
+                    }
+                }
                 let hadPriorSummaries = !byId.isEmpty
                 var pendingNotificationTransitions: [(previous: CascadeSummary?, updated: CascadeSummary)] = []
                 var shouldSyncActiveChat = false
 
                 for incoming in updatedSummaries {
                     let cid = incoming.cascadeId
-                    let matchedKey = byId[cid] != nil
+                    let bareCid = AntigravityCloudDetector.bareCascadeIdentifier(cid)
+                    let matchedKey: String? = byId[cid] != nil
                         ? cid
-                        : byId.keys.first(where: { AntigravityCloudDetector.matchesCascadeIdentifier($0, cid) })
+                        : (bareCid.isEmpty ? nil : bareIdToKey[bareCid])
                     if let matchedKey, let existing = byId[matchedKey] {
                         let preferredCid = AntigravityCloudDetector.preferCanonicalCascadeId(
                             existingId: matchedKey,
@@ -2155,6 +2163,9 @@ public final class AntigravitySessionStore {
                         )
                         if matchedKey != preferredCid {
                             byId.removeValue(forKey: matchedKey)
+                            if !bareCid.isEmpty {
+                                bareIdToKey[bareCid] = preferredCid
+                            }
                         }
                         let rawIncomingStatus = incoming.status
                         var merged = incoming
@@ -2266,8 +2277,9 @@ public final class AntigravitySessionStore {
                             pendingNotificationTransitions.append((previous: existing, updated: merged))
                         }
 
-                        let existingLoadedStepsCount = (self.stepsByCascadeId[preferredCid] ?? self.stepsByCascadeId[matchedKey])?.count ?? 0
-                        let hasUnfetchedSteps = merged.stepCount > existingLoadedStepsCount
+                        let existingLoadedSteps = self.stepsByCascadeId[preferredCid] ?? self.stepsByCascadeId[matchedKey] ?? []
+                        let existingLoadedExtent = CascadeStep.coveredStepExtent(in: existingLoadedSteps)
+                        let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
                         if isViewingThisChat && (hasUnfetchedSteps || meaningfulStatusChanged || (timestampAdvanced && isActivelyRunningOrWaiting)) {
                             shouldSyncActiveChat = true
                         }
@@ -2282,41 +2294,99 @@ public final class AntigravitySessionStore {
                             )
                         }
                         byId[cid] = fresh
+                        if !bareCid.isEmpty {
+                            bareIdToKey[bareCid] = cid
+                        }
                         if hadPriorSummaries && (fresh.status == .waiting || fresh.status == .blocked) {
                             pendingNotificationTransitions.append((previous: nil, updated: fresh))
                         }
                         if cid == self.activeCascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(cid, self.activeCascadeId) {
-                            let loadedCount = (self.stepsByCascadeId[cid] ?? self.stepsByCascadeId[self.activeCascadeId])?.count ?? 0
+                            let loadedSteps = self.stepsByCascadeId[cid] ?? self.stepsByCascadeId[self.activeCascadeId] ?? []
+                            let loadedExtent = CascadeStep.coveredStepExtent(in: loadedSteps)
                             let freshIsActive = fresh.status == .inProgress
                                 || fresh.status == .pending
                                 || fresh.status == .waiting
                                 || fresh.status == .blocked
-                            if loadedCount == 0 || fresh.stepCount > loadedCount || freshIsActive {
+                            if loadedSteps.isEmpty || fresh.stepCount > loadedExtent || freshIsActive {
                                 shouldSyncActiveChat = true
                             }
                         }
                     }
                 }
 
-                var nextSummaries = byId.values.sorted { lhs, rhs in
-                    if lhs.updatedAt != rhs.updatedAt {
-                        return lhs.updatedAt > rhs.updatedAt
+                // Offload summary sorting, project reconciliation, and deep equality diffing off `@MainActor`
+                // so periodic background summary pushes never stall active chat scrolling.
+                let snapshotValues = Array(byId.values)
+                let workspacesSnapshot = self.workspaces
+                let projectsSnapshot = self.projects
+                let summariesSnapshot = self.summaries
+                let sidebarRevisionAtSnapshot = self.sidebarSnapshotRevision
+                let hostNameSnapshot = self.activeHost.hostname
+                let shouldOffloadReconcile = !self.isVerificationMode && snapshotValues.count > 12
+                let reconciledResult: (summaries: [CascadeSummary], projects: [ProjectWorkspace], summariesChanged: Bool, projectsChanged: Bool)
+                if shouldOffloadReconcile {
+                    reconciledResult = await Task.detached(priority: .userInitiated) {
+                        var nextSummaries = snapshotValues.sorted { lhs, rhs in
+                            if lhs.updatedAt != rhs.updatedAt {
+                                return lhs.updatedAt > rhs.updatedAt
+                            }
+                            return lhs.cascadeId < rhs.cascadeId
+                        }
+                        let existingCloudProjects = projectsSnapshot.filter { $0.runtime == .cloud }
+                        let nextProjects = AntigravitySessionStore.reconcileLiveProjects(
+                            workspaces: workspacesSnapshot,
+                            summaries: &nextSummaries,
+                            existingProjects: projectsSnapshot,
+                            hostName: hostNameSnapshot,
+                            cloudProjects: existingCloudProjects
+                        )
+                        return (
+                            summaries: nextSummaries,
+                            projects: nextProjects,
+                            summariesChanged: nextSummaries != summariesSnapshot,
+                            projectsChanged: nextProjects != projectsSnapshot
+                        )
+                    }.value
+                    guard !Task.isCancelled, self.summaryStreamGeneration == generation else { break }
+                } else {
+                    var nextSummaries = snapshotValues.sorted { lhs, rhs in
+                        if lhs.updatedAt != rhs.updatedAt {
+                            return lhs.updatedAt > rhs.updatedAt
+                        }
+                        return lhs.cascadeId < rhs.cascadeId
                     }
-                    return lhs.cascadeId < rhs.cascadeId
+                    let existingCloudProjects = projectsSnapshot.filter { $0.runtime == .cloud }
+                    let nextProjects = Self.reconcileLiveProjects(
+                        workspaces: workspacesSnapshot,
+                        summaries: &nextSummaries,
+                        existingProjects: projectsSnapshot,
+                        hostName: hostNameSnapshot,
+                        cloudProjects: existingCloudProjects
+                    )
+                    reconciledResult = (
+                        summaries: nextSummaries,
+                        projects: nextProjects,
+                        summariesChanged: nextSummaries != summariesSnapshot,
+                        projectsChanged: nextProjects != projectsSnapshot
+                    )
                 }
-                let existingCloudProjects = self.projects.filter { $0.runtime == .cloud }
-                self.projects = Self.reconcileLiveProjects(
-                    workspaces: self.workspaces,
-                    summaries: &nextSummaries,
-                    existingProjects: self.projects,
-                    hostName: self.activeHost.hostname,
-                    cloudProjects: existingCloudProjects
-                )
-                self.summaries = nextSummaries
-                self.processSummaryNotificationTransitions(pendingNotificationTransitions)
+
+                let concurrentSidebarMutation = self.sidebarSnapshotRevision != sidebarRevisionAtSnapshot
+                if reconciledResult.projectsChanged || (concurrentSidebarMutation && self.projects != reconciledResult.projects) {
+                    self.projects = reconciledResult.projects
+                }
+                if reconciledResult.summariesChanged || (concurrentSidebarMutation && self.summaries != reconciledResult.summaries) {
+                    self.summaries = reconciledResult.summaries
+                }
+                if !pendingNotificationTransitions.isEmpty {
+                    self.processSummaryNotificationTransitions(pendingNotificationTransitions)
+                }
 
                 if self.isLiveBackendConnected && self.activeHost.isOnline {
-                    self.connectionLifecyclePhase = self.isCascadeStreaming ? .onlineStreaming : .onlineIdle
+                    let nextPhase: ConnectionLifecyclePhase = self.isCascadeStreaming ? .onlineStreaming : .onlineIdle
+                    if self.connectionLifecyclePhase != nextPhase {
+                        self.connectionLifecyclePhase = nextPhase
+                    }
                 }
                 if shouldSyncActiveChat
                     && !self.activeCascadeId.isEmpty

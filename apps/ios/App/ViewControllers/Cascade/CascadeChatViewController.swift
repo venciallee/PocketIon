@@ -3923,6 +3923,42 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         if case .loadEarlierServerHistory = self { return false }
         return true
     }
+
+    /// Classifies rows by SwiftUI view tree shape so `UICollectionView` only recycles cells across
+    /// compatible `UIHostingConfiguration` graphs and never tears down markdown/WebView subtrees on reuse.
+    enum CellReuseKind {
+        case userPrompt
+        case assistantMarkdown
+        case evidenceGroupHeader
+        case evidenceStepRow
+        case interactiveOrSpecial
+        case chrome
+    }
+
+    var reuseKind: CellReuseKind {
+        switch self {
+        case .loadEarlier, .loadEarlierServerHistory, .workingIndicator, .subagentBlockedHeader:
+            return .chrome
+        case .evidenceGroupHeader:
+            return .evidenceGroupHeader
+        case .evidenceStepRow:
+            return .evidenceStepRow
+        case .subagentWaiting:
+            return .interactiveOrSpecial
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _):
+            if step.isWaitingForUser || step.effectiveRequestedInteraction != nil {
+                return .interactiveOrSpecial
+            }
+            switch step.type {
+            case .userInput:
+                return .userPrompt
+            case .plannerResponse, .notifyUser:
+                return .assistantMarkdown
+            default:
+                return .interactiveOrSpecial
+            }
+        }
+    }
 }
 
 /// Minimal `UICollectionView` subclass that notifies `ChatTimelineViewController` whenever
@@ -4007,17 +4043,41 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
         view.addSubview(collectionView)
 
-        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, itemId in
-            guard let self else {
-                cell.contentConfiguration = nil
-                return
+        let makeRegistration = { [weak self] () -> UICollectionView.CellRegistration<UICollectionViewCell, String> in
+            UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, itemId in
+                guard let self else {
+                    cell.contentConfiguration = nil
+                    return
+                }
+                self.activeApplyConfiguredIds?(itemId)
+                self.applyContentConfiguration(to: cell, itemId: itemId)
             }
-            self.activeApplyConfiguredIds?(itemId)
-            self.applyContentConfiguration(to: cell, itemId: itemId)
         }
+        let userPromptRegistration = makeRegistration()
+        let assistantMarkdownRegistration = makeRegistration()
+        let evidenceHeaderRegistration = makeRegistration()
+        let evidenceStepRegistration = makeRegistration()
+        let interactiveSpecialRegistration = makeRegistration()
+        let chromeRegistration = makeRegistration()
 
-        dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { collectionView, indexPath, itemId in
-            collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: itemId)
+        dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: collectionView) { [weak self] collectionView, indexPath, itemId in
+            let reuseKind = self?.entriesById[itemId]?.reuseKind ?? .interactiveOrSpecial
+            let registration: UICollectionView.CellRegistration<UICollectionViewCell, String>
+            switch reuseKind {
+            case .userPrompt:
+                registration = userPromptRegistration
+            case .assistantMarkdown:
+                registration = assistantMarkdownRegistration
+            case .evidenceGroupHeader:
+                registration = evidenceHeaderRegistration
+            case .evidenceStepRow:
+                registration = evidenceStepRegistration
+            case .interactiveOrSpecial:
+                registration = interactiveSpecialRegistration
+            case .chrome:
+                registration = chromeRegistration
+            }
+            return collectionView.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: itemId)
         }
     }
 
@@ -4033,12 +4093,12 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         UICollectionViewCompositionalLayout { _, _ in
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0),
-                heightDimension: .estimated(44)
+                heightDimension: .estimated(120)
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let groupSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0),
-                heightDimension: .estimated(44)
+                heightDimension: .estimated(120)
             )
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
@@ -4526,12 +4586,23 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         let builder = cellContent
         return { cell, entry in
             cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
-            cell.contentConfiguration = UIHostingConfiguration {
-                builder(entry)
-                    .id(entry.id)
+            // Keep `.id(entry.id)` ONLY on rare stateful approval/error/workflow cards so local
+            // form state never leaks; omit `.id` on standard message/markdown/evidence cells so
+            // `UIHostingContentView` reuses its SwiftUI ViewGraph and inline WebViews in place.
+            if entry.reuseKind == .interactiveOrSpecial {
+                cell.contentConfiguration = UIHostingConfiguration {
+                    builder(entry)
+                        .id(entry.id)
+                }
+                .margins(.all, 0)
+                .background(Color.clear)
+            } else {
+                cell.contentConfiguration = UIHostingConfiguration {
+                    builder(entry)
+                }
+                .margins(.all, 0)
+                .background(Color.clear)
             }
-            .margins(.all, 0)
-            .background(Color.clear)
         }
     }
 

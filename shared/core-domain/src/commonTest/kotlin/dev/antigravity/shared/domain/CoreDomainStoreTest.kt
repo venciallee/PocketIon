@@ -10472,6 +10472,181 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun loadEarlierHistoryPageStepsBackwardAndPreservesExistingTail() {
+        runBlocking {
+            val cid = "cascade-paged-earlier-300"
+            val offsetMutex = Mutex()
+            val requestedOffsets = mutableListOf<Int>()
+            val serverStepCount = 300
+
+            fun encodeVarintField(fieldNum: Int, value: Int): ByteArray {
+                val tag = (fieldNum shl 3) or 0
+                return ProtobufStepCodec.encodeVarint(tag.toULong()) +
+                    ProtobufStepCodec.encodeVarint(value.toULong())
+            }
+
+            fun encodeLd(fieldNum: Int, payload: ByteArray): ByteArray {
+                val tag = (fieldNum shl 3) or 2
+                return ProtobufStepCodec.encodeVarint(tag.toULong()) +
+                    ProtobufStepCodec.encodeVarint(payload.size.toULong()) +
+                    payload
+            }
+
+            fun decodeOffset(bytes: ByteArray): Int {
+                val cursor = intArrayOf(0)
+                while (cursor[0] < bytes.size) {
+                    val tag = ProtobufStepCodec.readVarint(bytes, cursor)?.toInt() ?: break
+                    val fn = tag ushr 3
+                    when (tag and 0x7) {
+                        0 -> {
+                            val v = ProtobufStepCodec.readVarint(bytes, cursor) ?: break
+                            if (fn == 2) return v.toInt()
+                        }
+                        2 -> {
+                            val ln = ProtobufStepCodec.readVarint(bytes, cursor)?.toInt() ?: break
+                            cursor[0] += ln
+                        }
+                        5 -> cursor[0] += 4
+                        1 -> cursor[0] += 8
+                        else -> break
+                    }
+                }
+                return 0
+            }
+
+            fun buildBinarySteps(range: IntRange): ByteArray {
+                val out = ArrayList<Byte>()
+                for (i in range) {
+                    val stepBytes = if (i == 0) {
+                        encodeVarintField(1, 14) +
+                            encodeVarintField(4, 3) +
+                            encodeLd(19, encodeLd(1, "Start task".encodeToByteArray()))
+                    } else {
+                        encodeVarintField(1, 15) +
+                            encodeVarintField(4, 3) +
+                            encodeLd(20, encodeLd(1, "Wire Reply #$i".encodeToByteArray()))
+                    }
+                    out.addAll(encodeLd(1, stepBytes).toList())
+                }
+                return out.toByteArray()
+            }
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val reqBytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetCascadeTrajectorySteps") -> {
+                        val offset = decodeOffset(reqBytes)
+                        offsetMutex.withLock { requestedOffsets.add(offset) }
+                        respond(
+                            content = buildBinarySteps(offset until serverStepCount),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/proto"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:42100",
+                    csrfToken = "csrf-paged-history",
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                coordinator.conversationSyncStore.seedFixtureData(
+                    workspaces = emptyList(),
+                    projects = emptyList(),
+                    summaries = listOf(
+                        CascadeSummary(
+                            cascadeId = cid,
+                            title = "Paged History Session",
+                            projectSlug = "demo",
+                            workspaceUri = "file:///Users/dev/demo",
+                            status = CortexStepStatus.DONE,
+                            stepCount = serverStepCount,
+                            updatedAtEpochMs = 1_750_000_000_000L,
+                            hasResolvedTitle = true,
+                        ),
+                    ),
+                )
+                // Seed tail slice 252..299 with custom repaired text to verify existing tail steps are preserved.
+                val tailSlice = (252 until serverStepCount).map { idx ->
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = idx,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = PlannerResponsePayload(response = "Repaired Tail #$idx"),
+                    )
+                }
+                coordinator.chatStore.seedCachedSteps(cid, tailSlice)
+                coordinator.chatStore.setActiveCascade(cid)
+
+                // 1. First paged load requests offset 172 (252 - 80), NOT 0, and preserves repaired tail 252..299.
+                val page1 = coordinator.loadEarlierHistoryPage(
+                    cascadeId = cid,
+                    beforeStepIndex = 252,
+                    pageSize = 80,
+                    knownStepCount = serverStepCount,
+                )
+                assertEquals(listOf(172), offsetMutex.withLock { requestedOffsets.toList() })
+                assertEquals(172, page1.first().stepIndex)
+                assertEquals(299, page1.last().stepIndex)
+                assertEquals("Wire Reply #172", page1.first().plannerResponse?.response)
+                assertEquals("Repaired Tail #252", page1.first { it.stepIndex == 252 }.plannerResponse?.response)
+                assertFalse(coordinator.chatState.value.isLoadingSteps)
+
+                // 2. When remaining prefix fits within pageSize + 40 (e.g., beforeStepIndex = 100), loads to 0.
+                offsetMutex.withLock { requestedOffsets.clear() }
+                val finalPage = coordinator.loadEarlierHistoryPage(
+                    cascadeId = cid,
+                    beforeStepIndex = 100,
+                    pageSize = 80,
+                    knownStepCount = serverStepCount,
+                )
+                assertTrue(0 in offsetMutex.withLock { requestedOffsets.toList() })
+                assertEquals(0, finalPage.first().stepIndex)
+                assertEquals(299, finalPage.last().stepIndex)
+                assertEquals(300, finalPage.size)
+                assertFalse(coordinator.chatState.value.isLoadingSteps)
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 

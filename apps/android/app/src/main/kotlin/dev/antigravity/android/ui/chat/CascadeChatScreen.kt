@@ -2020,7 +2020,7 @@ fun CascadeChatScreen(
                     } else if (isCloudNow && !hostOnlineNow && connNow.hasPairedBackend) {
                         runCatching { coordinator.reconnectNow() }
                     }
-                    coordinator.forceSyncSteps(
+                    coordinator.refreshLatestSteps(
                         cascadeId = targetCascadeId,
                         knownStepCount = summaryNow?.stepCount ?: 0,
                         isCloud = isCloudNow,
@@ -3225,10 +3225,12 @@ fun CascadeChatScreen(
                                             val targetCid = activeCascadeId
                                             val summaryNow = activeSummary
                                             val isCloudNow = coordinator.isSummaryCloudRuntime(targetCid, summaryNow)
+                                            val beforeIdx = chatState.activeSteps.firstOrNull()?.stepIndex ?: 0
                                             scope.launch {
                                                 runCatching {
-                                                    coordinator.loadFullHistory(
+                                                    coordinator.loadEarlierHistoryPage(
                                                         cascadeId = targetCid,
+                                                        beforeStepIndex = beforeIdx,
                                                         knownStepCount = summaryNow?.stepCount ?: 0,
                                                         isCloud = isCloudNow,
                                                         instanceUuidOverride = summaryNow?.originInstanceUuid,

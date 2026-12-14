@@ -467,20 +467,29 @@ public enum AntigravityMarkdownParser: Sendable {
     }
 
     public static func parse(_ markdown: String) -> [MarkdownBlock] {
-        if let cached = MarkdownASTCache.shared.get(markdown) {
+        var nativeMarkdown = markdown
+        nativeMarkdown.makeContiguousUTF8()
+        if let cached = MarkdownASTCache.shared.get(nativeMarkdown) {
             return cached
         }
         var nextId = 0
-        let normalized = markdown
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        if normalized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let normalized: String
+        if nativeMarkdown.utf8.contains(0x0D) {
+            var replaced = nativeMarkdown
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            replaced.makeContiguousUTF8()
+            normalized = replaced
+        } else {
+            normalized = nativeMarkdown
+        }
+        if normalized.allSatisfy(\.isWhitespace) {
             return []
         }
 
         var blocks: [MarkdownBlock] = []
         var bodySource = normalized
-        let topLines = normalized.components(separatedBy: "\n")
+        let topLines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if let fm = parseLeadingFrontmatter(lines: topLines) {
             blocks.append(.frontmatter(id: allocateId(&nextId), entries: fm.entries))
             bodySource = topLines.dropFirst(fm.nextIndex).joined(separator: "\n")
@@ -499,7 +508,7 @@ public enum AntigravityMarkdownParser: Sendable {
             blocks.append(.footnoteSection(id: allocateId(&nextId), items: items))
         }
 
-        MarkdownASTCache.shared.set(blocks, for: markdown)
+        MarkdownASTCache.shared.set(blocks, for: nativeMarkdown)
         return blocks
     }
 

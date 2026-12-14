@@ -2798,7 +2798,7 @@ extension AntigravitySessionStore {
         return healed
     }
 
-    internal static func normalizeNoProjectSummary(_ s: inout CascadeSummary) {
+    nonisolated internal static func normalizeNoProjectSummary(_ s: inout CascadeSummary) {
         guard !esddFixtureCascadeIds.contains(s.cascadeId) else { return }
         if let cpid = s.cloudProjectId, AntigravityCloudDetector.nonSentinelCloudProjectId(cpid) == nil {
             s.cloudProjectId = nil
@@ -2832,7 +2832,7 @@ extension AntigravitySessionStore {
         }
     }
 
-    internal static func reconcileLiveProjects(
+    nonisolated internal static func reconcileLiveProjects(
         workspaces: [WorkspaceInfo],
         summaries: inout [CascadeSummary],
         existingProjects: [ProjectWorkspace],

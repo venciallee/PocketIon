@@ -268,6 +268,15 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep]
 
+    func loadEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep]
+
     func fetchBinaryStepDelta(
         cascadeId: String,
         startIndex: Int,
@@ -591,6 +600,21 @@ public protocol AntigravityKmpEnginePort: Sendable {
 }
 
 public extension AntigravityKmpEnginePort {
+    func loadEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep] {
+        try await forceSyncSteps(
+            cascadeId: cascadeId,
+            knownStepCount: knownStepCount,
+            isCloud: isCloud,
+            instanceUuidOverride: instanceUuidOverride
+        )
+    }
     var lastHandshakeDiagnostic: String { "" }
     func cancelPendingConnectionAttempt() {}
     var supportsNativePinSync: Bool { false }

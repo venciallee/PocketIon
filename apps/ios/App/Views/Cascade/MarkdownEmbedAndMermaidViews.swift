@@ -16,6 +16,59 @@ import PDFKit
 import QuickLook
 #endif
 
+// MARK: - Inline WebView Height & Offline Mermaid Render Caches (Smooth Chat Scrolling)
+
+/// Bounded `@MainActor` cache of measured inline WebView heights so reused chat cells
+/// mount at their exact height on Frame 0 instead of jumping from `260pt` during scroll.
+@MainActor
+internal enum InlineEmbedHeightCache {
+    private static var storage: [String: CGFloat] = [:]
+    private static var order: [String] = []
+    private static let maxEntries = 128
+
+    static func height(for key: String) -> CGFloat? {
+        storage[key]
+    }
+
+    static func setHeight(_ height: CGFloat, for key: String) {
+        guard height.isFinite && height >= 40 else { return }
+        if storage[key] == nil {
+            order.append(key)
+            if order.count > maxEntries, let evicted = order.first {
+                order.removeFirst()
+                storage.removeValue(forKey: evicted)
+            }
+        }
+        storage[key] = height
+    }
+}
+
+/// Bounded `@MainActor` cache for offline Mermaid SVG HTML generation so scrolling/re-renders
+/// never re-parse and re-layout the same diagram on the main thread.
+@MainActor
+private enum OfflineMermaidHTMLCache {
+    private static var storage: [String: String] = [:]
+    private static var order: [String] = []
+    private static let maxEntries = 64
+
+    static func html(for source: String, isDarkMode: Bool) -> String? {
+        let key = "\(isDarkMode ? "D" : "L")|\(source.count)|\(source.hashValue)"
+        if let cached = storage[key] {
+            return cached
+        }
+        guard let rendered = OfflineMermaidSVGRenderer.renderHTML(from: source, isDarkMode: isDarkMode) else {
+            return nil
+        }
+        order.append(key)
+        if order.count > maxEntries, let evicted = order.first {
+            order.removeFirst()
+            storage.removeValue(forKey: evicted)
+        }
+        storage[key] = rendered
+        return rendered
+    }
+}
+
 // MARK: - Antigravity `<agent-embed>` Interactive Widget Card & Sandboxed WKWebView
 
 internal struct MarkdownAgentEmbedCardView: View {
@@ -72,6 +125,8 @@ internal struct MarkdownAgentEmbedCardView: View {
         }()
         self._resolved = State(initialValue: initialResolved)
         self._isLoading = State(initialValue: !isStreamingIncomplete && !trimmed.isEmpty && initialResolved == nil)
+        let cachedHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 260
+        self._webViewHeight = State(initialValue: cachedHeight)
     }
 
     private var displayTitle: String {
@@ -355,6 +410,34 @@ internal struct MarkdownAgentEmbedCardView: View {
                 .stroke(AntigravityTheme.accentPeriwinkle.opacity(0.22), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onChange(of: src) { _, newSrc in
+            let trimmed = newSrc.trimmingCharacters(in: .whitespacesAndNewlines)
+            showSourceCode = false
+            webViewHeight = InlineEmbedHeightCache.height(for: "embed|\(trimmed)") ?? 260
+            if let cached = store?.cachedEmbedResource(for: trimmed) {
+                resolved = cached
+                isLoading = false
+            } else if trimmed.lowercased().hasPrefix("data:") {
+                resolved = ResolvedEmbedResource.decodeDataURI(trimmed)
+                isLoading = false
+            } else if trimmed.lowercased().hasPrefix("https://") || trimmed.lowercased().hasPrefix("http://") {
+                resolved = ResolvedEmbedResource(
+                    uri: trimmed,
+                    mimeType: ResolvedEmbedResource.inferredMimeType(for: trimmed),
+                    source: .directNetwork
+                )
+                isLoading = false
+            } else {
+                resolved = nil
+                isLoading = !isStreamingIncomplete && !trimmed.isEmpty
+            }
+        }
+        .onChange(of: webViewHeight) { _, newHeight in
+            let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                InlineEmbedHeightCache.setHeight(newHeight, for: "embed|\(trimmed)")
+            }
+        }
         .task(id: src) {
             guard !isStreamingIncomplete, !src.isEmpty else { return }
             await loadEmbedResource()
@@ -471,12 +554,14 @@ internal struct MarkdownAgentEmbedCardView: View {
     }
 
     private func loadEmbedResource() async {
-        if let cached = store?.cachedEmbedResource(for: src) {
+        let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cached = store?.cachedEmbedResource(for: trimmed) {
             resolved = cached
             isLoading = false
             return
         }
-        if resolved != nil {
+        if let current = resolved,
+           current.uri == trimmed || ResolvedEmbedResource.normalizePath(current.uri) == ResolvedEmbedResource.normalizePath(trimmed) {
             isLoading = false
             return
         }
@@ -1370,6 +1455,17 @@ internal struct QuickLookDocumentLauncher: View {
 
 #if canImport(WebKit) && canImport(UIKit)
 internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
+    /// Shared ephemeral data store so inline sandboxed WebViews reuse one warm WebContent process
+    /// instead of cold-booting a brand-new WebContent XPC process on every cell scroll-in.
+    @MainActor private static let sharedNonPersistentDataStore: WKWebsiteDataStore = .nonPersistent()
+
+    private struct ContentSignature: Equatable {
+        let isDarkMode: Bool
+        let scaleToFitWidth: Bool
+        let htmlContent: String?
+        let remoteURL: URL?
+    }
+
     let htmlContent: String?
     let remoteURL: URL?
     let allowInternalScroll: Bool
@@ -1393,7 +1489,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = Self.sharedNonPersistentDataStore
         config.allowsInlineMediaPlayback = true
         config.userContentController.add(context.coordinator, name: "embedHeight")
         let bridgeScript = WKUserScript(
@@ -1405,11 +1501,14 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
-        webView.isOpaque = false
+        // Solid opaque surface eliminates per-frame offscreen alpha compositing during chat scroll.
+        webView.isOpaque = true
         webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
-        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
         webView.scrollView.isScrollEnabled = allowInternalScroll
         webView.scrollView.bounces = allowInternalScroll
+        webView.scrollView.panGestureRecognizer.isEnabled = allowInternalScroll
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = allowInternalScroll
         loadContent(into: webView, coordinator: context.coordinator)
         return webView
     }
@@ -1423,19 +1522,29 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
         context.coordinator.onExternalLink = { url in
             openURL(url)
         }
+        uiView.isOpaque = true
         uiView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
+        uiView.scrollView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
         uiView.scrollView.isScrollEnabled = allowInternalScroll
         uiView.scrollView.bounces = allowInternalScroll
+        uiView.scrollView.panGestureRecognizer.isEnabled = allowInternalScroll
+        uiView.scrollView.pinchGestureRecognizer?.isEnabled = allowInternalScroll
         loadContent(into: uiView, coordinator: context.coordinator)
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.stopLoading()
         uiView.navigationDelegate = nil
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
     }
 
     private func loadContent(into webView: WKWebView, coordinator: Coordinator) {
-        let signature = "\(isDarkMode)|\(scaleToFitWidth)|\(htmlContent ?? "")|\(remoteURL?.absoluteString ?? "")"
+        let signature = ContentSignature(
+            isDarkMode: isDarkMode,
+            scaleToFitWidth: scaleToFitWidth,
+            htmlContent: htmlContent,
+            remoteURL: remoteURL
+        )
         guard coordinator.lastLoadedSignature != signature else { return }
         coordinator.lastLoadedSignature = signature
         if let htmlContent {
@@ -1449,7 +1558,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var onHeightChange: @MainActor (CGFloat) -> Void
         var onExternalLink: @MainActor (URL) -> Void
-        var lastLoadedSignature: String = ""
+        fileprivate var lastLoadedSignature: ContentSignature? = nil
 
         init(
             onHeightChange: @escaping @MainActor (CGFloat) -> Void,
@@ -1497,15 +1606,25 @@ internal struct MarkdownMermaidCardView: View {
     @Environment(\.appLanguage) private var lang
     @State private var showCode: Bool = false
     @State private var didCopy: Bool = false
-    @State private var diagramHeight: CGFloat = 240
+    @State private var diagramHeight: CGFloat
     @State private var showFullScreen: Bool = false
+
+    init(source: String) {
+        self.source = source
+        let key = "mermaid|\(source.count)|\(source.hashValue)"
+        self._diagramHeight = State(initialValue: InlineEmbedHeightCache.height(for: key) ?? 240)
+    }
+
+    private var heightCacheKey: String {
+        "mermaid|\(source.count)|\(source.hashValue)"
+    }
 
     private var isDarkMode: Bool {
         colorScheme == .dark
     }
 
     private var offlineDiagramHTML: String? {
-        OfflineMermaidSVGRenderer.renderHTML(from: source, isDarkMode: isDarkMode)
+        OfflineMermaidHTMLCache.html(for: source, isDarkMode: isDarkMode)
     }
 
     var body: some View {
@@ -1617,6 +1736,14 @@ internal struct MarkdownMermaidCardView: View {
                 .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onChange(of: source) { _, newSource in
+            showCode = false
+            let key = "mermaid|\(newSource.count)|\(newSource.hashValue)"
+            diagramHeight = InlineEmbedHeightCache.height(for: key) ?? 240
+        }
+        .onChange(of: diagramHeight) { _, newHeight in
+            InlineEmbedHeightCache.setHeight(newHeight, for: heightCacheKey)
+        }
         .sheet(isPresented: $showFullScreen) {
             if let html = renderedHTML {
                 EmbedFullScreenModalView(

@@ -1787,8 +1787,8 @@ extension AntigravitySessionStore {
                     if existing.status != merged.status {
                         pendingNotificationTransitions.append((previous: existing, updated: merged))
                     }
-                    let existingLoadedCount = stepsByCascadeId[cid]?.count ?? 0
-                    let hasUnfetchedSteps = merged.stepCount > existingLoadedCount
+                    let existingLoadedExtent = CascadeStep.coveredStepExtent(in: stepsByCascadeId[cid] ?? [])
+                    let hasUnfetchedSteps = merged.stepCount > existingLoadedExtent
                     if cid == activeCascadeId && (stepCountAdvanced || hasUnfetchedSteps || statusChanged || (timestampAdvanced && isActivelyRunningOrWaiting)) {
                         activeChatNeedsStepSync = true
                     }
@@ -2035,7 +2035,16 @@ extension AntigravitySessionStore {
     /// then automatically resumes live polling if the conversation is still streaming.
     public func refreshStepsForCascade(_ cascadeId: String) async {
         guard !cascadeId.isEmpty else { return }
-        syncStepsForCascade(cascadeId, pollUntilIdle: false, forceRefresh: true, cancelInFlight: true)
+        // Use incremental delta / tail-first refresh (`bypassIdleCache: true`, `forceRefresh: false`)
+        // so pull-to-refresh never throws away cached tail steps and re-downloads multi-MB `0..N` history.
+        syncStepsForCascade(
+            cascadeId,
+            pollUntilIdle: false,
+            forceRefresh: false,
+            bypassIdleCache: true,
+            cancelInFlight: true,
+            showLatestSyncIndicator: true
+        )
         let activeTask = stepPollingTask
         await activeTask?.value
         guard !Task.isCancelled, activeCascadeId == cascadeId else { return }
@@ -3333,17 +3342,119 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Explicitly loads full conversation history (`stepOffset = 0`) for a tail-hydrated
-    /// conversation when the user taps "Load earlier messages".
+    /// Loads one preceding history page (or falls back to full history when remaining prefix fits
+    /// in one page / on Cloud) when the user taps "Load earlier messages" in a tail-hydrated chat.
     public func loadFullHistoryForCascade(_ cascadeId: String) {
         guard !cascadeId.isEmpty else { return }
-        syncStepsForCascade(
-            cascadeId,
-            pollUntilIdle: true,
-            forceRefresh: true,
-            cancelInFlight: true,
-            showLatestSyncIndicator: false
+        let existingSteps = stepsByCascadeId[cascadeId] ?? []
+        let firstStepIndex = existingSteps.first?.stepIndex ?? 0
+        let summary = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })
+        let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
+        guard firstStepIndex > 0,
+              !isCloud,
+              let engine = kmpEngine,
+              !isNetworkingSuspended,
+              isDeviceNetworkReachable else {
+            syncStepsForCascade(
+                cascadeId,
+                pollUntilIdle: true,
+                forceRefresh: true,
+                cancelInFlight: true,
+                showLatestSyncIndicator: false
+            )
+            return
+        }
+
+        stepPollingTask?.cancel()
+        stepPollingTask = nil
+        activeStepSyncCascadeId = cascadeId
+        inFlightStepSyncCascadeId = cascadeId
+        activeStepSyncPollsUntilIdle = false
+        isSleepingBetweenStepPolls = false
+        stepSyncGeneration &+= 1
+        let generation = stepSyncGeneration
+        isLoadingSteps = true
+        let knownCount = max(summary?.stepCount ?? 0, CascadeStep.coveredStepExtent(in: existingSteps))
+        let originUuid = resolveLiveRelayTargetUuid(
+            rawUuid: summary?.originInstanceUuid,
+            hintHostName: summary?.originHostName
         )
+        let confirmedBase = confirmedServerSteps(for: cascadeId)
+        stepPollingTask = Task { [weak self] in
+            defer {
+                if let self, self.stepSyncGeneration == generation {
+                    if self.activeCascadeId == cascadeId
+                        || AntigravityCloudDetector.matchesCascadeIdentifier(self.activeCascadeId, cascadeId) {
+                        self.isLoadingSteps = false
+                    }
+                    self.stepPollingTask = nil
+                    self.activeStepSyncCascadeId = nil
+                    if self.inFlightStepSyncCascadeId == cascadeId {
+                        self.inFlightStepSyncCascadeId = nil
+                    }
+                }
+            }
+            do {
+                let fetchedSteps = try await engine.loadEarlierHistoryPage(
+                    cascadeId: cascadeId,
+                    beforeStepIndex: firstStepIndex,
+                    pageSize: 80,
+                    knownStepCount: knownCount,
+                    isCloud: false,
+                    instanceUuidOverride: originUuid
+                )
+                guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+                guard !fetchedSteps.isEmpty else { return }
+                let currentCached = self.stepsByCascadeId[cascadeId] ?? []
+                let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
+                let preserveSteers = !hadPendingOptimistic
+                let mergeResult = await Task.detached(priority: .userInitiated) {
+                    let mergedConfirmed = AntigravitySessionStore.mergeConfirmedServerPrefix(
+                        existingConfirmed: confirmedBase,
+                        incoming: fetchedSteps
+                    )
+                    let mergedPrefix = AntigravitySessionStore.mergeIncomingStepsPreservingCachedPrefix(
+                        existing: confirmedBase,
+                        incoming: mergedConfirmed,
+                        preserveUnmatchedRecentSteers: preserveSteers,
+                        steerSourceSteps: currentCached
+                    )
+                    return (mergedConfirmed, mergedPrefix)
+                }.value
+                guard !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+                self.confirmedServerStepsByCascadeId[cascadeId] = mergeResult.0
+                let effective = self.mergeRemoteStepsPreservingOptimisticTurn(
+                    cascadeId: cascadeId,
+                    remoteSteps: mergeResult.1
+                )
+                if !self.isVerificationMode && effective.count > 40 {
+                    self.scheduleOffMainChatProjection(
+                        cascadeId: cascadeId,
+                        steps: effective,
+                        includeEmbedHarvest: true,
+                        applyStepsToStore: true
+                    )
+                } else {
+                    self.stepsByCascadeId[cascadeId] = effective
+                    self.harvestEmbedResources(from: effective)
+                }
+                if (effective.first?.stepIndex ?? 0) == 0 {
+                    let storeRef = self.projectionStore
+                    Task(priority: .utility) {
+                        await storeRef.saveProjectedSteps(effective, for: cascadeId)
+                    }
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
+                if self.activeCascadeId == cascadeId {
+                    self.stepLoadErrorText = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                }
+            }
+        }
     }
 
     /// Fetches only newly added tail steps via KMP `fetchBinaryStepDelta` when Swift already has

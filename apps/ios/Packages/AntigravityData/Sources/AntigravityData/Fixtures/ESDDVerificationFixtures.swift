@@ -2,8 +2,8 @@ import Foundation
 
 /// Deterministic offline ESDD fixtures and scene routing for UE01..UE13 verification.
 extension AntigravitySessionStore {
-    internal static let esddFixtureProjectIds: Set<String> = ["ledger-svc", "web-console"]
-    internal static let esddFixtureCascadeIds: Set<String> = [
+    nonisolated internal static let esddFixtureProjectIds: Set<String> = ["ledger-svc", "web-console"]
+    nonisolated internal static let esddFixtureCascadeIds: Set<String> = [
         "cas-rate-limiter",
         "cas-release-checklist",
         "cas-flaky-settlement",

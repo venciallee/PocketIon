@@ -7,6 +7,27 @@ import AntigravityData
 /// and `AntigravityData` (Swift 6 UI/ViewModel) models.
 enum KmpModelConverters {
 
+    // MARK: - Native UTF-8 String Materialization (Eliminates Foreign NSString Bridging on Main Thread)
+
+    @inline(__always)
+    private static func native(_ raw: String) -> String {
+        var copy = raw
+        copy.makeContiguousUTF8()
+        return copy
+    }
+
+    @inline(__always)
+    private static func native(_ raw: String?) -> String? {
+        guard var copy = raw else { return nil }
+        copy.makeContiguousUTF8()
+        return copy
+    }
+
+    @inline(__always)
+    private static func nativeArray(_ raw: [String]) -> [String] {
+        raw.map(native)
+    }
+
     // MARK: - Error Mapping (KMP -> Swift)
 
     static func mapKmpError(_ error: Error) -> Error {
@@ -79,9 +100,9 @@ enum KmpModelConverters {
 
     static func toSwiftRelayInstance(_ kmp: AntigravityShared.RelayInstanceInfo) -> AntigravityData.RelayInstanceInfo {
         AntigravityData.RelayInstanceInfo(
-            uuid: kmp.uuid,
-            name: kmp.name,
-            version: kmp.version,
+            uuid: native(kmp.uuid),
+            name: native(kmp.name),
+            version: native(kmp.version),
             supportsChunking: kmp.supportsChunking,
             status: AntigravityData.RelayInstanceStatus(rawStatusCode: Int(kmp.status.rawCode)),
             updatedAt: kmp.updatedAtEpochMs.map { Date(timeIntervalSince1970: Double($0.int64Value) / 1000.0) }
@@ -101,35 +122,35 @@ enum KmpModelConverters {
 
     static func toSwiftWorkspace(_ kmp: AntigravityShared.WorkspaceInfo) -> AntigravityData.WorkspaceInfo {
         AntigravityData.WorkspaceInfo(
-            workspaceUri: kmp.workspaceUri,
-            displayName: kmp.displayName,
-            activeBranch: kmp.activeBranch,
-            worktrees: kmp.worktrees,
+            workspaceUri: native(kmp.workspaceUri),
+            displayName: native(kmp.displayName),
+            activeBranch: native(kmp.activeBranch),
+            worktrees: nativeArray(kmp.worktrees),
             activeCascadeCount: Int(kmp.activeCascadeCount),
-            indexedFiles: kmp.indexedFiles,
+            indexedFiles: nativeArray(kmp.indexedFiles),
             isCloud: kmp.isCloud,
-            localProjectId: kmp.localProjectId,
-            originInstanceUuid: kmp.originInstanceUuid,
-            originHostName: kmp.originHostName
+            localProjectId: native(kmp.localProjectId),
+            originInstanceUuid: native(kmp.originInstanceUuid),
+            originHostName: native(kmp.originHostName)
         )
     }
 
     static func toSwiftProject(_ kmp: AntigravityShared.ProjectWorkspace) -> AntigravityData.ProjectWorkspace {
         let isCloud = KmpBridgeHelpers.shared.isCloudProjectRuntime(runtime: kmp.runtime)
         return AntigravityData.ProjectWorkspace(
-            id: kmp.id,
-            name: kmp.name,
-            pathDisplay: kmp.pathDisplay,
-            workspaceUri: kmp.workspaceUri,
+            id: native(kmp.id),
+            name: native(kmp.name),
+            pathDisplay: native(kmp.pathDisplay),
+            workspaceUri: native(kmp.workspaceUri),
             runtime: isCloud ? .cloud : .macBookPro,
-            hostName: kmp.hostName,
-            activeBranch: kmp.activeBranch,
-            worktrees: kmp.worktrees,
+            hostName: native(kmp.hostName),
+            activeBranch: native(kmp.activeBranch),
+            worktrees: nativeArray(kmp.worktrees),
             isExpandedInHome: kmp.isExpandedInHome,
             rulesAndSkillsCount: Int(kmp.rulesAndSkillsCount),
-            cloudProjectId: kmp.cloudProjectId,
-            localProjectId: kmp.localProjectId,
-            originInstanceUuid: kmp.originInstanceUuid
+            cloudProjectId: native(kmp.cloudProjectId),
+            localProjectId: native(kmp.localProjectId),
+            originInstanceUuid: native(kmp.originInstanceUuid)
         )
     }
 
@@ -150,42 +171,42 @@ enum KmpModelConverters {
         let status = AntigravityData.CortexStepStatus(rawValue: Int(kmp.status.rawValue)) ?? .unspecified
         let updatedDate = kmp.updatedAtEpochMs > 0
             ? Date(timeIntervalSince1970: Double(kmp.updatedAtEpochMs) / 1000.0)
-            : Date()
+            : Date(timeIntervalSince1970: 0)
         let lastViewed = kmp.lastUserViewTimeEpochMs.map {
             Date(timeIntervalSince1970: Double($0.int64Value) / 1000.0)
         }
         return AntigravityData.CascadeSummary(
-            cascadeId: kmp.cascadeId,
-            title: kmp.title,
-            projectSlug: kmp.projectSlug,
-            workspaceUri: kmp.workspaceUri,
-            branchName: kmp.branchName,
+            cascadeId: native(kmp.cascadeId),
+            title: native(kmp.title),
+            projectSlug: native(kmp.projectSlug),
+            workspaceUri: native(kmp.workspaceUri),
+            branchName: native(kmp.branchName),
             status: status,
             stepCount: Int(kmp.stepCount),
             currentStepIndex: Int(kmp.currentStepIndex),
             totalSteps: Int(kmp.totalSteps),
             updatedAt: updatedDate,
-            relativeTimeLabel: kmp.relativeTimeLabel,
-            statusSubtitle: kmp.statusSubtitle,
+            relativeTimeLabel: native(kmp.relativeTimeLabel),
+            statusSubtitle: native(kmp.statusSubtitle),
             isPinned: kmp.isPinned,
             isArchived: kmp.isArchived,
             isUnread: kmp.isUnread,
-            modelLabel: kmp.modelLabel,
-            pendingInteractionTitle: kmp.pendingInteractionTitle,
-            lastMessagePreview: kmp.lastMessagePreview,
+            modelLabel: native(kmp.modelLabel),
+            pendingInteractionTitle: native(kmp.pendingInteractionTitle),
+            lastMessagePreview: native(kmp.lastMessagePreview),
             totalAdditions: Int(kmp.totalAdditions),
             totalDeletions: Int(kmp.totalDeletions),
             isCloud: kmp.isCloud,
-            cloudProjectId: kmp.cloudProjectId,
-            localProjectId: kmp.localProjectId,
-            originInstanceUuid: kmp.originInstanceUuid,
-            originHostName: kmp.originHostName,
+            cloudProjectId: native(kmp.cloudProjectId),
+            localProjectId: native(kmp.localProjectId),
+            originInstanceUuid: native(kmp.originInstanceUuid),
+            originHostName: native(kmp.originHostName),
             lastUserViewTime: lastViewed,
             permissionPreset: kmp.permissionPreset.flatMap {
                 AntigravityData.AgentPermissionPreset(rawValue: $0.rawValue)
             },
             hasResolvedTitle: kmp.hasResolvedTitle,
-            trajectoryId: kmp.trajectoryId,
+            trajectoryId: native(kmp.trajectoryId),
             pendingWaitingSteps: kmp.pendingWaitingSteps.map(toSwiftStep),
             blockedSubagentCount: Int(kmp.blockedSubagentCount),
             hasAuthoritativeAnnotations: kmp.hasAuthoritativeAnnotations
@@ -260,11 +281,11 @@ enum KmpModelConverters {
 
         let planner = kmp.plannerResponse.map { pr in
             AntigravityData.PlannerResponsePayload(
-                response: pr.response,
-                thinking: pr.thinking,
+                response: native(pr.response),
+                thinking: native(pr.thinking),
                 thinkingDurationSeconds: pr.thinkingDurationSeconds?.doubleValue,
-                messageId: pr.messageId,
-                referencedFiles: pr.referencedFiles
+                messageId: native(pr.messageId),
+                referencedFiles: nativeArray(pr.referencedFiles)
             )
         }
 
@@ -273,72 +294,72 @@ enum KmpModelConverters {
                 let raw = KmpBridgeHelpers.shared.taskChecklistStatusRaw(status: item.status)
                 let st = AntigravityData.TaskChecklistStatus(rawValue: raw) ?? .pending
                 return AntigravityData.TaskChecklistItem(
-                    id: item.id,
-                    title: item.title,
+                    id: native(item.id),
+                    title: native(item.title),
                     status: st,
-                    trailingBadge: item.trailingBadge
+                    trailingBadge: native(item.trailingBadge)
                 )
             }
             return AntigravityData.TaskBoundaryPayload(
-                taskName: tb.taskName,
-                taskStatus: tb.taskStatus,
-                taskSummary: tb.taskSummary,
+                taskName: native(tb.taskName),
+                taskStatus: native(tb.taskStatus),
+                taskSummary: native(tb.taskSummary),
                 completedCount: Int(tb.completedCount),
                 totalCount: Int(tb.totalCount),
-                elapsedLabel: tb.elapsedLabel,
+                elapsedLabel: native(tb.elapsedLabel),
                 checklist: items
             )
         }
 
         let runCommand = kmp.runCommand.map { rc in
             AntigravityData.RunCommandPayload(
-                commandId: rc.commandId,
-                commandLine: rc.commandLine,
-                proposedCommandLine: rc.proposedCommandLine,
-                cwd: rc.cwd,
+                commandId: native(rc.commandId),
+                commandLine: native(rc.commandLine),
+                proposedCommandLine: native(rc.proposedCommandLine),
+                cwd: native(rc.cwd),
                 exitCode: rc.exitCode.map { Int($0.int32Value) },
-                outputPreview: rc.outputPreview,
+                outputPreview: native(rc.outputPreview),
                 durationMs: rc.durationMs.map { Int($0.int32Value) }
             )
         }
 
         let codeAction = kmp.codeAction.map { ca in
             AntigravityData.CodeActionPayload(
-                targetFileUri: ca.targetFileUri,
-                description: ca.description_,
+                targetFileUri: native(ca.targetFileUri),
+                description: native(ca.description_),
                 additions: Int(ca.additions),
                 deletions: Int(ca.deletions),
                 isArtifactFile: ca.isArtifactFile,
                 startLine: ca.startLine.map { Int($0.int32Value) },
                 endLine: ca.endLine.map { Int($0.int32Value) },
-                diffPreviewLines: ca.diffPreviewLines,
-                fileContent: ca.fileContent
+                diffPreviewLines: nativeArray(ca.diffPreviewLines),
+                fileContent: native(ca.fileContent)
             )
         }
 
         let viewFile = kmp.viewFile.map { vf in
             AntigravityData.ViewFilePayload(
-                fileUri: vf.fileUri,
+                fileUri: native(vf.fileUri),
                 startLine: Int(vf.startLine),
                 endLine: Int(vf.endLine),
                 totalLines: Int(vf.totalLines),
-                fileContent: vf.fileContent
+                fileContent: native(vf.fileContent)
             )
         }
 
         let search = kmp.search.map { sc in
             AntigravityData.SearchPayload(
-                query: sc.query,
-                scopeDirectory: sc.scopeDirectory,
+                query: native(sc.query),
+                scopeDirectory: native(sc.scopeDirectory),
                 matchCount: Int(sc.matchCount)
             )
         }
 
         let errorMessage = kmp.errorMessage.map { err in
             AntigravityData.ErrorMessagePayload(
-                message: err.message,
-                detail: err.detail,
-                errorCode: err.errorCode
+                message: native(err.message),
+                detail: native(err.detail),
+                errorCode: native(err.errorCode)
             )
         }
 
@@ -415,25 +436,25 @@ enum KmpModelConverters {
         }
 
         return AntigravityData.CascadeStep(
-            cascadeId: kmp.cascadeId,
+            cascadeId: native(kmp.cascadeId),
             stepIndex: Int(kmp.stepIndex),
             type: stepType,
             status: stepStatus,
             createdAt: createdDate,
-            userInput: kmp.userInput,
-            attachedMentions: kmp.attachedMentions,
+            userInput: native(kmp.userInput),
+            attachedMentions: nativeArray(kmp.attachedMentions),
             attachedMedia: kmp.attachedMedia.map { m in
                 AntigravityData.StepMediaAttachment(
-                    id: m.id,
-                    label: m.label,
-                    mimeType: m.mimeType,
-                    inlineBase64Data: m.inlineBase64Data,
-                    thumbnailBase64Data: m.thumbnailBase64Data,
-                    uri: m.uri
+                    id: native(m.id),
+                    label: native(m.label),
+                    mimeType: native(m.mimeType),
+                    inlineBase64Data: native(m.inlineBase64Data),
+                    thumbnailBase64Data: native(m.thumbnailBase64Data),
+                    uri: native(m.uri)
                 )
             },
             isQueuedInOutbox: kmp.isQueuedInOutbox,
-            deliveryStrategy: AntigravityData.MessageDeliveryStrategy.fromRawOrWire(kmp.deliveryStrategy.protoWireName),
+            deliveryStrategy: AntigravityData.MessageDeliveryStrategy.fromRawOrWire(native(kmp.deliveryStrategy.protoWireName)),
             plannerResponse: planner,
             taskBoundary: taskBoundary,
             runCommand: runCommand,
@@ -443,19 +464,19 @@ enum KmpModelConverters {
             errorMessage: errorMessage,
             requestedInteraction: requestedInteraction,
             recordedExecutionMode: recordedMode,
-            recordedModelId: kmp.recordedModelId,
+            recordedModelId: native(kmp.recordedModelId),
             subagent: subagent,
             dynamicWorkflow: dynamicWorkflow,
             swarmBoard: swarmBoard,
             mcpToolCall: mcpToolCall,
-            rawTypeName: kmp.rawTypeName,
-            fallbackSummary: kmp.fallbackSummary,
-            sourceTrajectoryId: kmp.sourceTrajectoryId,
+            rawTypeName: native(kmp.rawTypeName),
+            fallbackSummary: native(kmp.fallbackSummary),
+            sourceTrajectoryId: native(kmp.sourceTrajectoryId),
             sourceStepIndex: kmp.sourceStepIndex.map { Int($0.int32Value) },
-            sourceCascadeId: kmp.sourceCascadeId,
-            subagentRole: kmp.subagentRole,
-            subagentTypeName: kmp.subagentTypeName,
-            focusUpdate: kmp.focusUpdate,
+            sourceCascadeId: native(kmp.sourceCascadeId),
+            subagentRole: native(kmp.subagentRole),
+            subagentTypeName: native(kmp.subagentTypeName),
+            focusUpdate: native(kmp.focusUpdate),
             stepPlan: stepPlan
         )
     }

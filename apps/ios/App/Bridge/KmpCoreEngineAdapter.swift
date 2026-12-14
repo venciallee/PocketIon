@@ -181,6 +181,29 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func loadEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [AntigravityData.CascadeStep] {
+        do {
+            let steps = try await coordinator.loadEarlierHistoryPage(
+                cascadeId: cascadeId,
+                beforeStepIndex: Int32(beforeStepIndex),
+                pageSize: Int32(pageSize),
+                knownStepCount: Int32(knownStepCount),
+                isCloud: isCloud,
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return steps.map(KmpModelConverters.toSwiftStep)
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func fetchBinaryStepDelta(
         cascadeId: String,
         startIndex: Int,
@@ -608,10 +631,12 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func summaryUpdatesStream() -> AsyncStream<[AntigravityData.CascadeSummary]> {
         return AsyncStream { continuation in
             let task = Task.detached(priority: .userInitiated) { [self] in
+                var lastYieldedSummaries: [AntigravityData.CascadeSummary]? = nil
                 for await syncState in self.coordinator.syncState {
                     if Task.isCancelled { break }
                     let mapped = syncState.summaries.map(KmpModelConverters.toSwiftSummary)
-                    if !mapped.isEmpty {
+                    if !mapped.isEmpty && mapped != lastYieldedSummaries {
+                        lastYieldedSummaries = mapped
                         continuation.yield(mapped)
                     }
                 }

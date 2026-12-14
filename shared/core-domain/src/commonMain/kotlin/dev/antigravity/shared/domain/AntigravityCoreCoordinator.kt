@@ -1978,6 +1978,155 @@ public class AntigravityCoreCoordinator(
         showLatestSyncIndicator = false,
     )
 
+    /**
+     * Loads one preceding history slice ending at [beforeStepIndex] for a tail-hydrated
+     * conversation so "Load earlier messages" expands history in bounded steps rather than
+     * discarding cached tail steps and downloading `0..N` in a single multi-MB RPC.
+     * Falls back cleanly to [loadFullHistory] for Cloud conversations, unsupported hosts,
+     * or when the remaining prefix fits within one page.
+     */
+    @Throws(Throwable::class)
+    public suspend fun loadEarlierHistoryPage(
+        cascadeId: String,
+        beforeStepIndex: Int,
+        pageSize: Int = 80,
+        knownStepCount: Int = 0,
+        isCloud: Boolean = false,
+        instanceUuidOverride: String? = null,
+    ): List<CascadeStep> {
+        if (cascadeId.isBlank() || beforeStepIndex <= 0) {
+            return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+        }
+        val effectivePageSize = pageSize.coerceAtLeast(24)
+        val targetStartIndex = if (beforeStepIndex <= effectivePageSize + 40) 0 else beforeStepIndex - effectivePageSize
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+            it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
+        }
+        val resolvedCloud = isCloud || isSummaryCloudRuntime(cascadeId, summary)
+        val effectiveKnownCount = maxOf(knownStepCount, summary?.stepCount ?: 0, beforeStepIndex)
+        if (resolvedCloud || targetStartIndex == 0) {
+            return loadFullHistory(
+                cascadeId = cascadeId,
+                knownStepCount = effectiveKnownCount,
+                isCloud = resolvedCloud,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
+        val client = connectionStore.activeClient() ?: return loadFullHistory(
+            cascadeId = cascadeId,
+            knownStepCount = effectiveKnownCount,
+            isCloud = false,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        val conn = connectionStore.state.value
+        val resolvedTargetUuid = resolveLiveRelayTargetUuid(
+            rawUuid = instanceUuidOverride ?: summary?.originInstanceUuid,
+            hintHostName = summary?.originHostName,
+            conn = conn,
+        )
+        if (client.isBinaryProtobufStepsUnsupported(resolvedTargetUuid)) {
+            return loadFullHistory(
+                cascadeId = cascadeId,
+                knownStepCount = effectiveKnownCount,
+                isCloud = false,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        }
+        if (chatStore.state.value.activeCascadeId != cascadeId) {
+            chatStore.setActiveCascade(cascadeId)
+        }
+        chatStore.setLoadingSteps(cascadeId, true)
+        activeForegroundSyncCount.update { it + 1 }
+        return try {
+            withContext(workDispatcher) {
+                preemptNonTargetPreloads(keepCascadeId = cascadeId, targetCascadeId = cascadeId)
+                val slice = client.fetchTrajectoryStepsProtobuf(
+                    cascadeId = cascadeId,
+                    startIndex = targetStartIndex,
+                    endIndex = effectiveKnownCount,
+                    instanceUuidOverride = resolvedTargetUuid,
+                    allowCrossHostFailover = false,
+                    repairUnknownSteps = false,
+                )
+                lastBackendActivityAtMs = currentTimeMillis()
+                if (slice.isEmpty()) {
+                    return@withContext loadFullHistory(
+                        cascadeId = cascadeId,
+                        knownStepCount = effectiveKnownCount,
+                        isCloud = false,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )
+                }
+                val expectedMaxSliceLen = maxOf(effectiveKnownCount - targetStartIndex, beforeStepIndex - targetStartIndex)
+                val serverIgnoredOffset = targetStartIndex > 0 && (
+                    slice.size >= effectiveKnownCount ||
+                        slice.size > expectedMaxSliceLen + 4
+                    )
+                val normalized = if (serverIgnoredOffset) {
+                    slice.mapIndexed { idx, step ->
+                        if (step.stepIndex == idx) step else step.copy(stepIndex = idx)
+                    }
+                } else {
+                    slice
+                }
+                // Preserve already-repaired/rendered existing tail steps `[beforeStepIndex .. lastExisting]`
+                // and prepend only the newly fetched earlier prefix (plus any brand-new tail steps).
+                val existingNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                val combined = if (!serverIgnoredOffset && existingNow.isNotEmpty()) {
+                    val existingByIdx = existingNow.associateBy { it.stepIndex }
+                    val mergedByIdx = LinkedHashMap<Int, CascadeStep>(normalized.size + existingNow.size)
+                    for (step in normalized) {
+                        val existing = existingByIdx[step.stepIndex]
+                        mergedByIdx[step.stepIndex] = if (existing != null && step.stepIndex >= beforeStepIndex) {
+                            existing
+                        } else {
+                            step
+                        }
+                    }
+                    for (step in existingNow) {
+                        if (step.stepIndex !in mergedByIdx) {
+                            mergedByIdx[step.stepIndex] = step
+                        }
+                    }
+                    mergedByIdx.values.sortedBy { it.stepIndex }
+                } else {
+                    normalized
+                }
+                chatStore.applyLiveSteps(
+                    cascadeId = cascadeId,
+                    steps = combined,
+                    keepLoadingWhileBackfillingOlder = false,
+                    totalLengthHint = maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(combined)),
+                    isSnapshotComplete = serverIgnoredOffset || (combined.firstOrNull()?.stepIndex ?: 0) == 0,
+                )
+                val merged = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { combined }
+                if ((merged.firstOrNull()?.stepIndex ?: 0) == 0) {
+                    chatStore.persistLiveStepsSnapshot(
+                        cascadeId = cascadeId,
+                        steps = merged,
+                        summaryUpdatedAtEpochMs = summary?.updatedAtEpochMs ?: 0L,
+                    )
+                }
+                merged
+            }
+        } catch (e: AntigravityRpcError.Unauthorized) {
+            chatStore.clearLoadingState(cascadeId)
+            throw e
+        } catch (e: CancellationException) {
+            chatStore.clearLoadingState(cascadeId)
+            throw e
+        } catch (_: Throwable) {
+            loadFullHistory(
+                cascadeId = cascadeId,
+                knownStepCount = effectiveKnownCount,
+                isCloud = false,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+        } finally {
+            activeForegroundSyncCount.update { (it - 1).coerceAtLeast(0) }
+        }
+    }
+
     public fun hasCachedSteps(cascadeId: String): Boolean =
         chatStore.hasCachedSteps(cascadeId)
 
