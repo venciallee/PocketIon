@@ -76,6 +76,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
@@ -1541,7 +1542,9 @@ public class AntigravityKmpRpcClient(
             SapisidHashGenerator.MOBILE_REMOTE_USER_AGENT
         )
 
-        val collectedKeys = linkedSetOf<String>()
+        val knownRejected = stateMutex.withLock { rejectedRelayApiKeys.toSet() }
+        val highConfidenceKeys = linkedSetOf<String>()
+        val fallbackKeys = linkedSetOf<String>()
         val scriptUrlsToInspect = linkedSetOf<String>()
         val discoveryStartMs = currentTimeMillis()
         recordHandshakeTrace("discoverKey:start")
@@ -1562,13 +1565,17 @@ public class AntigravityKmpRpcClient(
         val scriptCutoffMs = maxOf(100L, totalBudgetMs - 500L)
         val scriptCapMs = minOf(6_500L, maxOf(150L, (totalBudgetMs * 65L) / 100L))
 
+        fun hasUsableHighConfidenceKey(): Boolean =
+            highConfidenceKeys.any { it !in knownRejected }
+
         // Enforce a hard wall-clock ceiling across HTML (typically 1.8–3.2s over VPN) +
         // the gzipped ~1.5MB boq-jetski base bundle (typically 2.0–5.5s over VPN) so discovery
         // succeeds reliably on mobile VPN while still leaving room for key rotation & sync.
         withSafeTimeoutOrNull(totalBudgetMs) {
             for ((pageIdx, pageUrl) in candidatePages.withIndex()) {
+                currentCoroutineContext().ensureActive()
                 val elapsedBeforePage = currentTimeMillis() - discoveryStartMs
-                if (pageIdx > 0 && (collectedKeys.isNotEmpty() || scriptUrlsToInspect.isNotEmpty() || elapsedBeforePage >= page1CutoffMs)) {
+                if (pageIdx > 0 && (hasUsableHighConfidenceKey() || scriptUrlsToInspect.isNotEmpty() || elapsedBeforePage >= page1CutoffMs)) {
                     break
                 }
                 val pageHost = extractHostFromUrl(pageUrl).lowercase()
@@ -1586,7 +1593,9 @@ public class AntigravityKmpRpcClient(
                         if (pageHost == originHost) {
                             recordResponseSetCookies(relayOrigin, pageResp)
                         }
-                        if (pageResp.status.value !in 200..399) {
+                        val statusVal = pageResp.status.value
+                        if (statusVal !in 200..399) {
+                            recordHandshakeTrace("discoverKey:p$pageIdx:http$statusVal")
                             return@withSafeTimeoutOrNull null
                         }
                         val finalUrl = pageResp.call.request.url.toString()
@@ -1596,21 +1605,40 @@ public class AntigravityKmpRpcClient(
                             finalHost != originHost &&
                             !RemoteHostInstance.isAntigravityRelayHost(finalHost)
                         ) {
+                            recordHandshakeTrace("discoverKey:p$pageIdx:redir")
                             return@withSafeTimeoutOrNull null
                         }
                         val headerKey = pageResp.headers["X-Goog-Api-Key"]?.trim()?.takeIf { it.isNotEmpty() }
-                        val html = runCatching { pageResp.bodyAsText() }.getOrDefault("")
+                        val html = try {
+                            pageResp.bodyAsText()
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            ""
+                        }
+                        recordHandshakeTrace("discoverKey:p$pageIdx:http$statusVal(${html.length})")
                         Triple(finalUrl.ifBlank { pageUrl }, headerKey, html)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     null
-                } ?: continue
+                }
+                if (fetchedPage == null) {
+                    recordHandshakeTrace("discoverKey:p$pageIdx:miss")
+                    continue
+                }
 
+                currentCoroutineContext().ensureActive()
                 val (effectiveBaseUrl, headerKey, html) = fetchedPage
-                headerKey?.let { collectedKeys.add(it) }
-                collectedKeys.addAll(SapisidHashGenerator.extractAllWebApiKeys(html))
+                headerKey?.let { highConfidenceKeys.add(it) }
+                val htmlHighKeys = SapisidHashGenerator.extractHighConfidenceWebApiKeys(html)
+                highConfidenceKeys.addAll(htmlHighKeys)
+                for (key in SapisidHashGenerator.extractAllWebApiKeys(html)) {
+                    if (key !in highConfidenceKeys) {
+                        fallbackKeys.add(key)
+                    }
+                }
                 scriptUrlsToInspect.addAll(
                     SapisidHashGenerator.extractBootstrapScriptUrls(
                         html = html,
@@ -1618,13 +1646,17 @@ public class AntigravityKmpRpcClient(
                         limit = 2,
                     )
                 )
-                if (collectedKeys.size >= 2) break
+                if (hasUsableHighConfidenceKey()) break
             }
-            recordHandshakeTrace("discoverKey:html(s=${scriptUrlsToInspect.size},k=${collectedKeys.size})")
+            recordHandshakeTrace(
+                "discoverKey:html(s=${scriptUrlsToInspect.size},hi=${highConfidenceKeys.size},lo=${fallbackKeys.size})",
+            )
 
-            // Inspect at most 2 prioritized bootstrap script bundles IN PARALLEL with a VPN-safe remaining budget.
+            // Inspect at most 2 prioritized bootstrap script bundles IN PARALLEL whenever HTML did NOT
+            // yield an explicit ConfigService.API_KEY / meta relay key (even if HTML had >=2 generic
+            // WIZ_global_data keys, since OGS/OneBar keys in WIZ_global_data get 403 API_KEY_SERVICE_BLOCKED).
             val elapsedBeforeScripts = currentTimeMillis() - discoveryStartMs
-            if (collectedKeys.size < 2 && scriptUrlsToInspect.isNotEmpty() && elapsedBeforeScripts < scriptCutoffMs) {
+            if (!hasUsableHighConfidenceKey() && scriptUrlsToInspect.isNotEmpty() && elapsedBeforeScripts < scriptCutoffMs) {
                 val perScriptTimeoutMs = (totalBudgetMs - 200L - elapsedBeforeScripts).coerceIn(100L, scriptCapMs)
                 val batch = scriptUrlsToInspect.take(2)
                 val scriptResults = coroutineScope {
@@ -1642,26 +1674,40 @@ public class AntigravityKmpRpcClient(
                                         }
                                     }
                                     if (sResp.status.value in 200..299) {
-                                        SapisidHashGenerator.extractAllWebApiKeys(sResp.bodyAsText())
+                                        val scriptBody = sResp.bodyAsText()
+                                        currentCoroutineContext().ensureActive()
+                                        Pair(
+                                            SapisidHashGenerator.extractHighConfidenceWebApiKeys(scriptBody),
+                                            SapisidHashGenerator.extractAllWebApiKeys(scriptBody),
+                                        )
                                     } else {
-                                        emptyList()
+                                        Pair(emptyList(), emptyList())
                                     }
-                                }.orEmpty()
+                                } ?: Pair(emptyList(), emptyList())
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Throwable) {
-                                emptyList()
+                                Pair(emptyList(), emptyList())
                             }
                         }
                     }.awaitAll()
                 }
-                for (keys in scriptResults) {
-                    collectedKeys.addAll(keys)
-                    if (collectedKeys.size >= 4) break
+                for ((hiKeys, allKeys) in scriptResults) {
+                    highConfidenceKeys.addAll(hiKeys)
+                    for (k in allKeys) {
+                        if (k !in highConfidenceKeys) {
+                            fallbackKeys.add(k)
+                        }
+                    }
+                    if (highConfidenceKeys.size + fallbackKeys.size >= 6) break
                 }
+                recordHandshakeTrace("discoverKey:js(hi=${highConfidenceKeys.size},lo=${fallbackKeys.size})")
             }
         }
-        val result = collectedKeys.toList()
+        val ordered = linkedSetOf<String>()
+        ordered.addAll(highConfidenceKeys)
+        ordered.addAll(fallbackKeys)
+        val result = ordered.toList()
         if (result.isNotEmpty() && handshakeKeySource == "none") {
             handshakeKeySource = "discovered(n=${result.size},len=${result.first().length})"
         }
@@ -1865,7 +1911,7 @@ public class AntigravityKmpRpcClient(
                 val knownRejected = stateMutex.withLock { rejectedRelayApiKeys.toSet() }
                 var rotationAttempts = 0
                 for (candidateKey in candidates) {
-                    if (rotationAttempts >= 2) break
+                    if (rotationAttempts >= 3) break
                     if (rotationAttempts > 0 && currentTimeMillis() - listStartMs >= 16_000L) break
                     if (activeHandshakeDeadlineMs > 0L && !hasHandshakeBudgetAtLeast(1_500L)) break
                     if (candidateKey.isBlank() || candidateKey in knownRejected || !triedKeys.add(candidateKey)) continue

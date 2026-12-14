@@ -1443,6 +1443,15 @@ class AndroidHeadlessCookieRenewer(
               try {
                 var meta = document.querySelector('meta[name="antigravity-relay-api-key"]');
                 if (meta && meta.getAttribute('content')) { return meta.getAttribute('content'); }
+                var cfgPat = new RegExp("ConfigService\\.API_KEY\\s*=\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
+                var scripts = document.scripts || [];
+                for (var s = 0; s < scripts.length && s < 24; s++) {
+                  var txt = scripts[s] && scripts[s].textContent ? scripts[s].textContent : '';
+                  if (txt.length > 0 && txt.length < 250000) {
+                    var cm = txt.match(cfgPat);
+                    if (cm && cm[1]) { return cm[1]; }
+                  }
+                }
                 var keyPattern = new RegExp("^AI" + "za[0-9A-Za-z_-]{35}$");
                 var wiz = window.WIZ_global_data;
                 if (wiz && typeof wiz === 'object') {

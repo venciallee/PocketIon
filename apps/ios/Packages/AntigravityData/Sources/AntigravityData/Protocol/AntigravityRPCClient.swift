@@ -1267,17 +1267,31 @@ public actor AntigravityRPCClient {
         }
         let capturedCookieHeader = sessionCookie
 
+        let knownRejectedSnapshot = rejectedRelayApiKeys
         let discoveryTask = Task<[String], Never> { [self] in
-            var seenKeys = Set<String>()
-            var collectedKeys: [String] = []
+            var seenHighKeys = Set<String>()
+            var highConfidenceKeys: [String] = []
+            var seenFallbackKeys = Set<String>()
+            var fallbackKeys: [String] = []
             var seenScripts = Set<String>()
             var scriptURLsToInspect: [URL] = []
 
-            func appendKey(_ raw: String) {
+            func appendHighKey(_ raw: String) {
                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty && seenKeys.insert(trimmed).inserted {
-                    collectedKeys.append(trimmed)
+                if !trimmed.isEmpty && seenHighKeys.insert(trimmed).inserted {
+                    highConfidenceKeys.append(trimmed)
                 }
+            }
+
+            func appendFallbackKey(_ raw: String) {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && !seenHighKeys.contains(trimmed) && seenFallbackKeys.insert(trimmed).inserted {
+                    fallbackKeys.append(trimmed)
+                }
+            }
+
+            func hasUsableHighConfidenceKey() -> Bool {
+                highConfidenceKeys.contains { !knownRejectedSnapshot.contains($0) }
             }
 
             let discoveryStart = Date()
@@ -1291,7 +1305,7 @@ public actor AntigravityRPCClient {
                 if elapsed >= totalBudgetSeconds {
                     break
                 }
-                if pageIdx > 0 && (!collectedKeys.isEmpty || !scriptURLsToInspect.isEmpty || elapsed >= page1CutoffSeconds) {
+                if pageIdx > 0 && (hasUsableHighConfidenceKey() || !scriptURLsToInspect.isEmpty || elapsed >= page1CutoffSeconds) {
                     break
                 }
                 let pageURL = entry.0
@@ -1305,6 +1319,7 @@ public actor AntigravityRPCClient {
                 ),
                       let http = response as? HTTPURLResponse,
                       (200..<400).contains(http.statusCode) else {
+                    diagBox.record("discoverKey:p\(pageIdx):miss")
                     continue
                 }
                 if pageURL.host?.lowercased() == originHost {
@@ -1315,18 +1330,23 @@ public actor AntigravityRPCClient {
                    let expectedHost = originHost,
                    finalHost != expectedHost,
                    !RemoteHostInstance.isAntigravityRelayHost(finalHost) {
+                    diagBox.record("discoverKey:p\(pageIdx):redir")
                     continue
                 }
 
                 if let headerKey = http.value(forHTTPHeaderField: "X-Goog-Api-Key") {
-                    appendKey(headerKey)
+                    appendHighKey(headerKey)
                 }
 
                 let html = String(data: data, encoding: .utf8)
                     ?? String(data: data, encoding: .isoLatin1)
                     ?? ""
+                diagBox.record("discoverKey:p\(pageIdx):http\(http.statusCode)(\(html.count))")
+                for key in SAPISIDHashGenerator.extractHighConfidenceWebApiKeys(from: html) {
+                    appendHighKey(key)
+                }
                 for key in SAPISIDHashGenerator.extractAllWebApiKeys(from: html) {
-                    appendKey(key)
+                    appendFallbackKey(key)
                 }
 
                 let effectiveBaseURL = http.url ?? pageURL
@@ -1339,15 +1359,15 @@ public actor AntigravityRPCClient {
                         scriptURLsToInspect.append(scriptURL)
                     }
                 }
-                if collectedKeys.count >= 2 {
+                if hasUsableHighConfidenceKey() {
                     break
                 }
             }
 
-            diagBox.record("discoverKey:html(s=\(scriptURLsToInspect.count),k=\(collectedKeys.count))")
+            diagBox.record("discoverKey:html(s=\(scriptURLsToInspect.count),hi=\(highConfidenceKeys.count),lo=\(fallbackKeys.count))")
 
             let elapsedBeforeScripts = Date().timeIntervalSince(discoveryStart)
-            if !Task.isCancelled && collectedKeys.count < 2 && !scriptURLsToInspect.isEmpty && elapsedBeforeScripts < scriptCutoffSeconds {
+            if !Task.isCancelled && !hasUsableHighConfidenceKey() && !scriptURLsToInspect.isEmpty && elapsedBeforeScripts < scriptCutoffSeconds {
                 let remainingScriptTimeout = min(
                     scriptCapSeconds,
                     max(0.1, (totalBudgetSeconds - 0.2) - elapsedBeforeScripts)
@@ -1375,8 +1395,8 @@ public actor AntigravityRPCClient {
                     }
                     return (idx, scriptReq)
                 }
-                var orderedResults: [(Int, [String])] = []
-                await withTaskGroup(of: (Int, [String]).self) { group in
+                var orderedResults: [(Int, [String], [String])] = []
+                await withTaskGroup(of: (Int, [String], [String]).self) { group in
                     for (idx, req) in indexedRequests {
                         group.addTask {
                             guard let (scriptData, scriptResp) = try? await Self.fetchDataWithWallClockTimeout(
@@ -1386,28 +1406,44 @@ public actor AntigravityRPCClient {
                             ),
                                   let scriptHTTP = scriptResp as? HTTPURLResponse,
                                   (200..<300).contains(scriptHTTP.statusCode) else {
-                                return (idx, [])
+                                return (idx, [], [])
                             }
                             let scriptText = String(data: scriptData, encoding: .utf8)
                                 ?? String(data: scriptData, encoding: .isoLatin1)
                                 ?? ""
-                            return (idx, SAPISIDHashGenerator.extractAllWebApiKeys(from: scriptText))
+                            return (
+                                idx,
+                                SAPISIDHashGenerator.extractHighConfidenceWebApiKeys(from: scriptText),
+                                SAPISIDHashGenerator.extractAllWebApiKeys(from: scriptText)
+                            )
                         }
                     }
-                    for await pair in group {
-                        orderedResults.append(pair)
+                    for await tuple in group {
+                        orderedResults.append(tuple)
                     }
                 }
-                for (_, keys) in orderedResults.sorted(by: { $0.0 < $1.0 }) {
-                    for key in keys {
-                        appendKey(key)
+                for (_, hiKeys, allKeys) in orderedResults.sorted(by: { $0.0 < $1.0 }) {
+                    for key in hiKeys {
+                        appendHighKey(key)
                     }
-                    if collectedKeys.count >= 4 {
+                    for key in allKeys {
+                        appendFallbackKey(key)
+                    }
+                    if highConfidenceKeys.count + fallbackKeys.count >= 6 {
                         break
                     }
                 }
+                diagBox.record("discoverKey:js(hi=\(highConfidenceKeys.count),lo=\(fallbackKeys.count))")
             }
 
+            var collectedKeys: [String] = []
+            var finalSeen = Set<String>()
+            for key in highConfidenceKeys where finalSeen.insert(key).inserted {
+                collectedKeys.append(key)
+            }
+            for key in fallbackKeys where finalSeen.insert(key).inserted {
+                collectedKeys.append(key)
+            }
             diagBox.record("discoverKey:n=\(collectedKeys.count)")
             return collectedKeys
         }

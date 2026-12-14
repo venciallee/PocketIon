@@ -29,6 +29,7 @@ import dev.antigravity.shared.protocol.SapisidHashGenerator
 import dev.antigravity.shared.protocol.TlsEngineConfig
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -431,6 +432,9 @@ public class ConnectionDomainStore(
     private var activeHandshakeClient: AntigravityKmpRpcClient? = null
 
     @kotlin.concurrent.Volatile
+    private var activeHandshakeJob: Job? = null
+
+    @kotlin.concurrent.Volatile
     public var lastHandshakeDiagnostic: String = ""
         private set
 
@@ -754,6 +758,8 @@ public class ConnectionDomainStore(
         )
 
         val generation = ++connectGeneration
+        activeHandshakeJob?.cancel(CancellationException("Superseded by newer connect"))
+        activeHandshakeJob = null
         _state.update {
             it.copy(
                 isConnecting = true,
@@ -964,6 +970,8 @@ public class ConnectionDomainStore(
         )
 
         val generation = ++connectGeneration
+        activeHandshakeJob?.cancel(CancellationException("Superseded by newer connect"))
+        activeHandshakeJob = null
         _state.update {
             it.copy(
                 isConnecting = true,
@@ -2074,6 +2082,8 @@ public class ConnectionDomainStore(
 
     public fun cancelPendingConnectionAttempt() {
         connectGeneration += 1
+        activeHandshakeJob?.cancel(CancellationException("Connection cancelled by user"))
+        activeHandshakeJob = null
         val rollbackOptimistic = isOptimisticInitialPairing && !_state.value.isConnected
         if (rollbackOptimistic) {
             isOptimisticInitialPairing = false
@@ -2147,7 +2157,9 @@ public class ConnectionDomainStore(
         allowCrossHostFallback: Boolean,
         onRelayResolved: (suspend (RelayResolutionResult) -> Unit)? = null,
     ): BackendHandshakeResult {
+        val currentJob = currentCoroutineContext()[Job]
         activeHandshakeClient = candidate
+        activeHandshakeJob = currentJob
         val result = try {
             withTimeoutOrNull(handshakeHardTimeoutMs) {
                 candidate.verifyConnection(
@@ -2163,6 +2175,9 @@ public class ConnectionDomainStore(
             lastHandshakeDiagnostic = candidate.currentHandshakeDiagnostic()
             if (activeHandshakeClient === candidate) {
                 activeHandshakeClient = null
+            }
+            if (activeHandshakeJob === currentJob) {
+                activeHandshakeJob = null
             }
         }
         if (result != null) return result

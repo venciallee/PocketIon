@@ -839,6 +839,34 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         if (meta && meta.getAttribute('content')) {
           return meta.getAttribute('content');
         }
+        var configServicePattern = new RegExp("ConfigService\\.API_KEY\\s*=\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
+        var inlinePattern = new RegExp("(?:x-goog-api-key|WIu0Nc|QrtxK|P10xbc|apiKey)[\"']?\\s*[:=]\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
+        var scripts = document.scripts || [];
+        var inlineFallback = '';
+        for (var s = 0; s < scripts.length && s < 24; s++) {
+          var text = scripts[s] && scripts[s].textContent ? scripts[s].textContent : '';
+          if (text.length > 0 && text.length < 250000) {
+            var cm = text.match(configServicePattern);
+            if (cm && cm[1]) {
+              return cm[1];
+            }
+            if (!inlineFallback) {
+              var m = text.match(inlinePattern);
+              if (m && m[1]) {
+                var idx = m.index || 0;
+                var ctx = text.slice(Math.max(0, idx - 48), Math.min(text.length, idx + m[0].length + 140)).toLowerCase();
+                if (ctx.indexOf('feedback_oneplatform_api_key') === -1
+                  && ctx.indexOf('authdomain') === -1
+                  && ctx.indexOf('messagingsenderid') === -1) {
+                  inlineFallback = m[1];
+                }
+              }
+            }
+          }
+        }
+        if (typeof window.__agCapturedRelayApiKey === 'string' && window.__agCapturedRelayApiKey.length >= 8) {
+          return window.__agCapturedRelayApiKey;
+        }
         var keyPattern = new RegExp("^AI" + "za[0-9A-Za-z_-]{35}$");
         var wiz = window.WIZ_global_data;
         if (wiz && typeof wiz === 'object') {
@@ -866,30 +894,8 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             }
           }
         }
-        if (typeof window.__agCapturedRelayApiKey === 'string' && window.__agCapturedRelayApiKey.length >= 8) {
-          return window.__agCapturedRelayApiKey;
-        }
-        var configServicePattern = new RegExp("ConfigService\\.API_KEY\\s*=\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
-        var inlinePattern = new RegExp("(?:x-goog-api-key|WIu0Nc|QrtxK|P10xbc|apiKey)[\"']?\\s*[:=]\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
-        var scripts = document.scripts || [];
-        for (var s = 0; s < scripts.length && s < 24; s++) {
-          var text = scripts[s] && scripts[s].textContent ? scripts[s].textContent : '';
-          if (text.length > 0 && text.length < 250000) {
-            var cm = text.match(configServicePattern);
-            if (cm && cm[1]) {
-              return cm[1];
-            }
-            var m = text.match(inlinePattern);
-            if (m && m[1]) {
-              var idx = m.index || 0;
-              var ctx = text.slice(Math.max(0, idx - 48), Math.min(text.length, idx + m[0].length + 140)).toLowerCase();
-              if (ctx.indexOf('feedback_oneplatform_api_key') === -1
-                && ctx.indexOf('authdomain') === -1
-                && ctx.indexOf('messagingsenderid') === -1) {
-                return m[1];
-              }
-            }
-          }
+        if (inlineFallback) {
+          return inlineFallback;
         }
       } catch (_) {}
       return '';

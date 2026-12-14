@@ -233,12 +233,82 @@ public enum SAPISIDHashGenerator: Sendable {
         return markers.contains { lower.contains($0) }
     }
 
+    private static let maxHTMLTagScanLength = 4096
+    private static let contextualApiKeyPrefixes = [
+        "x-goog-api-key",
+        "wiu0nc",
+        "qrtxk",
+        "p10xbc",
+        "apikey",
+        "api_key",
+        "webapikey"
+    ]
+
+    @inline(__always)
+    private static func isGoogleApiKeyByte(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57)       // 0-9
+            || (byte >= 65 && byte <= 90) // A-Z
+            || (byte >= 97 && byte <= 122) // a-z
+            || byte == 95                 // _
+            || byte == 45                 // -
+    }
+
+    @inline(__always)
+    private static func isMetaOrHeaderKeyByte(_ byte: UInt8) -> Bool {
+        isGoogleApiKeyByte(byte) || byte == 46 // .
+    }
+
+    @inline(__always)
+    private static func isWordByte(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57)
+            || (byte >= 65 && byte <= 90)
+            || (byte >= 97 && byte <= 122)
+            || byte == 95
+    }
+
+    @inline(__always)
+    private static func isAsciiWhitespace(_ byte: UInt8) -> Bool {
+        byte == 32 || byte == 9 || byte == 10 || byte == 13 || byte == 12
+    }
+
+    @inline(__always)
+    private static func asciiLower(_ byte: UInt8) -> UInt8 {
+        (byte >= 65 && byte <= 90) ? (byte + 32) : byte
+    }
+
+    private static func findAsciiCaseInsensitive(
+        _ needle: [UInt8],
+        in haystack: [UInt8],
+        from startIndex: Int
+    ) -> Int? {
+        let nCount = needle.count
+        let hCount = haystack.count
+        guard nCount > 0, startIndex >= 0, startIndex + nCount <= hCount else { return nil }
+        let firstLower = asciiLower(needle[0])
+        let lastStart = hCount - nCount
+        var i = startIndex
+        while i <= lastStart {
+            if asciiLower(haystack[i]) == firstLower {
+                var j = 1
+                while j < nCount && asciiLower(haystack[i + j]) == asciiLower(needle[j]) {
+                    j += 1
+                }
+                if j == nCount {
+                    return i
+                }
+            }
+            i += 1
+        }
+        return nil
+    }
+
     private static func isNonRelayThirdPartyKeyContext(
-        in rawText: String,
-        matchRange: Range<String.Index>
+        bytes: [UInt8],
+        matchStart: Int,
+        matchEnd: Int
     ) -> Bool {
-        let prefixStart = rawText.index(matchRange.lowerBound, offsetBy: -48, limitedBy: rawText.startIndex) ?? rawText.startIndex
-        let prefix = rawText[prefixStart..<matchRange.lowerBound].lowercased()
+        let prefixStart = max(0, matchStart - 48)
+        let prefix = String(decoding: bytes[prefixStart..<matchStart], as: UTF8.self).lowercased()
         if prefix.contains("configservice.api_key") {
             return false
         }
@@ -247,76 +317,271 @@ public enum SAPISIDHashGenerator: Sendable {
             || prefix.contains("firebase") {
             return true
         }
-        let suffixEnd = rawText.index(matchRange.upperBound, offsetBy: 140, limitedBy: rawText.endIndex) ?? rawText.endIndex
-        let suffix = rawText[matchRange.upperBound..<suffixEnd].lowercased()
+        let suffixEnd = min(bytes.count, matchEnd + 140)
+        let suffix = String(decoding: bytes[matchEnd..<suffixEnd], as: UTF8.self).lowercased()
         return suffix.contains("authdomain")
             || suffix.contains("messagingsenderid")
             || suffix.contains("firebaseapp.com")
     }
 
-    /// Extracts ALL unique candidate public frontend `X-Goog-Api-Key` values dynamically from `antigravity.google.com`
-    /// HTML, `WIZ_global_data`, loaded JS bundles, or explicit relay metadata tags (in priority order).
-    public static func extractAllWebApiKeys(from rawText: String) -> [String] {
-        guard !rawText.isEmpty else { return [] }
-        let fullRange = NSRange(rawText.startIndex..<rawText.endIndex, in: rawText)
-        var seen = Set<String>()
-        var excludedNonRelayKeys = Set<String>()
-        var ordered: [String] = []
+    private static func classifyGoogleApiKeyPrefix(bytes: [UInt8], keyStart: Int) -> Int {
+        guard keyStart > 0 else { return 2 }
+        let quoteByte = bytes[keyStart - 1]
+        guard quoteByte == 34 || quoteByte == 39 else { return 2 } // " or '
+        var idx = keyStart - 2
+        while idx >= 0 && isAsciiWhitespace(bytes[idx]) { idx -= 1 }
+        guard idx >= 0 else { return 2 }
+        let assignByte = bytes[idx]
+        guard assignByte == 61 || assignByte == 58 else { return 2 } // = or :
+        idx -= 1
+        while idx >= 0 && isAsciiWhitespace(bytes[idx]) { idx -= 1 }
+        guard idx >= 0 else { return 2 }
 
-        func collect(
-            pattern: String,
-            options: NSRegularExpression.Options = [],
-            filterThirdParty: Bool
-        ) {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return }
-            for match in regex.matches(in: rawText, options: [], range: fullRange) {
-                let groupIndex = match.numberOfRanges > 1 ? 1 : 0
-                guard let range = Range(match.range(at: groupIndex), in: rawText) else { continue }
-                let extracted = String(rawText[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !extracted.isEmpty else { continue }
-                if filterThirdParty && isNonRelayThirdPartyKeyContext(in: rawText, matchRange: range) {
-                    excludedNonRelayKeys.insert(extracted)
-                    continue
-                }
-                if !excludedNonRelayKeys.contains(extracted) && seen.insert(extracted).inserted {
-                    ordered.append(extracted)
-                }
+        let windowStart = max(0, idx - 32)
+        let trimmedLower = String(decoding: bytes[windowStart...idx], as: UTF8.self).lowercased()
+        if assignByte == 61 && trimmedLower.hasSuffix("configservice.api_key") {
+            return 0
+        }
+        let unquotedLower: String
+        if trimmedLower.hasSuffix("\"") || trimmedLower.hasSuffix("'") {
+            unquotedLower = String(trimmedLower.dropLast())
+        } else {
+            unquotedLower = trimmedLower
+        }
+        for prefix in contextualApiKeyPrefixes where unquotedLower.hasSuffix(prefix) {
+            let prefixStartOffset = unquotedLower.count - prefix.count
+            if prefixStartOffset == 0 {
+                return 1
+            }
+            let boundaryIdx = unquotedLower.index(unquotedLower.startIndex, offsetBy: prefixStartOffset - 1)
+            if let ascii = unquotedLower[boundaryIdx].asciiValue, !isWordByte(ascii) {
+                return 1
+            }
+            if unquotedLower[boundaryIdx].asciiValue == nil {
+                return 1
             }
         }
+        return 2
+    }
 
+    private static func extractHTMLAttribute(from tagBytes: [UInt8], attrName: String) -> String? {
+        let needle = Array(attrName.lowercased().utf8)
+        var searchFrom = 0
+        while let found = findAsciiCaseInsensitive(needle, in: tagBytes, from: searchFrom) {
+            searchFrom = found + needle.count
+            if found > 0 && isWordByte(tagBytes[found - 1]) {
+                continue
+            }
+            var i = found + needle.count
+            while i < tagBytes.count && isAsciiWhitespace(tagBytes[i]) { i += 1 }
+            guard i < tagBytes.count && tagBytes[i] == 61 else { continue } // =
+            i += 1
+            while i < tagBytes.count && isAsciiWhitespace(tagBytes[i]) { i += 1 }
+            guard i < tagBytes.count else { return nil }
+            let quote = tagBytes[i]
+            guard quote == 34 || quote == 39 else { continue }
+            let valueStart = i + 1
+            var valueEnd = valueStart
+            while valueEnd < tagBytes.count && tagBytes[valueEnd] != quote {
+                valueEnd += 1
+            }
+            if valueEnd < tagBytes.count && valueEnd > valueStart {
+                return String(decoding: tagBytes[valueStart..<valueEnd], as: UTF8.self)
+            }
+        }
+        return nil
+    }
+
+    private static func extractMetaRelayApiKeys(from bytes: [UInt8]) -> [String] {
+        let marker = Array("antigravity-relay-api-key".utf8)
+        let metaPrefix = Array("<meta".utf8)
+        var seen = Set<String>()
+        var result: [String] = []
+        var searchFrom = 0
+        while let hit = findAsciiCaseInsensitive(marker, in: bytes, from: searchFrom) {
+            searchFrom = hit + marker.count
+            let minStart = max(0, hit - maxHTMLTagScanLength)
+            var tagStart = hit
+            while tagStart > minStart && bytes[tagStart] != 60 { tagStart -= 1 } // '<'
+            guard bytes[tagStart] == 60, tagStart + 5 <= bytes.count else { continue }
+            var isMeta = true
+            for k in 0..<5 where asciiLower(bytes[tagStart + k]) != metaPrefix[k] {
+                isMeta = false
+                break
+            }
+            guard isMeta else { continue }
+            if tagStart + 5 < bytes.count && isWordByte(bytes[tagStart + 5]) { continue }
+            var tagEnd = hit
+            let maxEnd = min(bytes.count - 1, tagStart + maxHTMLTagScanLength)
+            while tagEnd <= maxEnd && bytes[tagEnd] != 62 { tagEnd += 1 } // '>'
+            guard tagEnd <= maxEnd && bytes[tagEnd] == 62 else { continue }
+            let tagSlice = Array(bytes[tagStart...tagEnd])
+            guard let nameAttr = extractHTMLAttribute(from: tagSlice, attrName: "name")?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  nameAttr.caseInsensitiveCompare("antigravity-relay-api-key") == .orderedSame,
+                  let contentAttr = extractHTMLAttribute(from: tagSlice, attrName: "content")?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  contentAttr.count >= 8, contentAttr.count <= 128,
+                  contentAttr.utf8.allSatisfy(isMetaOrHeaderKeyByte) else {
+                continue
+            }
+            if seen.insert(contentAttr).inserted {
+                result.append(contentAttr)
+            }
+        }
+        return result
+    }
+
+    private static func extractExplicitHeaderJsonKeys(from bytes: [UInt8]) -> [String] {
+        let token = Array("x-goog-api-key".utf8)
+        var seen = Set<String>()
+        var result: [String] = []
+        var searchFrom = 0
+        while let hit = findAsciiCaseInsensitive(token, in: bytes, from: searchFrom) {
+            searchFrom = hit + token.count
+            guard hit > 0, hit + token.count < bytes.count else { continue }
+            let before = bytes[hit - 1]
+            let after = bytes[hit + token.count]
+            guard (before == 34 && after == 34) || (before == 39 && after == 39) else { continue }
+            var i = hit + token.count + 1
+            while i < bytes.count && isAsciiWhitespace(bytes[i]) { i += 1 }
+            guard i < bytes.count && (bytes[i] == 58 || bytes[i] == 61) else { continue }
+            i += 1
+            while i < bytes.count && isAsciiWhitespace(bytes[i]) { i += 1 }
+            guard i < bytes.count else { continue }
+            let quote = bytes[i]
+            guard quote == 34 || quote == 39 else { continue }
+            let valueStart = i + 1
+            var valueEnd = valueStart
+            while valueEnd < bytes.count && bytes[valueEnd] != quote && (valueEnd - valueStart) <= 128 {
+                valueEnd += 1
+            }
+            let len = valueEnd - valueStart
+            guard valueEnd < bytes.count, bytes[valueEnd] == quote, len >= 8, len <= 128 else { continue }
+            var allValid = true
+            for k in valueStart..<valueEnd where !isMetaOrHeaderKeyByte(bytes[k]) {
+                allValid = false
+                break
+            }
+            guard allValid else { continue }
+            let value = String(decoding: bytes[valueStart..<valueEnd], as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty && seen.insert(value).inserted {
+                result.append(value)
+            }
+        }
+        return result
+    }
+
+    /// Extracts ONLY high-confidence Antigravity Relay API keys (`ConfigService.API_KEY` or explicit
+    /// `<meta name="antigravity-relay-api-key">`) using a linear O(n) scan with zero regex backtracking.
+    public static func extractHighConfidenceWebApiKeys(from rawText: String) -> [String] {
+        guard !rawText.isEmpty else { return [] }
+        let bytes = Array(rawText.utf8)
+        let count = bytes.count
+        var seen = Set<String>()
+        var ordered: [String] = []
+
+        var i = 0
+        while i + 39 <= count {
+            if bytes[i] == 65 && bytes[i + 1] == 73 && bytes[i + 2] == 122 && bytes[i + 3] == 97 { // "AIza"
+                let prevOk = (i == 0) || !isGoogleApiKeyByte(bytes[i - 1])
+                let nextOk = (i + 39 == count) || !isGoogleApiKeyByte(bytes[i + 39])
+                if prevOk && nextOk {
+                    var allValid = true
+                    for k in (i + 4)..<(i + 39) where !isGoogleApiKeyByte(bytes[k]) {
+                        allValid = false
+                        break
+                    }
+                    if allValid && classifyGoogleApiKeyPrefix(bytes: bytes, keyStart: i) == 0 {
+                        let key = String(decoding: bytes[i..<(i + 39)], as: UTF8.self)
+                        if seen.insert(key).inserted {
+                            ordered.append(key)
+                        }
+                        i += 39
+                        continue
+                    }
+                }
+                i += 4
+                continue
+            }
+            i += 1
+        }
+
+        for metaKey in extractMetaRelayApiKeys(from: bytes) where seen.insert(metaKey).inserted {
+            ordered.append(metaKey)
+        }
+        return ordered
+    }
+
+    /// Extracts ALL unique candidate public frontend `X-Goog-Api-Key` values dynamically from `antigravity.google.com`
+    /// HTML, `WIZ_global_data`, loaded JS bundles, or explicit relay metadata tags (in priority order).
+    ///
+    /// Uses an O(n) linear UTF-8 byte scan anchored on `"AIza"` and explicit literal markers — zero
+    /// `NSRegularExpression` compilation or backtracking stalls on multi-megabyte HTML/JS bundles.
+    public static func extractAllWebApiKeys(from rawText: String) -> [String] {
+        guard !rawText.isEmpty else { return [] }
+        let bytes = Array(rawText.utf8)
+        let count = bytes.count
+        var configServiceKeys: [String] = []
+        var contextualKeys: [String] = []
+        var standaloneKeys: [String] = []
+        var excludedNonRelayKeys = Set<String>()
+
+        var i = 0
+        while i + 39 <= count {
+            if bytes[i] == 65 && bytes[i + 1] == 73 && bytes[i + 2] == 122 && bytes[i + 3] == 97 { // "AIza"
+                let prevOk = (i == 0) || !isGoogleApiKeyByte(bytes[i - 1])
+                let nextOk = (i + 39 == count) || !isGoogleApiKeyByte(bytes[i + 39])
+                if prevOk && nextOk {
+                    var allValid = true
+                    for k in (i + 4)..<(i + 39) where !isGoogleApiKeyByte(bytes[k]) {
+                        allValid = false
+                        break
+                    }
+                    if allValid {
+                        let extracted = String(decoding: bytes[i..<(i + 39)], as: UTF8.self)
+                        let tier = classifyGoogleApiKeyPrefix(bytes: bytes, keyStart: i)
+                        if tier == 0 {
+                            configServiceKeys.append(extracted)
+                        } else if isNonRelayThirdPartyKeyContext(bytes: bytes, matchStart: i, matchEnd: i + 39) {
+                            excludedNonRelayKeys.insert(extracted)
+                        } else if tier == 1 {
+                            contextualKeys.append(extracted)
+                        } else {
+                            standaloneKeys.append(extracted)
+                        }
+                        i += 39
+                        continue
+                    }
+                }
+                i += 4
+                continue
+            }
+            i += 1
+        }
+
+        var seen = Set<String>()
+        var ordered: [String] = []
         // 0. Exact Antigravity Angular `ConfigService.API_KEY` (highest priority)
-        collect(
-            pattern: #"ConfigService\.API_KEY\s*=\s*["'](AIza[0-9A-Za-z_\-]{35})["']"#,
-            options: [.caseInsensitive],
-            filterThirdParty: false
-        )
+        for key in configServiceKeys where seen.insert(key).inserted {
+            ordered.append(key)
+        }
         // 1. Contextual Google Boq/Wiz config keys paired with a 39-char Google browser API key
-        collect(
-            pattern: #"(?:x-goog-api-key|WIu0Nc|QrtxK|P10xbc|apiKey|api_key|webApiKey)["']?\s*[:=]\s*["'](AIza[0-9A-Za-z_\-]{35})["']"#,
-            options: [.caseInsensitive],
-            filterThirdParty: true
-        )
+        for key in contextualKeys where !excludedNonRelayKeys.contains(key) && seen.insert(key).inserted {
+            ordered.append(key)
+        }
         // 2. Standalone Google browser API key tokens in HTML/JS bootstrap
-        collect(
-            pattern: #"(?<![0-9A-Za-z_\-])(AIza[0-9A-Za-z_\-]{35})(?![0-9A-Za-z_\-])"#,
-            filterThirdParty: true
-        )
-        // 3. Explicit relay metadata tags (used by custom/mock relays in verification & testing)
-        collect(
-            pattern: #"<meta\b[^>]*\bname\s*=\s*["']antigravity-relay-api-key["'][^>]*\bcontent\s*=\s*["']([A-Za-z0-9_\-\.]{8,128})["']"#,
-            options: [.caseInsensitive],
-            filterThirdParty: false
-        )
-        collect(
-            pattern: #"<meta\b[^>]*\bcontent\s*=\s*["']([A-Za-z0-9_\-\.]{8,128})["'][^>]*\bname\s*=\s*["']antigravity-relay-api-key["']"#,
-            options: [.caseInsensitive],
-            filterThirdParty: false
-        )
-        collect(
-            pattern: #"["']x-goog-api-key["']\s*[:=]\s*["']([A-Za-z0-9_\-\.]{8,128})["']"#,
-            options: [.caseInsensitive],
-            filterThirdParty: false
-        )
+        for key in standaloneKeys where !excludedNonRelayKeys.contains(key) && seen.insert(key).inserted {
+            ordered.append(key)
+        }
+        // 3. Explicit relay metadata tags & header JSON keys (used by custom/mock relays in verification & testing)
+        for key in extractMetaRelayApiKeys(from: bytes) where seen.insert(key).inserted {
+            ordered.append(key)
+        }
+        for key in extractExplicitHeaderJsonKeys(from: bytes) where seen.insert(key).inserted {
+            ordered.append(key)
+        }
 
         return ordered
     }
@@ -328,73 +593,104 @@ public enum SAPISIDHashGenerator: Sendable {
     }
 
     /// Extracts trusted same-origin or Google-hosted `<script src="...">` and `<link rel="modulepreload" href="...">`
-    /// bootstrap bundle URLs from HTML.
+    /// bootstrap bundle URLs from HTML using an O(n) linear tag scanner with zero regex backtracking.
     public static func extractBootstrapScriptURLs(
         fromHTML html: String,
         baseURL: URL,
         limit: Int = 12
     ) -> [URL] {
         guard !html.isEmpty, limit > 0 else { return [] }
-        let patterns = [
-            #"<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']"#,
-            #"<link\b[^>]*\brel\s*=\s*["'](?:modulepreload|preload)["'][^>]*\bhref\s*=\s*["']([^"']+\.m?js(?:\?[^"']*)?)["']"#,
-            #"<link\b[^>]*\bhref\s*=\s*["']([^"']+\.m?js(?:\?[^"']*)?)["'][^>]*\brel\s*=\s*["'](?:modulepreload|preload)["']"#
-        ]
+        let bytes = Array(html.utf8)
         let baseHost = baseURL.host?.lowercased()
-        let fullRange = NSRange(html.startIndex..<html.endIndex, in: html)
 
         var seen = Set<String>()
         var prioritized: [URL] = []
         var secondary: [URL] = []
 
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-                continue
+        func considerRawURL(_ rawCandidate: String) {
+            let rawSrc = rawCandidate
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "&amp;", with: "&")
+            guard !rawSrc.isEmpty,
+                  let resolved = URL(string: rawSrc, relativeTo: baseURL)?.absoluteURL,
+                  let scheme = resolved.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http",
+                  let host = resolved.host?.lowercased() else {
+                return
             }
-            for match in regex.matches(in: html, options: [], range: fullRange) {
-                guard match.numberOfRanges > 1,
-                      let range = Range(match.range(at: 1), in: html) else {
-                    continue
+            let isTrustedHost =
+                (baseHost != nil && host == baseHost) ||
+                host == "google.com" ||
+                host.hasSuffix(".google.com") ||
+                host == "gstatic.com" ||
+                host.hasSuffix(".gstatic.com") ||
+                host.hasSuffix(".googleusercontent.com")
+            guard isTrustedHost else { return }
+
+            let key = resolved.absoluteString
+            guard seen.insert(key).inserted else { return }
+
+            let lowerPathAndQuery = (resolved.path + "?" + (resolved.query ?? "")).lowercased()
+            let isPriorityBundle =
+                lowerPathAndQuery.contains("antigravity") ||
+                lowerPathAndQuery.contains("jetski") ||
+                lowerPathAndQuery.contains("boq") ||
+                lowerPathAndQuery.contains("/_/") ||
+                lowerPathAndQuery.contains("main") ||
+                lowerPathAndQuery.contains("app") ||
+                lowerPathAndQuery.contains("bundle") ||
+                lowerPathAndQuery.contains("chunk") ||
+                lowerPathAndQuery.contains("bootstrap")
+            if isPriorityBundle {
+                prioritized.append(resolved)
+            } else {
+                secondary.append(resolved)
+            }
+        }
+
+        let scriptToken = Array("<script".utf8)
+        var scriptPos = 0
+        while let tagStart = findAsciiCaseInsensitive(scriptToken, in: bytes, from: scriptPos) {
+            scriptPos = tagStart + 7
+            if scriptPos < bytes.count && isWordByte(bytes[scriptPos]) { continue }
+            var tagEnd = scriptPos
+            while tagEnd < bytes.count && bytes[tagEnd] != 62 { tagEnd += 1 } // '>'
+            guard tagEnd < bytes.count else { break }
+            if tagEnd - tagStart <= maxHTMLTagScanLength {
+                let tagSlice = Array(bytes[tagStart...tagEnd])
+                if let src = extractHTMLAttribute(from: tagSlice, attrName: "src") {
+                    considerRawURL(src)
                 }
-                let rawSrc = String(html[range])
+            }
+            scriptPos = tagEnd + 1
+        }
+
+        let linkToken = Array("<link".utf8)
+        var linkPos = 0
+        while let tagStart = findAsciiCaseInsensitive(linkToken, in: bytes, from: linkPos) {
+            linkPos = tagStart + 5
+            if linkPos < bytes.count && isWordByte(bytes[linkPos]) { continue }
+            var tagEnd = linkPos
+            while tagEnd < bytes.count && bytes[tagEnd] != 62 { tagEnd += 1 } // '>'
+            guard tagEnd < bytes.count else { break }
+            if tagEnd - tagStart <= maxHTMLTagScanLength {
+                let tagSlice = Array(bytes[tagStart...tagEnd])
+                if let rel = extractHTMLAttribute(from: tagSlice, attrName: "rel")?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "&amp;", with: "&")
-                guard !rawSrc.isEmpty,
-                      let resolved = URL(string: rawSrc, relativeTo: baseURL)?.absoluteURL,
-                      let scheme = resolved.scheme?.lowercased(),
-                      scheme == "https" || scheme == "http",
-                      let host = resolved.host?.lowercased() else {
-                    continue
-                }
-                let isTrustedHost =
-                    (baseHost != nil && host == baseHost) ||
-                    host == "google.com" ||
-                    host.hasSuffix(".google.com") ||
-                    host == "gstatic.com" ||
-                    host.hasSuffix(".gstatic.com") ||
-                    host.hasSuffix(".googleusercontent.com")
-                guard isTrustedHost else { continue }
-
-                let key = resolved.absoluteString
-                guard seen.insert(key).inserted else { continue }
-
-                let lowerPathAndQuery = (resolved.path + "?" + (resolved.query ?? "")).lowercased()
-                let isPriorityBundle =
-                    lowerPathAndQuery.contains("antigravity") ||
-                    lowerPathAndQuery.contains("jetski") ||
-                    lowerPathAndQuery.contains("boq") ||
-                    lowerPathAndQuery.contains("/_/") ||
-                    lowerPathAndQuery.contains("main") ||
-                    lowerPathAndQuery.contains("app") ||
-                    lowerPathAndQuery.contains("bundle") ||
-                    lowerPathAndQuery.contains("chunk") ||
-                    lowerPathAndQuery.contains("bootstrap")
-                if isPriorityBundle {
-                    prioritized.append(resolved)
-                } else {
-                    secondary.append(resolved)
+                    .lowercased(),
+                   rel == "modulepreload" || rel == "preload",
+                   let href = extractHTMLAttribute(from: tagSlice, attrName: "href")?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !href.isEmpty {
+                    let pathPart = href.split(separator: "?", maxSplits: 1).first
+                        .map { String($0).split(separator: "#", maxSplits: 1).first.map(String.init) ?? "" }?
+                        .lowercased() ?? ""
+                    if pathPart.hasSuffix(".js") || pathPart.hasSuffix(".mjs") {
+                        considerRawURL(href)
+                    }
                 }
             }
+            linkPos = tagEnd + 1
         }
 
         return Array((prioritized + secondary).prefix(limit))

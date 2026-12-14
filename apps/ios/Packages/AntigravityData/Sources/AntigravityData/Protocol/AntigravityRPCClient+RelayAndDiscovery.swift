@@ -114,7 +114,7 @@ extension AntigravityRPCClient {
                 }
                 var rotationAttempts = 0
                 for candidateKey in candidates {
-                    if rotationAttempts >= 2 { break }
+                    if rotationAttempts >= 3 { break }
                     if rotationAttempts > 0 && Date().timeIntervalSince(listStart) >= 16.0 { break }
                     if activeHandshakeDeadline != nil && !hasHandshakeBudgetAtLeast(1.5) { break }
                     guard !candidateKey.isEmpty,

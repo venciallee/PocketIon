@@ -427,6 +427,7 @@ public struct AntigravityWelcomeView: View {
                             Button {
                                 triggerLightHaptic()
                                 isErrorBannerExpanded = false
+                                store.connectionErrorText = nil
                                 let retryTarget = store.lastScannedRelayURL
                                 Task {
                                     await initiateCloudRelayConnection(targetInput: retryTarget)
@@ -688,6 +689,8 @@ public struct AntigravityWelcomeView: View {
     private func handleScannedQRValue(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        store.connectionErrorText = nil
+        isErrorBannerExpanded = false
         if RemoteHostInstance.isDirectLANPairingURI(trimmed) {
             let activeStore = store
             let onConnectedCallback = onConnected

@@ -2862,4 +2862,110 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testDiscoverKeyFetchesBootstrapJsEvenWhenHtmlHasTwoBlockedWizKeysAndScansLargeBundleFast() = runTest {
+        withContext(Dispatchers.Default) {
+            val blockedWizKey1 = "AI" + "zaSyWIZBLOCKEDKEY11111111111111111111"
+            val blockedWizKey2 = "AI" + "zaSyWIZBLOCKEDKEY22222222222222222222"
+            val realConfigKey = "AI" + "zaSyREALBOQCFGKEY33333333333333333333"
+            val hostUuid = "a1b2c3d4-0001-4000-8000-000000000099-v2"
+
+            // Build a large (~260 KB) minified Google Boq-like HTML & JS payload to verify O(n) scanning
+            // with zero regex backtracking stalls, containing TWO blocked WIZ keys in HTML and the real
+            // ConfigService.API_KEY inside the bootstrap JS bundle.
+            val padding = "<link rel=\"stylesheet\" href=\"/static/style.css\"><meta name=\"viewport\" content=\"width=device-width\">"
+                .repeat(1_500)
+            val htmlPayload = """
+                <html><head>
+                $padding
+                <script>window.WIZ_global_data={"WIu0Nc":"$blockedWizKey1","QrtxK":"$blockedWizKey2"};</script>
+                <link rel="modulepreload" href="/_/boq-jetski/_/js/main_bundle.mjs">
+                </head><body></body></html>
+            """.trimIndent()
+            val jsPayload = "var pad='${"x".repeat(200_000)}';_.Zg.ConfigService.API_KEY=\"$realConfigKey\";"
+
+            // 1. Verify O(n) linear extraction priority & script discovery on large HTML/JS
+            val htmlKeys = SapisidHashGenerator.extractAllWebApiKeys(htmlPayload)
+            assertEquals(listOf(blockedWizKey1, blockedWizKey2), htmlKeys)
+            assertTrue(
+                SapisidHashGenerator.extractHighConfidenceWebApiKeys(htmlPayload).isEmpty(),
+                "Generic WIZ_global_data keys must not be treated as high-confidence ConfigService/meta keys",
+            )
+            assertEquals(
+                listOf(realConfigKey),
+                SapisidHashGenerator.extractHighConfidenceWebApiKeys(jsPayload),
+            )
+            val scripts = SapisidHashGenerator.extractBootstrapScriptUrls(
+                html = htmlPayload,
+                baseUrl = "https://antigravity.google.com/r/$hostUuid",
+                limit = 2,
+            )
+            assertEquals(listOf("https://antigravity.google.com/_/boq-jetski/_/js/main_bundle.mjs"), scripts)
+
+            // 2. End-to-end verifyConnection: starting with blockedWizKey1 -> 403 keyErr -> HTML has 2 generic WIZ keys
+            //    -> MUST still fetch main_bundle.mjs -> prioritize realConfigKey -> ListInstances succeeds with HTTP 200!
+            var jsFetchCount = 0
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val apiKey = request.headers["X-Goog-Api-Key"].orEmpty()
+                        if (apiKey == realConfigKey) {
+                            respond(
+                                content = """[[["$hostUuid",["dev-workstation-alpha","2.36.0",true],1,[1740000000,0]]],5]""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            respond(
+                                content = """[7,"Requests to this API devtools_jetski_boq_api_proto.ApiService method ListInstances are blocked."]""",
+                                status = HttpStatusCode.Forbidden,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.endsWith("/main_bundle.mjs") -> {
+                        jsFetchCount += 1
+                        respond(
+                            content = jsPayload,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/javascript"),
+                        )
+                    }
+                    path == "/r/$hostUuid" || path == "/" -> {
+                        respond(
+                            content = htmlPayload,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "text/html"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "Antigravity Desktop",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                relayApiKey = blockedWizKey1,
+                httpClientOverride = HttpClient(engine),
+            )
+            val handshake = client.verifyConnection(allowCrossHostFallback = true)
+            assertEquals("dev-workstation-alpha", handshake.resolvedHostname)
+            assertEquals(realConfigKey, handshake.resolvedRelayApiKey)
+            assertEquals(1, jsFetchCount, "Discovery must still fetch bootstrap JS bundle when HTML only contains generic WIZ keys")
+            assertTrue(
+                client.currentHandshakeDiagnostic().contains("discoverKey:js("),
+                "Handshake trace must record JS bundle discovery, got: ${client.currentHandshakeDiagnostic()}",
+            )
+            client.close()
+        }
+    }
 }

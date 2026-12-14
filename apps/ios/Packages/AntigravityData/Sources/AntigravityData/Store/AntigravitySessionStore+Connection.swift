@@ -1575,6 +1575,10 @@ extension AntigravitySessionStore {
         } catch let AntigravityRPCError.httpError(code, body) {
             guard self.hostSwitchGeneration == generation else { return false }
             Self.logCloudRelayDiagnostic("Handshake HTTP error engine=\(engineLabel) status=\(code) detail=\(body)")
+            if !SAPISIDHashGenerator.isLoopbackOrigin(initialOriginPrefix),
+               (body.contains("keyErr") || SAPISIDHashGenerator.isInvalidApiKeyError(statusCode: code, responseBody: body)) {
+                await secretStore.clearRelayWebApiKey(forOrigin: initialOriginPrefix)
+            }
             let errMsg = "Cloud Relay error (\(code)): \(body)"
             let offlineHost = (activeHost.channel == .cloudRelay
                 && activeHost.instanceId != "unpaired"
@@ -1636,6 +1640,7 @@ extension AntigravitySessionStore {
         hostSwitchGeneration &+= 1
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
+        kmpEngine?.cancelPendingConnectionAttempt()
         isConnectingToBackend = false
         isSwitchingHost = false
         if stepPollingTask == nil {

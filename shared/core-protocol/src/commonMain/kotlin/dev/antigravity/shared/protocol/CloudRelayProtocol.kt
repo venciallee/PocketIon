@@ -126,42 +126,15 @@ public object SapisidHashGenerator {
         return null
     }
 
-    private val configServiceApiKeyRegex = Regex(
-        """ConfigService\.API_KEY\s*=\s*["'](AIza[0-9A-Za-z_-]{35})["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val contextualApiKeyRegex = Regex(
-        """(?:x-goog-api-key|WIu0Nc|QrtxK|P10xbc|apiKey|api_key|webApiKey)["']?\s*[:=]\s*["'](AIza[0-9A-Za-z_-]{35})["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val googleWebApiKeyRegex = Regex("""(?<![0-9A-Za-z_-])(AIza[0-9A-Za-z_-]{35})(?![0-9A-Za-z_-])""")
-    private val metaNameFirstRegex = Regex(
-        """<meta\b[^>]*\bname\s*=\s*["']antigravity-relay-api-key["'][^>]*\bcontent\s*=\s*["']([A-Za-z0-9_.\-]{8,128})["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val metaContentFirstRegex = Regex(
-        """<meta\b[^>]*\bcontent\s*=\s*["']([A-Za-z0-9_.\-]{8,128})["'][^>]*\bname\s*=\s*["']antigravity-relay-api-key["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val explicitHeaderJsonRegex = Regex(
-        """["']x-goog-api-key["']\s*[:=]\s*["']([A-Za-z0-9_.\-]{8,128})["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val explicitConfigKeyRegex = Regex(
-        """(?:"apiKey"|'apiKey'|apiKey|"x-goog-api-key"|'x-goog-api-key'|"SNlM0e"|'SNlM0e')\s*[:=]\s*["']([^"'\s]{16,128})["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val scriptSrcRegex = Regex(
-        """<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val modulePreloadHrefRegex = Regex(
-        """<link\b[^>]*\brel\s*=\s*["'](?:modulepreload|preload)["'][^>]*\bhref\s*=\s*["']([^"']+\.m?js(?:\?[^"']*)?)["']""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val modulePreloadHrefFirstRegex = Regex(
-        """<link\b[^>]*\bhref\s*=\s*["']([^"']+\.m?js(?:\?[^"']*)?)["'][^>]*\brel\s*=\s*["'](?:modulepreload|preload)["']""",
-        RegexOption.IGNORE_CASE,
+    private const val MAX_HTML_TAG_SCAN_LENGTH = 4_096
+    private val contextualApiKeyPrefixes = listOf(
+        "x-goog-api-key",
+        "wiu0nc",
+        "qrtxk",
+        "p10xbc",
+        "apikey",
+        "api_key",
+        "webapikey",
     )
 
     public fun isLoopbackOrigin(rawOrigin: String): Boolean {
@@ -174,6 +147,15 @@ public object SapisidHashGenerator {
         }
         return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
     }
+
+    private fun isGoogleApiKeyChar(ch: Char): Boolean =
+        ch in '0'..'9' || ch in 'A'..'Z' || ch in 'a'..'z' || ch == '_' || ch == '-'
+
+    private fun isMetaOrHeaderKeyChar(ch: Char): Boolean =
+        isGoogleApiKeyChar(ch) || ch == '.'
+
+    private fun isWordChar(ch: Char): Boolean =
+        ch in '0'..'9' || ch in 'A'..'Z' || ch in 'a'..'z' || ch == '_'
 
     private fun isNonRelayThirdPartyKeyContext(sourceText: String, matchStart: Int, matchEnd: Int): Boolean {
         val prefixStart = (matchStart - 48).coerceAtLeast(0)
@@ -192,37 +174,276 @@ public object SapisidHashGenerator {
             suffix.contains("firebaseapp.com")
     }
 
-    public fun extractAllWebApiKeys(sourceText: String): List<String> {
-        if (sourceText.isBlank()) return emptyList()
-        val ordered = linkedSetOf<String>()
-        val excludedNonRelayKeys = mutableSetOf<String>()
+    /**
+     * Classifies the immediate assignment prefix before a quoted 39-char `AIza...` literal:
+     * - `0`: explicit `ConfigService.API_KEY = "..."` (highest priority, never treated as third-party)
+     * - `1`: contextual Boq/Wiz key (`x-goog-api-key`, `WIu0Nc`, `QrtxK`, `P10xbc`, `apiKey`, `api_key`, `webApiKey`)
+     * - `2`: standalone `AIza...` literal
+     */
+    private fun classifyGoogleApiKeyPrefix(sourceText: String, keyStart: Int): Int {
+        if (keyStart <= 0) return 2
+        val quoteChar = sourceText[keyStart - 1]
+        if (quoteChar != '"' && quoteChar != '\'') return 2
+        var idx = keyStart - 2
+        while (idx >= 0 && sourceText[idx].isWhitespace()) idx -= 1
+        if (idx < 0) return 2
+        val assignChar = sourceText[idx]
+        if (assignChar != '=' && assignChar != ':') return 2
+        idx -= 1
+        while (idx >= 0 && sourceText[idx].isWhitespace()) idx -= 1
+        if (idx < 0) return 2
 
-        fun collect(regex: Regex, filterThirdParty: Boolean) {
-            for (match in regex.findAll(sourceText)) {
-                val group = match.groups[1] ?: continue
-                val value = group.value.trim()
-                if (value.isEmpty()) continue
-                if (filterThirdParty && isNonRelayThirdPartyKeyContext(sourceText, group.range.first, group.range.last + 1)) {
-                    excludedNonRelayKeys.add(value)
-                    continue
-                }
-                if (value !in excludedNonRelayKeys) {
-                    ordered.add(value)
+        val windowStart = (idx - 32).coerceAtLeast(0)
+        val rawBeforeAssign = sourceText.substring(windowStart, idx + 1)
+        val trimmedLower = rawBeforeAssign.lowercase()
+        if (assignChar == '=' && trimmedLower.endsWith("configservice.api_key")) {
+            return 0
+        }
+        val unquotedLower = if (trimmedLower.endsWith("\"") || trimmedLower.endsWith("'")) {
+            trimmedLower.dropLast(1)
+        } else {
+            trimmedLower
+        }
+        for (prefix in contextualApiKeyPrefixes) {
+            if (unquotedLower.endsWith(prefix)) {
+                val boundaryIdx = unquotedLower.length - prefix.length - 1
+                if (boundaryIdx < 0 || !isWordChar(unquotedLower[boundaryIdx])) {
+                    return 1
                 }
             }
         }
+        return 2
+    }
 
+    private fun extractHtmlAttribute(tagText: String, attrName: String): String? {
+        val lowerTag = tagText.lowercase()
+        val needle = attrName.lowercase()
+        var searchFrom = 0
+        while (searchFrom < lowerTag.length) {
+            val found = lowerTag.indexOf(needle, startIndex = searchFrom)
+            if (found < 0) return null
+            searchFrom = found + needle.length
+            if (found > 0 && isWordChar(lowerTag[found - 1])) continue
+            var i = found + needle.length
+            while (i < tagText.length && tagText[i].isWhitespace()) i += 1
+            if (i >= tagText.length || tagText[i] != '=') continue
+            i += 1
+            while (i < tagText.length && tagText[i].isWhitespace()) i += 1
+            if (i >= tagText.length) return null
+            val quote = tagText[i]
+            if (quote != '"' && quote != '\'') continue
+            val valueStart = i + 1
+            val valueEnd = tagText.indexOf(quote, startIndex = valueStart)
+            if (valueEnd > valueStart) {
+                return tagText.substring(valueStart, valueEnd)
+            }
+        }
+        return null
+    }
+
+    private fun extractMetaRelayApiKeys(sourceText: String): List<String> {
+        val result = linkedSetOf<String>()
+        var searchFrom = 0
+        while (searchFrom < sourceText.length) {
+            val hit = sourceText.indexOf("antigravity-relay-api-key", startIndex = searchFrom, ignoreCase = true)
+            if (hit < 0) break
+            searchFrom = hit + "antigravity-relay-api-key".length
+            val minTagStart = (hit - MAX_HTML_TAG_SCAN_LENGTH).coerceAtLeast(0)
+            val tagStart = sourceText.lastIndexOf('<', startIndex = hit)
+            if (tagStart < minTagStart) continue
+            if (!sourceText.regionMatches(tagStart, "<meta", 0, 5, ignoreCase = true)) continue
+            if (tagStart + 5 < sourceText.length && isWordChar(sourceText[tagStart + 5])) continue
+            val tagEnd = sourceText.indexOf('>', startIndex = hit)
+            if (tagEnd < 0 || tagEnd - tagStart > MAX_HTML_TAG_SCAN_LENGTH) continue
+            val tag = sourceText.substring(tagStart, tagEnd + 1)
+            val nameAttr = extractHtmlAttribute(tag, "name")?.trim()
+            if (!nameAttr.equals("antigravity-relay-api-key", ignoreCase = true)) continue
+            val contentAttr = extractHtmlAttribute(tag, "content")?.trim().orEmpty()
+            if (contentAttr.length in 8..128 && contentAttr.all(::isMetaOrHeaderKeyChar)) {
+                result.add(contentAttr)
+            }
+        }
+        return result.toList()
+    }
+
+    private fun extractAssignedQuotedValues(
+        sourceText: String,
+        keyToken: String,
+        requireQuotedKey: Boolean,
+        minLen: Int,
+        maxLen: Int,
+        charValidator: (Char) -> Boolean,
+        filterThirdParty: Boolean,
+        excludedNonRelayKeys: MutableSet<String>,
+        out: LinkedHashSet<String>,
+    ) {
+        var searchFrom = 0
+        val tokenLen = keyToken.length
+        while (searchFrom < sourceText.length) {
+            val hit = sourceText.indexOf(keyToken, startIndex = searchFrom, ignoreCase = true)
+            if (hit < 0) break
+            searchFrom = hit + tokenLen
+
+            val beforeChar = if (hit > 0) sourceText[hit - 1] else null
+            val afterIdx = hit + tokenLen
+            val afterChar = if (afterIdx < sourceText.length) sourceText[afterIdx] else null
+            val keyQuoted = (beforeChar == '"' && afterChar == '"') || (beforeChar == '\'' && afterChar == '\'')
+            if (requireQuotedKey && !keyQuoted) continue
+            if (!keyQuoted) {
+                if (beforeChar != null && isWordChar(beforeChar)) continue
+                if (afterChar != null && isWordChar(afterChar)) continue
+            }
+
+            var i = if (keyQuoted) afterIdx + 1 else afterIdx
+            while (i < sourceText.length && sourceText[i].isWhitespace()) i += 1
+            if (i >= sourceText.length || (sourceText[i] != ':' && sourceText[i] != '=')) continue
+            i += 1
+            while (i < sourceText.length && sourceText[i].isWhitespace()) i += 1
+            if (i >= sourceText.length) continue
+            val quote = sourceText[i]
+            if (quote != '"' && quote != '\'') continue
+            val valueStart = i + 1
+            val valueEnd = sourceText.indexOf(quote, startIndex = valueStart)
+            if (valueEnd < 0) continue
+            val len = valueEnd - valueStart
+            if (len !in minLen..maxLen) continue
+            var valid = true
+            for (k in valueStart until valueEnd) {
+                if (!charValidator(sourceText[k])) {
+                    valid = false
+                    break
+                }
+            }
+            if (!valid) continue
+            val value = sourceText.substring(valueStart, valueEnd).trim()
+            if (value.isEmpty()) continue
+            if (filterThirdParty && isNonRelayThirdPartyKeyContext(sourceText, valueStart, valueEnd)) {
+                excludedNonRelayKeys.add(value)
+                continue
+            }
+            if (value !in excludedNonRelayKeys) {
+                out.add(value)
+            }
+        }
+    }
+
+    /**
+     * Extracts ONLY high-confidence Antigravity Relay API keys (`ConfigService.API_KEY` or explicit
+     * `<meta name="antigravity-relay-api-key">`) using a linear O(n) scan with zero regex backtracking.
+     */
+    public fun extractHighConfidenceWebApiKeys(sourceText: String): List<String> {
+        if (sourceText.isBlank()) return emptyList()
+        val ordered = linkedSetOf<String>()
+        var searchFrom = 0
+        while (searchFrom <= sourceText.length - 39) {
+            val idx = sourceText.indexOf("AIza", startIndex = searchFrom)
+            if (idx < 0 || idx + 39 > sourceText.length) break
+            val prevOk = idx == 0 || !isGoogleApiKeyChar(sourceText[idx - 1])
+            val nextOk = idx + 39 == sourceText.length || !isGoogleApiKeyChar(sourceText[idx + 39])
+            if (prevOk && nextOk) {
+                var allValid = true
+                for (k in (idx + 4) until (idx + 39)) {
+                    if (!isGoogleApiKeyChar(sourceText[k])) {
+                        allValid = false
+                        break
+                    }
+                }
+                if (allValid && classifyGoogleApiKeyPrefix(sourceText, idx) == 0) {
+                    ordered.add(sourceText.substring(idx, idx + 39))
+                    searchFrom = idx + 39
+                    continue
+                }
+            }
+            searchFrom = idx + 4
+        }
+        ordered.addAll(extractMetaRelayApiKeys(sourceText))
+        return ordered.toList()
+    }
+
+    public fun extractAllWebApiKeys(sourceText: String): List<String> {
+        if (sourceText.isBlank()) return emptyList()
+        val configServiceKeys = linkedSetOf<String>()
+        val contextualKeys = linkedSetOf<String>()
+        val standaloneKeys = linkedSetOf<String>()
+        val excludedNonRelayKeys = mutableSetOf<String>()
+
+        // Linear O(n) scan anchored on literal "AIza" — avoids Kotlin/Native backtracking regex stalls
+        // on multi-megabyte minified Google Boq HTML/JS bundles.
+        var searchFrom = 0
+        while (searchFrom <= sourceText.length - 39) {
+            val idx = sourceText.indexOf("AIza", startIndex = searchFrom)
+            if (idx < 0 || idx + 39 > sourceText.length) break
+            val prevOk = idx == 0 || !isGoogleApiKeyChar(sourceText[idx - 1])
+            val nextOk = idx + 39 == sourceText.length || !isGoogleApiKeyChar(sourceText[idx + 39])
+            if (prevOk && nextOk) {
+                var allValid = true
+                for (k in (idx + 4) until (idx + 39)) {
+                    if (!isGoogleApiKeyChar(sourceText[k])) {
+                        allValid = false
+                        break
+                    }
+                }
+                if (allValid) {
+                    val value = sourceText.substring(idx, idx + 39)
+                    val tier = classifyGoogleApiKeyPrefix(sourceText, idx)
+                    if (tier == 0) {
+                        configServiceKeys.add(value)
+                    } else if (isNonRelayThirdPartyKeyContext(sourceText, idx, idx + 39)) {
+                        excludedNonRelayKeys.add(value)
+                    } else if (tier == 1) {
+                        contextualKeys.add(value)
+                    } else {
+                        standaloneKeys.add(value)
+                    }
+                    searchFrom = idx + 39
+                    continue
+                }
+            }
+            searchFrom = idx + 4
+        }
+
+        val ordered = linkedSetOf<String>()
         // 0. Exact Antigravity Angular `ConfigService.API_KEY` (highest priority)
-        collect(configServiceApiKeyRegex, filterThirdParty = false)
+        ordered.addAll(configServiceKeys)
         // 1. Contextual Google Boq/Wiz config keys (excluding Feedback & Firebase SDK keys)
-        collect(contextualApiKeyRegex, filterThirdParty = true)
+        for (k in contextualKeys) if (k !in excludedNonRelayKeys) ordered.add(k)
         // 2. Standalone 39-char Google web API keys (excluding Feedback & Firebase SDK keys)
-        collect(googleWebApiKeyRegex, filterThirdParty = true)
+        for (k in standaloneKeys) if (k !in excludedNonRelayKeys) ordered.add(k)
         // 3. Explicit relay metadata tags & test/mock config keys
-        collect(metaNameFirstRegex, filterThirdParty = false)
-        collect(metaContentFirstRegex, filterThirdParty = false)
-        collect(explicitHeaderJsonRegex, filterThirdParty = false)
-        collect(explicitConfigKeyRegex, filterThirdParty = true)
+        ordered.addAll(extractMetaRelayApiKeys(sourceText))
+        extractAssignedQuotedValues(
+            sourceText = sourceText,
+            keyToken = "x-goog-api-key",
+            requireQuotedKey = true,
+            minLen = 8,
+            maxLen = 128,
+            charValidator = ::isMetaOrHeaderKeyChar,
+            filterThirdParty = false,
+            excludedNonRelayKeys = excludedNonRelayKeys,
+            out = ordered,
+        )
+        extractAssignedQuotedValues(
+            sourceText = sourceText,
+            keyToken = "apiKey",
+            requireQuotedKey = false,
+            minLen = 16,
+            maxLen = 128,
+            charValidator = { ch -> !ch.isWhitespace() && ch != '"' && ch != '\'' },
+            filterThirdParty = true,
+            excludedNonRelayKeys = excludedNonRelayKeys,
+            out = ordered,
+        )
+        extractAssignedQuotedValues(
+            sourceText = sourceText,
+            keyToken = "SNlM0e",
+            requireQuotedKey = true,
+            minLen = 16,
+            maxLen = 128,
+            charValidator = { ch -> !ch.isWhitespace() && ch != '"' && ch != '\'' },
+            filterThirdParty = true,
+            excludedNonRelayKeys = excludedNonRelayKeys,
+            out = ordered,
+        )
         return ordered.toList()
     }
 
@@ -250,15 +471,9 @@ public object SapisidHashGenerator {
         val prioritized = mutableListOf<String>()
         val secondary = mutableListOf<String>()
 
-        val allMatches = sequence {
-            yieldAll(scriptSrcRegex.findAll(html))
-            yieldAll(modulePreloadHrefRegex.findAll(html))
-            yieldAll(modulePreloadHrefFirstRegex.findAll(html))
-        }
-
-        for (match in allMatches) {
-            val rawSrc = match.groupValues.getOrNull(1)?.trim()?.replace("&amp;", "&").orEmpty()
-            if (rawSrc.isEmpty()) continue
+        fun considerRawUrl(rawCandidate: String) {
+            val rawSrc = rawCandidate.trim().replace("&amp;", "&")
+            if (rawSrc.isEmpty()) return
             val resolved = when {
                 rawSrc.startsWith("https://", ignoreCase = true) || rawSrc.startsWith("http://", ignoreCase = true) -> rawSrc
                 rawSrc.startsWith("//") -> "$baseScheme:$rawSrc"
@@ -273,8 +488,8 @@ public object SapisidHashGenerator {
                 host == "gstatic.com" ||
                 host.endsWith(".gstatic.com") ||
                 host.endsWith(".googleusercontent.com")
-            if (!isTrustedHost) continue
-            if (!seen.add(resolved)) continue
+            if (!isTrustedHost) return
+            if (!seen.add(resolved)) return
 
             val lowerPathAndQuery = resolved.removePrefix(resolvedOrigin).lowercase()
             val isPriorityBundle = lowerPathAndQuery.contains("antigravity") ||
@@ -292,6 +507,46 @@ public object SapisidHashGenerator {
                 secondary.add(resolved)
             }
         }
+
+        // Linear O(n) `<script ... src="...">` scan (zero regex backtracking)
+        var scriptPos = 0
+        while (scriptPos < html.length) {
+            val tagStart = html.indexOf("<script", startIndex = scriptPos, ignoreCase = true)
+            if (tagStart < 0) break
+            scriptPos = tagStart + 7
+            if (scriptPos < html.length && isWordChar(html[scriptPos])) continue
+            val tagEnd = html.indexOf('>', startIndex = scriptPos)
+            if (tagEnd < 0) break
+            if (tagEnd - tagStart <= MAX_HTML_TAG_SCAN_LENGTH) {
+                val tag = html.substring(tagStart, tagEnd + 1)
+                extractHtmlAttribute(tag, "src")?.let(::considerRawUrl)
+            }
+            scriptPos = tagEnd + 1
+        }
+
+        // Linear O(n) `<link ... rel="modulepreload|preload" ... href="...js">` scan
+        var linkPos = 0
+        while (linkPos < html.length) {
+            val tagStart = html.indexOf("<link", startIndex = linkPos, ignoreCase = true)
+            if (tagStart < 0) break
+            linkPos = tagStart + 5
+            if (linkPos < html.length && isWordChar(html[linkPos])) continue
+            val tagEnd = html.indexOf('>', startIndex = linkPos)
+            if (tagEnd < 0) break
+            if (tagEnd - tagStart <= MAX_HTML_TAG_SCAN_LENGTH) {
+                val tag = html.substring(tagStart, tagEnd + 1)
+                val rel = extractHtmlAttribute(tag, "rel")?.trim().orEmpty()
+                if (rel.equals("modulepreload", ignoreCase = true) || rel.equals("preload", ignoreCase = true)) {
+                    val href = extractHtmlAttribute(tag, "href")?.trim().orEmpty()
+                    val pathWithoutQuery = href.substringBefore('?').substringBefore('#').lowercase()
+                    if (pathWithoutQuery.endsWith(".js") || pathWithoutQuery.endsWith(".mjs")) {
+                        considerRawUrl(href)
+                    }
+                }
+            }
+            linkPos = tagEnd + 1
+        }
+
         return (prioritized + secondary).take(limit)
     }
 

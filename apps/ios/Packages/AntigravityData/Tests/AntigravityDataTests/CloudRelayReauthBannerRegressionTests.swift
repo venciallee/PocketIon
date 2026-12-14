@@ -500,6 +500,216 @@ final class CloudRelayReauthBannerRegressionTests: XCTestCase {
             "Diagnostic must record sync:skipBudget, got: \(budgetClient.currentHandshakeDiagnostic())"
         )
     }
+
+    func testSwiftDiscoverKeyFetchesBootstrapJsWhenHtmlHasTwoBlockedWizKeysAndClearsStaleKeyOnKeyErr504() async throws {
+        let blockedWizKey1 = "AI" + "zaSyWIZBLOCKEDKEY11111111111111111111"
+        let blockedWizKey2 = "AI" + "zaSyWIZBLOCKEDKEY22222222222222222222"
+        let realConfigKey = "AI" + "zaSyREALBOQCFGKEY33333333333333333333"
+        let hostUuid = "a1b2c3d4-0001-4000-8000-000000000099-v2"
+        let relayEndpoint = "https://antigravity.google.com/r/\(hostUuid)"
+
+        let padding = String(
+            repeating: "<link rel=\"stylesheet\" href=\"/static/style.css\"><meta name=\"viewport\" content=\"width=device-width\">",
+            count: 1500
+        )
+        let htmlPayload = """
+            <html><head>
+            \(padding)
+            <script>window.WIZ_global_data={"WIu0Nc":"\(blockedWizKey1)","QrtxK":"\(blockedWizKey2)"};</script>
+            <link rel="modulepreload" href="/_/boq-jetski/_/js/main_bundle.mjs">
+            </head><body></body></html>
+            """
+        let jsPayload = "var pad='\(String(repeating: "x", count: 200_000))';_.Zg.ConfigService.API_KEY=\"\(realConfigKey)\";"
+
+        XCTAssertEqual(SAPISIDHashGenerator.extractAllWebApiKeys(from: htmlPayload), [blockedWizKey1, blockedWizKey2])
+        XCTAssertTrue(SAPISIDHashGenerator.extractHighConfidenceWebApiKeys(from: htmlPayload).isEmpty)
+        XCTAssertEqual(SAPISIDHashGenerator.extractHighConfidenceWebApiKeys(from: jsPayload), [realConfigKey])
+
+        let jsCounter = RenewalCallCounter()
+        ReauthRelayMockURLProtocol.box.set { req in
+            let url = req.url ?? URL(string: relayEndpoint)!
+            if url.path.hasSuffix("/ListInstances") {
+                let apiKey = req.value(forHTTPHeaderField: "X-Goog-Api-Key") ?? ""
+                if apiKey == realConfigKey {
+                    let body = """
+                    [[["\(hostUuid)",["dev-workstation-alpha","2.36.0",true],1,[1740000000,0]]],5]
+                    """
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(body.utf8))
+                } else {
+                    let body = "[7,\"Requests to this API devtools_jetski_boq_api_proto.ApiService method ListInstances are blocked.\"]"
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 403,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(body.utf8))
+                }
+            }
+            if url.path.hasSuffix("/main_bundle.mjs") {
+                Task { await jsCounter.increment() }
+                let http = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/javascript"]
+                )!
+                return (http, Data(jsPayload.utf8))
+            }
+            if url.path == "/r/\(hostUuid)" || url.path == "/" {
+                let http = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "text/html"]
+                )!
+                return (http, Data(htmlPayload.utf8))
+            }
+            let http = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (http, Data("{}".utf8))
+        }
+        defer { ReauthRelayMockURLProtocol.box.set(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ReauthRelayMockURLProtocol.self]
+        let mockSession = URLSession(configuration: config)
+        defer { mockSession.invalidateAndCancel() }
+
+        let client = AntigravityRPCClient(
+            host: RemoteHostInstance(
+                instanceId: hostUuid,
+                hostname: "Antigravity Desktop",
+                channel: .cloudRelay,
+                endpointURL: URL(string: relayEndpoint)!,
+                isOnline: true
+            ),
+            sessionCookie: "SAPISID=fresh_sap; SID=fresh_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: blockedWizKey1,
+            urlSession: mockSession
+        )
+
+        let handshake = try await client.verifyConnection(allowCrossHostFallback: true)
+        XCTAssertEqual(handshake.resolvedHostname, "dev-workstation-alpha")
+        XCTAssertEqual(handshake.resolvedRelayApiKey, realConfigKey)
+        XCTAssertTrue(
+            client.currentHandshakeDiagnostic().contains("discoverKey:js("),
+            "Diagnostic must record bootstrap JS inspection, got: \(client.currentHandshakeDiagnostic())"
+        )
+
+        // Verify store clears stale cached origin API key on 504 with keyErr trace and forwards cancel to KMP engine.
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-keyerr-504-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let secretStore = InMemorySecretStore()
+        await secretStore.saveRelayWebApiKey(blockedWizKey1, forOrigin: "https://antigravity.google.com")
+        let keyErrEngine = KeyErr504AndCancelSpyKmpEngineDouble()
+        let store = await MainActor.run {
+            let s = AntigravitySessionStore.makeLiveStore(
+                projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+                secretStore: secretStore,
+                preferencesStore: InMemoryPreferencesStore()
+            )
+            s.kmpEngine = keyErrEngine
+            return s
+        }
+        defer {
+            Task { @MainActor in store.suspendNetworkingForBackground() }
+        }
+        let ok = await store.connectCloudRelay(
+            relayURLString: relayEndpoint,
+            sessionCookie: "SAPISID=fresh_sap; SID=fresh_sid",
+            authUser: "0"
+        )
+        XCTAssertFalse(ok)
+        let remainingKey = await secretStore.loadRelayWebApiKey(forOrigin: "https://antigravity.google.com")
+        XCTAssertNil(remainingKey, "Stale origin relay API key must be cleared after a 504 handshake containing keyErr")
+
+        await MainActor.run {
+            store.cancelPendingConnectionAttempt()
+        }
+        XCTAssertTrue(keyErrEngine.didCancelPendingAttempt, "Store cancelPendingConnectionAttempt must cancel KMP engine too")
+    }
+}
+
+private final class KeyErr504AndCancelSpyKmpEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {
+    var didCancelPendingAttempt = false
+    nonisolated var engineName: String { "KeyErr504Spy" }
+    nonisolated var isSummaryStreamHealthy: Bool { false }
+    nonisolated var isUsingShortPollingFallback: Bool { false }
+    nonisolated var connectionDiagnosticsReport: String { "" }
+    nonisolated var hasActiveBackendClient: Bool { false }
+    nonisolated var lastHandshakeDiagnostic: String { "trace=list(u=0):http403->list(u=0):keyErr->discoverKey:start" }
+
+    func cancelPendingConnectionAttempt() {
+        didCancelPendingAttempt = true
+    }
+
+    func connectDirectLan(
+        endpointURLString: String,
+        csrfToken: String,
+        certSHA256: String?,
+        hostName: String,
+        isRestoringSavedSession: Bool
+    ) async throws -> BackendHandshakeResult {
+        throw AntigravityRPCError.invalidEndpoint
+    }
+
+    func connectCloudRelay(
+        relayURLString: String,
+        sessionCookie: String,
+        authUser: String?,
+        resolvedInstanceUuid: String?,
+        relayApiKey: String?,
+        hostName: String,
+        isRestoringSavedSession: Bool,
+        strictTargetMatch: Bool
+    ) async throws -> BackendHandshakeResult {
+        throw AntigravityRPCError.httpError(
+            statusCode: 504,
+            body: "Cloud Relay handshake timed out after 22s. [trace=list(u=0):keyErr@225ms->discoverKey:start@225ms]"
+        )
+    }
+
+    func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+        throw AntigravityRPCError.invalidEndpoint
+    }
+    func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult {
+        throw AntigravityRPCError.invalidEndpoint
+    }
+    func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+    func preloadSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?, requireRemoteRefresh: Bool) async throws -> [CascadeStep] { [] }
+    func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
+    func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult {
+        KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: false, queuedInOutbox: false)
+    }
+    func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload {
+        throw AntigravityRPCError.interactionRejected
+    }
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+    func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AutomationItem]? { nil }
+    func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+    func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
+    func onBackground() {}
+    func onForeground() async {}
+    func ensureSummaryStreamRunning(forceRestart: Bool) async -> Bool { false }
+    func stopSummaryStream() {}
+    func disconnectAndClearCredentials() async {}
+    func fetchUserDisplayName() async -> String? { nil }
+    func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? { nil }
 }
 
 private actor RenewalCallCounter {

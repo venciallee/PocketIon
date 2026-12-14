@@ -1660,6 +1660,7 @@ public struct RemotePairingViewController: View {
     private func handleScannedQRValue(_ raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        store.connectionErrorText = nil
         if RemoteHostInstance.isDirectLANPairingURI(trimmed) {
             Task {
                 let ok = await store.connectWithPairingURI(trimmed, fallbackCookie: "")

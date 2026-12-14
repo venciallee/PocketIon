@@ -585,10 +585,14 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Zero-secret stage-by-stage diagnostic breadcrumb from the active or latest KMP handshake attempt.
     var lastHandshakeDiagnostic: String { get }
+
+    /// Cancels any in-flight KMP handshake coroutine and resets connecting state immediately.
+    func cancelPendingConnectionAttempt()
 }
 
 public extension AntigravityKmpEnginePort {
     var lastHandshakeDiagnostic: String { "" }
+    func cancelPendingConnectionAttempt() {}
     var supportsNativePinSync: Bool { false }
     var supportsNativeCustomizations: Bool { false }
     var supportsNativePermissionSync: Bool { false }
