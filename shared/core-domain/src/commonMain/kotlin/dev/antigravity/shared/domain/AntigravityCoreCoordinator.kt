@@ -6768,18 +6768,18 @@ public class AntigravityCoreCoordinator(
 
     @Throws(Throwable::class)
     public suspend fun onForeground() {
+        isAppInForegroundState.value = true
+        connectionStore.onForeground()
         withContext(workDispatcher) {
             onForegroundInternal()
         }
     }
 
     private suspend fun onForegroundInternal() {
-        isAppInForegroundState.value = true
         val backgroundedAt = lastBackgroundedAtMs
         lastBackgroundedAtMs = null
         val backgroundElapsedMs = backgroundedAt?.let { (currentTimeMillis() - it).coerceAtLeast(0L) } ?: Long.MAX_VALUE
         markLiveTasksAcknowledged()
-        connectionStore.onForeground()
         if (isVerificationMode) return
         if (backgroundElapsedMs >= 15_000L) {
             chatStore.markAllFreshnessStaleForRevalidation()
@@ -6839,10 +6839,14 @@ public class AntigravityCoreCoordinator(
                     }
                     replayPendingOutbox()
                     scheduleConversationPreload()
-                    resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
+                    if (activeForegroundSyncCount.value == 0) {
+                        resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
+                    }
                 } else if (client != null && host != null && conn.isCloudOnline) {
                     replayPendingOutbox()
-                    resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
+                    if (activeForegroundSyncCount.value == 0) {
+                        resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
+                    }
                 }
                 return
             }

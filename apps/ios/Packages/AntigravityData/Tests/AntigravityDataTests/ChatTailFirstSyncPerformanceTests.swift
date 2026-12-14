@@ -8,13 +8,36 @@ final class ChatTailFirstSyncPerformanceTests: XCTestCase {
         nonisolated let engineName: String = "DeltaRecordingKmpEngine"
         var deltaRequests: [(cascadeId: String, startIndex: Int, knownStepCount: Int)] = []
         var forceSyncRequests: [String] = []
+        var refreshLatestRequests: [String] = []
         var syncRequests: [String] = []
+        var resetPoolCallCount: Int = 0
         var deltaStepsToReturn: [CascadeStep] = []
         var fullStepsToReturn: [CascadeStep] = []
+        private var gatePoolReset: Bool = false
+        private var poolResetEntered: Bool = false
+        private var poolResetWaiters: [CheckedContinuation<Void, Never>] = []
 
         func configure(delta: [CascadeStep], full: [CascadeStep]) {
             deltaStepsToReturn = delta
             fullStepsToReturn = full
+        }
+
+        func enablePoolResetGate() {
+            gatePoolReset = true
+            poolResetEntered = false
+        }
+
+        func hasEnteredPoolReset() -> Bool {
+            poolResetEntered
+        }
+
+        func releasePoolResetGate() {
+            gatePoolReset = false
+            let waiters = poolResetWaiters
+            poolResetWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume()
+            }
         }
 
         func connectDirectLan(
@@ -135,6 +158,26 @@ final class ChatTailFirstSyncPerformanceTests: XCTestCase {
         ) async throws -> [CascadeStep] {
             forceSyncRequests.append(cascadeId)
             return fullStepsToReturn
+        }
+
+        func refreshLatestSteps(
+            cascadeId: String,
+            knownStepCount: Int,
+            isCloud: Bool,
+            instanceUuidOverride: String?
+        ) async throws -> [CascadeStep] {
+            refreshLatestRequests.append(cascadeId)
+            return fullStepsToReturn
+        }
+
+        func resetTransportConnectionPool(reason: String, force: Bool) async {
+            resetPoolCallCount += 1
+            if gatePoolReset {
+                poolResetEntered = true
+                await withCheckedContinuation { continuation in
+                    poolResetWaiters.append(continuation)
+                }
+            }
         }
     }
 
@@ -582,5 +625,179 @@ final class ChatTailFirstSyncPerformanceTests: XCTestCase {
         XCTAssertEqual(deltas.first?.startIndex, 99)
         XCTAssertTrue(fullForces.isEmpty, "Push wake must not fall back to full 0..N forceSyncSteps when delta succeeds")
         XCTAssertEqual(store.stepsByCascadeId[cid]?.last?.plannerResponse?.response, "Live pushed reply #100")
+    }
+
+    @MainActor
+    func testDynamicIslandUncachedPrioritizedTapUsesTailFirstRefreshLatestStepsNotFullForceSync() async throws {
+        let cid = "dyn-island-uncached-large"
+        let engine = DeltaRecordingKmpEngine()
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.kmpEngine = engine
+        store.activeHost = RemoteHostInstance(
+            instanceId: "inst-demo-mac",
+            hostname: "Dev Mac",
+            version: "2.38.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/inst-demo-mac")!,
+            isOnline: true
+        )
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "inst-demo-mac", name: "Dev Mac", version: "2.38.0", status: .connected)
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Chat Page Scrolling Lag Trace",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 250,
+                updatedAt: Date(),
+                originInstanceUuid: "inst-demo-mac",
+                originHostName: "Dev Mac",
+                hasResolvedTitle: true
+            )
+        ]
+        store.stepsByCascadeId.removeValue(forKey: cid)
+        let tailSlice = (202..<250).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Tail step #\(idx)")
+            )
+        }
+        await engine.configure(delta: [], full: tailSlice)
+
+        store.selectCascade(cid, prioritizeLatestRefresh: true)
+        XCTAssertTrue(store.isSyncingLatestSteps)
+
+        for _ in 0..<80 where store.isSyncingLatestSteps || (store.stepsByCascadeId[cid]?.isEmpty ?? true) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        let refreshCalls = await engine.refreshLatestRequests
+        let fullForceCalls = await engine.forceSyncRequests
+        XCTAssertEqual(refreshCalls, [cid], "Dynamic Island prioritized tap on uncached chat must use tail-first refreshLatestSteps")
+        XCTAssertTrue(fullForceCalls.isEmpty, "Dynamic Island prioritized tap must NOT trigger full 0..N forceSyncSteps")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Syncing latest indicator must clear once tail steps load")
+        XCTAssertEqual(store.stepsByCascadeId[cid]?.last?.stepIndex, 249)
+    }
+
+    @MainActor
+    func testDynamicIslandDeepLinkDuringTransportPoolResetAndConcurrentResumeLoadsStepsCleanly() async throws {
+        let cid = "dyn-island-mid-reset"
+        let engine = DeltaRecordingKmpEngine()
+        await engine.enablePoolResetGate()
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.kmpEngine = engine
+        store.activeHost = RemoteHostInstance(
+            instanceId: "inst-demo-mac",
+            hostname: "Dev Mac",
+            version: "2.38.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/inst-demo-mac")!,
+            isOnline: true
+        )
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: "inst-demo-mac", name: "Dev Mac", version: "2.38.0", status: .connected)
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Mid Reset Deep Link",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 120,
+                updatedAt: Date(),
+                originInstanceUuid: "inst-demo-mac",
+                originHostName: "Dev Mac",
+                hasResolvedTitle: true
+            )
+        ]
+        store.activeRoute = .tabRoot
+        store.stepsByCascadeId.removeValue(forKey: cid)
+        let tailSlice = (80..<120).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Recovered step #\(idx)")
+            )
+        }
+        await engine.configure(delta: [], full: tailSlice)
+
+        store.suspendNetworkingForBackground()
+        store.lastBackgroundedAt = Date().addingTimeInterval(-60)
+        XCTAssertTrue(store.isNetworkingSuspended)
+
+        // Start foreground resume (from scenePhase == .active while still on .tabRoot)
+        let resumeTask1 = Task { @MainActor in
+            await store.resumeNetworkingFromForeground()
+        }
+        for _ in 0..<80 where !(await engine.hasEnteredPoolReset()) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let enteredPoolReset = await engine.hasEnteredPoolReset()
+        XCTAssertTrue(enteredPoolReset)
+
+        // Dynamic Island onOpenURL arrives mid-pool-reset and triggers a second concurrent resume
+        store.selectCascade(cid, prioritizeLatestRefresh: true)
+        XCTAssertTrue(store.isSyncingLatestSteps, "Indicator stays active while transport reset finishes")
+        let resumeTask2 = Task { @MainActor in
+            await store.resumeNetworkingFromForeground()
+        }
+
+        await engine.releasePoolResetGate()
+        await resumeTask1.value
+        await resumeTask2.value
+
+        for _ in 0..<80 where store.isSyncingLatestSteps || (store.stepsByCascadeId[cid]?.isEmpty ?? true) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        let resetCount = await engine.resetPoolCallCount
+        let refreshCalls = await engine.refreshLatestRequests
+        XCTAssertEqual(resetCount, 1, "Concurrent foreground resumes must coalesce to a single transport pool reset")
+        XCTAssertFalse(refreshCalls.isEmpty, "Deep-linked chat arriving mid-reset must execute refreshLatestSteps once reset completes")
+        XCTAssertFalse(store.isSyncingLatestSteps, "Syncing indicator must clear after steps arrive")
+        XCTAssertEqual(store.stepsByCascadeId[cid]?.last?.stepIndex, 119)
+    }
+
+    @MainActor
+    func testBackgroundGraceSuspensionDoesNotSuspendWhenAlreadyForegrounded() async throws {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isAppInForeground = false
+        store.shortBackgroundGraceSeconds = 0.05
+
+        var didInvokeCallback = false
+        store.scheduleBackgroundSuspensionWithGrace {
+            didInvokeCallback = true
+        }
+        // User immediately re-enters foreground via Dynamic Island before grace timer fires
+        store.isAppInForeground = true
+
+        for _ in 0..<80 where !didInvokeCallback {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(didInvokeCallback)
+        XCTAssertFalse(
+            store.isNetworkingSuspended,
+            "Deferred background grace expiration must never suspend networking once the app is already in foreground"
+        )
     }
 }

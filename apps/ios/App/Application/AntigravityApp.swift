@@ -121,10 +121,12 @@ public struct AntigravityApp: App {
                 #if canImport(UIKit)
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                     guard activeVerifyCase == nil && activeShowcaseCase == nil else { return }
+                    store.isAppInForeground = false
                     ShortBackgroundGraceCoordinator.shared.cancel(store: store)
                     LiveActivityCoordinator.shared.stopBackgroundLiveSync(
                         markPaused: true,
                         invokeSuspend: true,
+                        allowWhenForeground: true,
                         fallbackSuspend: { store.suspendNetworkingForBackground() }
                     )
                 }
@@ -288,9 +290,11 @@ public struct AntigravityApp: App {
                         && store.isDeviceNetworkReachable {
                         store.isSyncingLatestSteps = true
                     }
-                    // While networking is suspended, `resumeNetworkingFromForeground()` below performs the
-                    // single post-restore sync, so never fire a doomed duplicate sync here.
+                    // While networking is suspended or foreground resume is resetting the transport pool,
+                    // `resumeNetworkingFromForeground()` below performs the single post-restore sync,
+                    // so never fire a doomed duplicate sync here.
                     if !store.isNetworkingSuspended
+                        && !store.isResumingForegroundNetworking
                         && (!store.hasActiveStepSync(for: cid) || returnedFromBackground || store.isSyncingLatestSteps) {
                         store.syncStepsForCascade(
                             cid,
@@ -363,23 +367,34 @@ public struct AntigravityApp: App {
                 }
                 return
             case "cascade", "c":
+                ShortBackgroundGraceCoordinator.shared.cancel(store: store)
+                store.isAppInForeground = true
                 LiveActivityCoordinator.shared.setAppForeground(true, store: store)
                 if !pathId.isEmpty {
                     NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: pathId)
                     store.selectCascade(pathId, prioritizeLatestRefresh: true)
                 }
+                resumeForegroundNetworkingIfNeededAfterDeepLink()
                 return
             case "changes", "diff":
+                ShortBackgroundGraceCoordinator.shared.cancel(store: store)
+                store.isAppInForeground = true
+                LiveActivityCoordinator.shared.setAppForeground(true, store: store)
                 if !pathId.isEmpty {
                     store.selectCascade(pathId)
                 }
                 store.activeRoute = .turnDiffReview
+                resumeForegroundNetworkingIfNeededAfterDeepLink()
                 return
             case "artifact", "plan":
+                ShortBackgroundGraceCoordinator.shared.cancel(store: store)
+                store.isAppInForeground = true
+                LiveActivityCoordinator.shared.setAppForeground(true, store: store)
                 if !pathId.isEmpty {
                     store.selectCascade(pathId)
                 }
                 store.activeRoute = .planReview
+                resumeForegroundNetworkingIfNeededAfterDeepLink()
                 return
             default:
                 break
@@ -437,6 +452,22 @@ public struct AntigravityApp: App {
                     activeStore.activeRoute = .pairingSettings
                 }
             }
+        }
+    }
+
+    @MainActor
+    private func resumeForegroundNetworkingIfNeededAfterDeepLink() {
+        guard activeVerifyCase == nil && activeShowcaseCase == nil && !store.isVerificationMode else { return }
+        guard store.isNetworkingSuspended
+            || (store.isInitialSessionCheckComplete && !store.isConnectingToBackend && store.hasPairedBackend && !store.isLiveBackendConnected) else {
+            return
+        }
+        let activeStore = store
+        Task {
+            await activeStore.consumePendingLiveActivityActions()
+            await activeStore.resumeNetworkingFromForeground()
+            LiveActivityCoordinator.shared.setAppForeground(true, store: activeStore)
+            WatchConnectivityBridge.shared.sync(with: activeStore, immediate: true)
         }
     }
 
@@ -589,7 +620,9 @@ private final class ShortBackgroundGraceCoordinator {
         endTaskIfNeeded()
         let taskId = UIApplication.shared.beginBackgroundTask(withName: "PocketIonShortBackgroundGrace") {
             Task { @MainActor in
-                store.suspendNetworkingForBackground()
+                if !store.isAppInForeground {
+                    store.suspendNetworkingForBackground()
+                }
                 ShortBackgroundGraceCoordinator.shared.endTaskIfNeeded()
             }
         }

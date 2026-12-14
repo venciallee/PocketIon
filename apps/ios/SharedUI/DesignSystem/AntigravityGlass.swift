@@ -175,13 +175,11 @@ public struct AntigravityRunningArcIndicatorView: View {
                         style: StrokeStyle(lineWidth: arcWidth, lineCap: .round)
                     )
                     .frame(width: size, height: size)
-                    .rotationEffect(.degrees(isSpinning ? 275.0 : -85.0))
-                    .animation(
-                        .linear(duration: 1.33).repeatForever(autoreverses: false),
-                        value: isSpinning
-                    )
+                    .animation(.linear(duration: 1.33).repeatForever(autoreverses: false)) { content in
+                        content.rotationEffect(.degrees(isSpinning ? 275.0 : -85.0))
+                    }
             }
-            .onAppear {
+            .task {
                 isSpinning = true
             }
         }
@@ -247,12 +245,10 @@ public struct AntigravityThinSpinnerView: View {
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .frame(width: size, height: size)
-                .rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
-                .animation(
-                    .linear(duration: 0.95).repeatForever(autoreverses: false),
-                    value: isSpinning
-                )
-                .onAppear {
+                .animation(.linear(duration: 0.95).repeatForever(autoreverses: false)) { content in
+                    content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
+                }
+                .task {
                     isSpinning = true
                 }
         }

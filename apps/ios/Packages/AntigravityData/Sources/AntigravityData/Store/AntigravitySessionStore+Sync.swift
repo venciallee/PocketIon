@@ -2334,7 +2334,7 @@ extension AntigravitySessionStore {
         pendingStreamResyncCascadeId = nil
         stepSyncGeneration &+= 1
         let generation = stepSyncGeneration
-        guard !isNetworkingSuspended else {
+        guard !isNetworkingSuspended && !isResettingTransportForForegroundResume else {
             isLoadingSteps = false
             if !showLatestSyncIndicator {
                 isSyncingLatestSteps = false
@@ -2805,6 +2805,16 @@ extension AntigravitySessionStore {
                                instanceUuidOverride: originUuid
                            ) {
                             remoteSteps = deltaMerged
+                        } else if (showLatestSyncIndicator || (bypassIdleCache && !useForceOnThisAttempt)) && attempts == 1 {
+                            // Prioritized Dynamic Island / notification / foreground-resume refreshes must bypass
+                            // 0-RTT idle caches while staying tail-first (`preferTailOnly = true`) so large uncached
+                            // chats paint in 1 RTT instead of blocking on a multi-MB `0..N` full-history download.
+                            remoteSteps = try await engine.refreshLatestSteps(
+                                cascadeId: cascadeId,
+                                knownStepCount: knownCount,
+                                isCloud: summaryIsCloud,
+                                instanceUuidOverride: originUuid
+                            )
                         } else if useForceOnThisAttempt || (bypassIdleCache && attempts == 1) {
                             remoteSteps = try await engine.forceSyncSteps(
                                 cascadeId: cascadeId,

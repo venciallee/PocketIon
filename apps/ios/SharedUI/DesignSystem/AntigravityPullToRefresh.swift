@@ -177,13 +177,11 @@ private struct AntigravitySpinningRefreshArcView: View {
                     style: StrokeStyle(lineWidth: 2.1, lineCap: .round)
                 )
                 .frame(width: 18, height: 18)
-                .rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
-                .animation(
-                    .linear(duration: 0.95).repeatForever(autoreverses: false),
-                    value: isSpinning
-                )
+                .animation(.linear(duration: 0.95).repeatForever(autoreverses: false)) { content in
+                    content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
+                }
         }
-        .onAppear {
+        .task {
             isSpinning = true
         }
     }

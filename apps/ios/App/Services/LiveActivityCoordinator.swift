@@ -162,6 +162,7 @@ public final class LiveActivityCoordinator {
         markPaused: Bool,
         invokeSuspend: Bool,
         isExpiration: Bool = false,
+        allowWhenForeground: Bool = false,
         fallbackSuspend: (@MainActor () -> Void)? = nil
     ) {
         backgroundSyncTask?.cancel()
@@ -170,7 +171,7 @@ public final class LiveActivityCoordinator {
         let suspendCallback = backgroundSuspendCallback
         backgroundSuspendCallback = nil
 
-        if invokeSuspend {
+        if invokeSuspend && (allowWhenForeground || !isAppInForeground) {
             if let suspendCallback {
                 suspendCallback()
             } else {

@@ -268,6 +268,13 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep]
 
+    func refreshLatestSteps(
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep]
+
     func loadEarlierHistoryPage(
         cascadeId: String,
         beforeStepIndex: Int,
@@ -851,6 +858,20 @@ public extension AntigravityKmpEnginePort {
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep] {
         try await syncSteps(
+            cascadeId: cascadeId,
+            knownStepCount: knownStepCount,
+            isCloud: isCloud,
+            instanceUuidOverride: instanceUuidOverride
+        )
+    }
+
+    func refreshLatestSteps(
+        cascadeId: String,
+        knownStepCount: Int,
+        isCloud: Bool,
+        instanceUuidOverride: String?
+    ) async throws -> [CascadeStep] {
+        try await forceSyncSteps(
             cascadeId: cascadeId,
             knownStepCount: knownStepCount,
             isCloud: isCloud,

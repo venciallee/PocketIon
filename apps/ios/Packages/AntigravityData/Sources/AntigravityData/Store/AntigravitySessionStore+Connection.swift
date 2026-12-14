@@ -1971,11 +1971,16 @@ extension AntigravitySessionStore {
             onSuspended?()
             return
         }
+        let wasBackgroundedAtSchedule = !isAppInForeground
         recordConnectionDiagnostic(code: "bg-grace-start", detail: "Holding warm connection for \(Int(grace))s")
         pendingBackgroundSuspensionTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
             guard let self, !Task.isCancelled else { return }
             self.pendingBackgroundSuspensionTask = nil
+            guard !(wasBackgroundedAtSchedule && self.isAppInForeground) else {
+                onSuspended?()
+                return
+            }
             self.suspendNetworkingForBackground()
             onSuspended?()
         }
@@ -2015,6 +2020,9 @@ extension AntigravitySessionStore {
         lastBackgroundedAt = Date()
         flushPendingStepsPersistence()
         isNetworkingSuspended = true
+        foregroundResumeTask?.cancel()
+        foregroundResumeTask = nil
+        isResettingTransportForForegroundResume = false
         recordConnectionDiagnostic(code: "bg-suspend", detail: "Suspended streams and timers for background")
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
@@ -2049,6 +2057,36 @@ extension AntigravitySessionStore {
     public func resumeNetworkingFromForeground() async {
         cancelPendingBackgroundSuspension()
         guard !isVerificationMode else { return }
+        if let existingTask = foregroundResumeTask {
+            await existingTask.value
+            if !isNetworkingSuspended,
+               !isResettingTransportForForegroundResume,
+               case .cascadeChat(let cid) = activeRoute,
+               !cid.isEmpty,
+               !isUnsentLocalNewConversation(cid),
+               !hasActiveStepSync(for: cid),
+               (isSyncingLatestSteps || (stepsByCascadeId[cid] ?? []).isEmpty) {
+                syncStepsForCascade(
+                    cid,
+                    pollUntilIdle: true,
+                    forceRefresh: (stepsByCascadeId[cid] ?? []).isEmpty,
+                    showLatestSyncIndicator: isSyncingLatestSteps
+                )
+            }
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performResumeNetworkingFromForeground()
+        }
+        foregroundResumeTask = task
+        await task.value
+        if foregroundResumeTask == task {
+            foregroundResumeTask = nil
+        }
+    }
+
+    private func performResumeNetworkingFromForeground() async {
         let wasSuspended = isNetworkingSuspended
         let backgroundElapsed = lastBackgroundedAt.map { Date().timeIntervalSince($0) } ?? .infinity
         lastBackgroundedAt = nil
@@ -2094,9 +2132,20 @@ extension AntigravitySessionStore {
         let didResetPoolEarly = wasSuspended && hasPairedBackend && isDeviceNetworkReachable
             && !keepsWarmPoolOnBriefResume
         if didResetPoolEarly {
+            isResettingTransportForForegroundResume = true
+            defer { isResettingTransportForForegroundResume = false }
             await kmpEngine?.resetTransportConnectionPool(reason: "foreground", force: true)
             await rpcClient?.resetTransportConnectionPool(reason: "foreground", force: true)
         }
+
+        // Re-check `activeRoute` after awaiting pool reset so a Dynamic Island / notification
+        // deep link that arrived mid-reset immediately launches its prioritized step sync.
+        let resolvedForegroundChatCascadeId: String? = {
+            if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty, !isUnsentLocalNewConversation(cid) {
+                return cid
+            }
+            return foregroundChatCascadeId
+        }()
 
         // Only resume step sync here when a live client is already active. When a full session restore
         // is needed, wait for restore to finish (below) so we don't fire a doomed sync only to cancel and
@@ -2104,7 +2153,7 @@ extension AntigravitySessionStore {
         let needsSessionRestore = hasPairedBackend
             && !isConnectingToBackend
             && (rpcClient == nil || (kmpEngine?.hasActiveBackendClient == false))
-        if let cid = foregroundChatCascadeId, !needsSessionRestore {
+        if let cid = resolvedForegroundChatCascadeId, !needsSessionRestore {
             let isEmpty = (stepsByCascadeId[cid] ?? []).isEmpty
             syncStepsForCascade(
                 cid,
@@ -3873,6 +3922,7 @@ extension AntigravitySessionStore {
         startKmpConnectionStateSubscriptionIfNeeded()
         startSummarySubscriptionStream()
         let canSyncActiveChat = hostOnline
+            || isSummaryHostOnline(activeSummary)
             || (isActiveSessionCloud && isCloudRelay && cloudOnline && isDeviceNetworkReachable)
         if canSyncActiveChat && !activeCascadeId.isEmpty && isViewingActiveChat {
             syncStepsForCascade(

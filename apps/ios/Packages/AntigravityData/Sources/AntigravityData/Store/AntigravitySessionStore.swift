@@ -1088,6 +1088,12 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var isSleepingBetweenStepPolls: Bool = false
     @ObservationIgnored internal var pendingStreamResyncCascadeId: String? = nil
     @ObservationIgnored internal var pendingPrioritizedRefreshCascadeId: String? = nil
+    @ObservationIgnored internal var foregroundResumeTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var isResettingTransportForForegroundResume: Bool = false
+    /// True while a foreground networking resume (`resumeNetworkingFromForeground`) is in flight.
+    public var isResumingForegroundNetworking: Bool {
+        foregroundResumeTask != nil
+    }
     @ObservationIgnored internal var inFlightPreloadTasksByCascadeId: [String: Task<[CascadeStep], Never>] = [:]
     internal struct PendingOptimisticUserTurn: Sendable {
         var id: String
