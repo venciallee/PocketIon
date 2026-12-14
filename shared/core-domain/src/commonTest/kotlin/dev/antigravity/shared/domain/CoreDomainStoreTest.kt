@@ -10686,10 +10686,9 @@ class CoreDomainStoreTest {
 
             val coordinator = AntigravityCoreCoordinator(
                 secretStore = InMemorySecretStore(),
-                networkMonitor = NoopNetworkReachabilityMonitor(),
-                powerStateProvider = StaticPowerStateProvider(),
                 preferencesStore = InMemoryPreferencesStore(),
                 projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
                 enableForegroundHeartbeatLoop = false,
                 enablePostConnectHydration = false,
                 clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
