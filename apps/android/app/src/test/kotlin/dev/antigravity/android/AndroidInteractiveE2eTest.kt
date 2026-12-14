@@ -5515,11 +5515,8 @@ class AndroidInteractiveE2eTest {
             isCloudOnline = true,
         )
         coordinator.connectionStore.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.AllHosts)
-        coordinator.workspaceStore.replaceProjects(
-            projects = listOf(projHostA, projHostBEmpty, cloudProj),
-            selectedProjectId = projHostA.id,
-        )
-        coordinator.syncStore.seedVerificationSnapshot(
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
             projects = listOf(projHostA, projHostBEmpty, cloudProj),
             summaries = listOf(
                 dev.antigravity.shared.model.CascadeSummary(
