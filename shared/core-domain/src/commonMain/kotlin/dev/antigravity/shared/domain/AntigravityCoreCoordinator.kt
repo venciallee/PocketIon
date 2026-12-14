@@ -3249,8 +3249,8 @@ public class AntigravityCoreCoordinator(
                                 runPreloadWorkers()
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: Throwable) {
-                                AntigravityLogger.warn("Preload", "Conversation preload worker failed: ${e.message}")
+                            } catch (_: Throwable) {
+                                // Never allow background preloader failures to crash the app.
                             }
                         }
                     }
