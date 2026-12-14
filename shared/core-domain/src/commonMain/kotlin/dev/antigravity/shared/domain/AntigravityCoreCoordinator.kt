@@ -7822,7 +7822,7 @@ public class AntigravityCoreCoordinator(
                 if (conn.isConnecting ||
                     conn.isNetworkingSuspended ||
                     !conn.isDeviceNetworkReachable ||
-                    (conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && conn.requiresCloudSignIn)
+                    (conn.requiresCloudSignIn && (conn.activeHost == null || conn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
                 ) {
                     return@launch
                 }
@@ -7979,7 +7979,7 @@ public class AntigravityCoreCoordinator(
         if (initialConn.isNetworkingSuspended ||
             !initialConn.isDeviceNetworkReachable ||
             !initialConn.hasPairedBackend ||
-            (initialConn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && initialConn.requiresCloudSignIn)
+            (initialConn.requiresCloudSignIn && (initialConn.activeHost == null || initialConn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
         ) {
             return
         }
@@ -8053,7 +8053,7 @@ public class AntigravityCoreCoordinator(
                         if (liveConn.isNetworkingSuspended ||
                             !liveConn.isDeviceNetworkReachable ||
                             !liveConn.hasPairedBackend ||
-                            (liveConn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && liveConn.requiresCloudSignIn)
+                            (liveConn.requiresCloudSignIn && (liveConn.activeHost == null || liveConn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
                         ) {
                             break
                         }
@@ -8196,7 +8196,7 @@ public class AntigravityCoreCoordinator(
                         if (liveConn.isNetworkingSuspended ||
                             !liveConn.isDeviceNetworkReachable ||
                             !liveConn.hasPairedBackend ||
-                            (liveConn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && liveConn.requiresCloudSignIn)
+                            (liveConn.requiresCloudSignIn && (liveConn.activeHost == null || liveConn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
                         ) {
                             break
                         }

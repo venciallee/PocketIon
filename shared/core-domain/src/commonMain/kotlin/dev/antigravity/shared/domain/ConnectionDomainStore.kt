@@ -1330,7 +1330,9 @@ public class ConnectionDomainStore(
         val existingClient = activeClient()
         if (existingClient == null) {
             val snapshot = _state.value
-            if (snapshot.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && snapshot.requiresCloudSignIn) {
+            if (snapshot.requiresCloudSignIn &&
+                (snapshot.activeHost == null || snapshot.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY)
+            ) {
                 throw AntigravityRpcError.Unauthorized("Google Sign-In required")
             }
             // Self-heal when an earlier cold-start handshake timed out or was cancelled before a KMP
