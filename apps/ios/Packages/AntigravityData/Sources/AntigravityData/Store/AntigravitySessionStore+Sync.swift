@@ -1230,7 +1230,7 @@ extension AntigravitySessionStore {
         guard !isNetworkingSuspended, isDeviceNetworkReachable, (kmpEngine != nil || rpcClient != nil) else { return }
         let generation = hostSwitchGeneration
         let isRelay = (activeHost.channel == .cloudRelay)
-        let probeTimeout: TimeInterval = isRelay ? 10.0 : 3.0
+        let probeTimeout: TimeInterval = isRelay ? 10.0 : 5.0
         let allowCrossHost = (selectedHostScope == .allHosts || selectedHostScope == .antigravityCloud)
 
         do {
@@ -1464,7 +1464,7 @@ extension AntigravitySessionStore {
         guard !isNetworkingSuspended, isDeviceNetworkReachable, (kmpEngine != nil || rpcClient != nil) else { return false }
         let generation = hostSwitchGeneration
         let isRelay = (activeHost.channel == .cloudRelay)
-        let probeTimeout: TimeInterval = isRelay ? 10.0 : 3.0
+        let probeTimeout: TimeInterval = isRelay ? 10.0 : 5.0
         let allowCrossHost = (selectedHostScope == .allHosts || selectedHostScope == .antigravityCloud)
 
         do {

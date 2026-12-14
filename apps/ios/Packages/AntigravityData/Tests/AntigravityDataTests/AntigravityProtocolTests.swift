@@ -7408,6 +7408,21 @@ final class AntigravityProtocolTests: XCTestCase {
         await store.performLightweightHeartbeatTick(allowFullReconciliation: false)
         XCTAssertFalse(store.isLiveBackendConnected, "Confirmed 2-strike DISCONNECTED must mark host offline")
         XCTAssertFalse(store.activeHost.isOnline)
+
+        // 4. Automatic network handoff (userInitiated: false) on an online Cloud Relay host preserves
+        //    soft-offline deferral (verifyEndToEnd: false, deferOfflineTransition: true) and absorbs a 1-shot blip.
+        store.isLiveBackendConnected = true
+        store.activeHost.isOnline = true
+        store.connectionLifecyclePhase = .onlineIdle
+        await engine.setProbeResponses([
+            .success(HostReachabilityProbeResult(latencyMs: 35, availableRelayInstances: [offlineInst], activeRelayInstance: offlineInst, isSelectedHostOnline: false, isCloudReachable: true)),
+            .success(HostReachabilityProbeResult(latencyMs: 30, availableRelayInstances: [onlineInst], activeRelayInstance: onlineInst, isSelectedHostOnline: true, isCloudReachable: true))
+        ])
+        await store.reconnectNow(userInitiated: false)
+        XCTAssertTrue(store.isLiveBackendConnected, "Automatic network handoff must absorb a transient DISCONNECTED blip via soft-offline deferral")
+        XCTAssertTrue(store.activeHost.isOnline)
+        XCTAssertEqual(ConnectionPowerPolicy.networkHandoffSettleSeconds, 1.5)
+        XCTAssertEqual(ConnectionPowerPolicy.offlineFailureThreshold(channel: .directHost, error: URLError(.timedOut)), 2)
     }
 
     @MainActor
@@ -8507,6 +8522,103 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                 AntigravityRPCError.httpError(statusCode: 500, body: "internal server error")
             )
         )
+    }
+
+    func testSwiftStreamInstanceNotRegisteredDoesNotPoisonRecentlyVerifiedHost() async throws {
+        let hostUuid = "demo-mac-swift-stream-grace-v2"
+        let validKey = "AI" + "zaSySWIFTSTREAMGRACE00000000000000000"
+        let boqUnregistered = #"[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"#
+        let wsB64 = Data(#"{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"#.utf8).base64EncodedString()
+        let wsResp = ")]}'\n[\"\(wsB64)\",[[\"content-type\",\"application/json\"]]]"
+
+        final class CounterBox: @unchecked Sendable {
+            let lock = NSLock()
+            var proxyMode: String = "ok"
+            var failedOnce: Bool = false
+        }
+        let box = CounterBox()
+
+        MockRelayURLProtocol.state.setResponder { urlString, _, _ in
+            if urlString.contains("/ListInstances") {
+                let payload = ")]}'\n[[[\"\(hostUuid)\",[\"demo-mac\",\"2.38.0\",1],1,[1740000000,0]]],5]"
+                return (200, ["Content-Type": "application/json+protobuf"], Data(payload.utf8))
+            }
+            if urlString.contains("/StreamProxyCommand") {
+                return (400, ["Content-Type": "application/json+protobuf"], Data(boqUnregistered.utf8))
+            }
+            if urlString.contains("/ProxyCommand") {
+                let mode: String = box.lock.withLock {
+                    if box.proxyMode == "unreg_once" && !box.failedOnce {
+                        box.failedOnce = true
+                        return "unreg"
+                    }
+                    if box.proxyMode == "unreg_once" {
+                        return "ok"
+                    }
+                    return box.proxyMode
+                }
+                if mode == "unreg" {
+                    return (400, ["Content-Type": "application/json+protobuf"], Data(boqUnregistered.utf8))
+                }
+                return (200, ["Content-Type": "application/json+protobuf"], Data(wsResp.utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [MockRelayURLProtocol.self]
+        let mockSession = URLSession(configuration: sessionConfig)
+        defer {
+            MockRelayURLProtocol.state.setResponder(nil)
+            mockSession.invalidateAndCancel()
+        }
+
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: validKey,
+            urlSession: mockSession
+        )
+
+        // 1. Verify host online end-to-end
+        let initialWs = try await client.getWorkspaceInfos()
+        XCTAssertEqual(initialWs.count, 1)
+
+        // 2. Passive StreamProxyCommand INSTANCE_NOT_REGISTERED must NOT poison cachedRelayInstances
+        let stream = try await client.subscribeEnvelopeStream(
+            method: "JetboxSubscribeToSummaries",
+            instanceUuidOverride: hostUuid,
+            allowCrossHostFailover: false
+        )
+        do {
+            for try await _ in stream {}
+            XCTFail("Expected stream error on INSTANCE_NOT_REGISTERED")
+        } catch {
+            XCTAssertTrue(ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error))
+        }
+        let cachedAfterStreamDrop = await client.currentCachedRelayInstances()
+        XCTAssertEqual(
+            cachedAfterStreamDrop.first(where: { $0.uuid == hostUuid })?.status,
+            .connected,
+            "Passive stream drop on recently-verified host must not poison cachedRelayInstances to .disconnected"
+        )
+
+        // 3. Concurrent unary RPC hitting 1-shot INSTANCE_NOT_REGISTERED recovers via same-host grace retry
+        box.lock.withLock {
+            box.proxyMode = "unreg_once"
+            box.failedOnce = false
+        }
+        let recoveredWs = try await client.getWorkspaceInfos()
+        XCTAssertEqual(recoveredWs.count, 1)
     }
 }
 

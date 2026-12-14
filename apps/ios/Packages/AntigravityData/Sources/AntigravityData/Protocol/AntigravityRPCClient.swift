@@ -317,8 +317,8 @@ public actor AntigravityRPCClient {
         let clean = uuid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         let now = Date()
-        lastEndToEndVerifiedAtByUuid.removeValue(forKey: clean)
         if reasonIsUnregistered {
+            lastEndToEndVerifiedAtByUuid.removeValue(forKey: clean)
             consecutiveTransientProbeFailuresByUuid.removeValue(forKey: clean)
             let nextStrike = (deadInstanceStrikesByUuid[clean] ?? 0) + 1
             deadInstanceStrikesByUuid[clean] = nextStrike
@@ -335,6 +335,7 @@ public actor AntigravityRPCClient {
             consecutiveTransientProbeFailuresByUuid[clean] = failures
             let isNonPrimaryPeer = (resolvedInstanceUuid != nil && resolvedInstanceUuid != clean)
             if isNonPrimaryPeer || failures >= Self.transientProbeOfflineThreshold {
+                lastEndToEndVerifiedAtByUuid.removeValue(forKey: clean)
                 timedOutInstanceUntilByUuid[clean] = now.addingTimeInterval(Self.timedOutInstanceCooldownSeconds)
             }
         }
@@ -4384,7 +4385,11 @@ public actor AntigravityRPCClient {
                     } catch {
                         if let deadTarget = resolvedStreamTargetUuid,
                            ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
-                            await self.markRelayInstanceDead(deadTarget, reasonIsUnregistered: true)
+                            // Avoid immediately poisoning a recently-verified host into DISCONNECTED cooldown
+                            // on a single passive stream drop (Desktop's ~1.2-1.5s WebChannel reconnect).
+                            if !self.isRelayInstanceRecentlyVerified(deadTarget) {
+                                self.markRelayInstanceDead(deadTarget, reasonIsUnregistered: true)
+                            }
                         }
                         if traceStream {
                             let elapsedMs = Int(Date().timeIntervalSince(streamStartDate) * 1000)

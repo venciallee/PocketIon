@@ -66,8 +66,8 @@ public enum ConnectionPowerPolicy: Sendable {
     /// Debounce before committing an `unsatisfied` network path change (absorbs brief 5GA/VPN flaps).
     public static let networkUnsatisfiedDebounceSeconds: TimeInterval = 3.0
 
-    /// Short settle delay after interface handoff (Wi-Fi <-> 5G / VPN) before probing on fresh sockets.
-    public static let networkHandoffSettleSeconds: TimeInterval = 0.5
+    /// Settle delay after interface handoff (Wi-Fi <-> 5G / VPN) before probing on fresh sockets.
+    public static let networkHandoffSettleSeconds: TimeInterval = 1.5
 
     /// Grace window before suspending warm HTTP/2 connections when briefly switching apps (< 12s).
     public static let shortBackgroundGraceSeconds: TimeInterval = 12.0
@@ -200,7 +200,7 @@ public enum ConnectionPowerPolicy: Sendable {
                 if statusCode == 503 && body.localizedCaseInsensitiveContains("no reachable") {
                     return 1
                 }
-                return (channel == .cloudRelay) ? 2 : 1
+                return (channel == .cloudRelay || statusCode == 504) ? 2 : 1
             case .decodingError, .interactionRejected:
                 return Int.max
             }
@@ -209,6 +209,8 @@ public enum ConnectionPowerPolicy: Sendable {
             switch urlErr.code {
             case .notConnectedToInternet:
                 return 1
+            case .timedOut:
+                return 2
             case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
                 return (channel == .cloudRelay) ? 2 : 1
             default:

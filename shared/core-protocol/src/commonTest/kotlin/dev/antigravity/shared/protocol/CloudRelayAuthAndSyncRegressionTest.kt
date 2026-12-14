@@ -3177,4 +3177,143 @@ class CloudRelayAuthAndSyncRegressionTest {
             }
         }
     }
+
+    @Test
+    fun testStreamInstanceNotRegisteredDoesNotPoisonRecentlyVerifiedHostAndSingleTransientTimeoutPreservesLiveness() = runTest {
+        withContext(Dispatchers.Default) {
+            val validKey = "AI" + "zaSySTREAMGRACE0000000000000000000000"
+            val hostUuid = "demo-mac-stream-grace-v2"
+            val boqUnregistered = """[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"""
+            val wsPayload = """{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"""
+            val wsB64 = ByteString.of(*wsPayload.encodeToByteArray()).base64()
+            val wsResp = """["$wsB64",[["content-type","application/json"]]]"""
+
+            val stateMutex = Mutex()
+            var proxyMode = "ok"
+            var proxyUnregisteredOnce = false
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.38.0",true],1,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/StreamProxyCommand") -> {
+                        respond(
+                            content = boqUnregistered,
+                            status = HttpStatusCode.BadRequest,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val mode = stateMutex.withLock {
+                            if (proxyMode == "unreg_once" && !proxyUnregisteredOnce) {
+                                proxyUnregisteredOnce = true
+                                "unreg"
+                            } else if (proxyMode == "unreg_once") {
+                                "ok"
+                            } else {
+                                proxyMode
+                            }
+                        }
+                        when (mode) {
+                            "unreg" -> respond(
+                                content = boqUnregistered,
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            "504" -> respond(
+                                content = "Gateway Timeout",
+                                status = HttpStatusCode.GatewayTimeout,
+                                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                            else -> respond(
+                                content = wsResp,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            client.transientTunnelRetryDelayMs = 15L
+
+            // 1. Verify host online end-to-end (populates lastEndToEndVerifiedAtMsByUuid & cachedRelayInstances)
+            val initialWorkspaces = client.getWorkspaceInfos()
+            assertEquals(1, initialWorkspaces.size)
+            assertEquals(
+                RelayInstanceStatus.CONNECTED,
+                client.currentCachedRelayInstances().firstOrNull { it.uuid == hostUuid }?.status,
+            )
+
+            // 2. Passive StreamProxyCommand INSTANCE_NOT_REGISTERED (Desktop 1.2s WebChannel reconnect)
+            //    must NOT immediately poison cachedRelayInstances to DISCONNECTED or fail concurrent unary RPCs.
+            assertFailsWith<AntigravityRpcError.HttpError> {
+                client.subscribeEnvelopeStream(
+                    method = "JetboxSubscribeToSummaries",
+                    instanceUuidOverride = hostUuid,
+                    allowCrossHostFailover = false,
+                ).collect { }
+            }
+            assertEquals(
+                RelayInstanceStatus.CONNECTED,
+                client.currentCachedRelayInstances().firstOrNull { it.uuid == hostUuid }?.status,
+                "Passive stream drop on recently-verified host must not immediately poison cachedRelayInstances",
+            )
+
+            // 3. Concurrent unary RPC hitting 1-shot INSTANCE_NOT_REGISTERED still uses its grace retry and succeeds
+            stateMutex.withLock {
+                proxyMode = "unreg_once"
+                proxyUnregisteredOnce = false
+            }
+            val recoveredWorkspaces = client.getWorkspaceInfos()
+            assertEquals(1, recoveredWorkspaces.size)
+
+            // 4. Single transient 504 on explicit probe keeps recently-verified host alive (threshold = 2)
+            stateMutex.withLock { proxyMode = "504" }
+            val probeAfterSingle504 = client.probeHostReachability(allowCrossHostFallback = false, verifyEndToEnd = true)
+            assertTrue(
+                probeAfterSingle504.isSelectedHostOnline,
+                "First transient 504 on a recently-verified host must stay below 2-strike offline threshold",
+            )
+
+            // 5. Policy guardrails: 1.5s handoff settle & 2-strike timeout threshold on Direct LAN
+            assertEquals(1_500L, ConnectionPowerPolicy.NETWORK_HANDOFF_SETTLE_MS)
+            assertEquals(
+                2,
+                ConnectionPowerPolicy.offlineFailureThreshold(
+                    RemoteConnectionChannel.DIRECT_HOST,
+                    AntigravityRpcError.HttpError(504, "timeout"),
+                ),
+            )
+            assertEquals(
+                1,
+                ConnectionPowerPolicy.offlineFailureThreshold(
+                    RemoteConnectionChannel.DIRECT_HOST,
+                    AntigravityRpcError.HttpError(503, "refused"),
+                ),
+            )
+
+            client.close()
+        }
+    }
 }

@@ -618,7 +618,7 @@ extension AntigravitySessionStore {
         if isRelay && forceFullSync && effectiveScope == .antigravityCloud {
             await clearDirectCloudNegativeCacheAndResetClient()
         }
-        let syncTimeout: TimeInterval = isRelay ? 14.0 : 3.5
+        let syncTimeout: TimeInterval = isRelay ? 14.0 : 6.0
         let useLightweight = !forceFullSync && isRelay && (backgroundPollCounter % 4 != 1) && isSummaryStreamHealthy
         let allowCrossHostFallback = (effectiveScope == .allHosts || effectiveScope == .antigravityCloud)
 

@@ -602,7 +602,6 @@ extension AntigravityRPCClient {
                     return .definitelyOffline
                 }
                 if SAPISIDHashGenerator.isInvalidApiKeyError(statusCode: code, responseBody: body) {
-                    lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
                     return .transientFailure
                 }
                 if [404, 405, 415, 500, 501].contains(code) {
@@ -619,11 +618,13 @@ extension AntigravityRPCClient {
                             || lower.contains("offline")
                             || lower.contains("disconnect")
                             || lower.contains("register")
-                        lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
-                        return isTunnelOffline ? .definitelyOffline : .transientFailure
+                        if isTunnelOffline {
+                            lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
+                            return .definitelyOffline
+                        }
+                        return .transientFailure
                     }
                     if boqCode == 4 || boqCode == 14 {
-                        lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
                         return .transientFailure
                     }
                     lastEndToEndVerifiedAtByUuid[instanceUuid] = Date()
@@ -631,10 +632,8 @@ extension AntigravityRPCClient {
                     return .alive
                 }
             }
-            lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
             return .transientFailure
         } catch {
-            lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
             return .transientFailure
         }
     }
@@ -1211,14 +1210,16 @@ extension AntigravityRPCClient {
                 ) { group in
                     for inst in instancesToVerify {
                         let wasRecentlyVerified = recentlyVerifiedIds.contains(inst.uuid)
+                        let allowUnregisteredGraceRetry = wasRecentlyVerified
+                            || (verifyEndToEnd && !prevDisconnectedIds.contains(inst.uuid))
                         group.addTask {
                             var outcome = try await self.probeRelayInstanceLiveness(
                                 instanceUuid: inst.uuid,
                                 timeoutInterval: perHostTimeout
                             )
-                            if outcome == .definitelyOffline && wasRecentlyVerified {
+                            if outcome == .definitelyOffline && allowUnregisteredGraceRetry {
                                 // Ride out Desktop's ~1.2-1.5s WebChannel drain/reconnect window before
-                                // downgrading a host that was just verified online.
+                                // downgrading a host that was just verified online or previously online.
                                 try await Task.sleep(nanoseconds: self.transientTunnelRetryDelayNanoseconds)
                                 outcome = try await self.probeRelayInstanceLiveness(
                                     instanceUuid: inst.uuid,

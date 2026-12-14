@@ -2446,8 +2446,8 @@ public class AntigravityKmpRpcClient(
         if (clean.isEmpty()) return
         val nowMs = currentTimeMillis()
         stateMutex.withLock {
-            lastEndToEndVerifiedAtMsByUuid.remove(clean)
             if (reasonIsUnregistered) {
+                lastEndToEndVerifiedAtMsByUuid.remove(clean)
                 consecutiveTransientProbeFailuresByUuid.remove(clean)
                 val nextStrike = (deadInstanceStrikesByUuid[clean] ?: 0) + 1
                 deadInstanceStrikesByUuid[clean] = nextStrike
@@ -2464,6 +2464,7 @@ public class AntigravityKmpRpcClient(
                 consecutiveTransientProbeFailuresByUuid[clean] = failures
                 val isNonPrimaryPeer = resolvedInstanceUuidState != null && resolvedInstanceUuidState != clean
                 if (isNonPrimaryPeer || failures >= TRANSIENT_PROBE_OFFLINE_THRESHOLD) {
+                    lastEndToEndVerifiedAtMsByUuid.remove(clean)
                     timedOutInstanceUntilMsByUuid[clean] = nowMs + TIMED_OUT_INSTANCE_COOLDOWN_MS
                 }
             }
@@ -2617,7 +2618,6 @@ public class AntigravityKmpRpcClient(
                 return RelayLivenessOutcome.DEFINITELY_OFFLINE
             }
             if (SapisidHashGenerator.isInvalidApiKeyError(e.statusCode, e.body)) {
-                invalidateRelayInstanceVerification(instanceUuid)
                 return RelayLivenessOutcome.TRANSIENT_FAILURE
             }
             if (e.statusCode in setOf(404, 405, 415, 500, 501)) {
@@ -2633,20 +2633,20 @@ public class AntigravityKmpRpcClient(
                         lower.contains("offline") ||
                         lower.contains("disconnect") ||
                         lower.contains("register")
-                    invalidateRelayInstanceVerification(instanceUuid)
-                    return if (isTunnelOffline) RelayLivenessOutcome.DEFINITELY_OFFLINE else RelayLivenessOutcome.TRANSIENT_FAILURE
+                    if (isTunnelOffline) {
+                        invalidateRelayInstanceVerification(instanceUuid)
+                        return RelayLivenessOutcome.DEFINITELY_OFFLINE
+                    }
+                    return RelayLivenessOutcome.TRANSIENT_FAILURE
                 }
                 if (boqCode == 4 || boqCode == 14) {
-                    invalidateRelayInstanceVerification(instanceUuid)
                     return RelayLivenessOutcome.TRANSIENT_FAILURE
                 }
                 markRelayInstanceVerified(instanceUuid)
                 return RelayLivenessOutcome.ALIVE
             }
-            invalidateRelayInstanceVerification(instanceUuid)
             RelayLivenessOutcome.TRANSIENT_FAILURE
         } catch (_: Throwable) {
-            invalidateRelayInstanceVerification(instanceUuid)
             RelayLivenessOutcome.TRANSIENT_FAILURE
         }
     }
@@ -3061,9 +3061,11 @@ public class AntigravityKmpRpcClient(
                     toProbe.map { inst ->
                         async {
                             var outcome = probeRelayInstanceLiveness(inst.uuid, timeoutMs = LIVENESS_PROBE_TIMEOUT_MS)
-                            if (outcome == RelayLivenessOutcome.DEFINITELY_OFFLINE && inst.uuid in recentlyVerifiedIds) {
+                            val allowUnregisteredGraceRetry = inst.uuid in recentlyVerifiedIds ||
+                                (verifyEndToEnd && inst.uuid !in prevDisconnectedUuids)
+                            if (outcome == RelayLivenessOutcome.DEFINITELY_OFFLINE && allowUnregisteredGraceRetry) {
                                 // Ride out Desktop's ~1.2-1.5s WebChannel drain/reconnect window before
-                                // downgrading a host that was just verified online.
+                                // downgrading a host that was just verified online or previously online.
                                 delay(transientTunnelRetryDelayMs)
                                 outcome = probeRelayInstanceLiveness(inst.uuid, timeoutMs = LIVENESS_PROBE_TIMEOUT_MS)
                             } else if (outcome == RelayLivenessOutcome.TRANSIENT_FAILURE && verifyEndToEnd) {
@@ -3086,6 +3088,7 @@ public class AntigravityKmpRpcClient(
                             }
                             RelayLivenessOutcome.DEFINITELY_OFFLINE -> {
                                 consecutiveTransientProbeFailuresByUuid.remove(uuid)
+                                lastEndToEndVerifiedAtMsByUuid.remove(uuid)
                                 failedUuids.add(uuid)
                                 definitelyFailedUuids.add(uuid)
                             }
@@ -3095,12 +3098,14 @@ public class AntigravityKmpRpcClient(
                                 } else if (verifyEndToEnd && uuid !in recentlyVerifiedIds) {
                                     // Explicit end-to-end verification of an unverified host failed both initial probe and retry.
                                     consecutiveTransientProbeFailuresByUuid.remove(uuid)
+                                    lastEndToEndVerifiedAtMsByUuid.remove(uuid)
                                     failedUuids.add(uuid)
                                     transientFailedOnlineCandidates.add(uuid)
                                 } else {
                                     val nextCount = (consecutiveTransientProbeFailuresByUuid[uuid] ?: 0) + 1
                                     if (nextCount >= TRANSIENT_PROBE_OFFLINE_THRESHOLD) {
                                         consecutiveTransientProbeFailuresByUuid.remove(uuid)
+                                        lastEndToEndVerifiedAtMsByUuid.remove(uuid)
                                         failedUuids.add(uuid)
                                         transientFailedOnlineCandidates.add(uuid)
                                     } else {
@@ -9576,7 +9581,14 @@ public class AntigravityKmpRpcClient(
                     throw e
                 } catch (e: Throwable) {
                     if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
-                        targetUuid?.let { markRelayInstanceDead(it, reasonIsUnregistered = true) }
+                        // Do not immediately poison a recently-verified host into DISCONNECTED cooldown
+                        // on a single stream drop (e.g. Desktop's ~1.2-1.5s WebChannel reconnect); let
+                        // debounced probes or unary grace-retries confirm genuine offline status.
+                        targetUuid?.let { uuid ->
+                            if (!isRelayInstanceRecentlyVerified(uuid)) {
+                                markRelayInstanceDead(uuid, reasonIsUnregistered = true)
+                            }
+                        }
                         lastError = e
                         shouldBreakAllVariants = true
                         break
@@ -16161,7 +16173,13 @@ public class AntigravityKmpRpcClient(
                     }
                 } catch (e: Throwable) {
                     if (e !is CancellationException && ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
-                        markRelayInstanceDead(targetUuid, reasonIsUnregistered = true)
+                        // Avoid immediately poisoning a recently-verified host into DISCONNECTED cooldown
+                        // on a single passive stream drop (Desktop's ~1.2-1.5s WebChannel reconnect).
+                        // Concurrent unary calls retain their 1.6s grace retry, and debounced end-to-end
+                        // stream-error probes confirm genuine offline transitions cleanly.
+                        if (!isRelayInstanceRecentlyVerified(targetUuid)) {
+                            markRelayInstanceDead(targetUuid, reasonIsUnregistered = true)
+                        }
                     }
                     if (traceStream) {
                         logStepSyncDiag(

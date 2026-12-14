@@ -10647,6 +10647,96 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testAutomaticNetworkHandoffUsesSoftOfflineProtectionOnOnlineCloudRelay() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-handoff-soft-offline"
+            val validKey = "AI" + "zaSyHANDOFFSOFT0000000000000000000000"
+            val statusMutex = Mutex()
+            var listStatusSequence = ArrayDeque<Int>()
+            var proxyCallCount = 0
+            val wsPayload = """{"workspaces":[{"workspaceUri":"file:///Users/dev/demo","displayName":"demo"}]}"""
+            val wsB64 = ByteString.of(*wsPayload.encodeToByteArray()).base64()
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val code = statusMutex.withLock {
+                            if (listStatusSequence.isNotEmpty()) listStatusSequence.removeFirst() else 1
+                        }
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.38.0",true],$code,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        statusMutex.withLock { proxyCallCount += 1 }
+                        respond(
+                            content = """["$wsB64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                networkMonitor = NoopNetworkReachabilityMonitor(),
+                powerStateProvider = StaticPowerStateProvider(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            coordinator.softOfflineConfirmDelayMs = 20L
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                    resolvedInstanceUuid = hostUuid,
+                    relayApiKey = validKey,
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                assertTrue(coordinator.connectionState.value.isConnected)
+
+                // Simulate a Wi-Fi <-> 5G / VPN handoff where the first ListInstances probe blips DISCONNECTED (2)
+                // and the confirmation probe 20ms later recovers CONNECTED (1).
+                statusMutex.withLock {
+                    proxyCallCount = 0
+                    listStatusSequence.addLast(2)
+                    listStatusSequence.addLast(1)
+                }
+                val ok = coordinator.reconnectNowInternal(userInitiated = false)
+                assertTrue(ok, "Automatic handoff reconnect must absorb single transient DISCONNECTED blip")
+                assertTrue(coordinator.connectionState.value.isConnected)
+                assertTrue(coordinator.connectionState.value.activeHost?.isOnline == true)
+                assertTrue(
+                    coordinator.connectionDiagnosticsReport().contains("soft-offline-absorbed"),
+                    "Diagnostics should record absorbed handoff soft-offline blip",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 

@@ -2237,7 +2237,13 @@ extension AntigravitySessionStore {
         lastStreamReopenAttemptAt = .distantPast
         summaryPollingTask?.cancel()
         summaryPollingTask = nil
-        connectionLifecyclePhase = .connecting
+        let isOnlineRelayHandoff = !userInitiated
+            && activeHost.channel == .cloudRelay
+            && isLiveBackendConnected
+            && activeHost.isOnline
+        if !isOnlineRelayHandoff {
+            connectionLifecyclePhase = .connecting
+        }
 
         if rpcClient == nil || isCloudReauthRequired || (kmpEngine?.hasActiveBackendClient == false) {
             let ok = await restoreSavedBackendSession()
@@ -2254,7 +2260,7 @@ extension AntigravitySessionStore {
         await refreshWorkspacesAndSummaries(
             forceFullSync: true,
             includeAutomations: includeAutomations || selectedTab == .automations,
-            verifyRelayEndToEnd: true
+            verifyRelayEndToEnd: !isOnlineRelayHandoff
         )
         startSummarySubscriptionStream()
 

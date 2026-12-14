@@ -1641,17 +1641,19 @@ public class AntigravityCoreCoordinator(
      * summaries, and restarts push streams (Android/KMP parity with iOS `reconnectNow`).
      */
     @Throws(Throwable::class)
-    public suspend fun reconnectNow(): Boolean {
-        if (isVerificationMode) return true
+    public suspend fun reconnectNow(): Boolean = reconnectNowInternal(userInitiated = true)
+
+    internal suspend fun reconnectNowInternal(userInitiated: Boolean): Boolean = withContext(workDispatcher) {
+        if (isVerificationMode) return@withContext true
         val conn = connectionStore.state.value
-        if (!conn.hasPairedBackend) return false
-        if (!conn.isDeviceNetworkReachable) return false
+        if (!conn.hasPairedBackend) return@withContext false
+        if (!conn.isDeviceNetworkReachable) return@withContext false
 
         connectionStore.resetReconnectAttempt()
         consecutiveSyncFailures = 0
 
         if (connectionStore.activeClient() == null) {
-            return try {
+            return@withContext try {
                 val restored = restoreSavedSession(startSummaryStream = true)
                 restored?.isSelectedHostOnline == true ||
                     (restored?.isCloudReachable == true &&
@@ -1664,18 +1666,53 @@ public class AntigravityCoreCoordinator(
             }
         }
 
-        connectionStore.activeClient()?.resetTransportConnectionPool(reason = "reconnectNow", force = true)
+        val isOnlineRelayHandoff = !userInitiated &&
+            conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            conn.isConnected &&
+            conn.activeHost.isOnline
+        connectionStore.activeClient()?.resetTransportConnectionPool(
+            reason = if (userInitiated) "reconnectNow" else "network_handoff",
+            force = userInitiated,
+        )
         val allowCrossHost = conn.selectedHostScope !is AgentsHostFilterScope.LocalHost
-        val probe = try {
-            probeHostReachability(
+        var probe = try {
+            probeHostReachabilityInternal(
                 allowCrossHostFallback = allowCrossHost,
-                verifyEndToEnd = true,
+                verifyEndToEnd = !isOnlineRelayHandoff,
+                deferOfflineTransition = isOnlineRelayHandoff,
             )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             startForegroundConnectivityLoopIfNeeded()
-            return false
+            return@withContext false
+        }
+        if (!probe.isSelectedHostOnline && isOnlineRelayHandoff) {
+            if (softOfflineConfirmDelayMs > 0L) {
+                delay(softOfflineConfirmDelayMs)
+            }
+            val confirmConn = connectionStore.state.value
+            if (confirmConn.isNetworkingSuspended || !confirmConn.isDeviceNetworkReachable) {
+                return@withContext false
+            }
+            probe = try {
+                probeHostReachabilityInternal(
+                    allowCrossHostFallback = allowCrossHost,
+                    verifyEndToEnd = false,
+                    deferOfflineTransition = false,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                startForegroundConnectivityLoopIfNeeded()
+                return@withContext false
+            }
+            if (probe.isSelectedHostOnline) {
+                connectionStore.recordDiagnosticEvent(
+                    code = "soft-offline-absorbed",
+                    detail = "Transient network-handoff DISCONNECTED blip absorbed on recheck",
+                )
+            }
         }
 
         if (!probe.isSelectedHostOnline) {
@@ -1700,10 +1737,10 @@ public class AntigravityCoreCoordinator(
                 }
                 resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
                 startForegroundConnectivityLoopIfNeeded()
-                return connectionStore.state.value.selectedHostScope !is AgentsHostFilterScope.LocalHost
+                return@withContext connectionStore.state.value.selectedHostScope !is AgentsHostFilterScope.LocalHost
             }
             startForegroundConnectivityLoopIfNeeded()
-            return false
+            return@withContext false
         }
 
         val client = connectionStore.activeClient()
@@ -1727,7 +1764,7 @@ public class AntigravityCoreCoordinator(
         }
         resyncActiveConversationAfterRecovery(forceLiveStreamRestart = true)
         startForegroundConnectivityLoopIfNeeded()
-        return connectionStore.state.value.isConnected
+        connectionStore.state.value.isConnected
     }
 
     @Throws(Throwable::class)
@@ -7820,7 +7857,7 @@ public class AntigravityCoreCoordinator(
                 if (!isActive) return@launch
                 val conn = connectionStore.state.value
                 if (conn.isConnecting || conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable) return@launch
-                reconnectNow()
+                reconnectNowInternal(userInitiated = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
