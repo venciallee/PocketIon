@@ -1550,11 +1550,14 @@ fun AntigravityAppRoot(
                                                     authUser = parsedTarget?.authUser,
                                                 )
                                             }
+                                            val failure = result.exceptionOrNull()
+                                            val isApiKeyFailure = failure is dev.antigravity.shared.protocol.AntigravityRpcError.HttpError &&
+                                                SapisidHashGenerator.isInvalidApiKeyError(failure.statusCode, failure.body)
                                             if (result.isSuccess) {
                                                 if (currentRoute is AppRoute.Pairing) {
                                                     navigateTo(AppRoute.NewConversationHome)
                                                 }
-                                            } else if (result.exceptionOrNull() is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized) {
+                                            } else if (failure is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized || isApiKeyFailure) {
                                                 navigateTo(AppRoute.CloudRelaySignIn(canonicalUrl))
                                             } else if (!coordinator.connectionState.value.hasPairedBackend) {
                                                 currentRoute = AppRoute.Pairing

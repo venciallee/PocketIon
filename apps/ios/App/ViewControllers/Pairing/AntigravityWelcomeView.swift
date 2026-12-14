@@ -732,8 +732,10 @@ public struct AntigravityWelcomeView: View {
                 onConnected?()
                 return
             }
-            if store.connectionStatusText.contains("Expired")
-                || (store.connectionErrorText?.lowercased().contains("unauthorized") ?? false) {
+            if CloudRelaySignInUXPolicy.shouldAutoPresentSignInAfterDirectRetryFailure(
+                statusText: store.connectionStatusText,
+                errorText: store.connectionErrorText
+            ) {
                 shouldClearGoogleCookiesOnSignIn = false
                 presentModalSheet(.googleSignIn)
             }

@@ -84,6 +84,30 @@ extension AntigravityRPCClient {
         }
         handshakeDiagBox.record("list(u=\(activeAuthUser)):http\(http.statusCode)")
 
+        // Retry transient server-side 429/500/502/503 blips on this idempotent read (up to 2 times,
+        // bounded by handshake budget). Server-returned 504 intentionally fails fast.
+        var transientRetry = 0
+        while (http.statusCode == 429 || http.statusCode == 500 || http.statusCode == 502 || http.statusCode == 503),
+              transientRetry < 2,
+              hasHandshakeBudgetAtLeast(2.5) {
+            transientRetry += 1
+            handshakeDiagBox.record("list(u=\(activeAuthUser)):srv\(http.statusCode)_retry\(transientRetry)")
+            if http.statusCode == 502 || http.statusCode == 503 {
+                self.resetTransportConnectionPool(
+                    reason: "list_instances_http_\(http.statusCode)_retry",
+                    force: true,
+                    includeStreaming: false
+                )
+            }
+            if !hasCustomURLSessionOverride {
+                let backoffNs: UInt64 = transientRetry == 1 ? 350_000_000 : 800_000_000
+                try? await Task.sleep(nanoseconds: backoffNs)
+            }
+            let retryTimeout = remainingHandshakeBudget(min: 1.5, max: min(primaryTimeout, 5.5))
+            (data, http) = try await performRequest(apiKey: activeApiKey, attemptTimeout: retryTimeout)
+            handshakeDiagBox.record("list(u=\(activeAuthUser)):srvRetry\(transientRetry)_http\(http.statusCode)")
+        }
+
         if http.statusCode == 400 || http.statusCode == 403 {
             let unwrapped = CloudRelayJSPBCodec.unwrapGoogleRPCBody(data, responseHeaders: http.allHeaderFields)
             let text = String(data: unwrapped, encoding: .utf8)
@@ -155,12 +179,22 @@ extension AntigravityRPCClient {
             }
         }
 
-        if http.statusCode == 401 || http.statusCode == 403 {
-            if suppressSilentRenewalForHandshake {
+        let isKeyRecoveryNeeded: Bool = {
+            guard http.statusCode == 400 || http.statusCode == 403 else { return false }
+            if activeApiKey?.isEmpty != false { return true }
+            let unwrapped = CloudRelayJSPBCodec.unwrapGoogleRPCBody(data, responseHeaders: http.allHeaderFields)
+            let text = String(data: unwrapped, encoding: .utf8) ?? String(data: data, encoding: .utf8) ?? ""
+            return SAPISIDHashGenerator.isInvalidApiKeyError(statusCode: http.statusCode, responseBody: text)
+        }()
+        if http.statusCode == 401 || http.statusCode == 403 || isKeyRecoveryNeeded {
+            if suppressSilentRenewalForHandshake && !isKeyRecoveryNeeded {
                 handshakeDiagBox.record("list(u=\(activeAuthUser)):skipRenewFresh")
             } else if !hasHandshakeBudgetAtLeast(4.0) {
                 handshakeDiagBox.record("list(u=\(activeAuthUser)):skipRenewBudget")
-            } else if await self.attemptSilentSessionRenewal(reason: "http-\(http.statusCode)-ListInstances") {
+            } else if await self.attemptSilentSessionRenewal(
+                reason: isKeyRecoveryNeeded ? "http-\(http.statusCode)-apiKey-ListInstances" : "http-\(http.statusCode)-ListInstances",
+                allowDuringFreshHandshake: isKeyRecoveryNeeded
+            ) {
                 let renewedKey = self.relayApiKey ?? activeApiKey
                 let renewRetryTimeout = remainingHandshakeBudget(min: 2.0, max: primaryTimeout)
                 let retry = try await performRequest(apiKey: renewedKey, attemptTimeout: renewRetryTimeout)
