@@ -2991,6 +2991,7 @@ fun AgentsSidebarDrawerContent(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.antigravityColors
+    val lang = LocalAppLanguage.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
