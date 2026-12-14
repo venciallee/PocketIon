@@ -1698,9 +1698,12 @@ public struct RemotePairingViewController: View {
                 onConnected?()
                 return
             }
-            // If cached Google session expired (401/403), automatically present Google Sign-In
-            if store.connectionStatusText.contains("Expired")
-                || (store.connectionErrorText?.lowercased().contains("unauthorized") ?? false) {
+            // If cached Google session expired (401/403) or Relay API key failed verification (400/403),
+            // automatically present Google Sign-In so WebView captures fresh verified credentials.
+            if CloudRelaySignInUXPolicy.shouldAutoPresentSignInAfterDirectRetryFailure(
+                statusText: store.connectionStatusText,
+                errorText: store.connectionErrorText
+            ) {
                 presentModalSheet(.googleSignIn)
             }
             return

@@ -987,11 +987,16 @@ public class ConnectionDomainStore(
             allowLocalSelfSignedTofu = false,
             bypassProxyForLocalHosts = true,
         )
-        val effectiveApiKey = relayApiKey?.trim()?.takeIf { it.isNotEmpty() }
-            ?: silentRenewedApiKey
+        val isLoopbackOrigin = SapisidHashGenerator.isLoopbackOrigin(originPrefix)
+        fun acceptRelayKey(raw: String?): String? {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return if (isLoopbackOrigin || SapisidHashGenerator.isPlausibleGoogleApiKey(trimmed)) trimmed else null
+        }
+        val effectiveApiKey = acceptRelayKey(relayApiKey)
+            ?: acceptRelayKey(silentRenewedApiKey)
             ?: run {
                 val saved = secretStore.loadCredentials()
-                val savedKey = saved?.relayApiKey?.trim()?.takeIf { it.isNotEmpty() }
+                val savedKey = acceptRelayKey(saved?.relayApiKey)
                 val savedOrigin = saved?.endpointUrlString
                     ?.let { RemoteHostInstance.parseRemoteControlTarget(it)?.relayOrigin }
                 if (savedKey != null && (isRestoringSavedSession || savedOrigin == originPrefix)) {
@@ -1162,6 +1167,13 @@ public class ConnectionDomainStore(
             }
             handshake.copy(resolvedRelayApiKey = finalApiKey)
         } catch (e: Throwable) {
+            if (!isLoopbackOrigin && (
+                    e is AntigravityRpcError.Unauthorized ||
+                        (e is AntigravityRpcError.HttpError && SapisidHashGenerator.isInvalidApiKeyError(e.statusCode, e.body))
+                    )
+            ) {
+                AntigravityKmpRpcClient.clearCachedOriginRelayApiKey(originPrefix)
+            }
             val keepClientForDirectCloud = e !is CancellationException &&
                 e !is AntigravityRpcError.Unauthorized &&
                 (isRestoringSavedSession || (_state.value.hasPairedBackend && !wasOptimisticInitial)) &&
@@ -2138,6 +2150,7 @@ public class ConnectionDomainStore(
         preferencesStore.putString(KEY_USER_DISPLAY_NAME, null)
         clearDirectCloudAccountNegativeCache(activeOrigin, prevAuthUser)
         clearDirectCloudAccountNegativeCache(activeOrigin, "0")
+        AntigravityKmpRpcClient.clearCachedOriginRelayApiKey(activeOrigin)
         secretStore.clearCredentials()
         try {
             liveCookieProvider?.clearCookies()

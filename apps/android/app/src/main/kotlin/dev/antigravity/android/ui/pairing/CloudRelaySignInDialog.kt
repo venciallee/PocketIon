@@ -1460,8 +1460,8 @@ private class CloudRelayWebCaptureState(
     }
 
     companion object {
-        internal const val LOADING_SAFETY_CAPTURE_DELAY_MS = 8_000L
-        internal const val POST_LOAD_FALLBACK_CAPTURE_DELAY_MS = 4_000L
+        internal const val LOADING_SAFETY_CAPTURE_DELAY_MS = 12_000L
+        internal const val POST_LOAD_FALLBACK_CAPTURE_DELAY_MS = 5_500L
         internal const val DOM_KEY_VERIFY_GRACE_DELAY_MS = 3_800L
         internal const val API_KEY_VERIFY_GRACE_DELAY_MS = 2_000L
         internal const val KEY_INSPECT_RETRY_INTERVAL_MS = 900L

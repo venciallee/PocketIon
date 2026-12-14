@@ -52,7 +52,7 @@ public actor AntigravityRPCClient {
     internal var inFlightApiKeyDiscoveryTask: Task<[String], Never>? = nil
     internal var inFlightApiKeyDiscoveryWaiters: Set<UUID> = []
     internal var inFlightSilentRenewalWaiters: Set<UUID> = []
-    internal var apiKeyDiscoveryTimeoutSeconds: TimeInterval = 10.0
+    internal var apiKeyDiscoveryTimeoutSeconds: TimeInterval = 14.0
     internal var handshakeBudgetSeconds: TimeInterval = 24.0
     internal var activeHandshakeDeadline: Date? = nil
     internal var suppressSilentRenewalForHandshake: Bool = false
@@ -203,9 +203,13 @@ public actor AntigravityRPCClient {
         }
     }
 
-    internal func attemptSilentSessionRenewal(reason: String, force: Bool = false) async -> Bool {
+    internal func attemptSilentSessionRenewal(
+        reason: String,
+        force: Bool = false,
+        allowDuringFreshHandshake: Bool = false
+    ) async -> Bool {
         guard channel == .cloudRelay, let renewer = onSilentSessionRenew else { return false }
-        if !force && suppressSilentRenewalForHandshake {
+        if !force && !allowDuringFreshHandshake && suppressSilentRenewalForHandshake {
             handshakeDiagBox.record("silentRenew:skipFresh")
             return false
         }
@@ -1233,7 +1237,7 @@ public actor AntigravityRPCClient {
                 handshakeDiagBox.record("discoverKey:skipBudget")
                 return []
             }
-            totalBudgetSeconds = remainingHandshakeBudget(min: 0.2, max: min(configuredBudgetSeconds, 8.0))
+            totalBudgetSeconds = remainingHandshakeBudget(min: 0.2, max: min(configuredBudgetSeconds, 14.0))
         } else {
             totalBudgetSeconds = configuredBudgetSeconds
         }
@@ -1251,11 +1255,11 @@ public actor AntigravityRPCClient {
         let session = urlSession
         let diagBox = handshakeDiagBox
         let originURLForCookies = relayOriginURL
-        let page0BudgetSeconds = min(4.5, max(0.15, totalBudgetSeconds * 0.45))
-        let page1BudgetSeconds = min(3.0, max(0.15, totalBudgetSeconds * 0.30))
-        let page1CutoffSeconds = min(5.5, totalBudgetSeconds * 0.55)
+        let page0BudgetSeconds = min(5.0, max(0.15, totalBudgetSeconds * 0.40))
+        let page1BudgetSeconds = min(3.0, max(0.15, totalBudgetSeconds * 0.25))
+        let page1CutoffSeconds = min(5.5, totalBudgetSeconds * 0.45)
         let scriptCutoffSeconds = max(0.1, totalBudgetSeconds - 0.5)
-        let scriptCapSeconds = min(6.5, max(0.15, totalBudgetSeconds * 0.65))
+        let scriptCapSeconds = min(10.5, max(0.15, totalBudgetSeconds * 0.75))
         let prebuiltPageRequests: [(URL, URLRequest)] = candidatePages.enumerated().map { idx, pageURL in
             var req = makeBootstrapGetRequest(
                 for: pageURL,

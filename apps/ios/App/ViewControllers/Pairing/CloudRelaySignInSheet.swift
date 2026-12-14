@@ -1734,10 +1734,12 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
                 let host = self.webView?.url?.host ?? self.targetURL.host ?? "antigravity.google.com"
                 if let freshCookie = await CloudRelayCookieExtractor.readGoogleCookieHeader(forHost: host) {
                     let parsed = self.webView?.url.flatMap { RemoteHostInstance.parseRemoteControlTarget($0.absoluteString) }
+                    let isLoopback = SAPISIDHashGenerator.isLoopbackOrigin(self.targetURL.absoluteString)
+                    let emittedKey = self.verifiedApiKey ?? (isLoopback ? self.fallbackApiKey : nil)
                     self.finish(
                         CloudRelaySilentRenewalOutcome(
                             cookieHeader: freshCookie,
-                            relayApiKey: self.verifiedApiKey ?? self.fallbackApiKey,
+                            relayApiKey: emittedKey,
                             authUser: self.capturedAuthUser ?? parsed?.authUser,
                             requiresInteractiveSignIn: false,
                             earliestCookieExpiresAtEpochMs: CloudRelayLiveCookieCache.shared.currentEarliestExpiryEpochMs()
@@ -1859,17 +1861,18 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
         if let verifiedApiKey, !verifiedApiKey.isEmpty {
             return verifiedApiKey
         }
+        let isLoopback = SAPISIDHashGenerator.isLoopbackOrigin(targetURL.absoluteString)
         guard let wv = webView,
               let raw = (try? await wv.evaluateJavaScript(CloudRelayWebAuthViewController.apiKeyInspectScriptSource)) as? String else {
-            return fallbackApiKey
+            return isLoopback ? fallbackApiKey : nil
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return fallbackApiKey }
+        guard !trimmed.isEmpty else { return isLoopback ? fallbackApiKey : nil }
         let payload = (trimmed.hasPrefix("hi:") || trimmed.hasPrefix("lo:"))
             ? String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
             : trimmed
         let isHighConfidence = trimmed.hasPrefix("hi:")
-        guard isHighConfidence || SAPISIDHashGenerator.isLoopbackOrigin(targetURL.absoluteString) else {
+        guard isHighConfidence || isLoopback else {
             return nil
         }
         return SAPISIDHashGenerator.extractWebApiKey(from: payload) ?? payload

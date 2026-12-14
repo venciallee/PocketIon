@@ -642,6 +642,113 @@ final class CloudRelayReauthBannerRegressionTests: XCTestCase {
         }
         XCTAssertTrue(keyErrEngine.didCancelPendingAttempt, "Store cancelPendingConnectionAttempt must cancel KMP engine too")
     }
+
+    func testSwift400ApiKeyRecoveryAndTransient500RetryDuringLogin() async throws {
+        // 1. Validate Google API key filter & Boq <link rel="preload" as="script"> script extraction
+        XCTAssertTrue(SAPISIDHashGenerator.isPlausibleGoogleApiKey("AI" + "zaSyVALIDSWIFTKEY00000000000000000000"))
+        XCTAssertFalse(SAPISIDHashGenerator.isPlausibleGoogleApiKey("AM1234567890abcdef:1740000000000"))
+        let preloadURLs = SAPISIDHashGenerator.extractBootstrapScriptURLs(
+            fromHTML: #"<html><head><link rel="preload" href="https://www.gstatic.com/_/mss/boq-jetski/_/js/k=test/m=SIH86" as="script"></head></html>"#,
+            baseURL: URL(string: "https://antigravity.google.com/")!
+        )
+        XCTAssertTrue(preloadURLs.contains { $0.absoluteString.contains("/m=SIH86") })
+
+        // 2. Transient 500 -> 503 -> 200 on ListInstances recovers automatically
+        let hostUuid = "11111111-2222-3333-4444-555555555555-v2"
+        let relayEndpoint = "https://antigravity.google.com/r/\(hostUuid)"
+        let validKey = "AI" + "zaSySWIFTLOGIN500RETRY000000000000000"
+        let mockConfig = URLSessionConfiguration.ephemeral
+        mockConfig.protocolClasses = [ReauthRelayMockURLProtocol.self]
+        let mockSession = URLSession(configuration: mockConfig)
+        let attemptsBox = NSLockedInt()
+
+        ReauthRelayMockURLProtocol.box.set { req in
+            let url = req.url ?? URL(string: relayEndpoint)!
+            if url.path.hasSuffix("/ListInstances") {
+                let n = attemptsBox.increment()
+                if n == 1 {
+                    return (HTTPURLResponse(url: url, statusCode: 500, httpVersion: "HTTP/1.1", headerFields: nil)!, Data("Internal Server Error".utf8))
+                }
+                if n == 2 {
+                    return (HTTPURLResponse(url: url, statusCode: 503, httpVersion: "HTTP/1.1", headerFields: nil)!, Data("Service Unavailable".utf8))
+                }
+                let okBody = #"[[["\#(hostUuid)",["dev-swift-500ok","2.38.0",true],1,[1740000000,0]]],5]"#
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json+protobuf"])!, Data(okBody.utf8))
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!, Data("{}".utf8))
+        }
+        defer { ReauthRelayMockURLProtocol.box.set(nil) }
+
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "Antigravity Desktop",
+            channel: .cloudRelay,
+            endpointURL: URL(string: relayEndpoint)!,
+            isOnline: true
+        )
+        let retryClient = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=sap_live; SID=sid_live",
+            authUser: "0",
+            relayApiKey: validKey,
+            urlSession: mockSession
+        )
+        let instances = try await retryClient.listRelayInstances(authUserOverride: "0")
+        XCTAssertEqual(instances.first?.name, "dev-swift-500ok")
+        XCTAssertEqual(attemptsBox.value, 3)
+
+        // 3. 400 API_KEY_INVALID during fresh handshake triggers 1-shot silent key recovery even with suppression set
+        let recoveredKey = "AI" + "zaSySWIFT400RECOVERY00000000000000000"
+        let renewCounter = RenewalCallCounter()
+        ReauthRelayMockURLProtocol.box.set { req in
+            let url = req.url ?? URL(string: relayEndpoint)!
+            if url.path.hasSuffix("/ListInstances") {
+                if req.value(forHTTPHeaderField: "X-Goog-Api-Key") == recoveredKey {
+                    let okBody = #"[[["\#(hostUuid)",["dev-swift-400ok","2.38.0",true],1,[1740000000,0]]],5]"#
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json+protobuf"])!, Data(okBody.utf8))
+                }
+                let errBody = #"[3,"API key not valid. Please pass a valid API key.",[["type.googleapis.com/google.rpc.ErrorInfo",["API_KEY_INVALID","googleapis.com",[["service","cloudcode-pa.googleapis.com"]]]]]]"#
+                return (HTTPURLResponse(url: url, statusCode: 400, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json+protobuf"])!, Data(errBody.utf8))
+            }
+            return (HTTPURLResponse(url: url, statusCode: 503, httpVersion: "HTTP/1.1", headerFields: nil)!, Data("Unavailable".utf8))
+        }
+        let recoveryClient = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=sap_live; SID=sid_live",
+            authUser: "0",
+            relayApiKey: nil,
+            urlSession: mockSession,
+            onSilentSessionRenew: { _, _ in
+                await renewCounter.increment()
+                return CloudRelaySilentRenewalOutcome(
+                    cookieHeader: "SAPISID=sap_live; SID=sid_live",
+                    relayApiKey: recoveredKey,
+                    requiresInteractiveSignIn: false
+                )
+            }
+        )
+        await recoveryClient.setSuppressSilentRenewalDuringHandshake(true)
+        let recovered = try await recoveryClient.listRelayInstances(authUserOverride: "0")
+        XCTAssertEqual(recovered.first?.name, "dev-swift-400ok")
+        let renewCalls = await renewCounter.value()
+        XCTAssertEqual(renewCalls, 1)
+    }
+}
+
+private final class NSLockedInt: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = 0
+    func increment() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        storage += 1
+        return storage
+    }
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
 }
 
 private final class KeyErr504AndCancelSpyKmpEngineDouble: AntigravityKmpEnginePort, @unchecked Sendable {

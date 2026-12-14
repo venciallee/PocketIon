@@ -2968,4 +2968,213 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testSnlM0eIgnoredStreamingDiscoveryFindsConfigKeyAnd400TriggersOneShotSilentRenewal() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "11111111-2222-3333-4444-555555555555-v2"
+            val host = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "Antigravity Desktop",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                isOnline = true,
+            )
+            val realConfigKey = "AI" + "zaSySTREAMCONFIGKEY000000000000000000"
+            val firebaseKey = "AI" + "zaSyFIREBASEKEY0000000000000000000000"
+            val xsrfToken = "AM0123456789abcdef_xsrf:1740000000000"
+
+            // 1. Authenticated HTML with SNlM0e XSRF token + 0 AIza keys + large chunked m=_b bundle
+            //    must never emit SNlM0e and must find ConfigService.API_KEY via streaming chunk scan.
+            val htmlPayload = """
+                <html><head>
+                <script>window.WIZ_global_data = {"QrtxK":"","SNlM0e":"$xsrfToken"};</script>
+                <script src="https://www.gstatic.com/_/mss/boq-jetski/_/js/k=boq-jetski.Test/m=_b"></script>
+                </head></html>
+            """.trimIndent()
+            assertTrue(
+                SapisidHashGenerator.extractAllWebApiKeys(htmlPayload).isEmpty(),
+                "SNlM0e XSRF token must never be extracted as an API key",
+            )
+            val largeJsBundle = "var a='${"x".repeat(140_000)}';_.wi.ConfigService.API_KEY=\"$realConfigKey\";" +
+                "var b='${"y".repeat(140_000)}';pDc={apiKey:\"$firebaseKey\",authDomain:\"antigravity.firebaseapp.com\"};"
+
+            val observedSentKeys = mutableListOf<String>()
+            val keyMutex = Mutex()
+            val streamEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val sentKey = request.headers["X-Goog-Api-Key"].orEmpty()
+                        keyMutex.withLock { observedSentKeys.add(sentKey) }
+                        if (sentKey == realConfigKey) {
+                            respond(
+                                content = """[[["$hostUuid",["dev-workstation-stream","2.38.0",true],1,[1740000000,0]]],5]""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            respond(
+                                content = """[3,"API key not valid. Please pass a valid API key.",[["type.googleapis.com/google.rpc.ErrorInfo",["API_KEY_INVALID","googleapis.com",[["service","cloudcode-pa.googleapis.com"]]]]]]""",
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.contains("boq-jetski") -> respond(
+                        content = largeJsBundle,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/javascript"),
+                    )
+                    else -> respond(
+                        content = htmlPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/html"),
+                    )
+                }
+            }
+            val streamClient = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=sap_live; SID=sid_live",
+                authUser = "0",
+                relayApiKey = null,
+                httpClientOverride = HttpClient(streamEngine),
+            )
+            val streamHandshake = streamClient.verifyConnection(allowCrossHostFallback = true)
+            assertEquals("dev-workstation-stream", streamHandshake.resolvedHostname)
+            assertEquals(realConfigKey, streamHandshake.resolvedRelayApiKey)
+            assertTrue(keyMutex.withLock { observedSentKeys.none { it == xsrfToken } })
+            streamClient.close()
+
+            // 2. When discoverKey fails (JS bundle 503) and ListInstances returns HTTP 400 API_KEY_INVALID,
+            //    even during a fresh interactive handshake (`suppressSilentRenewalForHandshake = true`),
+            //    a single bounded headless renewal must run to recover the verified API key.
+            val renewMutex = Mutex()
+            var renewCount = 0
+            val recoveryKey = "AI" + "zaSyHEADLESSRECOVERY00000000000000000"
+            val recoveryEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val sentKey = request.headers["X-Goog-Api-Key"].orEmpty()
+                        if (sentKey == recoveryKey) {
+                            respond(
+                                content = """[[["$hostUuid",["dev-workstation-renewed","2.38.0",true],1,[1740000000,0]]],5]""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            respond(
+                                content = """[3,"API key not valid. Please pass a valid API key.",[["type.googleapis.com/google.rpc.ErrorInfo",["API_KEY_INVALID","googleapis.com",[["service","cloudcode-pa.googleapis.com"]]]]]]""",
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.contains("boq-jetski") -> respond(
+                        content = "Service Unavailable",
+                        status = HttpStatusCode.ServiceUnavailable,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                    else -> respond(
+                        content = htmlPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/html"),
+                    )
+                }
+            }
+            val recoveryClient = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=sap_live; SID=sid_live",
+                authUser = "0",
+                relayApiKey = null,
+                httpClientOverride = HttpClient(recoveryEngine),
+                onSilentSessionRenew = { _, _ ->
+                    renewMutex.withLock { renewCount += 1 }
+                    dev.antigravity.shared.platform.SilentCookieRenewalResult(
+                        cookieHeader = "SAPISID=sap_live; SID=sid_live",
+                        relayApiKey = recoveryKey,
+                        requiresInteractiveSignIn = false,
+                    )
+                },
+            )
+            recoveryClient.setSuppressSilentRenewalDuringHandshake(true)
+            val renewedHandshake = recoveryClient.verifyConnection(allowCrossHostFallback = true)
+            assertEquals("dev-workstation-renewed", renewedHandshake.resolvedHostname)
+            assertEquals(recoveryKey, renewedHandshake.resolvedRelayApiKey)
+            assertEquals(1, renewMutex.withLock { renewCount }, "400 API_KEY_INVALID must trigger exactly 1 bounded silent key recovery")
+            recoveryClient.close()
+
+            // 3. Transient server 500 -> 503 -> 200 on ListInstances must auto-retry and succeed.
+            val srvMutex = Mutex()
+            var srvAttempts = 0
+            val transient500Engine = MockEngine { request ->
+                if (request.url.encodedPath.endsWith("/ListInstances")) {
+                    val attempt = srvMutex.withLock { srvAttempts += 1; srvAttempts }
+                    when (attempt) {
+                        1 -> respond("Internal Server Error", HttpStatusCode.InternalServerError)
+                        2 -> respond("Service Unavailable", HttpStatusCode.ServiceUnavailable)
+                        else -> respond(
+                            content = """[[["$hostUuid",["dev-workstation-500ok","2.38.0",true],1,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                } else {
+                    respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val transientClient = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=sap_live; SID=sid_live",
+                authUser = "0",
+                relayApiKey = realConfigKey,
+                httpClientOverride = HttpClient(transient500Engine),
+            )
+            val recoveredInstances = transientClient.listRelayInstances(authUserOverride = "0")
+            assertEquals(1, recoveredInstances.size)
+            assertEquals("dev-workstation-500ok", recoveredInstances.first().name)
+            assertEquals(3, srvMutex.withLock { srvAttempts }, "ListInstances must retry transient 500 and 503 up to 2 times")
+            assertEquals(1, transientClient.unaryPoolResetCount, "503 retry must reset unary pool once")
+            transientClient.close()
+
+            // 4. Shared origin API key cache reuses proven key across clients without re-fetching HTML/JS,
+            //    and evicts immediately when invalidated by HTTP 400 API_KEY_INVALID.
+            try {
+                AntigravityKmpRpcClient.clearAllCachedOriginRelayApiKeys()
+                val cacheKey = "AI" + "zaSyCACHEDORIGINKEY000000000000000000"
+                AntigravityKmpRpcClient.cacheOriginRelayApiKey("https://antigravity.google.com", cacheKey)
+                var originPageFetches = 0
+                val cachedEngine = MockEngine { request ->
+                    if (request.url.encodedPath.endsWith("/ListInstances")) {
+                        if (request.headers["X-Goog-Api-Key"] == cacheKey) {
+                            respond(
+                                content = """[[["$hostUuid",["dev-workstation-cached","2.38.0",true],1,[1740000000,0]]],5]""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            respond("""[3,"API key not valid"]""", HttpStatusCode.BadRequest)
+                        }
+                    } else {
+                        originPageFetches += 1
+                        respond("<html></html>", HttpStatusCode.OK)
+                    }
+                }
+                val cachedClient = AntigravityKmpRpcClient(
+                    host = host,
+                    sessionCookie = "SAPISID=sap_live; SID=sid_live",
+                    relayApiKey = null,
+                    httpClientOverride = HttpClient(cachedEngine),
+                )
+                cachedClient.enableSharedOriginApiKeyCache = true
+                val cachedList = cachedClient.listRelayInstances(authUserOverride = "0")
+                assertEquals("dev-workstation-cached", cachedList.first().name)
+                assertEquals(0, originPageFetches, "Origin API key cache must skip re-downloading HTML/JS on retry")
+                cachedClient.close()
+            } finally {
+                AntigravityKmpRpcClient.clearAllCachedOriginRelayApiKeys()
+            }
+        }
+    }
 }

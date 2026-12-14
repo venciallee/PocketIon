@@ -23,12 +23,13 @@ public enum CloudRelaySignInUXPolicy {
     public static let minAutoRetryIntervalSeconds: TimeInterval = 1.5
     public static let autoRetrySettleDelayNanoseconds: UInt64 = 350_000_000
 
-    /// WebView capture grace deadlines tuned for high-latency mobile VPNs (~2.5-3.5s RTT) while
-    /// still completing immediately the instant `apiServiceVerified` (HTTP 2xx) is observed.
+    /// WebView capture grace deadlines tuned for high-latency mobile VPNs (~2.5-3.5s RTT) and the
+    /// ~2.1MB (~11MB raw) boq-jetski bootstrap bundle while still completing immediately the instant
+    /// `apiServiceVerified` (HTTP 2xx) is observed.
     public static let apiKeyVerifyGraceNanoseconds: UInt64 = 2_000_000_000
     public static let domKeyVerifyGraceNanoseconds: UInt64 = 3_800_000_000
-    public static let postLoadGraceNanoseconds: UInt64 = 4_000_000_000
-    public static let loadingCeilingNanoseconds: UInt64 = 8_000_000_000
+    public static let postLoadGraceNanoseconds: UInt64 = 5_500_000_000
+    public static let loadingCeilingNanoseconds: UInt64 = 12_000_000_000
 
     /// Bounded DOM / JS key re-inspection retry cadence while waiting inside a grace window.
     public static let keyInspectRetryIntervalNanoseconds: UInt64 = 900_000_000
@@ -45,6 +46,27 @@ public enum CloudRelaySignInUXPolicy {
         guard hasLastScannedRelayURL, !isSessionExpired else { return false }
         let trimmed = errorText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return !trimmed.isEmpty
+    }
+
+    /// Returns `true` when a direct cookie-reused Cloud Relay connection attempt failed because the
+    /// session expired (`401/403`) or the Relay API key could not be verified (`400/403 API_KEY_INVALID`),
+    /// so Welcome / Pairing should automatically open the interactive Sign-In sheet (which uses the
+    /// cached WebView session to capture a fresh verified `X-Goog-Api-Key`) instead of trapping Retry.
+    public static func shouldAutoPresentSignInAfterDirectRetryFailure(
+        statusText: String,
+        errorText: String?
+    ) -> Bool {
+        if statusText.contains("Expired") {
+            return true
+        }
+        guard let rawError = errorText, !rawError.isEmpty else {
+            return false
+        }
+        let lower = rawError.lowercased()
+        if lower.contains("unauthorized") {
+            return true
+        }
+        return SAPISIDHashGenerator.isInvalidApiKeyError(statusCode: 400, responseBody: rawError)
     }
 
     /// Benign navigation interruption codes emitted during OAuth redirects that should never
