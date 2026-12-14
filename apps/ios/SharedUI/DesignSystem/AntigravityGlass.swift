@@ -1,4 +1,176 @@
 import SwiftUI
+#if canImport(UIKit) && os(iOS)
+import UIKit
+#endif
+
+#if canImport(UIKit) && os(iOS)
+/// Render-Server GPU-driven rotating arc backed by `CAShapeLayer` + `CABasicAnimation`.
+/// Eliminates continuous 60/120Hz SwiftUI `AttributeGraph` / `GeometryEffectDisplayList<_RotationEffect>`
+/// main-thread churn while keeping animations automatically paused whenever detached from a window.
+/// Pure `UIKit` + `QuartzCore` (no `UIApplication.shared`) so it stays 100% extension-safe.
+internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
+    let size: CGFloat
+    let trackColor: Color?
+    let trackWidth: CGFloat
+    let arcColor: Color
+    let arcWidth: CGFloat
+    let arcFraction: CGFloat
+    let startAngleDegrees: Double
+    let duration: CFTimeInterval
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeUIView(context: Context) -> RotatingArcLayerView {
+        let view = RotatingArcLayerView()
+        view.configure(
+            size: size,
+            trackColor: trackColor.map { UIColor($0) },
+            trackWidth: trackWidth,
+            arcColor: UIColor(arcColor),
+            arcWidth: arcWidth,
+            arcFraction: arcFraction,
+            startAngleDegrees: startAngleDegrees,
+            duration: duration
+        )
+        return view
+    }
+
+    func updateUIView(_ uiView: RotatingArcLayerView, context: Context) {
+        _ = colorScheme
+        uiView.configure(
+            size: size,
+            trackColor: trackColor.map { UIColor($0) },
+            trackWidth: trackWidth,
+            arcColor: UIColor(arcColor),
+            arcWidth: arcWidth,
+            arcFraction: arcFraction,
+            startAngleDegrees: startAngleDegrees,
+            duration: duration
+        )
+    }
+
+    final class RotatingArcLayerView: UIView {
+        private let trackLayer = CAShapeLayer()
+        private let arcLayer = CAShapeLayer()
+        private var configuredSize: CGFloat = 0
+        private var configuredStartRadians: Double = -.pi / 2
+        private var configuredDuration: CFTimeInterval = 1.0
+        private var currentTrackColor: UIColor?
+        private var currentArcColor: UIColor = .label
+        private var lastLaidOutBounds: CGRect = .zero
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            trackLayer.fillColor = nil
+            arcLayer.fillColor = nil
+            arcLayer.lineCap = .round
+            layer.addSublayer(trackLayer)
+            layer.addSublayer(arcLayer)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override var intrinsicContentSize: CGSize {
+            CGSize(width: configuredSize, height: configuredSize)
+        }
+
+        func configure(
+            size: CGFloat,
+            trackColor: UIColor?,
+            trackWidth: CGFloat,
+            arcColor: UIColor,
+            arcWidth: CGFloat,
+            arcFraction: CGFloat,
+            startAngleDegrees: Double,
+            duration: CFTimeInterval
+        ) {
+            let sizeChanged = configuredSize != size
+            configuredSize = size
+            currentTrackColor = trackColor
+            currentArcColor = arcColor
+            trackLayer.isHidden = (trackColor == nil)
+            trackLayer.lineWidth = trackWidth
+            arcLayer.lineWidth = arcWidth
+            arcLayer.strokeStart = 0
+            arcLayer.strokeEnd = arcFraction
+            let nextStartRadians = startAngleDegrees * .pi / 180.0
+            let timingChanged = configuredStartRadians != nextStartRadians || configuredDuration != duration
+            configuredStartRadians = nextStartRadians
+            configuredDuration = duration
+            applyResolvedColors()
+            if sizeChanged {
+                lastLaidOutBounds = .zero
+                invalidateIntrinsicContentSize()
+                setNeedsLayout()
+            }
+            if timingChanged && window != nil {
+                arcLayer.removeAnimation(forKey: "spin")
+                startSpinAnimationIfNeeded()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let rect = bounds.isEmpty
+                ? CGRect(x: 0, y: 0, width: configuredSize, height: configuredSize)
+                : bounds
+            guard rect != lastLaidOutBounds else { return }
+            lastLaidOutBounds = rect
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let radius = max(1, (min(rect.width, rect.height) - max(trackLayer.lineWidth, arcLayer.lineWidth)) * 0.5)
+            let circlePath = UIBezierPath(
+                arcCenter: center,
+                radius: radius,
+                startAngle: 0,
+                endAngle: .pi * 2,
+                clockwise: true
+            ).cgPath
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            trackLayer.frame = rect
+            trackLayer.path = circlePath
+            arcLayer.bounds = rect
+            arcLayer.position = center
+            arcLayer.path = circlePath
+            CATransaction.commit()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                applyResolvedColors()
+                startSpinAnimationIfNeeded()
+            } else {
+                arcLayer.removeAnimation(forKey: "spin")
+            }
+        }
+
+        private func applyResolvedColors() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            trackLayer.strokeColor = currentTrackColor?.resolvedColor(with: traitCollection).cgColor
+            arcLayer.strokeColor = currentArcColor.resolvedColor(with: traitCollection).cgColor
+            CATransaction.commit()
+        }
+
+        private func startSpinAnimationIfNeeded() {
+            guard arcLayer.animation(forKey: "spin") == nil else { return }
+            let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+            anim.fromValue = configuredStartRadians
+            anim.toValue = configuredStartRadians + (.pi * 2.0)
+            anim.duration = configuredDuration
+            anim.repeatCount = .infinity
+            anim.isRemovedOnCompletion = false
+            arcLayer.add(anim, forKey: "spin")
+        }
+    }
+}
+#endif
 
 /// Liquid Glass container & Amber Approval card modifiers matching the 13 official iOS UE screens.
 public struct AntigravityGlassModifier: ViewModifier {
@@ -164,6 +336,19 @@ public struct AntigravityRunningArcIndicatorView: View {
         var body: some View {
             let trackWidth = max(1.6, size * (2.0 / 15.0))
             let arcWidth = max(1.8, size * (2.2 / 15.0))
+            #if canImport(UIKit) && os(iOS)
+            CoreAnimationRotatingArcView(
+                size: size,
+                trackColor: AntigravityTheme.ringTrack,
+                trackWidth: trackWidth,
+                arcColor: AntigravityTheme.statusRunning,
+                arcWidth: arcWidth,
+                arcFraction: 0.32,
+                startAngleDegrees: -85.0,
+                duration: 1.33
+            )
+            .frame(width: size, height: size)
+            #else
             ZStack {
                 Circle()
                     .stroke(AntigravityTheme.ringTrack, lineWidth: trackWidth)
@@ -184,6 +369,7 @@ public struct AntigravityRunningArcIndicatorView: View {
             .onAppear {
                 isSpinning = true
             }
+            #endif
         }
     }
 
@@ -240,6 +426,19 @@ public struct AntigravityThinSpinnerView: View {
         @State private var isSpinning: Bool = false
 
         var body: some View {
+            #if canImport(UIKit) && os(iOS)
+            CoreAnimationRotatingArcView(
+                size: size,
+                trackColor: nil,
+                trackWidth: lineWidth,
+                arcColor: tint,
+                arcWidth: lineWidth,
+                arcFraction: 0.68,
+                startAngleDegrees: -90.0,
+                duration: 0.95
+            )
+            .frame(width: size, height: size)
+            #else
             Circle()
                 .trim(from: 0.0, to: 0.68)
                 .stroke(
@@ -255,6 +454,7 @@ public struct AntigravityThinSpinnerView: View {
                 .onAppear {
                     isSpinning = true
                 }
+            #endif
         }
     }
 

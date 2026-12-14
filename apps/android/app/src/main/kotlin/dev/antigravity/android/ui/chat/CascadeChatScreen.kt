@@ -3287,7 +3287,19 @@ fun CascadeChatScreen(
                                     row.step.runCommand != null -> "evidence_row_cmd"
                                     else -> "evidence_row_generic"
                                 }
-                                is CascadeTimelineRow.SingleStep -> row.step.type
+                                is CascadeTimelineRow.SingleStep -> {
+                                    val resp = row.step.plannerResponse?.response
+                                    if (resp != null && (
+                                            resp.contains("<agent-embed") ||
+                                                resp.contains("```mermaid") ||
+                                                resp.contains("~~~mermaid")
+                                            )
+                                    ) {
+                                        "${row.step.type}_rich_embed"
+                                    } else {
+                                        row.step.type
+                                    }
+                                }
                             }
                         },
                     ) { row ->

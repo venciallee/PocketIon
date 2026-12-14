@@ -165,6 +165,19 @@ private struct AntigravitySpinningRefreshArcView: View {
     @State private var isSpinning: Bool = false
 
     var body: some View {
+        #if canImport(UIKit) && os(iOS)
+        CoreAnimationRotatingArcView(
+            size: 18,
+            trackColor: AntigravityTheme.ringTrack,
+            trackWidth: 2.0,
+            arcColor: AntigravityTheme.accentPeriwinkle,
+            arcWidth: 2.1,
+            arcFraction: 0.62,
+            startAngleDegrees: -90.0,
+            duration: 0.95
+        )
+        .frame(width: 18, height: 18)
+        #else
         ZStack {
             Circle()
                 .stroke(AntigravityTheme.ringTrack, lineWidth: 2.0)
@@ -186,6 +199,7 @@ private struct AntigravitySpinningRefreshArcView: View {
         .onAppear {
             isSpinning = true
         }
+        #endif
     }
 }
 

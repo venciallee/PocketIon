@@ -117,15 +117,92 @@ public final class AntigravitySessionStore {
     public var searchQuery: String = ""
     public var selectedFilterCategory: SessionFilterCategory = .all
     public var selectedWorktreeFilter: String? = nil
-    public var isRefreshingSummaries: Bool = false
+    @ObservationIgnored private var _isRefreshingSummaries: Bool = false
+    public var isRefreshingSummaries: Bool {
+        get {
+            access(keyPath: \.isRefreshingSummaries)
+            return _isRefreshingSummaries
+        }
+        set {
+            guard _isRefreshingSummaries != newValue else { return }
+            withMutation(keyPath: \.isRefreshingSummaries) {
+                _isRefreshingSummaries = newValue
+            }
+        }
+    }
     public var hydratingCascadeIds: Set<String> = []
     public var settledEmptyTitleCascadeIds: Set<String> = []
     public var contextMenuTargetCascadeId: String = "cas-flaky-settlement"
     public var swipePreviewCascadeId: String = "cas-upgrade-go"
 
     // MARK: - Hosts, Projects & Create Project State (`UE01`, `UE05`)
-    public var hosts: [RemoteHostInstance]
-    public var activeHost: RemoteHostInstance
+    @ObservationIgnored private var _hosts: [RemoteHostInstance]
+    public var hosts: [RemoteHostInstance] {
+        get {
+            access(keyPath: \.hosts)
+            return _hosts
+        }
+        set {
+            let semanticChanged = Self.hostsHaveSemanticDifference(_hosts, newValue)
+            if semanticChanged {
+                withMutation(keyPath: \.hosts) {
+                    _hosts = newValue
+                }
+            } else {
+                _hosts = newValue
+            }
+        }
+    }
+
+    @ObservationIgnored private var _activeHost: RemoteHostInstance
+    public var activeHost: RemoteHostInstance {
+        get {
+            access(keyPath: \.activeHost)
+            return _activeHost
+        }
+        set {
+            let semanticChanged = Self.hostHasSemanticDifference(_activeHost, newValue)
+            if semanticChanged {
+                withMutation(keyPath: \.activeHost) {
+                    _activeHost = newValue
+                }
+            } else {
+                _activeHost = newValue
+            }
+        }
+    }
+
+    private static func hostHasSemanticDifference(_ lhs: RemoteHostInstance, _ rhs: RemoteHostInstance) -> Bool {
+        lhs.instanceId != rhs.instanceId
+            || lhs.hostname != rhs.hostname
+            || lhs.version != rhs.version
+            || lhs.channel != rhs.channel
+            || lhs.endpointURL != rhs.endpointURL
+            || lhs.isOnline != rhs.isOnline
+            || lhs.certificateFingerprintSHA256 != rhs.certificateFingerprintSHA256
+    }
+
+    private static func hostsHaveSemanticDifference(_ lhs: [RemoteHostInstance], _ rhs: [RemoteHostInstance]) -> Bool {
+        guard lhs.count == rhs.count else { return true }
+        for (a, b) in zip(lhs, rhs) where hostHasSemanticDifference(a, b) {
+            return true
+        }
+        return false
+    }
+
+    private static func relayInstancesHaveSemanticDifference(_ lhs: [RelayInstanceInfo], _ rhs: [RelayInstanceInfo]) -> Bool {
+        guard lhs.count == rhs.count else { return true }
+        for (a, b) in zip(lhs, rhs) {
+            if a.uuid != b.uuid
+                || a.name != b.name
+                || a.version != b.version
+                || a.supportsChunking != b.supportsChunking
+                || a.status != b.status {
+                return true
+            }
+        }
+        return false
+    }
     /// Monotonic revision bumped whenever `projects` or `summaries` mutates so sidebar snapshot
     /// caches stay O(1) to validate and never go stale on in-place pin/title/status changes.
     public private(set) var sidebarSnapshotRevision: UInt64 = 0
@@ -144,6 +221,9 @@ public final class AntigravitySessionStore {
 
     // MARK: - Conversations, Automations & Context State (`UE01`, `UE06`, `UE06B`, `UE06C`, `UE08`)
     public internal(set) var cachedActiveSummary: CascadeSummary? = nil
+    /// Non-observing snapshot of `activeSummary?.workspaceUri` so inline embed cards inside chat
+    /// cells can format workspace-relative paths without subscribing every cell to store mutations.
+    @ObservationIgnored public internal(set) var nonTrackingActiveWorkspaceURI: String? = nil
     public var summaries: [CascadeSummary] {
         didSet {
             sidebarSnapshotRevision &+= 1
@@ -237,7 +317,10 @@ public final class AntigravitySessionStore {
     /// Monotonic counter bumped whenever any timeline expand/collapse or step feedback state mutates,
     /// guaranteeing O(1) collision-free invalidation of `ChatTimelineCollectionView`'s render fingerprint.
     public internal(set) var timelineInteractionRevision: UInt64 = 0
-    public var isAutoScrollPinnedToBottom: Bool = true
+    /// Non-observing auto-scroll pin flag: `ChatTimelineViewController` maintains scroll pinning
+    /// internally and `ChatScrollOverlayState` drives the floating scroll-to-bottom button so
+    /// dragging away from the bottom never invalidates `CascadeChatViewController.body`.
+    @ObservationIgnored public var isAutoScrollPinnedToBottom: Bool = true
     public var userScrollToBottomNonce: Int = 0
     public var unreadStreamingStepCount: Int = 0
 
@@ -635,16 +718,92 @@ public final class AntigravitySessionStore {
     public var isInteractiveDemoMode: Bool = false
     public var isInitialSessionCheckComplete: Bool = false
     public var hasPairedBackend: Bool = false
-    public var isLiveBackendConnected: Bool = false
+    @ObservationIgnored private var _isLiveBackendConnected: Bool = false
+    public var isLiveBackendConnected: Bool {
+        get {
+            access(keyPath: \.isLiveBackendConnected)
+            return _isLiveBackendConnected
+        }
+        set {
+            guard _isLiveBackendConnected != newValue else { return }
+            withMutation(keyPath: \.isLiveBackendConnected) {
+                _isLiveBackendConnected = newValue
+            }
+        }
+    }
     /// Whether Antigravity Cloud (`aicode.clients6.google.com` Direct OnePlatform) is reachable,
     /// decoupled from local Mac Cloud Relay instance reachability (`isLiveBackendConnected`).
-    public var isCloudOnline: Bool = false
-    public var isConnectingToBackend: Bool = false
-    public var connectionStatusText: String = "Not Connected"
+    @ObservationIgnored private var _isCloudOnline: Bool = false
+    public var isCloudOnline: Bool {
+        get {
+            access(keyPath: \.isCloudOnline)
+            return _isCloudOnline
+        }
+        set {
+            guard _isCloudOnline != newValue else { return }
+            withMutation(keyPath: \.isCloudOnline) {
+                _isCloudOnline = newValue
+            }
+        }
+    }
+    @ObservationIgnored private var _isConnectingToBackend: Bool = false
+    public var isConnectingToBackend: Bool {
+        get {
+            access(keyPath: \.isConnectingToBackend)
+            return _isConnectingToBackend
+        }
+        set {
+            guard _isConnectingToBackend != newValue else { return }
+            withMutation(keyPath: \.isConnectingToBackend) {
+                _isConnectingToBackend = newValue
+            }
+        }
+    }
+    @ObservationIgnored private var _connectionStatusText: String = "Not Connected"
+    public var connectionStatusText: String {
+        get {
+            access(keyPath: \.connectionStatusText)
+            return _connectionStatusText
+        }
+        set {
+            guard _connectionStatusText != newValue else { return }
+            withMutation(keyPath: \.connectionStatusText) {
+                _connectionStatusText = newValue
+            }
+        }
+    }
     public var connectionErrorText: String? = nil
     public var lastPingLatencyMs: Int? = nil
-    public var availableRelayInstances: [RelayInstanceInfo] = []
-    public var isRefreshingRelayHosts: Bool = false
+    @ObservationIgnored private var _availableRelayInstances: [RelayInstanceInfo] = []
+    public var availableRelayInstances: [RelayInstanceInfo] {
+        get {
+            access(keyPath: \.availableRelayInstances)
+            return _availableRelayInstances
+        }
+        set {
+            let semanticChanged = Self.relayInstancesHaveSemanticDifference(_availableRelayInstances, newValue)
+            if semanticChanged {
+                withMutation(keyPath: \.availableRelayInstances) {
+                    _availableRelayInstances = newValue
+                }
+            } else {
+                _availableRelayInstances = newValue
+            }
+        }
+    }
+    @ObservationIgnored private var _isRefreshingRelayHosts: Bool = false
+    public var isRefreshingRelayHosts: Bool {
+        get {
+            access(keyPath: \.isRefreshingRelayHosts)
+            return _isRefreshingRelayHosts
+        }
+        set {
+            guard _isRefreshingRelayHosts != newValue else { return }
+            withMutation(keyPath: \.isRefreshingRelayHosts) {
+                _isRefreshingRelayHosts = newValue
+            }
+        }
+    }
     public var activeAuthUser: String = "0"
     public var userDisplayName: String? = nil
     public var lastScannedRelayURL: String = ""
@@ -718,8 +877,32 @@ public final class AntigravitySessionStore {
     public static let maxOutboxAutoRetries: Int = 4
     public static let staleOutboxTTLSeconds: TimeInterval = 120.0
 
-    public var isLoadingSteps: Bool = false
-    public var isSyncingLatestSteps: Bool = false
+    @ObservationIgnored private var _isLoadingSteps: Bool = false
+    public var isLoadingSteps: Bool {
+        get {
+            access(keyPath: \.isLoadingSteps)
+            return _isLoadingSteps
+        }
+        set {
+            guard _isLoadingSteps != newValue else { return }
+            withMutation(keyPath: \.isLoadingSteps) {
+                _isLoadingSteps = newValue
+            }
+        }
+    }
+    @ObservationIgnored private var _isSyncingLatestSteps: Bool = false
+    public var isSyncingLatestSteps: Bool {
+        get {
+            access(keyPath: \.isSyncingLatestSteps)
+            return _isSyncingLatestSteps
+        }
+        set {
+            guard _isSyncingLatestSteps != newValue else { return }
+            withMutation(keyPath: \.isSyncingLatestSteps) {
+                _isSyncingLatestSteps = newValue
+            }
+        }
+    }
     /// Cascade identifier currently running an active (non-sleeping) foreground step sync.
     public var inFlightStepSyncCascadeId: String? = nil
     public var stepLoadErrorText: String? = nil
@@ -738,7 +921,19 @@ public final class AntigravitySessionStore {
         retryingOutboxByCascadeId[cascadeId] != nil
     }
     public var cloudAgentWarmingUp: Bool = false
-    public var connectionLifecyclePhase: ConnectionLifecyclePhase = .disconnected
+    @ObservationIgnored private var _connectionLifecyclePhase: ConnectionLifecyclePhase = .disconnected
+    public var connectionLifecyclePhase: ConnectionLifecyclePhase {
+        get {
+            access(keyPath: \.connectionLifecyclePhase)
+            return _connectionLifecyclePhase
+        }
+        set {
+            guard _connectionLifecyclePhase != newValue else { return }
+            withMutation(keyPath: \.connectionLifecyclePhase) {
+                _connectionLifecyclePhase = newValue
+            }
+        }
+    }
     public var isDeviceNetworkReachable: Bool = true
     public var isNetworkingSuspended: Bool = false
     public var recentConnectionDiagnostics: [ConnectionDiagnosticEvent] = []
@@ -2540,8 +2735,8 @@ public final class AntigravitySessionStore {
         kmpEngine: (any AntigravityKmpEnginePort)? = nil,
         createInitialRPCClient: Bool = true
     ) {
-        self.hosts = hosts.isEmpty ? [activeHost] : hosts
-        self.activeHost = activeHost
+        self._hosts = hosts.isEmpty ? [activeHost] : hosts
+        self._activeHost = activeHost
         self.projects = projects
         self.workspaces = workspaces
         self.selectedWorkspaceUri = selectedWorkspaceUri
@@ -2553,7 +2748,9 @@ public final class AntigravitySessionStore {
         self.planChanges = planChanges
         self.planComments = planComments
         self.activeCascadeId = activeCascadeId
-        self.cachedActiveSummary = Self.resolveSummary(for: activeCascadeId, in: summaries)
+        let initialActiveSummary = Self.resolveSummary(for: activeCascadeId, in: summaries)
+        self.cachedActiveSummary = initialActiveSummary
+        self.nonTrackingActiveWorkspaceURI = initialActiveSummary?.workspaceUri
         var mergedSteps = stepsByCascadeId
         if !activeCascadeId.isEmpty && mergedSteps[activeCascadeId] == nil && !activeSteps.isEmpty {
             mergedSteps[activeCascadeId] = activeSteps
