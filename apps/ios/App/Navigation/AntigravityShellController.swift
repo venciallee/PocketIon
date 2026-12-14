@@ -720,7 +720,7 @@ public struct AntigravityRootContainerView: View {
                                     sessionCookie: cookieHeader,
                                     authUser: detectedAuthUser,
                                     relayApiKey: detectedRelayApiKey,
-                                    ignoreCachedRelayApiKey: true
+                                    ignoreCachedRelayApiKey: (detectedRelayApiKey?.isEmpty == false)
                                 )
                             }
                         },

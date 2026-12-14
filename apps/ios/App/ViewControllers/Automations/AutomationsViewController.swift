@@ -191,7 +191,7 @@ public struct AutomationsViewController: View {
                             sessionCookie: cookieHeader,
                             authUser: detectedAuthUser,
                             relayApiKey: detectedRelayApiKey,
-                            ignoreCachedRelayApiKey: true
+                            ignoreCachedRelayApiKey: (detectedRelayApiKey?.isEmpty == false)
                         )
                         if ok {
                             await store.refreshAutomations()

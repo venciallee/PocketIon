@@ -1650,7 +1650,7 @@ public struct RemotePairingViewController: View {
                 sessionCookie: payload.cookieHeader,
                 authUser: payload.authUser,
                 relayApiKey: payload.relayApiKey,
-                ignoreCachedRelayApiKey: true
+                ignoreCachedRelayApiKey: (payload.relayApiKey?.isEmpty == false)
             )
             if ok {
                 onConnectedCallback?()

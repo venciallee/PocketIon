@@ -989,10 +989,16 @@ public class ConnectionDomainStore(
         )
         val effectiveApiKey = relayApiKey?.trim()?.takeIf { it.isNotEmpty() }
             ?: silentRenewedApiKey
-            ?: if (isRestoringSavedSession) {
-                secretStore.loadCredentials()?.relayApiKey?.trim()?.takeIf { it.isNotEmpty() }
-            } else {
-                null
+            ?: run {
+                val saved = secretStore.loadCredentials()
+                val savedKey = saved?.relayApiKey?.trim()?.takeIf { it.isNotEmpty() }
+                val savedOrigin = saved?.endpointUrlString
+                    ?.let { RemoteHostInstance.parseRemoteControlTarget(it)?.relayOrigin }
+                if (savedKey != null && (isRestoringSavedSession || savedOrigin == originPrefix)) {
+                    savedKey
+                } else {
+                    null
+                }
             }
         val candidate = clientFactory(hostInstance, null, trimmedCookie, effectiveAuth, resolvedInstanceUuid, effectiveApiKey, tlsConfig)
         attachPersistedCapabilities(candidate)

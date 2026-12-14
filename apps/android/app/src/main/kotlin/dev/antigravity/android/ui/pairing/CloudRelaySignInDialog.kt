@@ -1432,7 +1432,13 @@ private class CloudRelayWebCaptureState(
         didComplete = true
         cancelPendingTimers(handler)
         val ckSummary = SapisidHashGenerator.summarizeCookieNames(cookieHeader)
-        val keyDesc = apiKey?.let { "$keySource(len=${it.length})" } ?: "none"
+        val isLoopback = SapisidHashGenerator.isLoopbackOrigin(latestUrl ?: "https://$targetHost")
+        // Avoid passing an unverified generic WIZ_global_data key on production antigravity.google.com
+        // (OGS/OneBar keys fail with 403 API_KEY_SERVICE_BLOCKED); allow KMP to reuse cached same-origin
+        // key or run fast linear ConfigService.API_KEY discovery cleanly instead.
+        val emittedApiKey = if (keySource == "verified" || isLoopback) apiKey else null
+        val effectiveKeySource = if (emittedApiKey != null) keySource else if (apiKey != null) "skipped-unverified-$keySource" else "none"
+        val keyDesc = emittedApiKey?.let { "$effectiveKeySource(len=${it.length})" } ?: effectiveKeySource
         Log.i(
             CLOUD_RELAY_SIGNIN_LOG_TAG,
             "Capture complete reason=$reason authUser=${capturedAuthUser ?: "auto"} key=$keyDesc ck=$ckSummary",
@@ -1446,7 +1452,7 @@ private class CloudRelayWebCaptureState(
         onAuthenticated(
             CloudRelayCapturedSession(
                 cookieHeader = cookieHeader,
-                relayApiKey = apiKey,
+                relayApiKey = emittedApiKey,
                 authUser = capturedAuthUser,
                 finalUrl = latestUrl,
             ),

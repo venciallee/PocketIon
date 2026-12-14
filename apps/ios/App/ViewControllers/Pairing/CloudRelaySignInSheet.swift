@@ -833,11 +833,11 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     (function() {
       try {
         if (typeof window.__agApiServiceKey === 'string' && window.__agApiServiceKey.length >= 8) {
-          return window.__agApiServiceKey;
+          return 'hi:' + window.__agApiServiceKey;
         }
         var meta = document.querySelector('meta[name="antigravity-relay-api-key"]');
         if (meta && meta.getAttribute('content')) {
-          return meta.getAttribute('content');
+          return 'hi:' + meta.getAttribute('content');
         }
         var configServicePattern = new RegExp("ConfigService\\.API_KEY\\s*=\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
         var inlinePattern = new RegExp("(?:x-goog-api-key|WIu0Nc|QrtxK|P10xbc|apiKey)[\"']?\\s*[:=]\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
@@ -848,7 +848,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
           if (text.length > 0 && text.length < 250000) {
             var cm = text.match(configServicePattern);
             if (cm && cm[1]) {
-              return cm[1];
+              return 'hi:' + cm[1];
             }
             if (!inlineFallback) {
               var m = text.match(inlinePattern);
@@ -865,7 +865,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
           }
         }
         if (typeof window.__agCapturedRelayApiKey === 'string' && window.__agCapturedRelayApiKey.length >= 8) {
-          return window.__agCapturedRelayApiKey;
+          return 'lo:' + window.__agCapturedRelayApiKey;
         }
         var keyPattern = new RegExp("^AI" + "za[0-9A-Za-z_-]{35}$");
         var wiz = window.WIZ_global_data;
@@ -874,7 +874,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
           for (var i = 0; i < priorityKeys.length; i++) {
             var val = wiz[priorityKeys[i]];
             if (typeof val === 'string' && keyPattern.test(val.trim())) {
-              return val.trim();
+              return 'lo:' + val.trim();
             }
           }
           var allKeys = Object.keys(wiz);
@@ -890,12 +890,12 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             }
             var candidate = wiz[allKeys[j]];
             if (typeof candidate === 'string' && keyPattern.test(candidate.trim())) {
-              return candidate.trim();
+              return 'lo:' + candidate.trim();
             }
           }
         }
         if (inlineFallback) {
-          return inlineFallback;
+          return 'lo:' + inlineFallback;
         }
       } catch (_) {}
       return '';
@@ -930,7 +930,10 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     #endif
 
     private var bestCapturedRelayApiKey: String? {
-        verifiedApiServiceKey ?? fallbackRelayApiKey
+        if let verifiedApiServiceKey {
+            return verifiedApiServiceKey
+        }
+        return SAPISIDHashGenerator.isLoopbackOrigin(initialURL.absoluteString) ? fallbackRelayApiKey : nil
     }
 
     init(initialURL: URL, clearExistingSession: Bool = false, appLanguage: AppLanguage = .english) {
@@ -1356,10 +1359,18 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return fallbackRelayApiKey }
-        let extracted = SAPISIDHashGenerator.extractWebApiKey(from: trimmed) ?? trimmed
-        if fallbackRelayApiKey == nil {
+        let isHighConfidence = trimmed.hasPrefix("hi:")
+        let payload = (trimmed.hasPrefix("hi:") || trimmed.hasPrefix("lo:"))
+            ? String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            : trimmed
+        guard !payload.isEmpty else { return fallbackRelayApiKey }
+        let extracted = SAPISIDHashGenerator.extractWebApiKey(from: payload) ?? payload
+        if isHighConfidence {
+            verifiedApiServiceKey = extracted
+            Self.log("Extracted high-confidence DOM API key len=\(extracted.count)")
+        } else if fallbackRelayApiKey == nil {
             fallbackRelayApiKey = extracted
-            Self.log("Extracted DOM fallback API key len=\(extracted.count)")
+            Self.log("Observed low-confidence DOM fallback API key len=\(extracted.count)")
         }
         return verifiedApiServiceKey ?? extracted
     }
@@ -1374,11 +1385,18 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         let parsed = finalURLStr.flatMap { RemoteHostInstance.parseRemoteControlTarget($0) }
         let resolvedAuthUser = capturedApiServiceAuthUser ?? parsed?.authUser
         let ckSummary = SAPISIDHashGenerator.summarizeCookieNames(cookieHeader)
-        let keySource = verifiedApiServiceKey != nil ? "verified" : (fallbackRelayApiKey != nil ? "dom-fallback" : "none")
+        let isLoopbackHost = SAPISIDHashGenerator.isLoopbackOrigin(finalURLStr ?? initialURL.absoluteString)
+        // Only emit an explicit `relayApiKey` on production Google Cloud Relay when it came from a
+        // verified ApiService request, `<meta name="antigravity-relay-api-key">`, or `ConfigService.API_KEY`.
+        // Generic `WIZ_global_data` keys (`lo:`) frequently belong to OneBar/OGS and trigger `403 keyErr`.
+        let emittedApiKey: String? = verifiedApiServiceKey ?? (isLoopbackHost ? fallbackRelayApiKey : nil)
+        let keySource = verifiedApiServiceKey != nil
+            ? "verified"
+            : (emittedApiKey != nil ? "loopback-fallback" : (fallbackRelayApiKey != nil ? "skipped-unverified-wiz" : "none"))
         Self.log(
-            "Completing WebView capture reason=\(reason) host=\(currentURL?.host ?? "unknown") authUser=\(resolvedAuthUser ?? "auto") key=\(keySource)(\(bestCapturedRelayApiKey?.count ?? 0)) ck=\(ckSummary)"
+            "Completing WebView capture reason=\(reason) host=\(currentURL?.host ?? "unknown") authUser=\(resolvedAuthUser ?? "auto") key=\(keySource)(\(emittedApiKey?.count ?? 0)) ck=\(ckSummary)"
         )
-        onAutoCapturedSession?(cookieHeader, finalURLStr, resolvedAuthUser, bestCapturedRelayApiKey)
+        onAutoCapturedSession?(cookieHeader, finalURLStr, resolvedAuthUser, emittedApiKey)
     }
 
     private func scheduleFallbackTimer(mode: FallbackTimerMode, delayNanoseconds: UInt64) {
@@ -1847,7 +1865,14 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return fallbackApiKey }
-        return SAPISIDHashGenerator.extractWebApiKey(from: trimmed) ?? fallbackApiKey
+        let payload = (trimmed.hasPrefix("hi:") || trimmed.hasPrefix("lo:"))
+            ? String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            : trimmed
+        let isHighConfidence = trimmed.hasPrefix("hi:")
+        guard isHighConfidence || SAPISIDHashGenerator.isLoopbackOrigin(targetURL.absoluteString) else {
+            return nil
+        }
+        return SAPISIDHashGenerator.extractWebApiKey(from: payload) ?? payload
     }
 
     private static func isInteractiveGoogleSignInURL(_ url: URL?) -> Bool {
