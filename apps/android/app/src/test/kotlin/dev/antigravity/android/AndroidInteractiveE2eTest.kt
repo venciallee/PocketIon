@@ -5107,6 +5107,16 @@ class AndroidInteractiveE2eTest {
             "Local environment icon badge should stay compact without text label (got ${localBadgeBounds.right - localBadgeBounds.left})",
             (localBadgeBounds.right - localBadgeBounds.left) in 20.dp..36.dp,
         )
+        // Tapping the corner-`i` badge opens the floating device popover with full untruncated hostname, and close dismisses it.
+        composeRule.onNodeWithTag("chat-env-badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-host-popover-hostname")
+            .assertIsDisplayed()
+            .assertTextEquals("devstation-mac-mini-long-relay-slug")
+        composeRule.onNodeWithTag("btn-host-popover-close").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)
 
         // 2. Switch to Cloud session of the exact same project name -> badge switches to "cloud"
         coordinator.chatStore.setActiveCascade(cloudCid)
@@ -5123,7 +5133,7 @@ class AndroidInteractiveE2eTest {
             (cloudBadgeBounds.right - cloudBadgeBounds.left) in 20.dp..36.dp,
         )
 
-        // 3. When host goes offline, badge stays visible & tapping it triggers reconnect alongside subtitle button
+        // 3. When host goes offline, badge opens popover with Reconnect button, and subtitle button still triggers direct reconnect
         coordinator.chatStore.setActiveCascade(localCid)
         coordinator.connectionStore.seedVerificationConnection(
             activeHost = localHost.copy(isOnline = false),
@@ -5140,7 +5150,12 @@ class AndroidInteractiveE2eTest {
             .assertIsDisplayed()
             .assert(hasStateDescription("local"))
             .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-host-info-popover").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-host-popover-reconnect").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         assertEquals(1, reconnectClicks)
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("btn-chat-header-reconnect").assertIsDisplayed().performClick()
         assertEquals(2, reconnectClicks)
 
@@ -5443,6 +5458,124 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-header-demo-service").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Local demo-service session").assertIsDisplayed()
         composeRule.onNodeWithText("Cloud demo-service session").assertIsDisplayed()
+
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun multiDeviceSameProjectShowsHostSublineAndGroupsByDevice() {
+        val hostAId = "host-mbp-01"
+        val hostBId = "host-mini-02"
+        val hostA = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = hostAId,
+            hostname = "Alexs-MacBook-Pro-16.local",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://relay.example.test",
+            isOnline = true,
+        )
+        val hostB = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = hostBId,
+            hostname = "Studio-Mac-mini.local",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://relay.example.test",
+            isOnline = false,
+        )
+        val projHostA = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "PocketIon",
+            name = "PocketIon",
+            pathDisplay = "/Users/dev/workspace/PocketIon",
+            workspaceUri = "file:///Users/dev/workspace/PocketIon",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = hostA.hostname,
+            originInstanceUuid = hostAId,
+        )
+        val projHostBEmpty = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "host:$hostBId:PocketIon",
+            name = "PocketIon",
+            pathDisplay = "/Users/dev/repos/PocketIon",
+            workspaceUri = "file:///Users/dev/repos/PocketIon",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = hostB.hostname,
+            originInstanceUuid = hostBId,
+        )
+        val cloudProj = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "cloud:PocketIon",
+            name = "PocketIon",
+            pathDisplay = "cloud://PocketIon",
+            workspaceUri = "cloud://PocketIon",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD,
+            hostName = "Cloud",
+            cloudProjectId = "cp-pocketion",
+        )
+        val coordinator = AntigravityCoreCoordinator(autoPreloadConversations = false)
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = hostA,
+            knownHosts = listOf(hostA, hostB),
+            statusText = "Connected · ${hostA.hostname}",
+            isCloudOnline = true,
+        )
+        coordinator.connectionStore.selectHostScope(dev.antigravity.shared.model.AgentsHostFilterScope.AllHosts)
+        coordinator.workspaceStore.replaceProjects(
+            projects = listOf(projHostA, projHostBEmpty, cloudProj),
+            selectedProjectId = projHostA.id,
+        )
+        coordinator.syncStore.seedVerificationSnapshot(
+            projects = listOf(projHostA, projHostBEmpty, cloudProj),
+            summaries = listOf(
+                dev.antigravity.shared.model.CascadeSummary(
+                    cascadeId = "cid-host-a-session",
+                    title = "Host A PocketIon session",
+                    projectSlug = projHostA.id,
+                    workspaceUri = projHostA.workspaceUri,
+                    branchName = "main",
+                    status = CortexStepStatus.DONE,
+                    stepCount = 2,
+                    updatedAtEpochMs = 1_750_000_000_000L,
+                    isCloud = false,
+                    originInstanceUuid = hostAId,
+                    originHostName = hostA.hostname,
+                    hasResolvedTitle = true,
+                ),
+            ),
+        )
+        coordinator.isVerificationMode = false
+
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = null,
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Open Sidebar Drawer in default Project grouping
+        composeRule.onNodeWithTag("btn-sidebar").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Both identically named local projects stay visible (empty host B is NOT swallowed) and show host sub-lines
+        composeRule.onNodeWithTag("project-header-PocketIon").assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-host:$hostBId:PocketIon").assertIsDisplayed()
+        composeRule.onNodeWithTag("project-host-subline-PocketIon", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Alexs-MacBook-Pro-16")
+        composeRule.onNodeWithTag("project-host-subline-host:$hostBId:PocketIon", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Studio-Mac-mini")
+
+        // Switch `Group by` to `Device` (DisplayGroupBy.HOST) -> each computer gets its own section header
+        composeRule.onNodeWithTag("btn-display-options").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("option-group-by").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(DisplayGroupBy.HOST, coordinator.workspaceStore.state.value.displayOptions.groupBy)
+        composeRule.onNodeWithTag("display-options-scrim").performTouchInput { click(Offset(width / 2f, 24f)) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sidebar-projects-section-host-$hostAId").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-projects-section-host-$hostBId").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-projects-section-cloud").assertIsDisplayed()
+        composeRule.onNodeWithText("Alexs-MacBook-Pro-16", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Studio-Mac-mini", useUnmergedTree = true).assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }

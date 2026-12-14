@@ -1538,8 +1538,8 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertEqual(AgentPermissionPreset.turbo.localizedTitle(for: .zhHans), "极速")
         XCTAssertEqual(CortexStepStatus.inProgress.localizedTitle(for: .zhHans), "运行中")
         XCTAssertEqual(CortexStepStatus.waiting.localizedTitle(for: .english), "WAITING")
-        XCTAssertEqual(DisplayGroupBy.host.localizedTitle(for: .english), "Local / Cloud")
-        XCTAssertEqual(DisplayGroupBy.host.localizedTitle(for: .zhHans), "本地 / 云端")
+        XCTAssertEqual(DisplayGroupBy.host.localizedTitle(for: .english), "Device")
+        XCTAssertEqual(DisplayGroupBy.host.localizedTitle(for: .zhHans), "设备")
         XCTAssertEqual(
             AppLocalizationFormatter.localizeConnectionStatus("Offline · MacBook Pro", language: .zhHans),
             "离线 · MacBook Pro"
@@ -3432,6 +3432,82 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertFalse(files[0].isDirectory)
         XCTAssertEqual(files[1].path, "Sources/UI")
         XCTAssertTrue(files[1].isDirectory)
+    }
+
+    func testDeviceGroupingHelperDisambiguatesDuplicateProjectsAndFormatsDeviceTitles() {
+        let projHostA = ProjectWorkspace(
+            id: "PocketIon",
+            name: "PocketIon",
+            pathDisplay: "/Users/dev/workspace/PocketIon",
+            workspaceUri: "file:///Users/dev/workspace/PocketIon",
+            runtime: .macBookPro,
+            hostName: "Alexs-MacBook-Pro-16.local",
+            originInstanceUuid: "host-mbp-01"
+        )
+        let projHostB = ProjectWorkspace(
+            id: "host:host-mini-02:PocketIon",
+            name: "PocketIon",
+            pathDisplay: "/Users/dev/repos/PocketIon",
+            workspaceUri: "file:///Users/dev/repos/PocketIon",
+            runtime: .macBookPro,
+            hostName: "Studio-Mac-mini.local",
+            originInstanceUuid: "host-mini-02"
+        )
+        let uniqueLocal = ProjectWorkspace(
+            id: "unique-repo",
+            name: "unique-repo",
+            pathDisplay: "/Users/dev/unique-repo",
+            workspaceUri: "file:///Users/dev/unique-repo",
+            runtime: .macBookPro,
+            hostName: "Alexs-MacBook-Pro-16.local",
+            originInstanceUuid: "host-mbp-01"
+        )
+        let cloudSameName = ProjectWorkspace(
+            id: "cloud:PocketIon",
+            name: "PocketIon",
+            pathDisplay: "cloud://PocketIon",
+            workspaceUri: "cloud://PocketIon",
+            runtime: .cloud,
+            hostName: "Cloud"
+        )
+
+        XCTAssertEqual(
+            DeviceGroupingHelper.duplicateLocalProjectNames(in: [projHostA, projHostB, uniqueLocal, cloudSameName]),
+            Set(["pocketion"])
+        )
+        XCTAssertTrue(
+            DeviceGroupingHelper.duplicateLocalProjectNames(in: [projHostA, uniqueLocal, cloudSameName]).isEmpty
+        )
+        XCTAssertNotEqual(
+            DeviceGroupingHelper.emptyProjectDedupKey(
+                isCloud: false,
+                originInstanceUuid: projHostA.originInstanceUuid,
+                hostName: projHostA.hostName,
+                displayName: projHostA.name
+            ),
+            DeviceGroupingHelper.emptyProjectDedupKey(
+                isCloud: false,
+                originInstanceUuid: projHostB.originInstanceUuid,
+                hostName: projHostB.hostName,
+                displayName: projHostB.name
+            )
+        )
+        XCTAssertEqual(
+            DeviceGroupingHelper.cleanDeviceLabel("Offline · Alexs-MacBook-Pro-16.local", fallback: "Desktop"),
+            "Alexs-MacBook-Pro-16"
+        )
+        XCTAssertEqual(
+            DeviceGroupingHelper.deviceSectionTitle(isCloud: false, hostName: "Studio-Mac-mini.local", language: .english),
+            "Studio-Mac-mini"
+        )
+        XCTAssertEqual(
+            DeviceGroupingHelper.deviceSectionTitle(isCloud: false, hostName: "Desktop", language: .zhHans),
+            "本地"
+        )
+        XCTAssertEqual(
+            DeviceGroupingHelper.deviceSectionTitle(isCloud: true, hostName: nil, language: .zhHans),
+            "云端"
+        )
     }
 }
 

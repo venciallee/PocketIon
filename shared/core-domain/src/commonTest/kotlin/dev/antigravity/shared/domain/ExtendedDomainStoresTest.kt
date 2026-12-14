@@ -325,8 +325,8 @@ class ExtendedDomainStoresTest {
         assertEquals("极速", AgentPermissionPreset.TURBO.localizedTitle(AppLanguage.ZH_HANS))
         assertEquals("运行中", dev.antigravity.shared.model.CortexStepStatus.IN_PROGRESS.localizedTitle(AppLanguage.ZH_HANS))
         assertEquals("WAITING", dev.antigravity.shared.model.CortexStepStatus.WAITING.localizedTitle(AppLanguage.ENGLISH))
-        assertEquals("Local / Cloud", dev.antigravity.shared.model.DisplayGroupBy.HOST.localizedTitle(AppLanguage.ENGLISH))
-        assertEquals("本地 / 云端", dev.antigravity.shared.model.DisplayGroupBy.HOST.localizedTitle(AppLanguage.ZH_HANS))
+        assertEquals("Device", dev.antigravity.shared.model.DisplayGroupBy.HOST.localizedTitle(AppLanguage.ENGLISH))
+        assertEquals("设备", dev.antigravity.shared.model.DisplayGroupBy.HOST.localizedTitle(AppLanguage.ZH_HANS))
         assertEquals(
             "离线 · MacBook Pro",
             dev.antigravity.shared.model.AppLocalizationFormatter.localizeConnectionStatus(
@@ -2337,6 +2337,96 @@ class ExtendedDomainStoresTest {
         val afterAdvance = syncStore.state.value.summaries.first { it.cascadeId == "cas-auto-reminder" }
         assertEquals(CortexStepStatus.DONE, afterAdvance.status)
         assertNull(afterAdvance.pendingInteractionTitle)
+    }
+
+    @Test
+    fun deviceGroupingHelperDisambiguatesDuplicateProjectsAndFormatsDeviceTitles() {
+        val projHostA = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "PocketIon",
+            name = "PocketIon",
+            pathDisplay = "/Users/dev/workspace/PocketIon",
+            workspaceUri = "file:///Users/dev/workspace/PocketIon",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "Alexs-MacBook-Pro-16.local",
+            originInstanceUuid = "host-mbp-01",
+        )
+        val projHostB = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "host:host-mini-02:PocketIon",
+            name = "PocketIon",
+            pathDisplay = "/Users/dev/repos/PocketIon",
+            workspaceUri = "file:///Users/dev/repos/PocketIon",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "Studio-Mac-mini.local",
+            originInstanceUuid = "host-mini-02",
+        )
+        val uniqueLocal = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "unique-repo",
+            name = "unique-repo",
+            pathDisplay = "/Users/dev/unique-repo",
+            workspaceUri = "file:///Users/dev/unique-repo",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "Alexs-MacBook-Pro-16.local",
+            originInstanceUuid = "host-mbp-01",
+        )
+        val cloudSameName = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "cloud:PocketIon",
+            name = "PocketIon",
+            pathDisplay = "cloud://PocketIon",
+            workspaceUri = "cloud://PocketIon",
+            runtime = ProjectRuntimeTarget.CLOUD,
+            hostName = "Cloud",
+        )
+
+        val dupes = dev.antigravity.shared.model.DeviceGroupingHelper.duplicateLocalProjectNames(
+            listOf(projHostA, projHostB, uniqueLocal, cloudSameName),
+        )
+        assertEquals(setOf("pocketion"), dupes)
+        assertEquals(
+            emptySet<String>(),
+            dev.antigravity.shared.model.DeviceGroupingHelper.duplicateLocalProjectNames(listOf(projHostA, uniqueLocal, cloudSameName)),
+        )
+
+        val keyA = dev.antigravity.shared.model.DeviceGroupingHelper.emptyProjectDedupKey(
+            isCloud = false,
+            originInstanceUuid = projHostA.originInstanceUuid,
+            hostName = projHostA.hostName,
+            displayName = projHostA.name,
+        )
+        val keyB = dev.antigravity.shared.model.DeviceGroupingHelper.emptyProjectDedupKey(
+            isCloud = false,
+            originInstanceUuid = projHostB.originInstanceUuid,
+            hostName = projHostB.hostName,
+            displayName = projHostB.name,
+        )
+        assertTrue(keyA != keyB)
+        assertEquals(
+            "Alexs-MacBook-Pro-16",
+            dev.antigravity.shared.model.DeviceGroupingHelper.cleanDeviceLabel("Offline · Alexs-MacBook-Pro-16.local", "Desktop"),
+        )
+        assertEquals(
+            "Studio-Mac-mini",
+            dev.antigravity.shared.model.DeviceGroupingHelper.deviceSectionTitle(
+                isCloud = false,
+                hostName = "Studio-Mac-mini.local",
+                language = AppLanguage.ENGLISH,
+            ),
+        )
+        assertEquals(
+            "本地",
+            dev.antigravity.shared.model.DeviceGroupingHelper.deviceSectionTitle(
+                isCloud = false,
+                hostName = "Desktop",
+                language = AppLanguage.ZH_HANS,
+            ),
+        )
+        assertEquals(
+            "云端",
+            dev.antigravity.shared.model.DeviceGroupingHelper.deviceSectionTitle(
+                isCloud = true,
+                hostName = null,
+                language = AppLanguage.ZH_HANS,
+            ),
+        )
     }
 
     private fun WorkspaceAndAutomationState.filterScopeLabelOrDefault(): String =

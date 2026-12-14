@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -172,8 +173,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -237,6 +241,7 @@ import dev.antigravity.shared.model.PendingDraftConversation
 import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RevertCodeActionType
@@ -678,6 +683,8 @@ fun CascadeChatScreen(
             ?.isMethodKnownUnsupported("ForkConversation") == true
     }
     var isHeaderMoreMenuExpanded by remember(activeCascadeId) { mutableStateOf(false) }
+    var isHostInfoPopoverVisible by remember(activeCascadeId) { mutableStateOf(false) }
+    var didCopyHostPathInPopover by remember(activeCascadeId) { mutableStateOf(false) }
     var isRenameDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var renameDraftTitle by remember(activeCascadeId) { mutableStateOf("") }
     val clipboardManager = LocalClipboardManager.current
@@ -1208,61 +1215,392 @@ fun CascadeChatScreen(
                     }
                     val envBadgeState = if (resolvedIsCloud) "cloud" else "local"
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    val activeProjectForHeader = remember(
+                        activePendingDraft,
+                        activeSummary,
+                        resolvedIsCloud,
+                        workspaceState.projects,
+                        syncProjects,
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = envBadgeTint.copy(alpha = envBadgeBgAlpha),
-                            border = BorderStroke(0.75.dp, envBadgeTint.copy(alpha = envBadgeBorderAlpha)),
-                            modifier = Modifier
-                                .height(17.dp)
-                                .widthIn(min = 24.dp)
-                                .then(
-                                    if (isHeaderOfflineTappable) {
-                                        Modifier.clickable { onRetryLoadSteps() }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = envBadgeDescription
-                                    stateDescription = envBadgeState
+                        val combined = (workspaceState.projects + syncProjects).distinctBy { it.id }
+                        val targetSlug = activePendingDraft?.projectId?.takeIf { it.isNotBlank() }
+                            ?: activeSummary?.projectSlug
+                        val targetOrigin = activePendingDraft?.originInstanceUuid ?: activeSummary?.originInstanceUuid
+                        if (targetSlug.isNullOrBlank()) {
+                            null
+                        } else {
+                            combined.firstOrNull { it.id == targetSlug }
+                                ?: combined.firstOrNull {
+                                    it.name == targetSlug &&
+                                        (it.runtime == ProjectRuntimeTarget.CLOUD) == resolvedIsCloud &&
+                                        (resolvedIsCloud || targetOrigin.isNullOrBlank() || it.originInstanceUuid == targetOrigin)
                                 }
-                                .testTag("chat-env-badge"),
+                                ?: combined.firstOrNull {
+                                    it.name == targetSlug && (it.runtime == ProjectRuntimeTarget.CLOUD) == resolvedIsCloud
+                                }
+                        }
+                    }
+                    val matchedHostForPopover = remember(
+                        resolvedIsCloud,
+                        activePendingDraft,
+                        activeSummary,
+                        activeProjectForHeader,
+                        pairedLocalHosts,
+                        connectionState.activeHost,
+                    ) {
+                        if (resolvedIsCloud) {
+                            null
+                        } else {
+                            val originId = activePendingDraft?.originInstanceUuid
+                                ?: activeSummary?.originInstanceUuid
+                                ?: activeProjectForHeader?.originInstanceUuid
+                            pairedLocalHosts.firstOrNull { !originId.isNullOrBlank() && it.instanceId == originId }
+                                ?: pairedLocalHosts.firstOrNull { it.hostname.equals(cleanHostLabel, ignoreCase = true) }
+                                ?: connectionState.activeHost?.takeIf { it.instanceId != "unpaired" }
+                        }
+                    }
+                    val fullHostNameForPopover = if (resolvedIsCloud) {
+                        tr("Antigravity Cloud", "Antigravity 云端")
+                    } else {
+                        matchedHostForPopover?.hostname?.takeIf { it.isNotBlank() }
+                            ?: cleanHostLabel
+                    }
+                    val branchForPopover = activeSummary?.branchName?.takeIf { it.isNotBlank() }
+                        ?: activeProjectForHeader?.activeBranch?.takeIf { it.isNotBlank() }
+                        ?: ""
+                    val workspacePathForPopover = remember(
+                        activePendingDraft,
+                        activeSummary,
+                        activeProjectForHeader,
+                    ) {
+                        listOf(
+                            activePendingDraft?.workspaceUri,
+                            activeSummary?.workspaceUri,
+                            activeProjectForHeader?.workspaceUri,
+                            activeProjectForHeader?.pathDisplay,
+                        ).firstNotNullOfOrNull { raw ->
+                            val trimmed = raw?.trim().orEmpty()
+                            if (trimmed.isEmpty()) {
+                                null
+                            } else if (trimmed.startsWith("file://", ignoreCase = true)) {
+                                trimmed.substring("file://".length)
+                            } else {
+                                trimmed
+                            }
+                        }.orEmpty()
+                    }
+                    val popoverYOffsetPx = with(LocalDensity.current) { 26.dp.roundToPx() }
+
+                    Box {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 5.dp),
+                                modifier = Modifier
+                                    .clickable {
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        didCopyHostPathInPopover = false
+                                        isHostInfoPopoverVisible = !isHostInfoPopoverVisible
+                                    }
+                                    .padding(end = 2.dp, bottom = 2.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = envBadgeDescription
+                                        stateDescription = envBadgeState
+                                    }
+                                    .testTag("chat-env-badge"),
                             ) {
-                                Icon(
-                                    imageVector = if (resolvedIsCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
-                                    contentDescription = null,
-                                    tint = envBadgeTint,
-                                    modifier = Modifier.size(11.dp),
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = envBadgeTint.copy(alpha = envBadgeBgAlpha),
+                                    border = BorderStroke(0.75.dp, envBadgeTint.copy(alpha = envBadgeBorderAlpha)),
+                                    modifier = Modifier
+                                        .height(17.dp)
+                                        .widthIn(min = 24.dp),
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (resolvedIsCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
+                                            contentDescription = null,
+                                            tint = envBadgeTint,
+                                            modifier = Modifier.size(11.dp),
+                                        )
+                                    }
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .offset(x = 2.5.dp, y = 2.dp)
+                                        .size(8.5.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.canvasObsidian)
+                                        .border(0.85.dp, envBadgeTint.copy(alpha = 0.75f), CircleShape),
+                                ) {
+                                    Text(
+                                        text = "i",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 6.sp,
+                                            lineHeight = 6.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = envBadgeTint,
+                                    )
+                                }
                             }
+
+                            Text(
+                                text = headerSubtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = if (isHeaderOfflineTappable) colors.statusWaiting else colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .then(
+                                        if (isHeaderOfflineTappable) {
+                                            Modifier
+                                                .clickable { onRetryLoadSteps() }
+                                                .testTag("btn-chat-header-reconnect")
+                                        } else {
+                                            Modifier
+                                                .clickable {
+                                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    didCopyHostPathInPopover = false
+                                                    isHostInfoPopoverVisible = !isHostInfoPopoverVisible
+                                                }
+                                                .testTag("btn-chat-header-host-info")
+                                        },
+                                    ),
+                            )
                         }
 
-                        Text(
-                            text = headerSubtitle,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = if (isHeaderOfflineTappable) colors.statusWaiting else colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .then(
-                                    if (isHeaderOfflineTappable) {
-                                        Modifier
-                                            .clickable { onRetryLoadSteps() }
-                                            .testTag("btn-chat-header-reconnect")
-                                    } else {
-                                        Modifier
-                                    },
+                        if (isHostInfoPopoverVisible) {
+                            Popup(
+                                alignment = Alignment.TopStart,
+                                offset = IntOffset(0, popoverYOffsetPx),
+                                onDismissRequest = { isHostInfoPopoverVisible = false },
+                                properties = PopupProperties(
+                                    focusable = true,
+                                    dismissOnBackPress = true,
+                                    dismissOnClickOutside = true,
                                 ),
-                        )
+                            ) {
+                                val statusTint = when {
+                                    isHeaderOfflineTappable -> colors.statusWaiting
+                                    resolvedIsCloud -> colors.accentPeriwinkle
+                                    else -> colors.statusDone
+                                }
+                                val statusSubtitle = when {
+                                    isHeaderOfflineTappable -> if (connectionState.isConnecting) {
+                                        tr("Connecting to host…", "正在连接主机…")
+                                    } else {
+                                        tr("Host offline", "主机已离线")
+                                    }
+                                    resolvedIsCloud -> tr("Online · Managed Cloud VM", "在线 · 云端托管环境")
+                                    matchedHostForPopover?.channel == RemoteConnectionChannel.DIRECT_HOST ->
+                                        tr("Online · Direct LAN / Tailscale", "在线 · 局域网 / 直连")
+                                    matchedHostForPopover?.channel == RemoteConnectionChannel.CLOUD_RELAY ->
+                                        tr("Online · Cloud Relay", "在线 · 云端中继")
+                                    else -> tr("Online · Local Desktop", "在线 · 本地桌面")
+                                }
+                                val projectBranchText = if (branchForPopover.isBlank()) {
+                                    displayHeaderProject
+                                } else {
+                                    "$displayHeaderProject · $branchForPopover"
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, colors.cardBorder),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .widthIn(min = 250.dp, max = 316.dp)
+                                        .testTag("chat-host-info-popover"),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (resolvedIsCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
+                                                contentDescription = null,
+                                                tint = statusTint,
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .size(16.dp),
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(
+                                                    text = fullHostNameForPopover,
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    ),
+                                                    color = colors.inkReading,
+                                                    modifier = Modifier.testTag("chat-host-popover-hostname"),
+                                                )
+                                                Text(
+                                                    text = statusSubtitle,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                    color = statusTint,
+                                                )
+                                            }
+                                            Surface(
+                                                onClick = { isHostInfoPopoverVisible = false },
+                                                shape = CircleShape,
+                                                color = colors.surfacePill,
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .testTag("btn-host-popover-close"),
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = tr("Close", "关闭"),
+                                                        tint = colors.inkSecondary,
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalDivider(color = colors.subtleDivider)
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = tr("Project", "工程"),
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                                    color = colors.inkSecondary,
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = projectBranchText,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 12.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                    ),
+                                                    color = colors.inkReading,
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                            }
+
+                                            if (workspacePathForPopover.isNotBlank()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = tr("Path", "路径"),
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                                        color = colors.inkSecondary,
+                                                    )
+                                                    SelectionContainer {
+                                                        Text(
+                                                            text = workspacePathForPopover,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 11.5.sp,
+                                                                fontFamily = FontFamily.Monospace,
+                                                            ),
+                                                            color = colors.inkReading,
+                                                            modifier = Modifier.testTag("chat-host-popover-path"),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (workspacePathForPopover.isNotBlank() || isHeaderOfflineTappable) {
+                                            HorizontalDivider(color = colors.subtleDivider)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (workspacePathForPopover.isNotBlank()) {
+                                                    Surface(
+                                                        onClick = {
+                                                            clipboardManager.setText(AnnotatedString(workspacePathForPopover))
+                                                            didCopyHostPathInPopover = true
+                                                        },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = colors.surfacePill,
+                                                        modifier = Modifier.testTag("btn-host-popover-copy-path"),
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (didCopyHostPathInPopover) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                                                contentDescription = null,
+                                                                tint = if (didCopyHostPathInPopover) colors.statusDone else colors.inkReading,
+                                                                modifier = Modifier.size(13.dp),
+                                                            )
+                                                            Text(
+                                                                text = if (didCopyHostPathInPopover) {
+                                                                    tr("Copied", "已复制")
+                                                                } else {
+                                                                    tr("Copy Path", "复制路径")
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 12.sp,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                ),
+                                                                color = if (didCopyHostPathInPopover) colors.statusDone else colors.inkReading,
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    Spacer(modifier = Modifier.width(1.dp))
+                                                }
+
+                                                if (isHeaderOfflineTappable) {
+                                                    Surface(
+                                                        onClick = {
+                                                            isHostInfoPopoverVisible = false
+                                                            onRetryLoadSteps()
+                                                        },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = colors.statusWaiting.copy(alpha = 0.16f),
+                                                        modifier = Modifier.testTag("btn-host-popover-reconnect"),
+                                                    ) {
+                                                        Text(
+                                                            text = tr("Reconnect", "重新连接"),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            ),
+                                                            color = colors.statusWaiting,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

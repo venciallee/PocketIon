@@ -95,6 +95,8 @@ public struct CascadeChatViewController: View {
     @State private var desktopOnlyLinkNotice: MarkdownDesktopOnlyLinkKind? = nil
     @State private var isRenameAlertPresented: Bool = false
     @State private var renameDraftTitle: String = ""
+    @State private var isHostInfoPopoverPresented: Bool = false
+    @State private var didCopyHostPathInPopover: Bool = false
     @State private var draftState: ChatDraftUIState
 
     public init(
@@ -157,6 +159,13 @@ public struct CascadeChatViewController: View {
                 return nil
             }
             return store.projects.first(where: { $0.id == summary.projectSlug })
+                ?? store.projects.first(where: {
+                    $0.name == summary.projectSlug
+                        && ($0.runtime == .cloud) == summaryIsCloud
+                        && (summaryIsCloud
+                            || summary.originInstanceUuid == nil
+                            || $0.originInstanceUuid == summary.originInstanceUuid)
+                })
                 ?? store.projects.first(where: { $0.name == summary.projectSlug && ($0.runtime == .cloud) == summaryIsCloud })
                 ?? store.projects.first(where: { $0.name == summary.projectSlug })
         }
@@ -1735,6 +1744,8 @@ public struct CascadeChatViewController: View {
             }
         }
         .onChange(of: store.activeCascadeId) { _, newCid in
+            isHostInfoPopoverPresented = false
+            didCopyHostPathInPopover = false
             if (store.hasPairedBackend || store.isLiveBackendConnected)
                 && !newCid.isEmpty
                 && (store.stepsByCascadeId[newCid] ?? []).isEmpty
@@ -1749,6 +1760,8 @@ public struct CascadeChatViewController: View {
                 draftState.draftText = store.composerDraftText
             }
             isTurnStopped = false
+            isHostInfoPopoverPresented = false
+            didCopyHostPathInPopover = false
             draftState.isMentionPopupDismissed = false
             pendingRevertStep = nil
             scrollBookkeeping.cancelAllTasks()
@@ -2569,7 +2582,231 @@ public struct CascadeChatViewController: View {
                 Capsule()
                     .strokeBorder(accentColor.opacity(borderOpacity), lineWidth: 0.75)
             )
+            .overlay(alignment: .bottomTrailing) {
+                ZStack {
+                    Circle()
+                        .fill(AntigravityTheme.canvasObsidian)
+                    Circle()
+                        .strokeBorder(accentColor.opacity(0.75), lineWidth: 0.85)
+                    Text("i")
+                        .font(.system(size: 5.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(accentColor)
+                }
+                .frame(width: 8.5, height: 8.5)
+                .offset(x: 2.5, y: 2.0)
+                .allowsHitTesting(false)
+            }
+            .padding(.trailing, 2)
             .fixedSize()
+    }
+
+    private func resolvedActiveRemoteHost() -> RemoteHostInstance? {
+        guard !isActiveSessionCloud else { return nil }
+        let originUuid = activePendingDraft?.originInstanceUuid
+            ?? store.activeSummary?.originInstanceUuid
+            ?? activeProjectWorkspace?.originInstanceUuid
+        if let originUuid, !originUuid.isEmpty,
+           let matched = store.pairedLocalHosts.first(where: { $0.instanceId == originUuid }) {
+            return matched
+        }
+        let hostTitle = activePendingDraft?.originHostName
+            ?? store.activeSummary?.originHostName
+            ?? activeProjectWorkspace?.hostName
+        if let hostTitle, !hostTitle.isEmpty,
+           let matched = store.pairedLocalHosts.first(where: { $0.hostname.caseInsensitiveCompare(hostTitle) == .orderedSame }) {
+            return matched
+        }
+        if store.activeHost.instanceId != "unpaired" {
+            return store.activeHost
+        }
+        return nil
+    }
+
+    private func chatHostInfoPopoverContent(
+        projectLabel: String,
+        branchLabel: String,
+        isHeaderOffline: Bool
+    ) -> some View {
+        let matchedHost = resolvedActiveRemoteHost()
+        let fullHostName: String = {
+            if isActiveSessionCloud {
+                return lang.t("Antigravity Cloud", "Antigravity 云端")
+            }
+            let candidates = [
+                matchedHost?.hostname,
+                activePendingDraft?.originHostName,
+                store.activeSummary?.originHostName,
+                activeProjectWorkspace?.hostName,
+                activeHostDisplayName
+            ]
+            for raw in candidates {
+                let cleaned = (raw ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "Offline · ", with: "")
+                    .replacingOccurrences(of: "Connecting · ", with: "")
+                    .replacingOccurrences(of: "离线 · ", with: "")
+                    .replacingOccurrences(of: "连接中 · ", with: "")
+                if !cleaned.isEmpty { return cleaned }
+            }
+            return lang.t("Desktop", "桌面设备")
+        }()
+        let statusTint: Color = {
+            if isHeaderOffline { return AntigravityTheme.statusWaiting }
+            return isActiveSessionCloud ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.statusDone
+        }()
+        let statusSubtitle: String = {
+            if isHeaderOffline {
+                let isConnecting = store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting
+                return isConnecting
+                    ? lang.t("Connecting to host…", "正在连接主机…")
+                    : lang.t("Host offline", "主机已离线")
+            }
+            if isActiveSessionCloud {
+                return lang.t("Online · Managed Cloud VM", "在线 · 云端托管环境")
+            }
+            if let channel = matchedHost?.channel {
+                let channelText = channel == .directHost
+                    ? lang.t("Direct LAN / Tailscale", "局域网 / 直连")
+                    : lang.t("Cloud Relay", "云端中继")
+                return lang.t("Online · \(channelText)", "在线 · \(channelText)")
+            }
+            return lang.t("Online · Local Desktop", "在线 · 本地桌面")
+        }()
+        let rawWorkspacePath: String = {
+            let candidates = [
+                store.activeSummary?.workspaceUri,
+                activeProjectWorkspace?.workspaceUri,
+                activeProjectWorkspace?.pathDisplay
+            ]
+            for raw in candidates {
+                let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if trimmed.lowercased().hasPrefix("file://") {
+                    let stripped = String(trimmed.dropFirst("file://".count))
+                    return stripped.removingPercentEncoding ?? stripped
+                }
+                return trimmed
+            }
+            return ""
+        }()
+        let projectBranchText = branchLabel.isEmpty ? projectLabel : "\(projectLabel) · \(branchLabel)"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: isActiveSessionCloud ? "cloud.fill" : "laptopcomputer")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(statusTint)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(fullHostName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("chat-host-popover-hostname")
+                    Text(statusSubtitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(statusTint)
+                }
+
+                Spacer(minLength: 6)
+
+                Button {
+                    isHostInfoPopoverPresented = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(AntigravityTheme.surfacePill, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lang.t("Close", "关闭"))
+                .accessibilityIdentifier("btn-host-popover-close")
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(lang.t("Project", "工程"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                    Spacer(minLength: 8)
+                    Text(projectBranchText)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !rawWorkspacePath.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("Path", "路径"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                        Text(rawWorkspacePath)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("chat-host-popover-path")
+                    }
+                }
+            }
+
+            if !rawWorkspacePath.isEmpty || isHeaderOffline {
+                Divider()
+                HStack(spacing: 8) {
+                    if !rawWorkspacePath.isEmpty {
+                        Button {
+                            #if canImport(UIKit)
+                            UIPasteboard.general.string = rawWorkspacePath
+                            #endif
+                            AntigravityHaptics.selection()
+                            didCopyHostPathInPopover = true
+                        } label: {
+                            Label(
+                                didCopyHostPathInPopover ? lang.t("Copied", "已复制") : lang.t("Copy Path", "复制路径"),
+                                systemImage: didCopyHostPathInPopover ? "checkmark" : "doc.on.doc"
+                            )
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(didCopyHostPathInPopover ? AntigravityTheme.statusDone : AntigravityTheme.inkReading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(AntigravityTheme.surfacePill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("btn-host-popover-copy-path")
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if isHeaderOffline {
+                        Button {
+                            isHostInfoPopoverPresented = false
+                            triggerRetryOrReconnect()
+                        } label: {
+                            Text(lang.t("Reconnect", "重新连接"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.statusWaiting)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    AntigravityTheme.statusWaiting.opacity(0.16),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("btn-host-popover-reconnect")
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(minWidth: 250, idealWidth: 286, maxWidth: 316, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-host-info-popover")
     }
 
     private var chatTopNavigationBar: some View {
@@ -2631,25 +2868,30 @@ public struct CascadeChatViewController: View {
                     .accessibilityIdentifier("chat-nav-title")
 
                 HStack(alignment: .center, spacing: 5) {
-                    if isHeaderOffline {
-                        Button {
-                            triggerRetryOrReconnect()
-                        } label: {
-                            chatEnvironmentBadgeLabel(isOfflineOrConnecting: true)
-                        }
-                        .buttonStyle(.plain)
-                        .layoutPriority(1)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(envBadgeAccessibilityLabel)
-                        .accessibilityValue(envBadgeAccessibilityValue)
-                        .accessibilityIdentifier("chat-env-badge")
-                    } else {
-                        chatEnvironmentBadgeLabel(isOfflineOrConnecting: false)
-                            .layoutPriority(1)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(envBadgeAccessibilityLabel)
-                            .accessibilityValue(envBadgeAccessibilityValue)
-                            .accessibilityIdentifier("chat-env-badge")
+                    Button {
+                        AntigravityHaptics.selection()
+                        didCopyHostPathInPopover = false
+                        isHostInfoPopoverPresented.toggle()
+                    } label: {
+                        chatEnvironmentBadgeLabel(isOfflineOrConnecting: isHeaderOffline)
+                    }
+                    .buttonStyle(.plain)
+                    .layoutPriority(1)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(envBadgeAccessibilityLabel)
+                    .accessibilityValue(envBadgeAccessibilityValue)
+                    .accessibilityIdentifier("chat-env-badge")
+                    .popover(
+                        isPresented: $isHostInfoPopoverPresented,
+                        attachmentAnchor: .rect(.bounds),
+                        arrowEdge: .top
+                    ) {
+                        chatHostInfoPopoverContent(
+                            projectLabel: projectLabel,
+                            branchLabel: branchLabel,
+                            isHeaderOffline: isHeaderOffline
+                        )
+                        .presentationCompactAdaptation(.popover)
                     }
 
                     if isHeaderOffline {
@@ -2666,11 +2908,19 @@ public struct CascadeChatViewController: View {
                         .accessibilityLabel(lang.t("Reconnect to host", "重新连接主机"))
                         .accessibilityIdentifier("btn-chat-header-reconnect")
                     } else {
-                        Text(subtitleLine)
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        Button {
+                            AntigravityHaptics.selection()
+                            didCopyHostPathInPopover = false
+                            isHostInfoPopoverPresented.toggle()
+                        } label: {
+                            Text(subtitleLine)
+                                .font(.system(size: 12))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("btn-chat-header-host-info")
                     }
                 }
             }

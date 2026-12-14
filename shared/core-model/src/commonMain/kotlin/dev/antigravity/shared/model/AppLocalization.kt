@@ -19,7 +19,7 @@ public fun AgentsQuickFilter.localizedTitle(language: AppLanguage): String = whe
 
 public fun DisplayGroupBy.localizedTitle(language: AppLanguage): String = when (this) {
     DisplayGroupBy.PROJECT -> language.t("Project", "项目")
-    DisplayGroupBy.HOST -> language.t("Local / Cloud", "本地 / 云端")
+    DisplayGroupBy.HOST -> language.t("Device", "设备")
     DisplayGroupBy.NONE -> language.t("None", "不分组")
 }
 

@@ -1067,16 +1067,20 @@ private struct HomeComposerProjectSelectorBarView: View {
                 } else {
                     let localProjects = projects.filter { $0.runtime != .cloud }
                     let cloudProjects = projects.filter { $0.runtime == .cloud }
+                    let duplicateLocalNames = DeviceGroupingHelper.duplicateLocalProjectNames(in: localProjects)
                     if !localProjects.isEmpty {
                         Section(lang.t("Local", "本地")) {
                             ForEach(localProjects) { proj in
+                                let isDuplicate = duplicateLocalNames.contains(proj.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                                let hostSuffix = isDuplicate ? DeviceGroupingHelper.cleanDeviceLabel(proj.hostName, fallback: "") : ""
+                                let displayLabel = hostSuffix.isEmpty ? proj.name : "\(proj.name) · \(hostSuffix)"
                                 Button {
                                     selectHomeProjectAfterMenuCollapse(proj.id, workspaceUri: proj.workspaceUri)
                                 } label: {
                                     if proj.id == selectedProject?.id {
-                                        Label(proj.name, systemImage: "checkmark")
+                                        Label(displayLabel, systemImage: "checkmark")
                                     } else {
-                                        Label(proj.name, systemImage: "folder")
+                                        Label(displayLabel, systemImage: "folder")
                                     }
                                 }
                             }
@@ -1894,7 +1898,28 @@ public struct AgentsSidebarDrawerPanelView: View {
         let id: String
         let displayName: String
         let isCloud: Bool
+        let hostName: String
+        let originInstanceUuid: String?
+        let showHostDisambiguation: Bool
         let conversations: [DrawerConversationRow]
+
+        init(
+            id: String,
+            displayName: String,
+            isCloud: Bool,
+            hostName: String = "Desktop",
+            originInstanceUuid: String? = nil,
+            showHostDisambiguation: Bool = false,
+            conversations: [DrawerConversationRow]
+        ) {
+            self.id = id
+            self.displayName = displayName
+            self.isCloud = isCloud
+            self.hostName = hostName
+            self.originInstanceUuid = originInstanceUuid
+            self.showHostDisambiguation = showHostDisambiguation
+            self.conversations = conversations
+        }
     }
 
     private struct DrawerSidebarSnapshot {
@@ -1923,7 +1948,14 @@ public struct AgentsSidebarDrawerPanelView: View {
         case pinnedHeader(isCollapsed: Bool, entryCount: Int)
         case pinnedConversation(DrawerConversationRow)
         case projectsSectionHeader(groupBy: DisplayGroupBy)
-        case runtimeSectionHeader(isCloud: Bool, topPadding: CGFloat)
+        case runtimeSectionHeader(
+            sectionKey: String,
+            title: String,
+            isCloud: Bool,
+            isOnline: Bool,
+            accessibilityId: String,
+            topPadding: CGFloat
+        )
         case projectHeader(
             group: DrawerProjectGroup,
             nestedUnderRuntime: Bool,
@@ -1951,8 +1983,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                 return "pinned-conv-\(row.id)"
             case .projectsSectionHeader:
                 return "section-projects"
-            case .runtimeSectionHeader(let isCloud, _):
-                return isCloud ? "runtime-header-cloud" : "runtime-header-local"
+            case .runtimeSectionHeader(let sectionKey, _, _, _, _, _):
+                return "runtime-header-\(sectionKey)"
             case .projectHeader(let group, _, let isPinnedGroup, _):
                 return (isPinnedGroup ? "pinned-proj-header-" : "proj-header-") + group.id
             case .projectConversation(let row, let projectId, _, let isPinnedGroup, _):
@@ -2070,9 +2102,9 @@ public struct AgentsSidebarDrawerPanelView: View {
         entries.append(.projectsSectionHeader(groupBy: groupBy))
 
         // Project Groups & Conversations honoring DisplayOptions.groupBy:
-        // - `.project` (default): flat project list with leading Local/Cloud icon, no Local/Cloud section headers
-        // - `.host`: grouped under `Local` and `Cloud` parent headers with vertical guide line & nested indentation
-        // - `.none`: flat sorted conversation list without project or runtime grouping
+        // - `.project` (default): flat project list with leading Local/Cloud icon, no Device section headers
+        // - `.host`: grouped by concrete paired device (`MacBook Pro`, `Mac mini`, `Cloud`) with vertical guide line & nested indentation
+        // - `.none`: flat sorted conversation list without project or device grouping
         switch groupBy {
         case .project:
             for group in unpinnedProjects {
@@ -2087,20 +2119,71 @@ public struct AgentsSidebarDrawerPanelView: View {
             let localGroups = unpinnedProjects.filter { !$0.isCloud }
             let cloudGroups = unpinnedProjects.filter { $0.isCloud }
 
-            if !localGroups.isEmpty {
-                entries.append(.runtimeSectionHeader(isCloud: false, topPadding: 6))
-                for (index, group) in localGroups.enumerated() {
+            // Partition local projects into per-device sections preserving first-appearance order.
+            var deviceOrder: [String] = []
+            var deviceBuckets: [String: [DrawerProjectGroup]] = [:]
+            for group in localGroups {
+                let key = DeviceGroupingHelper.localHostKey(
+                    originInstanceUuid: group.originInstanceUuid,
+                    hostName: group.hostName
+                )
+                if deviceBuckets[key] == nil {
+                    deviceOrder.append(key)
+                }
+                deviceBuckets[key, default: []].append(group)
+            }
+
+            let isSingleLocalDevice = deviceOrder.count <= 1
+            for (sectionIndex, hostKey) in deviceOrder.enumerated() {
+                guard let groupsInDevice = deviceBuckets[hostKey], !groupsInDevice.isEmpty else { continue }
+                let representative = groupsInDevice[0]
+                let resolvedHostName = store.resolvedHostName(
+                    forInstanceUuid: representative.originInstanceUuid,
+                    fallback: representative.hostName
+                )
+                let title = DeviceGroupingHelper.deviceSectionTitle(
+                    isCloud: false,
+                    hostName: resolvedHostName,
+                    language: lang
+                )
+                let isOnline = !store.hasPairedBackend || store.isLocalHostOnline(
+                    instanceId: representative.originInstanceUuid,
+                    hostname: resolvedHostName
+                )
+                let accessibilityId = isSingleLocalDevice
+                    ? "sidebar-projects-section-local"
+                    : "sidebar-projects-section-host-\(DeviceGroupingHelper.sanitizeTagSegment(hostKey))"
+                entries.append(
+                    .runtimeSectionHeader(
+                        sectionKey: isSingleLocalDevice ? "local" : "host-\(DeviceGroupingHelper.sanitizeTagSegment(hostKey))",
+                        title: title,
+                        isCloud: false,
+                        isOnline: isOnline,
+                        accessibilityId: accessibilityId,
+                        topPadding: sectionIndex == 0 ? 6 : 12
+                    )
+                )
+                for (index, group) in groupsInDevice.enumerated() {
                     appendProjectGroup(
                         group,
                         nestedUnderRuntime: true,
                         isPinnedGroup: false,
-                        isLastProjectInRuntimeSection: index == localGroups.count - 1
+                        isLastProjectInRuntimeSection: index == groupsInDevice.count - 1
                     )
                 }
             }
 
             if !cloudGroups.isEmpty {
-                entries.append(.runtimeSectionHeader(isCloud: true, topPadding: localGroups.isEmpty ? 6 : 12))
+                entries.append(
+                    .runtimeSectionHeader(
+                        sectionKey: "cloud",
+                        title: DeviceGroupingHelper.deviceSectionTitle(isCloud: true, hostName: nil, language: lang),
+                        isCloud: true,
+                        isOnline: !store.hasPairedBackend || store.isCloudOnline,
+                        accessibilityId: "sidebar-projects-section-cloud",
+                        topPadding: deviceOrder.isEmpty ? 6 : 12
+                    )
+                )
                 for (index, group) in cloudGroups.enumerated() {
                     appendProjectGroup(
                         group,
@@ -2298,18 +2381,36 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
 
         // Pre-index scoped named projects once in O(P) so per-summary resolution is O(1)
-        // while preserving exact `store.projects.first(where:)` matching precedence.
+        // while keeping identically named projects on different local computers strictly isolated.
         let scopedNamedProjects = store.projects.filter { !$0.isNoProject && store.projectMatchesHostScope($0) }
-        var slugProjectIndex: [String: Int] = [:]
-        slugProjectIndex.reserveCapacity(scopedNamedProjects.count * 2)
+        var idProjectIndex: [String: Int] = [:]
+        var hostScopedNameProjectIndex: [String: Int] = [:]
+        var bareNameProjectIndex: [String: Int] = [:]
+        idProjectIndex.reserveCapacity(scopedNamedProjects.count)
+        hostScopedNameProjectIndex.reserveCapacity(scopedNamedProjects.count)
+        bareNameProjectIndex.reserveCapacity(scopedNamedProjects.count)
         var cloudIdProjectIndex: [String: Int] = [:]
         var localIdProjectIndex: [String: Int] = [:]
+        var hostScopedLocalIdProjectIndex: [String: Int] = [:]
         for (idx, proj) in scopedNamedProjects.enumerated() {
             let r = (proj.runtime == .cloud)
             let idKey = "\(r)|\(proj.id)"
-            if slugProjectIndex[idKey] == nil { slugProjectIndex[idKey] = idx }
-            let nameKey = "\(r)|\(proj.name)"
-            if slugProjectIndex[nameKey] == nil { slugProjectIndex[nameKey] = idx }
+            if idProjectIndex[idKey] == nil { idProjectIndex[idKey] = idx }
+            let lowerName = proj.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let bareNameKey = "\(r)|\(lowerName)"
+            if bareNameProjectIndex[bareNameKey] == nil { bareNameProjectIndex[bareNameKey] = idx }
+            if !r {
+                let hostKey = DeviceGroupingHelper.localHostKey(
+                    originInstanceUuid: proj.originInstanceUuid,
+                    hostName: proj.hostName
+                )
+                let scopedNameKey = "\(hostKey)|\(lowerName)"
+                if hostScopedNameProjectIndex[scopedNameKey] == nil { hostScopedNameProjectIndex[scopedNameKey] = idx }
+                if let lid = proj.localProjectId, !lid.isEmpty {
+                    let scopedLocalKey = "\(hostKey)|\(lid)"
+                    if hostScopedLocalIdProjectIndex[scopedLocalKey] == nil { hostScopedLocalIdProjectIndex[scopedLocalKey] = idx }
+                }
+            }
             if let cid = proj.cloudProjectId, !cid.isEmpty {
                 let cKey = "\(r)|\(cid)"
                 if cloudIdProjectIndex[cKey] == nil { cloudIdProjectIndex[cKey] = idx }
@@ -2328,17 +2429,58 @@ public struct AgentsSidebarDrawerPanelView: View {
             return false
         }()
 
-        func resolvedNamedProject(for summary: CascadeSummary, isCloud: Bool) -> ProjectWorkspace? {
-            var bestIdx: Int? = slugProjectIndex["\(isCloud)|\(summary.projectSlug)"]
+        func resolvedNamedProjectIndex(for summary: CascadeSummary, isCloud: Bool) -> Int? {
+            if let exactIdx = idProjectIndex["\(isCloud)|\(summary.projectSlug)"] {
+                return exactIdx
+            }
+            let lowerSlug = summary.projectSlug.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let summaryHostKey: String? = {
+                guard !isCloud else { return nil }
+                let hasUuid = !(summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let hasHost = !(summary.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                guard hasUuid || hasHost else { return nil }
+                return DeviceGroupingHelper.localHostKey(
+                    originInstanceUuid: summary.originInstanceUuid,
+                    hostName: summary.originHostName
+                )
+            }()
+            if let summaryHostKey {
+                if let idx = hostScopedNameProjectIndex["\(summaryHostKey)|\(lowerSlug)"] {
+                    return idx
+                }
+                if let lid = summary.localProjectId, !lid.isEmpty,
+                   let idx = hostScopedLocalIdProjectIndex["\(summaryHostKey)|\(lid)"] {
+                    return idx
+                }
+            }
+            var bestIdx: Int? = nil
+            if let candidateIdx = bareNameProjectIndex["\(isCloud)|\(lowerSlug)"] {
+                let proj = scopedNamedProjects[candidateIdx]
+                let projHasUuid = !(proj.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let summaryHasUuid = !(summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if isCloud || !projHasUuid || !summaryHasUuid || proj.originInstanceUuid == summary.originInstanceUuid {
+                    bestIdx = candidateIdx
+                }
+            }
             if let cid = summary.cloudProjectId, !cid.isEmpty,
                let idx = cloudIdProjectIndex["\(isCloud)|\(cid)"] {
                 if bestIdx == nil || idx < bestIdx! { bestIdx = idx }
             }
             if let lid = summary.localProjectId, !lid.isEmpty,
                let idx = localIdProjectIndex["\(isCloud)|\(lid)"] {
-                if bestIdx == nil || idx < bestIdx! { bestIdx = idx }
+                let proj = scopedNamedProjects[idx]
+                let projHasUuid = !(proj.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                let summaryHasUuid = !(summary.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if (isCloud || !projHasUuid || !summaryHasUuid || proj.originInstanceUuid == summary.originInstanceUuid)
+                    && (bestIdx == nil || idx < bestIdx!) {
+                    bestIdx = idx
+                }
             }
-            return bestIdx.map { scopedNamedProjects[$0] }
+            return bestIdx
+        }
+
+        func resolvedNamedProject(for summary: CascadeSummary, isCloud: Bool) -> ProjectWorkspace? {
+            resolvedNamedProjectIndex(for: summary, isCloud: isCloud).map { scopedNamedProjects[$0] }
         }
 
         func makeRowModel(from summary: CascadeSummary, isCloud: Bool) -> DrawerConversationRow {
@@ -2484,7 +2626,7 @@ public struct AgentsSidebarDrawerPanelView: View {
 
         for item in mainSummaries {
             guard seenMainIds.insert(item.summary.cascadeId).inserted else { continue }
-            let bucketIdx = slugProjectIndex["\(item.isCloud)|\(item.summary.projectSlug)"]
+            let bucketIdx = resolvedNamedProjectIndex(for: item.summary, isCloud: item.isCloud)
             let row = makeRowModel(from: item.summary, isCloud: item.isCloud)
             guard matchesNormalizedSearch(row) else { continue }
             if let bucketIdx {
@@ -2494,25 +2636,55 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
         }
 
+        let duplicateLocalProjectNames = DeviceGroupingHelper.duplicateLocalProjectNames(in: scopedNamedProjects)
         var groups: [DrawerProjectGroup] = []
         groups.reserveCapacity(scopedNamedProjects.count)
         for (idx, proj) in scopedNamedProjects.enumerated() {
             let rows = projectBuckets[idx]
             if !rows.isEmpty || !hasQuery {
+                let isCloudProj = (proj.runtime == .cloud)
+                let normalizedName = proj.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let showDisambiguation = !isCloudProj && duplicateLocalProjectNames.contains(normalizedName)
                 groups.append(
                     DrawerProjectGroup(
                         id: proj.id,
                         displayName: proj.name,
-                        isCloud: proj.runtime == .cloud,
+                        isCloud: isCloudProj,
+                        hostName: store.resolvedHostName(
+                            forInstanceUuid: proj.originInstanceUuid,
+                            fallback: proj.hostName
+                        ),
+                        originInstanceUuid: proj.originInstanceUuid,
+                        showHostDisambiguation: showDisambiguation,
                         conversations: rows
                     )
                 )
             }
         }
-        // Only suppress empty duplicate project rows within the SAME runtime (Local vs Cloud),
-        // so identically named projects opened in both Local and Cloud stay visible in their respective sections.
-        let populatedRuntimeNames = Set(groups.filter { !$0.conversations.isEmpty }.map { "\($0.isCloud)|\($0.displayName)" })
-        groups.removeAll { $0.conversations.isEmpty && populatedRuntimeNames.contains("\($0.isCloud)|\($0.displayName)") }
+        // Only suppress empty duplicate project rows within the SAME runtime and SAME local host,
+        // so identically named projects opened across two different computers both remain visible.
+        let populatedProjectKeys = Set(
+            groups
+                .filter { !$0.conversations.isEmpty }
+                .map {
+                    DeviceGroupingHelper.emptyProjectDedupKey(
+                        isCloud: $0.isCloud,
+                        originInstanceUuid: $0.originInstanceUuid,
+                        hostName: $0.hostName,
+                        displayName: $0.displayName
+                    )
+                }
+        )
+        groups.removeAll {
+            $0.conversations.isEmpty && populatedProjectKeys.contains(
+                DeviceGroupingHelper.emptyProjectDedupKey(
+                    isCloud: $0.isCloud,
+                    originInstanceUuid: $0.originInstanceUuid,
+                    hostName: $0.hostName,
+                    displayName: $0.displayName
+                )
+            )
+        }
         if displayOptions.sortProjectsOrder == "Alphabetical" {
             groups.sort {
                 let cmp = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
@@ -3390,21 +3562,38 @@ public struct AgentsSidebarDrawerPanelView: View {
         .padding(.vertical, 4)
     }
 
-    private func drawerRuntimeSectionHeader(isCloud: Bool, topPadding: CGFloat) -> some View {
-        let iconTint = isCloud ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.statusDone
+    private func drawerRuntimeSectionHeader(
+        title: String,
+        isCloud: Bool,
+        isOnline: Bool,
+        accessibilityId: String,
+        topPadding: CGFloat
+    ) -> some View {
+        let iconTint: Color = {
+            if isCloud { return AntigravityTheme.accentPeriwinkle }
+            return isOnline ? AntigravityTheme.statusDone : AntigravityTheme.statusWaiting
+        }()
         let textTint = isCloud ? AntigravityTheme.accentPeriwinkle.opacity(0.92) : AntigravityTheme.textSecondary
         return HStack(spacing: 6) {
             Image(systemName: isCloud ? "cloud.fill" : "laptopcomputer")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(iconTint)
                 .frame(width: 16)
-            Text(isCloud ? lang.t("Cloud", "云端") : lang.t("Local", "本地"))
+            Text(title)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(textTint)
-            Spacer()
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if !isCloud && !isOnline {
+                Text(lang.t("Offline", "离线"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.statusWaiting)
+                    .fixedSize()
+            }
+            Spacer(minLength: 4)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(isCloud ? "sidebar-projects-section-cloud" : "sidebar-projects-section-local")
+        .accessibilityIdentifier(accessibilityId)
         .padding(.leading, 18)
         .padding(.trailing, 14)
         .padding(.top, topPadding)
@@ -3460,8 +3649,14 @@ public struct AgentsSidebarDrawerPanelView: View {
                     )
                 )
 
-        case .runtimeSectionHeader(let isCloud, let topPadding):
-            drawerRuntimeSectionHeader(isCloud: isCloud, topPadding: topPadding)
+        case .runtimeSectionHeader(_, let title, let isCloud, let isOnline, let accessibilityId, let topPadding):
+            drawerRuntimeSectionHeader(
+                title: title,
+                isCloud: isCloud,
+                isOnline: isOnline,
+                accessibilityId: accessibilityId,
+                topPadding: topPadding
+            )
                 .padding(.top, 2)
                 .modifier(
                     DrawerStickyHeaderBoundsModifier(
@@ -3571,6 +3766,10 @@ public struct AgentsSidebarDrawerPanelView: View {
         let leadingIconTint: Color = group.isCloud
             ? AntigravityTheme.accentPeriwinkle.opacity(0.88)
             : AntigravityTheme.textSecondary
+        let showSublineHost = !nestedUnderRuntime && !group.isCloud && group.showHostDisambiguation
+        let cleanHostSubline = showSublineHost
+            ? DeviceGroupingHelper.cleanDeviceLabel(group.hostName, fallback: "")
+            : ""
         return HStack(spacing: 2) {
             Button {
                 if !group.conversations.isEmpty {
@@ -3589,28 +3788,40 @@ public struct AgentsSidebarDrawerPanelView: View {
                         .font(.system(size: 13.5, weight: .regular))
                         .foregroundStyle(leadingIconTint)
                         .frame(width: 20)
-                    Text(group.displayName)
-                        .font(.system(size: 15.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if isPinnedGroup {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle.opacity(0.88))
-                            .accessibilityIdentifier(isSticky ? "sticky-project-pinned-badge-\(group.id)" : "project-pinned-badge-\(group.id)")
-                    }
-                    if isCollapsed && !group.conversations.isEmpty {
-                        Text("\(group.conversations.count)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textMuted)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(AntigravityTheme.surfaceElevated)
-                            )
-                            .accessibilityIdentifier(isSticky ? "sticky-project-collapsed-count-\(group.id)" : "project-collapsed-count-\(group.id)")
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(group.displayName)
+                                .font(.system(size: 15.5, weight: .regular))
+                                .foregroundStyle(AntigravityTheme.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            if isPinnedGroup {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle.opacity(0.88))
+                                    .accessibilityIdentifier(isSticky ? "sticky-project-pinned-badge-\(group.id)" : "project-pinned-badge-\(group.id)")
+                            }
+                            if isCollapsed && !group.conversations.isEmpty {
+                                Text("\(group.conversations.count)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(AntigravityTheme.textMuted)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        Capsule()
+                                            .fill(AntigravityTheme.surfaceElevated)
+                                    )
+                                    .accessibilityIdentifier(isSticky ? "sticky-project-collapsed-count-\(group.id)" : "project-collapsed-count-\(group.id)")
+                            }
+                        }
+                        if !cleanHostSubline.isEmpty {
+                            Text(cleanHostSubline)
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(AntigravityTheme.textMuted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .accessibilityIdentifier(isSticky ? "sticky-project-host-subline-\(group.id)" : "project-host-subline-\(group.id)")
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)

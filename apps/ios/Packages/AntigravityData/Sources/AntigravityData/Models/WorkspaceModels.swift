@@ -94,6 +94,97 @@ public enum DisplayGroupBy: String, ResilientStringEnum, CaseIterable, Identifia
     public static var unknownFallback: DisplayGroupBy { .project }
 }
 
+/// Shared pure-Swift host grouping and duplicate-project disambiguation helpers
+/// (parity with KMP `DeviceGroupingHelper`).
+public enum DeviceGroupingHelper {
+    public static func localHostKey(originInstanceUuid: String?, hostName: String?) -> String {
+        if let uuid = originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !uuid.isEmpty, uuid != "unpaired", uuid != "auto" {
+            return uuid
+        }
+        if let host = hostName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !host.isEmpty, host != "cloud" {
+            return host
+        }
+        return "local"
+    }
+
+    public static func sanitizeTagSegment(_ raw: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var result = ""
+        var prevDash = false
+        for scalar in lower.unicodeScalars {
+            let valid = (scalar.value >= 97 && scalar.value <= 122)
+                || (scalar.value >= 48 && scalar.value <= 57)
+                || scalar == "." || scalar == "_" || scalar == "-"
+            if valid {
+                result.append(Character(scalar))
+                prevDash = false
+            } else if !prevDash && !result.isEmpty {
+                result.append("-")
+                prevDash = true
+            }
+        }
+        let trimmed = result.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return trimmed.isEmpty ? "local" : trimmed
+    }
+
+    public static func emptyProjectDedupKey(
+        isCloud: Bool,
+        originInstanceUuid: String?,
+        hostName: String?,
+        displayName: String
+    ) -> String {
+        let normalizedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if isCloud {
+            return "cloud|\(normalizedName)"
+        }
+        return "local|\(localHostKey(originInstanceUuid: originInstanceUuid, hostName: hostName))|\(normalizedName)"
+    }
+
+    public static func duplicateLocalProjectNames(in projects: [ProjectWorkspace]) -> Set<String> {
+        var hostKeysByName: [String: Set<String>] = [:]
+        for proj in projects {
+            if proj.isNoProject || proj.runtime == .cloud { continue }
+            let normalizedName = proj.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !normalizedName.isEmpty else { continue }
+            let key = localHostKey(originInstanceUuid: proj.originInstanceUuid, hostName: proj.hostName)
+            hostKeysByName[normalizedName, default: []].insert(key)
+        }
+        return Set(hostKeysByName.compactMap { $0.value.count > 1 ? $0.key : nil })
+    }
+
+    public static func cleanDeviceLabel(_ rawHostName: String?, fallback: String) -> String {
+        var trimmed = (rawHostName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Offline · ", "Connecting · ", "离线 · ", "连接中 · "] {
+            if trimmed.hasPrefix(prefix) {
+                trimmed = String(trimmed.dropFirst(prefix.count))
+            }
+        }
+        trimmed = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return fallback }
+        if trimmed.lowercased().hasSuffix(".local"), trimmed.count > 6 {
+            return String(trimmed.dropLast(6))
+        }
+        return trimmed
+    }
+
+    public static func deviceSectionTitle(
+        isCloud: Bool,
+        hostName: String?,
+        language: AppLanguage
+    ) -> String {
+        if isCloud { return language.t("Cloud", "云端") }
+        let cleaned = cleanDeviceLabel(hostName, fallback: "")
+        if cleaned.isEmpty
+            || cleaned.caseInsensitiveCompare("Desktop") == .orderedSame
+            || cleaned.caseInsensitiveCompare("Local") == .orderedSame {
+            return language.t("Local", "本地")
+        }
+        return cleaned
+    }
+}
+
 /// Conversation sort field in `DisplayOptionsSheetView` (`UE02`).
 public enum ConversationSortField: String, ResilientStringEnum, CaseIterable, Identifiable {
     case lastUpdated = "Last Updated"

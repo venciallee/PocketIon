@@ -178,6 +178,7 @@ import dev.antigravity.shared.model.AppLocalizationFormatter
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.DeviceGroupingHelper
 import dev.antigravity.shared.model.DisplayGroupBy
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteHostInstance
@@ -1507,6 +1508,7 @@ fun AgentsHomeScreen(
                                     } else {
                                         val localProjects = allProjects.filter { it.runtime != ProjectRuntimeTarget.CLOUD }
                                         val cloudProjects = allProjects.filter { it.runtime == ProjectRuntimeTarget.CLOUD }
+                                        val duplicateLocalProjectNames = DeviceGroupingHelper.duplicateLocalProjectNames(localProjects)
                                         if (localProjects.isNotEmpty()) {
                                             Row(
                                                 modifier = Modifier
@@ -1532,6 +1534,17 @@ fun AgentsHomeScreen(
                                                 )
                                             }
                                             localProjects.forEach { project ->
+                                                val isDuplicateName = project.name.trim().lowercase() in duplicateLocalProjectNames
+                                                val hostSuffix = if (isDuplicateName) {
+                                                    DeviceGroupingHelper.cleanDeviceLabel(project.hostName, fallback = "")
+                                                } else {
+                                                    ""
+                                                }
+                                                val pickerDisplayName = if (hostSuffix.isNotEmpty()) {
+                                                    "${project.name} · $hostSuffix"
+                                                } else {
+                                                    project.name
+                                                }
                                                 DropdownMenuItem(
                                                     leadingIcon = {
                                                         Icon(
@@ -1543,7 +1556,7 @@ fun AgentsHomeScreen(
                                                     },
                                                     text = {
                                                         Text(
-                                                            project.name,
+                                                            pickerDisplayName,
                                                             color = colors.inkReading,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis,
@@ -3218,13 +3231,25 @@ fun AgentsSidebarDrawerContent(
                     projectItems.forEach { consumedIds.add(it.cascadeId) }
                     project to projectItems
                 }
-                val populatedRuntimeNames = rawGroups
+                val populatedProjectKeys = rawGroups
                     .filter { (_, items) -> items.isNotEmpty() }
-                    .map { (proj, _) -> "${proj.runtime == ProjectRuntimeTarget.CLOUD}|${proj.name}" }
+                    .map { (proj, _) ->
+                        DeviceGroupingHelper.emptyProjectDedupKey(
+                            isCloud = proj.runtime == ProjectRuntimeTarget.CLOUD,
+                            originInstanceUuid = proj.originInstanceUuid,
+                            hostName = proj.hostName,
+                            displayName = proj.name,
+                        )
+                    }
                     .toSet()
                 val dedupedGroups = rawGroups
                     .filterNot { (proj, items) ->
-                        items.isEmpty() && "${proj.runtime == ProjectRuntimeTarget.CLOUD}|${proj.name}" in populatedRuntimeNames
+                        items.isEmpty() && DeviceGroupingHelper.emptyProjectDedupKey(
+                            isCloud = proj.runtime == ProjectRuntimeTarget.CLOUD,
+                            originInstanceUuid = proj.originInstanceUuid,
+                            hostName = proj.hostName,
+                            displayName = proj.name,
+                        ) in populatedProjectKeys
                     }
                     .let { groups ->
                         if (displayOptions.sortProjectsOrder == "Alphabetical") {
@@ -3238,6 +3263,9 @@ fun AgentsSidebarDrawerContent(
                             groups
                         }
                     }
+                val duplicateLocalProjectNames = DeviceGroupingHelper.duplicateLocalProjectNames(
+                    dedupedGroups.map { (proj, _) -> proj },
+                )
                 val pinnedProjectGroups = if (displayOptions.archivedOnly) {
                     emptyList()
                 } else {
@@ -3251,9 +3279,65 @@ fun AgentsSidebarDrawerContent(
                 val runtimeProjectSections = if (groupBy == DisplayGroupBy.HOST) {
                     val localProjectGroups = unpinnedGroups.filter { (proj, _) -> proj.runtime != ProjectRuntimeTarget.CLOUD }
                     val cloudProjectGroups = unpinnedGroups.filter { (proj, _) -> proj.runtime == ProjectRuntimeTarget.CLOUD }
+                    val localDeviceBuckets = linkedMapOf<String, MutableList<Pair<ProjectWorkspace, List<CascadeSummary>>>>()
+                    for (entry in localProjectGroups) {
+                        val hostKey = DeviceGroupingHelper.localHostKey(
+                            originInstanceUuid = entry.first.originInstanceUuid,
+                            hostName = entry.first.hostName,
+                        )
+                        localDeviceBuckets.getOrPut(hostKey) { mutableListOf() }.add(entry)
+                    }
+                    val isSingleLocalDevice = localDeviceBuckets.size <= 1
                     buildList {
-                        if (localProjectGroups.isNotEmpty()) add(false to localProjectGroups)
-                        if (cloudProjectGroups.isNotEmpty()) add(true to cloudProjectGroups)
+                        localDeviceBuckets.entries.forEach { (hostKey, groupsInDevice) ->
+                            val rep = groupsInDevice.first().first
+                            val matchedKnownHost = connectionState.knownHosts.firstOrNull {
+                                !rep.originInstanceUuid.isNullOrBlank() && it.instanceId == rep.originInstanceUuid
+                            } ?: connectionState.knownHosts.firstOrNull {
+                                it.hostname.equals(rep.hostName, ignoreCase = true)
+                            }
+                            val resolvedHostName = matchedKnownHost?.hostname?.takeIf { it.isNotBlank() }
+                                ?: rep.hostName
+                            val isOnline = !connectionState.hasPairedBackend || connectionState.isLocalHostOnline(
+                                instanceId = rep.originInstanceUuid,
+                                hostname = resolvedHostName,
+                            )
+                            val sanitizedKey = DeviceGroupingHelper.sanitizeTagSegment(hostKey)
+                            add(
+                                DrawerDeviceSection(
+                                    sectionKey = if (isSingleLocalDevice) "local" else "host-$sanitizedKey",
+                                    title = DeviceGroupingHelper.deviceSectionTitle(
+                                        isCloud = false,
+                                        hostName = resolvedHostName,
+                                        language = lang,
+                                    ),
+                                    isCloud = false,
+                                    isOnline = isOnline,
+                                    testTag = if (isSingleLocalDevice) {
+                                        "sidebar-projects-section-local"
+                                    } else {
+                                        "sidebar-projects-section-host-$sanitizedKey"
+                                    },
+                                    projectGroups = groupsInDevice,
+                                ),
+                            )
+                        }
+                        if (cloudProjectGroups.isNotEmpty()) {
+                            add(
+                                DrawerDeviceSection(
+                                    sectionKey = "cloud",
+                                    title = DeviceGroupingHelper.deviceSectionTitle(
+                                        isCloud = true,
+                                        hostName = null,
+                                        language = lang,
+                                    ),
+                                    isCloud = true,
+                                    isOnline = !connectionState.hasPairedBackend || connectionState.isCloudOnline,
+                                    testTag = "sidebar-projects-section-cloud",
+                                    projectGroups = cloudProjectGroups,
+                                ),
+                            )
+                        }
                     }
                 } else {
                     emptyList()
@@ -3265,6 +3349,7 @@ fun AgentsSidebarDrawerContent(
                     pinnedProjectGroups = pinnedProjectGroups,
                     unpinnedGroups = unpinnedGroups,
                     runtimeProjectSections = runtimeProjectSections,
+                    duplicateLocalProjectNames = duplicateLocalProjectNames,
                     flatItems = emptyList(),
                     recentsItems = recentsItems,
                 )
@@ -3280,6 +3365,9 @@ fun AgentsSidebarDrawerContent(
             displayOptions,
             workspaceState.pinnedProjectIds,
             esddProjectAnchoredId,
+            connectionState.knownHosts,
+            connectionState.isCloudOnline,
+            lang,
         ) {
             val next = if (shouldOffloadDrawerProjection) {
                 withContext(Dispatchers.Default) { computeDrawerSections() }
@@ -3341,6 +3429,8 @@ fun AgentsSidebarDrawerContent(
             ) {
                 val isCollapsed = project.id in workspaceState.collapsedProjectIds
                 val headerIndex = entries.size
+                val showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
+                    project.name.trim().lowercase() in sections.duplicateLocalProjectNames
                 entries += DrawerListEntry.ProjectHeader(
                     project = project,
                     projectItems = projectItems,
@@ -3348,6 +3438,7 @@ fun AgentsSidebarDrawerContent(
                     nestedUnderRuntime = nestedUnderRuntime,
                     isLastProjectInSection = isLastProjectInSection,
                     isPinnedGroup = isPinnedGroup,
+                    showHostDisambiguation = showHostDisambiguation,
                 )
                 if (!isCollapsed && projectItems.isNotEmpty()) {
                     projectItems.forEachIndexed { index, summary ->
@@ -3417,17 +3508,21 @@ fun AgentsSidebarDrawerContent(
                 }
 
                 DisplayGroupBy.HOST -> {
-                    sections.runtimeProjectSections.forEachIndexed { sectionIndex, (sectionIsCloud, sectionGroups) ->
+                    sections.runtimeProjectSections.forEachIndexed { sectionIndex, deviceSection ->
                         entries += DrawerListEntry.RuntimeSectionHeader(
-                            isCloud = sectionIsCloud,
+                            sectionKey = deviceSection.sectionKey,
+                            title = deviceSection.title,
+                            isCloud = deviceSection.isCloud,
+                            isOnline = deviceSection.isOnline,
+                            testTag = deviceSection.testTag,
                             isFirstSection = sectionIndex == 0,
                         )
-                        sectionGroups.forEachIndexed { projectIndex, (project, projectItems) ->
+                        deviceSection.projectGroups.forEachIndexed { projectIndex, (project, projectItems) ->
                             appendProjectGroupEntries(
                                 project = project,
                                 projectItems = projectItems,
                                 nestedUnderRuntime = true,
-                                isLastProjectInSection = projectIndex == sectionGroups.lastIndex,
+                                isLastProjectInSection = projectIndex == deviceSection.projectGroups.lastIndex,
                                 isPinnedGroup = false,
                             )
                         }
@@ -3602,6 +3697,11 @@ fun AgentsSidebarDrawerContent(
                         }
 
                         is DrawerListEntry.RuntimeSectionHeader -> {
+                            val headerIconTint = when {
+                                entry.isCloud -> colors.accentPeriwinkle
+                                entry.isOnline -> colors.statusDone
+                                else -> colors.statusWaiting
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3615,18 +3715,18 @@ fun AgentsSidebarDrawerContent(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag(if (entry.isCloud) "sidebar-projects-section-cloud" else "sidebar-projects-section-local"),
+                                        .testTag(entry.testTag),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
                                         imageVector = if (entry.isCloud) Icons.Rounded.Cloud else Icons.Rounded.Computer,
                                         contentDescription = null,
-                                        tint = if (entry.isCloud) colors.accentPeriwinkle else colors.statusDone,
+                                        tint = headerIconTint,
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = if (entry.isCloud) tr("Cloud", "云端") else tr("Local", "本地"),
+                                        text = entry.title,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -3636,7 +3736,20 @@ fun AgentsSidebarDrawerContent(
                                         } else {
                                             colors.inkSecondary
                                         },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
+                                    if (!entry.isCloud && !entry.isOnline) {
+                                        Text(
+                                            text = tr("Offline", "离线"),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = colors.statusWaiting,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3649,6 +3762,7 @@ fun AgentsSidebarDrawerContent(
                                 nestedUnderRuntime = entry.nestedUnderRuntime,
                                 isLastProjectInSection = entry.isLastProjectInSection,
                                 isPinnedGroup = entry.isPinnedGroup,
+                                showHostDisambiguation = entry.showHostDisambiguation,
                                 isSticky = false,
                                 coordinator = coordinator,
                                 onSelectProject = onSelectProject,
@@ -3823,6 +3937,7 @@ fun AgentsSidebarDrawerContent(
                 projectHeaderHeightsPx = projectHeaderHeightsPx,
                 groupBy = groupBy,
                 projectsById = projectsById,
+                duplicateLocalProjectNames = sections.duplicateLocalProjectNames,
                 collapsedProjectIds = workspaceState.collapsedProjectIds,
                 isPinnedCollapsed = isPinnedCollapsed,
                 pinnedEntryCount = pinnedEntryCount,
@@ -3861,10 +3976,20 @@ fun AgentsSidebarDrawerContent(
     }
 }
 
+private data class DrawerDeviceSection(
+    val sectionKey: String,
+    val title: String,
+    val isCloud: Boolean,
+    val isOnline: Boolean,
+    val testTag: String,
+    val projectGroups: List<Pair<ProjectWorkspace, List<CascadeSummary>>>,
+)
+
 private data class SidebarDrawerSections(
     val pinnedProjectGroups: List<Pair<ProjectWorkspace, List<CascadeSummary>>>,
     val unpinnedGroups: List<Pair<ProjectWorkspace, List<CascadeSummary>>>,
-    val runtimeProjectSections: List<Pair<Boolean, List<Pair<ProjectWorkspace, List<CascadeSummary>>>>>,
+    val runtimeProjectSections: List<DrawerDeviceSection>,
+    val duplicateLocalProjectNames: Set<String> = emptySet(),
     val flatItems: List<CascadeSummary>,
     val recentsItems: List<CascadeSummary>,
 )
@@ -3959,8 +4084,15 @@ private sealed interface DrawerListEntry {
         override val key: String = "section-projects"
     }
 
-    data class RuntimeSectionHeader(val isCloud: Boolean, val isFirstSection: Boolean) : DrawerListEntry {
-        override val key: String = if (isCloud) "section-projects-cloud" else "section-projects-local"
+    data class RuntimeSectionHeader(
+        val sectionKey: String,
+        val title: String,
+        val isCloud: Boolean,
+        val isOnline: Boolean,
+        val testTag: String,
+        val isFirstSection: Boolean,
+    ) : DrawerListEntry {
+        override val key: String = "section-projects-$sectionKey"
     }
 
     data class ProjectHeader(
@@ -3970,6 +4102,7 @@ private sealed interface DrawerListEntry {
         val nestedUnderRuntime: Boolean,
         val isLastProjectInSection: Boolean,
         val isPinnedGroup: Boolean,
+        val showHostDisambiguation: Boolean = false,
     ) : DrawerListEntry {
         override val key: String = if (isPinnedGroup) "pinned-project-header-${project.id}" else "project-header-${project.id}"
     }
@@ -4305,6 +4438,7 @@ private fun DrawerStickyHeaderOverlay(
     projectHeaderHeightsPx: MutableMap<String, Int>,
     groupBy: DisplayGroupBy,
     projectsById: Map<String, Pair<ProjectWorkspace, List<CascadeSummary>>>,
+    duplicateLocalProjectNames: Set<String> = emptySet(),
     collapsedProjectIds: Set<String>,
     isPinnedCollapsed: Boolean,
     pinnedEntryCount: Int,
@@ -4391,6 +4525,8 @@ private fun DrawerStickyHeaderOverlay(
                     nestedUnderRuntime = activeProjectRange.nestedUnderRuntime,
                     isLastProjectInSection = false,
                     isPinnedGroup = activeProjectRange.isPinnedGroup,
+                    showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
+                        project.name.trim().lowercase() in duplicateLocalProjectNames,
                     isSticky = true,
                     coordinator = coordinator,
                     onSelectProject = onSelectProject,
@@ -4487,6 +4623,7 @@ private fun DrawerProjectHeaderRow(
     nestedUnderRuntime: Boolean,
     isLastProjectInSection: Boolean,
     isPinnedGroup: Boolean,
+    showHostDisambiguation: Boolean = false,
     isSticky: Boolean,
     coordinator: AntigravityCoreCoordinator,
     onSelectProject: (String) -> Unit,
@@ -4568,17 +4705,38 @@ private fun DrawerProjectHeaderRow(
                     }
                     .testTag(if (isSticky) "sticky-project-runtime-icon-${project.id}" else "project-runtime-icon-${project.id}"),
             )
-            Text(
-                text = displayProjectName,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            val hostSubline = if (!nestedUnderRuntime && !isCloudProject && showHostDisambiguation) {
+                DeviceGroupingHelper.cleanDeviceLabel(project.hostName, fallback = "")
+            } else {
+                ""
+            }
+            Column(
                 modifier = Modifier.weight(1f),
-            )
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = displayProjectName,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (hostSubline.isNotEmpty()) {
+                    Text(
+                        text = hostSubline,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        color = colors.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag(
+                            if (isSticky) "sticky-project-host-subline-${project.id}" else "project-host-subline-${project.id}",
+                        ),
+                    )
+                }
+            }
             if (isPinnedGroup) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,

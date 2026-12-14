@@ -844,6 +844,75 @@ public data class ProjectWorkspace(
     }
 }
 
+public object DeviceGroupingHelper {
+    public fun localHostKey(originInstanceUuid: String?, hostName: String?): String {
+        val uuid = originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() && it != "unpaired" && it != "auto" }
+        if (uuid != null) return uuid
+        val host = hostName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "cloud" }
+        return host ?: "local"
+    }
+
+    public fun sanitizeTagSegment(raw: String): String {
+        val sanitized = raw.trim().lowercase().replace(Regex("[^a-z0-9._-]+"), "-").trim('-')
+        return sanitized.ifEmpty { "local" }
+    }
+
+    public fun emptyProjectDedupKey(
+        isCloud: Boolean,
+        originInstanceUuid: String?,
+        hostName: String?,
+        displayName: String,
+    ): String {
+        val normalizedName = displayName.trim().lowercase()
+        return if (isCloud) {
+            "cloud|$normalizedName"
+        } else {
+            "local|${localHostKey(originInstanceUuid, hostName)}|$normalizedName"
+        }
+    }
+
+    public fun duplicateLocalProjectNames(projects: List<ProjectWorkspace>): Set<String> {
+        val hostKeysByName = mutableMapOf<String, MutableSet<String>>()
+        for (proj in projects) {
+            if (proj.isNoProject || proj.runtime == ProjectRuntimeTarget.CLOUD) continue
+            val normalizedName = proj.name.trim().lowercase()
+            if (normalizedName.isEmpty()) continue
+            val key = localHostKey(proj.originInstanceUuid, proj.hostName)
+            hostKeysByName.getOrPut(normalizedName) { mutableSetOf() }.add(key)
+        }
+        return hostKeysByName.filterValues { it.size > 1 }.keys
+    }
+
+    public fun cleanDeviceLabel(rawHostName: String?, fallback: String): String {
+        val trimmed = rawHostName?.trim()
+            ?.removePrefix("Offline · ")
+            ?.removePrefix("Connecting · ")
+            ?.removePrefix("离线 · ")
+            ?.removePrefix("连接中 · ")
+            ?.trim()
+            .orEmpty()
+        if (trimmed.isEmpty()) return fallback
+        return if (trimmed.endsWith(".local", ignoreCase = true) && trimmed.length > 6) {
+            trimmed.dropLast(6)
+        } else {
+            trimmed
+        }
+    }
+
+    public fun deviceSectionTitle(
+        isCloud: Boolean,
+        hostName: String?,
+        language: AppLanguage,
+    ): String {
+        if (isCloud) return language.t("Cloud", "云端")
+        val cleaned = cleanDeviceLabel(hostName, fallback = "")
+        if (cleaned.isEmpty() || cleaned.equals("Desktop", ignoreCase = true) || cleaned.equals("Local", ignoreCase = true)) {
+            return language.t("Local", "本地")
+        }
+        return cleaned
+    }
+}
+
 @Serializable(with = RemoteConnectionChannelSerializer::class)
 public enum class RemoteConnectionChannel(public val displayName: String) {
     CLOUD_RELAY("Google Cloud Relay"),
