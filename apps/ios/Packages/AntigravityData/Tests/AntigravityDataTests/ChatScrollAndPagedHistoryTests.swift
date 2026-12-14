@@ -28,7 +28,7 @@ private actor PagedHistoryMockEngineRecorder {
 private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchecked Sendable {
     let recorder = PagedHistoryMockEngineRecorder()
     var summaryStreamProvider: (@Sendable () -> AsyncStream<[CascadeSummary]>)? = nil
-    var earlierPageHandler: (@Sendable (String, Int, Int) -> [CascadeStep])? = nil
+    var earlierPageHandler: (@Sendable (String, Int, Int) throws -> [CascadeStep])? = nil
     var binaryDeltaHandler: (@Sendable (String, Int) -> [CascadeStep])? = nil
 
     var engineName: String { "MockPagedHistoryEngine" }
@@ -110,7 +110,7 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep] {
         await recorder.recordLoadEarlier(cascadeId: cascadeId, beforeStepIndex: beforeStepIndex, pageSize: pageSize)
-        return earlierPageHandler?(cascadeId, beforeStepIndex, pageSize) ?? []
+        return try earlierPageHandler?(cascadeId, beforeStepIndex, pageSize) ?? []
     }
 
     func fetchBinaryStepDelta(
@@ -405,5 +405,244 @@ struct ChatScrollAndPagedHistoryTests {
 
         #expect(!lfBlocks.isEmpty)
         #expect(lfBlocks.count == crlfBlocks.count)
+    }
+
+    @Test
+    func revealPrependedPrefixShowsServerPagedItemsImmediatelyWithoutBottomSnap() {
+        // Case 1: Sparse tail (< 10 items) + 15 prepended server items while scrolled up.
+        let sparseTail = (0..<6).map { "tail-\($0)" }
+        let prepended15 = (0..<15).map { "old-\($0)" }
+        let resolvedSparse = ChatTailWindowPolicy.resolve(
+            itemIds: prepended15 + sparseTail,
+            anchoredTopItemId: "tail-0",
+            anchoredHiddenPrefixCount: 0,
+            previousTotalCount: sparseTail.count,
+            pageSize: 60,
+            disableWindowing: false,
+            revealPrependedPrefix: true
+        )
+        #expect(resolvedSparse.hiddenPrefixCount == 0)
+        #expect(resolvedSparse.nextAnchoredTopItemId == "old-0")
+        #expect(!resolvedSparse.didBackfillHistoryPrepend)
+
+        // Case 2: Medium tail (>= 10 items) + 20 prepended server items must NOT hide them behind hiddenPrefixCount.
+        let mediumTail = (0..<18).map { "tail-\($0)" }
+        let prepended20 = (0..<20).map { "old-\($0)" }
+        let resolvedMedium = ChatTailWindowPolicy.resolve(
+            itemIds: prepended20 + mediumTail,
+            anchoredTopItemId: "tail-0",
+            anchoredHiddenPrefixCount: 0,
+            previousTotalCount: mediumTail.count,
+            pageSize: 60,
+            disableWindowing: false,
+            revealPrependedPrefix: true
+        )
+        #expect(resolvedMedium.hiddenPrefixCount == 0)
+        #expect(resolvedMedium.nextAnchoredTopItemId == "old-0")
+        #expect(!resolvedMedium.didBackfillHistoryPrepend)
+
+        // Case 3: Large full-history fallback (150 prepended items) bounds immediate reveal to pageSize (60).
+        let prepended150 = (0..<150).map { "old-\($0)" }
+        let resolvedLarge = ChatTailWindowPolicy.resolve(
+            itemIds: prepended150 + mediumTail,
+            anchoredTopItemId: "tail-0",
+            anchoredHiddenPrefixCount: 0,
+            previousTotalCount: mediumTail.count,
+            pageSize: 60,
+            disableWindowing: false,
+            revealPrependedPrefix: true
+        )
+        #expect(resolvedLarge.hiddenPrefixCount == 90)
+        #expect(resolvedLarge.nextAnchoredTopItemId == "old-90")
+        #expect(!resolvedLarge.didBackfillHistoryPrepend)
+    }
+
+    @Test
+    func autoLoadEarlierServerHistoryPolicyGuardsPinnedBottomBusyAndFailureLoop() {
+        #expect(ChatEarlierServerHistoryAutoLoadPolicy.preloadThreshold(viewportHeight: 800) == 520)
+        #expect(ChatEarlierServerHistoryAutoLoadPolicy.preloadThreshold(viewportHeight: 300) == 320)
+
+        // Approaching top while scrolled away from bottom triggers preload.
+        #expect(
+            ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isAutoScrollPinnedToBottom: false,
+                isPullingPastTopEdge: false,
+                isWithinPreloadThreshold: true,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isSettlingAutoScroll: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                failedBeforeStepIndex: nil
+            )
+        )
+
+        // Pinned at bottom on initial open must NOT auto-load unless user actively pulls past top edge.
+        #expect(
+            !ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isAutoScrollPinnedToBottom: true,
+                isPullingPastTopEdge: false,
+                isWithinPreloadThreshold: true,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isSettlingAutoScroll: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                failedBeforeStepIndex: nil
+            )
+        )
+        #expect(
+            ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isAutoScrollPinnedToBottom: true,
+                isPullingPastTopEdge: true,
+                isWithinPreloadThreshold: true,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isSettlingAutoScroll: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                failedBeforeStepIndex: nil
+            )
+        )
+
+        // Failed at the same firstStepIndex pauses auto-load until manual retry or prefix advance.
+        #expect(
+            !ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isAutoScrollPinnedToBottom: false,
+                isPullingPastTopEdge: false,
+                isWithinPreloadThreshold: true,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isSettlingAutoScroll: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                failedBeforeStepIndex: 252
+            )
+        )
+
+        // Local hidden prefix must expand before fetching another server page.
+        #expect(
+            !ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 12,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isAutoScrollPinnedToBottom: false,
+                isPullingPastTopEdge: false,
+                isWithinPreloadThreshold: true,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isSettlingAutoScroll: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                failedBeforeStepIndex: nil
+            )
+        )
+    }
+
+    @Test
+    @MainActor
+    func loadFullHistoryForCascadeRecordsFailureForRetryAndClearsOnSuccessfulRetry() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-retry-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-retry-1")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cascade-tail-retry-1"
+        let tailSteps = (252..<300).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                plannerResponse: PlannerResponsePayload(response: "Tail #\(idx)")
+            )
+        }
+        engine.earlierPageHandler = { _, _, _ in
+            throw AntigravityRPCError.httpError(statusCode: 504, body: "Temporary relay timeout")
+        }
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isVerificationMode = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Retry Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 300,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_500),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = tailSteps
+        store.confirmedServerStepsByCascadeId[cid] = tailSteps
+
+        // First attempt fails -> records retryable failure scoped to step 252 without spamming stepLoadErrorText.
+        store.loadFullHistoryForCascade(cid)
+        await store.stepPollingTask?.value
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid]?.beforeStepIndex == 252)
+        #expect(store.loadingEarlierHistoryCascadeId == nil)
+        #expect(!store.isLoadingSteps)
+        #expect(store.stepLoadErrorText == nil)
+
+        // Manual retry succeeds -> clears failure and prepends earlier steps 172..251.
+        engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
+            let start = max(0, beforeIdx - pageSize)
+            return (start..<300).map { idx in
+                CascadeStep(
+                    cascadeId: cascadeId,
+                    stepIndex: idx,
+                    type: .plannerResponse,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                    plannerResponse: PlannerResponsePayload(response: "Step #\(idx)")
+                )
+            }
+        }
+        store.loadFullHistoryForCascade(cid)
+        await store.stepPollingTask?.value
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
+        #expect(store.loadingEarlierHistoryCascadeId == nil)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 172)
     }
 }

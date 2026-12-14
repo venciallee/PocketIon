@@ -299,6 +299,21 @@ public struct CascadeChatViewController: View {
         return CascadeStep.isHydratedTailSlice(in: store.activeSteps)
     }
 
+    private var isLoadingEarlierServerHistoryForActiveCascade: Bool {
+        let cid = store.activeCascadeId
+        guard !cid.isEmpty, let loadingCid = store.loadingEarlierHistoryCascadeId else { return false }
+        return loadingCid == cid || AntigravityCloudDetector.matchesCascadeIdentifier(loadingCid, cid)
+    }
+
+    private var activeEarlierHistoryFailure: EarlierHistoryLoadFailure? {
+        guard let firstStepIdx = store.activeSteps.first?.stepIndex, firstStepIdx > 0 else { return nil }
+        guard let failure = store.earlierHistoryLoadFailureByCascadeId[store.activeCascadeId],
+              failure.beforeStepIndex == firstStepIdx else {
+            return nil
+        }
+        return failure
+    }
+
     private var isActivelyConnectingForChat: Bool {
         guard activePendingDraft == nil, !isStaticESDDFixtureView else { return false }
         guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
@@ -320,6 +335,9 @@ public struct CascadeChatViewController: View {
         if store.displayItems.isEmpty {
             return store.isLoadingSteps
                 || store.isCascadeStreaming
+        }
+        if isLoadingEarlierServerHistoryForActiveCascade {
+            return false
         }
         return store.isLoadingSteps && (!store.isCascadeStreaming || isAwaitingHistoricalPrefix)
     }
@@ -682,7 +700,8 @@ public struct CascadeChatViewController: View {
             .buttonStyle(.plain)
             .accessibilityLabel(lang.t("Load earlier messages", "加载更早消息"))
             .accessibilityIdentifier("btn-load-earlier-messages")
-        case .loadEarlierServerHistory(_, let isLoading):
+        case .loadEarlierServerHistory(_, let isLoading, let errorMessage):
+            let hasError = errorMessage != nil && !isLoading
             HStack {
                 Spacer(minLength: 0)
                 Button {
@@ -696,6 +715,9 @@ public struct CascadeChatViewController: View {
                             ProgressView()
                                 .controlSize(.mini)
                                 .tint(AntigravityTheme.textSecondary)
+                        } else if hasError {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .medium))
                         } else {
                             Image(systemName: "clock.arrow.circlepath")
                                 .font(.system(size: 12, weight: .medium))
@@ -703,22 +725,33 @@ public struct CascadeChatViewController: View {
                         Text(
                             isLoading
                                 ? lang.t("Loading earlier messages...", "正在加载更早消息...")
-                                : lang.t("Load earlier messages", "加载更早消息")
+                                : (
+                                    hasError
+                                        ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
+                                        : lang.t("Load earlier messages", "加载更早消息")
+                                )
                         )
                         .font(.system(size: 12.5, weight: .medium))
                     }
-                    .foregroundStyle(AntigravityTheme.textSecondary)
+                    .foregroundStyle(hasError ? AntigravityTheme.statusError : AntigravityTheme.textSecondary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(AntigravityTheme.surfaceElevated.opacity(0.9), in: Capsule())
                     .overlay(
                         Capsule()
-                            .stroke(AntigravityTheme.glassHairline.opacity(0.65), lineWidth: 0.75)
+                            .stroke(
+                                (hasError ? AntigravityTheme.statusError.opacity(0.45) : AntigravityTheme.glassHairline.opacity(0.65)),
+                                lineWidth: 0.75
+                            )
                     )
                 }
                 .buttonStyle(.plain)
                 .disabled(isLoading)
-                .accessibilityLabel(lang.t("Load earlier messages", "加载更早消息"))
+                .accessibilityLabel(
+                    hasError
+                        ? lang.t("Retry loading earlier messages", "加载失败，点击重试")
+                        : lang.t("Load earlier messages", "加载更早消息")
+                )
                 .accessibilityIdentifier("btn-load-earlier-server-history")
                 Spacer(minLength: 0)
             }
@@ -939,7 +972,8 @@ public struct CascadeChatViewController: View {
             anchoredHiddenPrefixCount: isSameWindowCascade ? anchoredHiddenPrefixCount : 0,
             previousTotalCount: isSameWindowCascade ? lastTotalDisplayItemCount : 0,
             pageSize: ChatTailWindowPolicy.defaultPageSize,
-            disableWindowing: store.isVerificationMode && !store.isLiveBackendConnected
+            disableWindowing: store.isVerificationMode && !store.isLiveBackendConnected,
+            revealPrependedPrefix: !store.isAutoScrollPinnedToBottom
         )
         let hiddenPrefixCount = tailWindow.hiddenPrefixCount
         let renderedItems = hiddenPrefixCount > 0
@@ -1037,6 +1071,8 @@ public struct CascadeChatViewController: View {
                                 let timelineEntries: [ChatTimelineEntry] = {
                                     var entries: [ChatTimelineEntry] = []
                                     entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
+                                    let earlierHistoryFailure = activeEarlierHistoryFailure
+                                    let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps
                                     if hiddenPrefixCount > 0 {
                                         entries.append(.loadEarlier(hiddenCount: hiddenPrefixCount))
                                     } else if hasUnloadedServerHistoryPrefix,
@@ -1045,7 +1081,8 @@ public struct CascadeChatViewController: View {
                                         entries.append(
                                             .loadEarlierServerHistory(
                                                 earlierCount: firstStepIdx,
-                                                isLoading: store.isLoadingSteps
+                                                isLoading: isLoadingEarlierServer,
+                                                errorMessage: earlierHistoryFailure?.message
                                             )
                                         )
                                     }
@@ -1117,7 +1154,8 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(allDisplayItems.count)
                                     hasher.combine(hiddenPrefixCount)
                                     hasher.combine(hasUnloadedServerHistoryPrefix)
-                                    hasher.combine(hasUnloadedServerHistoryPrefix && store.isLoadingSteps)
+                                    hasher.combine(hasUnloadedServerHistoryPrefix && (isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps))
+                                    hasher.combine(activeEarlierHistoryFailure?.message)
                                     hasher.combine(renderedRows.count)
                                     hasher.combine(store.isCascadeStreaming)
                                     hasher.combine(isCurrentTargetHostOnline)
@@ -1140,6 +1178,7 @@ public struct CascadeChatViewController: View {
                                     expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
                                     isPullToRefreshEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
                                     hiddenPrefixCount: hiddenPrefixCount,
+                                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
                                     firstRenderedItemId: renderedItems.first?.id,
                                     isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
                                     scrollToBottomNonce: store.userScrollToBottomNonce,
@@ -1186,6 +1225,30 @@ public struct CascadeChatViewController: View {
                                                 anchorItemId: anchorId
                                             )
                                         }
+                                    },
+                                    onTriggerLoadEarlierServerHistory: { isPullingPastTopEdge in
+                                        let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
+                                        let shouldLoad = ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                                            hasSettledInitialScroll: hasSettledInitialScroll,
+                                            hiddenPrefixCount: hiddenPrefixCount,
+                                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                            firstStepIndex: firstStepIdx,
+                                            isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
+                                            isPullingPastTopEdge: isPullingPastTopEdge,
+                                            isWithinPreloadThreshold: true,
+                                            isLoadingSteps: store.isLoadingSteps,
+                                            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+                                            isLoadingOlderMessages: isLoadingOlderMessages,
+                                            isPullRefreshing: isPullRefreshing,
+                                            isSettlingAutoScroll: scrollBookkeeping.isSettlingAutoScroll,
+                                            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+                                            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+                                            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                                        )
+                                        guard shouldLoad else { return }
+                                        scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                                        store.isAutoScrollPinnedToBottom = false
+                                        store.loadFullHistoryForCascade(store.activeCascadeId)
                                     },
                                     cellContent: { entry in
                                         timelineCellView(
@@ -3863,7 +3926,7 @@ private struct ChatScrollViewPullToRefreshBridge: UIViewRepresentable {
 /// fields prevents expanded historical tool-call cards from reconfiguring on every streaming tick.
 private enum ChatTimelineEntry: Identifiable, Equatable {
     case loadEarlier(hiddenCount: Int)
-    case loadEarlierServerHistory(earlierCount: Int, isLoading: Bool)
+    case loadEarlierServerHistory(earlierCount: Int, isLoading: Bool, errorMessage: String?)
     case singleStep(
         step: CascadeStep,
         isTrailingItem: Bool,
@@ -4002,6 +4065,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var lastExpandedEvidenceGroupCount: Int = 0
     private var isPullToRefreshEnabled: Bool = false
     private var hiddenPrefixCount: Int = 0
+    private var hasUnloadedServerHistoryPrefix: Bool = false
     private var firstRenderedItemId: String?
     private var isAutoScrollPinnedToBottom: Bool = true
     private var shouldPinToBottomOnLayout: Bool = false
@@ -4019,6 +4083,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     var onUserScrollingChanged: (@MainActor (Bool) -> Void)?
     var onAutoScrollPinnedChanged: (@MainActor (Bool) -> Void)?
     var onTriggerLoadOlder: (@MainActor (String?) -> Void)?
+    var onTriggerLoadEarlierServerHistory: (@MainActor (_ isPullingPastTopEdge: Bool) -> Void)?
     var configureCell: (@MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void)?
 
     override func viewDidLoad() {
@@ -4166,6 +4231,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         expandedEvidenceGroupCount: Int,
         isPullToRefreshEnabled: Bool,
         hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
         firstRenderedItemId: String?,
         isAutoScrollPinnedToBottom: Bool,
         scrollToBottomNonce: Int
@@ -4173,6 +4239,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         isUpdatingFromSwiftUI = true
         defer { isUpdatingFromSwiftUI = false }
         self.hiddenPrefixCount = hiddenPrefixCount
+        self.hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix
         self.firstRenderedItemId = firstRenderedItemId
         self.isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom
         syncRefreshControl(isEnabled: isPullToRefreshEnabled)
@@ -4348,6 +4415,9 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                         collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height
                     )
                     let targetY = min(maxOffsetY, max(minOffsetY, newAttrs.frame.minY - anchor.topOffset))
+                    let wasAdjusting = isAdjustingContentOffset
+                    isAdjustingContentOffset = true
+                    defer { isAdjustingContentOffset = wasAdjusting }
                     collectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
                 }
             } else if shouldSnapToBottomAfterApply {
@@ -4515,6 +4585,23 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         onUserScrollingChanged?(true)
     }
 
+    private func maybeTriggerEarlierServerHistoryPreload(_ scrollView: UIScrollView) {
+        guard !isAdjustingContentOffset,
+              !isUpdatingFromSwiftUI,
+              hiddenPrefixCount == 0,
+              hasUnloadedServerHistoryPrefix else {
+            return
+        }
+        let distanceFromTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let preloadThreshold = CGFloat(
+            ChatEarlierServerHistoryAutoLoadPolicy.preloadThreshold(viewportHeight: Double(scrollView.bounds.height))
+        )
+        let isPullingPastTopEdge = scrollView.isDragging && distanceFromTop <= -16
+        if isPullingPastTopEdge || (!isAutoScrollPinnedToBottom && distanceFromTop <= preloadThreshold) {
+            onTriggerLoadEarlierServerHistory?(isPullingPastTopEdge)
+        }
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if !isAdjustingContentOffset {
             reportOcclusionIfNeeded()
@@ -4530,6 +4617,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             } else {
                 onTriggerLoadOlder?(firstRenderedItemId)
             }
+        } else if scrollView.isDragging || scrollView.isDecelerating {
+            maybeTriggerEarlierServerHistoryPreload(scrollView)
         }
     }
 
@@ -4543,6 +4632,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 if hiddenPrefixCount > 0 && !isAutoScrollPinnedToBottom {
                     onTriggerLoadOlder?(firstRenderedItemId)
                 }
+            } else {
+                maybeTriggerEarlierServerHistoryPreload(scrollView)
             }
         }
     }
@@ -4556,6 +4647,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             if hiddenPrefixCount > 0 && !isAutoScrollPinnedToBottom {
                 onTriggerLoadOlder?(firstRenderedItemId)
             }
+        } else {
+            maybeTriggerEarlierServerHistoryPreload(scrollView)
         }
     }
 
@@ -4571,6 +4664,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let expandedEvidenceGroupCount: Int
     let isPullToRefreshEnabled: Bool
     let hiddenPrefixCount: Int
+    let hasUnloadedServerHistoryPrefix: Bool
     let firstRenderedItemId: String?
     let isAutoScrollPinnedToBottom: Bool
     let scrollToBottomNonce: Int
@@ -4580,6 +4674,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let onUserScrollingChanged: @MainActor (Bool) -> Void
     let onAutoScrollPinnedChanged: @MainActor (Bool) -> Void
     let onTriggerLoadOlder: @MainActor (String?) -> Void
+    let onTriggerLoadEarlierServerHistory: @MainActor (_ isPullingPastTopEdge: Bool) -> Void
     @ViewBuilder let cellContent: @MainActor (ChatTimelineEntry) -> CellContent
 
     private func makeCellConfigurator() -> @MainActor (UICollectionViewCell, ChatTimelineEntry) -> Void {
@@ -4613,6 +4708,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         controller.onUserScrollingChanged = onUserScrollingChanged
         controller.onAutoScrollPinnedChanged = onAutoScrollPinnedChanged
         controller.onTriggerLoadOlder = onTriggerLoadOlder
+        controller.onTriggerLoadEarlierServerHistory = onTriggerLoadEarlierServerHistory
         controller.configureCell = makeCellConfigurator()
         onAttachController(controller)
         return controller
@@ -4624,6 +4720,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onUserScrollingChanged = onUserScrollingChanged
         uiViewController.onAutoScrollPinnedChanged = onAutoScrollPinnedChanged
         uiViewController.onTriggerLoadOlder = onTriggerLoadOlder
+        uiViewController.onTriggerLoadEarlierServerHistory = onTriggerLoadEarlierServerHistory
         uiViewController.configureCell = makeCellConfigurator()
         onAttachController(uiViewController)
         uiViewController.update(
@@ -4633,6 +4730,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
             expandedEvidenceGroupCount: expandedEvidenceGroupCount,
             isPullToRefreshEnabled: isPullToRefreshEnabled,
             hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
             firstRenderedItemId: firstRenderedItemId,
             isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
             scrollToBottomNonce: scrollToBottomNonce
@@ -4645,6 +4743,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         uiViewController.onUserScrollingChanged = nil
         uiViewController.onAutoScrollPinnedChanged = nil
         uiViewController.onTriggerLoadOlder = nil
+        uiViewController.onTriggerLoadEarlierServerHistory = nil
         uiViewController.configureCell = nil
     }
 }

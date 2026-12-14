@@ -87,6 +87,62 @@ public struct ChatTailWindowResolution: Equatable, Sendable {
     }
 }
 
+public struct EarlierHistoryLoadFailure: Equatable, Sendable {
+    public let beforeStepIndex: Int
+    public let message: String
+
+    public init(beforeStepIndex: Int, message: String) {
+        self.beforeStepIndex = beforeStepIndex
+        self.message = message
+    }
+}
+
+public enum ChatEarlierServerHistoryAutoLoadPolicy {
+    /// Preload distance from the top edge (in points) before the top pill enters the viewport.
+    public static func preloadThreshold(viewportHeight: Double) -> Double {
+        max(320.0, viewportHeight * 0.65)
+    }
+
+    public static func shouldAutoLoad(
+        hasSettledInitialScroll: Bool,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        firstStepIndex: Int,
+        isAutoScrollPinnedToBottom: Bool,
+        isPullingPastTopEdge: Bool,
+        isWithinPreloadThreshold: Bool,
+        isLoadingSteps: Bool,
+        isLoadingEarlierServerHistory: Bool,
+        isLoadingOlderMessages: Bool,
+        isPullRefreshing: Bool,
+        isSettlingAutoScroll: Bool,
+        isAwaitingHistoricalPrefix: Bool,
+        isNetworkReachable: Bool,
+        failedBeforeStepIndex: Int?
+    ) -> Bool {
+        guard hasSettledInitialScroll,
+              hiddenPrefixCount == 0,
+              hasUnloadedServerHistoryPrefix,
+              firstStepIndex > 0,
+              isNetworkReachable,
+              !isLoadingSteps,
+              !isLoadingEarlierServerHistory,
+              !isLoadingOlderMessages,
+              !isPullRefreshing,
+              !isSettlingAutoScroll,
+              !isAwaitingHistoricalPrefix else {
+            return false
+        }
+        if let failedIdx = failedBeforeStepIndex, failedIdx == firstStepIndex {
+            return false
+        }
+        if isPullingPastTopEdge {
+            return true
+        }
+        return !isAutoScrollPinnedToBottom && isWithinPreloadThreshold
+    }
+}
+
 public enum ChatTailWindowPolicy {
     public static let defaultPageSize: Int = 60
 
@@ -96,7 +152,8 @@ public enum ChatTailWindowPolicy {
         anchoredHiddenPrefixCount: Int,
         previousTotalCount: Int,
         pageSize: Int = defaultPageSize,
-        disableWindowing: Bool = false
+        disableWindowing: Bool = false,
+        revealPrependedPrefix: Bool = false
     ) -> ChatTailWindowResolution {
         let safePageSize = max(1, pageSize)
         guard !itemIds.isEmpty else {
@@ -120,6 +177,18 @@ public enum ChatTailWindowPolicy {
             if let foundIdx = itemIds.firstIndex(of: anchorId) {
                 let prependedAboveAnchor = foundIdx - anchoredHiddenPrefixCount
                 let previousVisibleCount = max(0, previousTotalCount - anchoredHiddenPrefixCount)
+                if revealPrependedPrefix && anchoredHiddenPrefixCount == 0 && prependedAboveAnchor > 0 {
+                    // Earlier server history page prepended above the top of the rendered window while
+                    // the user is browsing upward: reveal up to `safePageSize` newly fetched items
+                    // immediately without triggering a bottom-snap backfill.
+                    let startIdx = max(0, foundIdx - safePageSize)
+                    return ChatTailWindowResolution(
+                        hiddenPrefixCount: startIdx,
+                        nextAnchoredTopItemId: itemIds[startIdx],
+                        nextAnchoredHiddenPrefixCount: startIdx,
+                        didBackfillHistoryPrepend: false
+                    )
+                }
                 if prependedAboveAnchor >= 3 && previousVisibleCount < min(safePageSize, 10) {
                     // Historical messages backfilled above a sparse/optimistic viewport (e.g. sent while loading).
                     let startIdx = max(0, itemIds.count - safePageSize)
@@ -2035,6 +2104,9 @@ extension AntigravitySessionStore {
     /// then automatically resumes live polling if the conversation is still streaming.
     public func refreshStepsForCascade(_ cascadeId: String) async {
         guard !cascadeId.isEmpty else { return }
+        if earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
+            earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
+        }
         // Use incremental delta / tail-first refresh (`bypassIdleCache: true`, `forceRefresh: false`)
         // so pull-to-refresh never throws away cached tail steps and re-downloads multi-MB `0..N` history.
         syncStepsForCascade(
@@ -2329,6 +2401,7 @@ extension AntigravitySessionStore {
         stepPollingTask = nil
         activeStepSyncCascadeId = nil
         inFlightStepSyncCascadeId = nil
+        loadingEarlierHistoryCascadeId = nil
         activeStepSyncPollsUntilIdle = false
         isSleepingBetweenStepPolls = false
         pendingStreamResyncCascadeId = nil
@@ -2597,6 +2670,9 @@ extension AntigravitySessionStore {
                         self.activeStepSyncCascadeId = nil
                         if self.inFlightStepSyncCascadeId == cascadeId {
                             self.inFlightStepSyncCascadeId = nil
+                        }
+                        if self.loadingEarlierHistoryCascadeId == cascadeId {
+                            self.loadingEarlierHistoryCascadeId = nil
                         }
                         self.activeStepSyncPollsUntilIdle = false
                     }
@@ -3343,9 +3419,12 @@ extension AntigravitySessionStore {
     }
 
     /// Loads one preceding history page (or falls back to full history when remaining prefix fits
-    /// in one page / on Cloud) when the user taps "Load earlier messages" in a tail-hydrated chat.
+    /// in one page / on Cloud) when the user scrolls near the top or taps retry in a tail-hydrated chat.
     public func loadFullHistoryForCascade(_ cascadeId: String) {
         guard !cascadeId.isEmpty else { return }
+        if earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
+            earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
+        }
         let existingSteps = stepsByCascadeId[cascadeId] ?? []
         let firstStepIndex = existingSteps.first?.stepIndex ?? 0
         let summary = summaries.first(where: {
@@ -3364,6 +3443,9 @@ extension AntigravitySessionStore {
                 cancelInFlight: true,
                 showLatestSyncIndicator: false
             )
+            if isLoadingSteps {
+                loadingEarlierHistoryCascadeId = cascadeId
+            }
             return
         }
 
@@ -3371,6 +3453,7 @@ extension AntigravitySessionStore {
         stepPollingTask = nil
         activeStepSyncCascadeId = cascadeId
         inFlightStepSyncCascadeId = cascadeId
+        loadingEarlierHistoryCascadeId = cascadeId
         activeStepSyncPollsUntilIdle = false
         isSleepingBetweenStepPolls = false
         stepSyncGeneration &+= 1
@@ -3394,6 +3477,9 @@ extension AntigravitySessionStore {
                     if self.inFlightStepSyncCascadeId == cascadeId {
                         self.inFlightStepSyncCascadeId = nil
                     }
+                    if self.loadingEarlierHistoryCascadeId == cascadeId {
+                        self.loadingEarlierHistoryCascadeId = nil
+                    }
                 }
             }
             do {
@@ -3406,7 +3492,13 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: originUuid
                 )
                 guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
-                guard !fetchedSteps.isEmpty else { return }
+                guard !fetchedSteps.isEmpty else {
+                    self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                        beforeStepIndex: firstStepIndex,
+                        message: "No earlier messages returned."
+                    )
+                    return
+                }
                 let currentCached = self.stepsByCascadeId[cascadeId] ?? []
                 let hadPendingOptimistic = self.hasPendingOptimisticUserTurn(for: cascadeId)
                 let preserveSteers = !hadPendingOptimistic
@@ -3429,6 +3521,14 @@ extension AntigravitySessionStore {
                     cascadeId: cascadeId,
                     remoteSteps: mergeResult.1
                 )
+                if (effective.first?.stepIndex ?? firstStepIndex) >= firstStepIndex {
+                    self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                        beforeStepIndex: firstStepIndex,
+                        message: "No earlier messages returned."
+                    )
+                } else if self.earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
+                    self.earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
+                }
                 if !self.isVerificationMode && effective.count > 40 {
                     self.scheduleOffMainChatProjection(
                         cascadeId: cascadeId,
@@ -3436,6 +3536,10 @@ extension AntigravitySessionStore {
                         includeEmbedHarvest: true,
                         applyStepsToStore: true
                     )
+                    // Wait for the off-main projection to land on MainActor before clearing
+                    // loading flags so scroll-near-top preloading cannot re-fire for the stale
+                    // `firstStepIndex` during the projection window.
+                    await self.activeDisplayProjectionTasks[cascadeId]?.value
                 } else {
                     self.stepsByCascadeId[cascadeId] = effective
                     self.harvestEmbedResources(from: effective)
@@ -3450,9 +3554,11 @@ extension AntigravitySessionStore {
                 return
             } catch {
                 guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
-                if self.activeCascadeId == cascadeId {
-                    self.stepLoadErrorText = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-                }
+                let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                    beforeStepIndex: firstStepIndex,
+                    message: formatted
+                )
             }
         }
     }

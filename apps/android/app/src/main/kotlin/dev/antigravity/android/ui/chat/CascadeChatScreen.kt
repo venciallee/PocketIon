@@ -146,6 +146,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -336,6 +337,7 @@ internal fun evaluateChatPullToRefreshPolicy(
 }
 
 internal const val CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE: Int = 60
+internal const val CHAT_EARLIER_SERVER_PRELOAD_ITEM_THRESHOLD: Int = 4
 
 internal data class ChatTailWindowResolution(
     val hiddenPrefixCount: Int,
@@ -356,6 +358,7 @@ internal fun resolveChatTailWindow(
     previousTotalCount: Int,
     pageSize: Int = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
     disableWindowing: Boolean = false,
+    revealPrependedPrefix: Boolean = false,
 ): ChatTailWindowResolution {
     val safePageSize = pageSize.coerceAtLeast(1)
     if (itemIds.isEmpty()) {
@@ -379,6 +382,15 @@ internal fun resolveChatTailWindow(
         if (foundIdx >= 0) {
             val prependedAboveAnchor = foundIdx - anchoredHiddenPrefixCount
             val previousVisibleCount = (previousTotalCount - anchoredHiddenPrefixCount).coerceAtLeast(0)
+            if (revealPrependedPrefix && anchoredHiddenPrefixCount == 0 && prependedAboveAnchor > 0) {
+                val startIdx = (foundIdx - safePageSize).coerceAtLeast(0)
+                return ChatTailWindowResolution(
+                    hiddenPrefixCount = startIdx,
+                    nextAnchoredTopItemId = itemIds[startIdx],
+                    nextAnchoredHiddenPrefixCount = startIdx,
+                    didBackfillHistoryPrepend = false,
+                )
+            }
             if (prependedAboveAnchor >= 3 && previousVisibleCount < minOf(safePageSize, 10)) {
                 val startIdx = (itemIds.size - safePageSize).coerceAtLeast(0)
                 return ChatTailWindowResolution(
@@ -432,6 +444,68 @@ internal fun expandOlderChatTailWindow(
     val clampedCurrent = currentHiddenPrefixCount.coerceIn(0, itemIds.lastIndex)
     val nextStartIdx = (clampedCurrent - pageSize.coerceAtLeast(1)).coerceAtLeast(0)
     return nextStartIdx to itemIds[nextStartIdx]
+}
+
+/**
+ * Mirrors iOS `ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad`: triggers paged server
+ * history preload as the user scrolls near the top of a tail-hydrated chat, while preventing
+ * bottom-pinned auto-fetches, concurrent requests, and infinite retry loops on error.
+ */
+internal fun shouldAutoLoadEarlierServerHistory(
+    hasSettledInitialScroll: Boolean,
+    hiddenPrefixCount: Int,
+    hasUnloadedServerHistoryPrefix: Boolean,
+    firstStepIndex: Int,
+    isAutoScrollPinnedToBottom: Boolean,
+    firstVisibleItemIndex: Int,
+    preloadItemThreshold: Int = CHAT_EARLIER_SERVER_PRELOAD_ITEM_THRESHOLD,
+    isLoadingSteps: Boolean,
+    isLoadingEarlierServerHistory: Boolean,
+    isLoadingOlderMessages: Boolean,
+    isPullRefreshing: Boolean,
+    isProgrammaticScroll: Boolean,
+    isAwaitingHistoricalPrefix: Boolean,
+    isNetworkReachable: Boolean,
+    failedBeforeStepIndex: Int?,
+): Boolean {
+    if (!hasSettledInitialScroll ||
+        hiddenPrefixCount > 0 ||
+        !hasUnloadedServerHistoryPrefix ||
+        firstStepIndex <= 0 ||
+        isAutoScrollPinnedToBottom ||
+        !isNetworkReachable ||
+        isLoadingSteps ||
+        isLoadingEarlierServerHistory ||
+        isLoadingOlderMessages ||
+        isPullRefreshing ||
+        isProgrammaticScroll ||
+        isAwaitingHistoricalPrefix
+    ) {
+        return false
+    }
+    if (failedBeforeStepIndex != null && failedBeforeStepIndex == firstStepIndex) {
+        return false
+    }
+    return firstVisibleItemIndex <= preloadItemThreshold.coerceAtLeast(0)
+}
+
+/**
+ * Mirrors iOS `ChatTailWindowPolicy.resolveTopPrependAnchorId`: returns the topmost visible
+ * content row ID only when rows were genuinely prepended above it (ignoring mid-list expansions
+ * such as opening a `Worked for` evidence group).
+ */
+internal fun resolveChatTopPrependAnchorId(
+    previousContentIds: List<String>,
+    newContentIds: List<String>,
+    visibleOrderedContentIds: List<String>,
+    isAutoScrollPinnedToBottom: Boolean,
+): String? {
+    if (isAutoScrollPinnedToBottom) return null
+    val topVisibleId = visibleOrderedContentIds.firstOrNull() ?: return null
+    val oldContentIdx = previousContentIds.indexOf(topVisibleId)
+    val newContentIdx = newContentIds.indexOf(topVisibleId)
+    if (oldContentIdx < 0 || newContentIdx <= oldContentIdx) return null
+    return topVisibleId
 }
 
 /**
@@ -1920,6 +1994,9 @@ fun CascadeChatScreen(
         var anchoredHiddenPrefixCount by remember(activeCascadeId) { mutableIntStateOf(0) }
         var lastTotalDisplayItemCount by remember(activeCascadeId) { mutableIntStateOf(0) }
         var isLoadingOlderMessages by remember(activeCascadeId) { mutableStateOf(false) }
+        var isLoadingEarlierServerHistory by remember(activeCascadeId) { mutableStateOf(false) }
+        var failedEarlierServerHistoryBeforeStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
+        var earlierServerHistoryErrorMessage by remember(activeCascadeId) { mutableStateOf<String?>(null) }
         var isPullRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
         var hasSettledInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
         var olderMessagesLoadNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
@@ -1932,6 +2009,7 @@ fun CascadeChatScreen(
             anchoredHiddenPrefixCount,
             lastTotalDisplayItemCount,
             coordinator.isVerificationMode,
+            isAutoScrollPinnedToBottom,
         ) {
             resolveChatTailWindow(
                 itemIds = allItemIds,
@@ -1940,6 +2018,7 @@ fun CascadeChatScreen(
                 previousTotalCount = lastTotalDisplayItemCount,
                 pageSize = CHAT_TAIL_WINDOW_DEFAULT_PAGE_SIZE,
                 disableWindowing = coordinator.isVerificationMode,
+                revealPrependedPrefix = !isAutoScrollPinnedToBottom,
             )
         }
         val hiddenPrefixCount = tailWindow.hiddenPrefixCount
@@ -1965,13 +2044,22 @@ fun CascadeChatScreen(
             !isUnsentLocalDraft &&
             (connectionState.hasPairedBackend || connectionState.isConnected) &&
             isHydratedTailSlice
+        val activeFirstStepIndex = activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0
+        val activeEarlierServerHistoryError = if (
+            activeFirstStepIndex > 0 &&
+            failedEarlierServerHistoryBeforeStepIndex == activeFirstStepIndex
+        ) {
+            earlierServerHistoryErrorMessage
+        } else {
+            null
+        }
         val pullToRefreshPolicy = evaluateChatPullToRefreshPolicy(
             isVerificationMode = coordinator.isVerificationMode,
             hasPendingDraft = activePendingDraft != null,
             activeCascadeId = activeCascadeId,
             isUnsentLocalNewConversation = isUnsentLocalDraft,
             hasPairedOrConnectedBackend = connectionState.hasPairedBackend || connectionState.isConnected,
-            isLoadingSteps = chatState.isLoadingSteps,
+            isLoadingSteps = chatState.isLoadingSteps || isLoadingEarlierServerHistory,
             hasInFlightStepSync = activeCascadeId in chatState.inFlightForegroundSyncCascadeIds,
             isLoadingOlderMessages = isLoadingOlderMessages,
             hiddenPrefixCount = hiddenPrefixCount,
@@ -1983,8 +2071,53 @@ fun CascadeChatScreen(
 
         val latestPullToRefreshPolicy by androidx.compose.runtime.rememberUpdatedState(pullToRefreshPolicy)
 
+        fun triggerEarlierServerHistoryLoad() {
+            val targetCid = activeCascadeId
+            val beforeIdx = coordinator.chatState.value.activeSteps.firstOrNull()?.stepIndex ?: 0
+            if (targetCid.isBlank() || beforeIdx <= 0 || isLoadingEarlierServerHistory || isPullRefreshing) {
+                return
+            }
+            isAutoScrollPinnedToBottom = false
+            isLoadingEarlierServerHistory = true
+            failedEarlierServerHistoryBeforeStepIndex = null
+            earlierServerHistoryErrorMessage = null
+            val summaryNow = activeSummary
+            val isCloudNow = coordinator.isSummaryCloudRuntime(targetCid, summaryNow)
+            scope.launch {
+                try {
+                    val loadedSteps = coordinator.loadEarlierHistoryPage(
+                        cascadeId = targetCid,
+                        beforeStepIndex = beforeIdx,
+                        knownStepCount = summaryNow?.stepCount ?: 0,
+                        isCloud = isCloudNow,
+                        instanceUuidOverride = summaryNow?.originInstanceUuid,
+                    )
+                    val afterFirstIdx = loadedSteps.firstOrNull()?.stepIndex
+                        ?: coordinator.chatState.value.stepsByCascadeId[targetCid]?.firstOrNull()?.stepIndex
+                        ?: beforeIdx
+                    if (afterFirstIdx >= beforeIdx) {
+                        failedEarlierServerHistoryBeforeStepIndex = beforeIdx
+                        earlierServerHistoryErrorMessage = "No earlier messages returned."
+                    } else {
+                        failedEarlierServerHistoryBeforeStepIndex = null
+                        earlierServerHistoryErrorMessage = null
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    failedEarlierServerHistoryBeforeStepIndex = beforeIdx
+                    earlierServerHistoryErrorMessage = t.message?.takeIf { it.isNotBlank() }
+                        ?: "Failed to load earlier messages"
+                } finally {
+                    isLoadingEarlierServerHistory = false
+                }
+            }
+        }
+
         fun triggerPullRefresh() {
             if (!latestPullToRefreshPolicy.canStartRefresh) return
+            failedEarlierServerHistoryBeforeStepIndex = null
+            earlierServerHistoryErrorMessage = null
             val targetCascadeId = activeCascadeId
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 isPullRefreshing = true
@@ -2051,7 +2184,7 @@ fun CascadeChatScreen(
             isActivelyConnectingForChat ||
                 isShowingSyncingLatestPill ||
                 (displayItems.isEmpty() && !isUnsentLocalDraft && (connectionState.isConnecting || chatState.isLoadingSteps || isCascadeStreaming)) ||
-                (displayItems.isNotEmpty() && chatState.isLoadingSteps && (!isCascadeStreaming || isAwaitingHistoricalPrefix))
+                (displayItems.isNotEmpty() && chatState.isLoadingSteps && !isLoadingEarlierServerHistory && (!isCascadeStreaming || isAwaitingHistoricalPrefix))
             )
         val activeFloatingPillTitle: String? = when {
             isPullRefreshing -> null
@@ -3058,6 +3191,63 @@ fun CascadeChatScreen(
                         }
                 }
 
+                val renderedRowIds = remember(renderedRows) { renderedRows.map { it.id } }
+                val previousRenderedRowIdsBox = remember(activeCascadeId) { arrayOf<List<String>>(emptyList()) }
+                val topPrependAnchorToRestore = remember(activeCascadeId, renderedRowIds) {
+                    val previousIds = previousRenderedRowIdsBox[0]
+                    previousRenderedRowIdsBox[0] = renderedRowIds
+                    if (previousIds.isEmpty() ||
+                        isAutoScrollPinnedToBottom ||
+                        isLoadingOlderMessages ||
+                        coordinator.isVerificationMode
+                    ) {
+                        null
+                    } else {
+                        val visibleInfos = Snapshot.withoutReadObservation { listState.layoutInfo.visibleItemsInfo }
+                        val previousIdSet = previousIds.toHashSet()
+                        val visibleOrderedContentIds = visibleInfos.mapNotNull { info ->
+                            (info.key as? String)?.takeIf { it in previousIdSet }
+                        }
+                        val anchorId = resolveChatTopPrependAnchorId(
+                            previousContentIds = previousIds,
+                            newContentIds = renderedRowIds,
+                            visibleOrderedContentIds = visibleOrderedContentIds,
+                            isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom,
+                        )
+                        val anchorInfo = if (anchorId != null) {
+                            visibleInfos.firstOrNull { it.key == anchorId }
+                        } else {
+                            null
+                        }
+                        val newContentIdx = if (anchorId != null) renderedRowIds.indexOf(anchorId) else -1
+                        if (anchorId != null && anchorInfo != null && newContentIdx >= 0) {
+                            val topItemOffset = if (hiddenPrefixCount > 0 || hasUnloadedServerHistoryPrefix) 1 else 0
+                            Triple(anchorId, newContentIdx + topItemOffset, anchorInfo.offset)
+                        } else {
+                            null
+                        }
+                    }
+                }
+
+                LaunchedEffect(activeCascadeId, topPrependAnchorToRestore) {
+                    val anchor = topPrependAnchorToRestore ?: return@LaunchedEffect
+                    val (_, newListIndex, anchorViewportOffset) = anchor
+                    programmaticScrollDepth += 1
+                    try {
+                        if (anchorViewportOffset <= 0) {
+                            listState.scrollToItem(
+                                index = newListIndex,
+                                scrollOffset = -anchorViewportOffset,
+                            )
+                        } else {
+                            listState.scrollToItem(index = newListIndex, scrollOffset = 0)
+                            listState.scrollBy(-anchorViewportOffset.toFloat())
+                        }
+                    } finally {
+                        programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
+                    }
+                }
+
                 LaunchedEffect(activeCascadeId, tailFollowSignature) {
                     val didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
                     anchoredTopItemId = tailWindow.nextAnchoredTopItemId
@@ -3066,7 +3256,10 @@ fun CascadeChatScreen(
 
                     if (!coordinator.isVerificationMode && renderedRows.isNotEmpty()) {
                         val isInitialAnchor = anchoredCascadeId != activeCascadeId
-                        if (isInitialAnchor || didBackfillHistoryPrepend || (isAutoScrollPinnedToBottom && !isLoadingOlderMessages)) {
+                        if (isInitialAnchor ||
+                            (didBackfillHistoryPrepend && isAutoScrollPinnedToBottom) ||
+                            (isAutoScrollPinnedToBottom && !isLoadingOlderMessages)
+                        ) {
                             snapListToBottom(
                                 maxPasses = if (didBackfillHistoryPrepend) 4 else 3,
                                 requiredSettledFrames = 1,
@@ -3152,6 +3345,54 @@ fun CascadeChatScreen(
                         }
                 }
 
+                LaunchedEffect(
+                    activeCascadeId,
+                    listState,
+                    hasSettledInitialScroll,
+                    hiddenPrefixCount,
+                    hasUnloadedServerHistoryPrefix,
+                    activeFirstStepIndex,
+                    chatState.isLoadingSteps,
+                    isLoadingEarlierServerHistory,
+                    isAwaitingHistoricalPrefix,
+                    connectionState.isDeviceNetworkReachable,
+                    failedEarlierServerHistoryBeforeStepIndex,
+                ) {
+                    if (!hasSettledInitialScroll ||
+                        hiddenPrefixCount > 0 ||
+                        !hasUnloadedServerHistoryPrefix ||
+                        activeFirstStepIndex <= 0 ||
+                        chatState.isLoadingSteps ||
+                        isLoadingEarlierServerHistory ||
+                        isAwaitingHistoricalPrefix
+                    ) return@LaunchedEffect
+                    snapshotFlow {
+                        listState.firstVisibleItemIndex to isAutoScrollPinnedToBottom
+                    }
+                        .distinctUntilChanged()
+                        .collect { (firstVisibleIdx, pinnedToBottom) ->
+                            val shouldLoad = shouldAutoLoadEarlierServerHistory(
+                                hasSettledInitialScroll = hasSettledInitialScroll,
+                                hiddenPrefixCount = hiddenPrefixCount,
+                                hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+                                firstStepIndex = activeFirstStepIndex,
+                                isAutoScrollPinnedToBottom = pinnedToBottom,
+                                firstVisibleItemIndex = firstVisibleIdx,
+                                isLoadingSteps = chatState.isLoadingSteps,
+                                isLoadingEarlierServerHistory = isLoadingEarlierServerHistory,
+                                isLoadingOlderMessages = isLoadingOlderMessages,
+                                isPullRefreshing = isPullRefreshing,
+                                isProgrammaticScroll = programmaticScrollDepth > 0,
+                                isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
+                                isNetworkReachable = connectionState.isDeviceNetworkReachable,
+                                failedBeforeStepIndex = failedEarlierServerHistoryBeforeStepIndex,
+                            )
+                            if (shouldLoad) {
+                                triggerEarlierServerHistoryLoad()
+                            }
+                        }
+                }
+
                 val embedResourceResolver = remember(coordinator, activeCascadeId) {
                     val fn: suspend (String) -> dev.antigravity.shared.model.ResolvedEmbedResource? = { uri ->
                         coordinator.resolveEmbedResource(uri = uri, cascadeId = activeCascadeId)
@@ -3204,7 +3445,18 @@ fun CascadeChatScreen(
                         }
                     } else if (hasUnloadedServerHistoryPrefix) {
                         item(key = "chat-load-earlier-server-history") {
-                            val isFetchingEarlier = chatState.isLoadingSteps
+                            val isFetchingEarlier = isLoadingEarlierServerHistory || chatState.isLoadingSteps
+                            val hasError = activeEarlierServerHistoryError != null && !isFetchingEarlier
+                            val pillContentColor = if (hasError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            val pillBorderColor = if (hasError) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3216,27 +3468,12 @@ fun CascadeChatScreen(
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
                                     border = BorderStroke(
                                         width = 0.75.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                                        color = pillBorderColor,
                                     ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .clickable(enabled = !isFetchingEarlier && !isPullRefreshing) {
-                                            isAutoScrollPinnedToBottom = false
-                                            val targetCid = activeCascadeId
-                                            val summaryNow = activeSummary
-                                            val isCloudNow = coordinator.isSummaryCloudRuntime(targetCid, summaryNow)
-                                            val beforeIdx = chatState.activeSteps.firstOrNull()?.stepIndex ?: 0
-                                            scope.launch {
-                                                runCatching {
-                                                    coordinator.loadEarlierHistoryPage(
-                                                        cascadeId = targetCid,
-                                                        beforeStepIndex = beforeIdx,
-                                                        knownStepCount = summaryNow?.stepCount ?: 0,
-                                                        isCloud = isCloudNow,
-                                                        instanceUuidOverride = summaryNow?.originInstanceUuid,
-                                                    )
-                                                }
-                                            }
+                                            triggerEarlierServerHistoryLoad()
                                         }
                                         .testTag("btn-load-earlier-server-history"),
                                 ) {
@@ -3249,24 +3486,34 @@ fun CascadeChatScreen(
                                             CircularProgressIndicator(
                                                 modifier = Modifier.size(12.dp),
                                                 strokeWidth = 1.6.dp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = pillContentColor,
+                                            )
+                                        } else if (hasError) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp),
+                                                tint = pillContentColor,
                                             )
                                         } else {
                                             Icon(
                                                 imageVector = Icons.Rounded.History,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(14.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = pillContentColor,
                                             )
                                         }
                                         Text(
-                                            text = if (isFetchingEarlier) {
-                                                tr("Loading earlier messages...", "正在加载更早消息...")
-                                            } else {
-                                                tr("Load earlier messages", "加载更早消息")
+                                            text = when {
+                                                isFetchingEarlier ->
+                                                    tr("Loading earlier messages...", "正在加载更早消息...")
+                                                hasError ->
+                                                    tr("Retry loading earlier messages", "加载失败，点击重试")
+                                                else ->
+                                                    tr("Load earlier messages", "加载更早消息")
                                             },
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = pillContentColor,
                                         )
                                     }
                                 }
