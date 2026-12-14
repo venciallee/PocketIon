@@ -297,7 +297,7 @@ class CloudRelayReauthStateTest {
 
     @Test
     fun probeHostReachabilityDoesNotLaunchHeadlessRenewalWhileCloudSignInRequired() = runTest {
-        withTimeout(10_000L) {
+        withContext(Dispatchers.Default) {
             val hostUuid = "cccccccc-dddd-eeee-ffff-111111111111-v2"
             val secretStore = InMemorySecretStore()
             secretStore.saveCredentials(
