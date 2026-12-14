@@ -372,4 +372,54 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
         XCTAssertEqual(pushingTier2.activeProjectId, "demo-app")
         XCTAssertEqual(pushingTier2.tier2OffsetY, -20)
     }
+
+    func testResolveFromContentFramesDerivesEndFromNextHeaderOrSentinelWithoutConversationFrames() {
+        let indexMap = flatIndexMap()
+        // Provide ONLY header/spacer/list-end-sentinel frames (zero conversation rows measured!).
+        // Index 0: section-pinned, 10: spacer-before-projects, 11: section-projects,
+        // 12: proj-header-demo-app, 21 (entryIds.count): list-end sentinel.
+        let headerAndSentinelFrames: [Int: DrawerStickyBounds] = [
+            0: DrawerStickyBounds(minY: 140, maxY: 174),
+            10: DrawerStickyBounds(minY: 588, maxY: 606),
+            11: DrawerStickyBounds(minY: 606, maxY: 648),
+            12: DrawerStickyBounds(minY: 650, maxY: 688),
+            indexMap.entryIds.count: DrawerStickyBounds(minY: 1100, maxY: 1100)
+        ]
+
+        XCTAssertTrue(indexMap.structuralBoundaryEntryIds.contains(DrawerStickyIndexMap.listEndSentinelId))
+
+        let pushingProjects = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: headerAndSentinelFrames,
+            scrollOffsetY: 586,
+            sectionHeaderHeights: [:],
+            projectHeaderHeights: [:]
+        )
+        XCTAssertEqual(pushingProjects.activeSection, .pinned)
+        XCTAssertEqual(pushingProjects.tier1Height, 34)
+        XCTAssertEqual(pushingProjects.tier1OffsetY, -14)
+
+        let inProject = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: headerAndSentinelFrames,
+            scrollOffsetY: 760,
+            sectionHeaderHeights: [:],
+            projectHeaderHeights: [:]
+        )
+        XCTAssertEqual(inProject.activeSection, .projects)
+        XCTAssertEqual(inProject.activeProjectId, "demo-app")
+        XCTAssertEqual(inProject.tier2Height, 38)
+        XCTAssertEqual(inProject.tier2OffsetY, 0)
+
+        let pushingTier2AtSentinel = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: headerAndSentinelFrames,
+            scrollOffsetY: 1040,
+            sectionHeaderHeights: [:],
+            projectHeaderHeights: [:]
+        )
+        XCTAssertEqual(pushingTier2AtSentinel.activeSection, .projects)
+        XCTAssertEqual(pushingTier2AtSentinel.activeProjectId, "demo-app")
+        XCTAssertEqual(pushingTier2AtSentinel.tier2OffsetY, -20)
+    }
 }

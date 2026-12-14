@@ -1912,6 +1912,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         var copiedFeedbackTask: Task<Void, Never>?
         var prewarmSnapshotTask: Task<Void, Never>?
         var lastComputedSnapshotKey: Int?
+        var lastStructuralScopeKey: Int?
         var lastRenderedSnapshot: DrawerSidebarSnapshot?
     }
 
@@ -2363,16 +2364,57 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
 
         // Single pass over `store.summaries` to collect pinned rows and main-list candidates.
+        // Hoist host-scope state and pre-index project cloud runtime lookup once in O(P)
+        // to avoid per-summary `pairedLocalHosts` allocations and O(P) project scans.
         let activeOnly = (displayOptions.filterScopeLabel == "Active only")
+        let activeScope = store.selectedHostScope
+        let localHostCount: Int = {
+            if case .localHost = activeScope {
+                return store.pairedLocalHosts.count
+            }
+            return 0
+        }()
+        let activeHostId = store.activeHost.instanceId
+        let activeHostName = store.activeHost.hostname
+        let cloudIndex = store.makeSummaryCloudLookupIndex()
+
+        func matchesActiveHostScope(_ s: CascadeSummary) -> Bool {
+            switch activeScope {
+            case .allHosts:
+                return true
+            case .antigravityCloud:
+                return s.isCloud
+            case .localHost(let id, let name):
+                guard !s.isCloud else { return false }
+                if localHostCount <= 1 {
+                    if let originId = s.originInstanceUuid, !originId.isEmpty {
+                        return originId == id || originId == activeHostId || s.originHostName == name
+                    }
+                    return true
+                }
+                if let originId = s.originInstanceUuid, !originId.isEmpty {
+                    if originId == id { return true }
+                    if let originHost = s.originHostName, !originHost.isEmpty, originHost == name {
+                        return true
+                    }
+                    return false
+                }
+                if let originHost = s.originHostName, !originHost.isEmpty {
+                    return originHost == name
+                }
+                return activeHostId == id || activeHostName == name
+            }
+        }
+
         var pinnedRows: [DrawerConversationRow] = []
         var mainSummaries: [(summary: CascadeSummary, isCloud: Bool)] = []
         mainSummaries.reserveCapacity(store.summaries.count)
 
         for summary in store.summaries {
             guard !store.isUnsentLocalNewConversation(summary.cascadeId) else { continue }
-            guard store.summaryMatchesHostScope(summary) else { continue }
+            guard matchesActiveHostScope(summary) else { continue }
 
-            let summaryIsCloud = store.isSummaryCloudRuntime(summary)
+            let summaryIsCloud = cloudIndex.isSummaryCloudRuntime(summary)
             if !archivedOnly && summary.isPinned && !summary.isArchived {
                 let row = makeRowModel(from: summary, isCloud: summaryIsCloud)
                 if matchesNormalizedSearch(row) {
@@ -2512,6 +2554,33 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 
+    private func computeStructuralScopeKey() -> Int {
+        var hasher = Hasher()
+        hasher.combine(store.selectedHostScope)
+        hasher.combine(store.displayOptions.groupBy)
+        hasher.combine(store.displayOptions.sortBy)
+        hasher.combine(store.displayOptions.newestFirst)
+        hasher.combine(store.displayOptions.archivedOnly)
+        hasher.combine(store.displayOptions.filterScopeLabel)
+        hasher.combine(store.displayOptions.sortProjectsOrder)
+        hasher.combine(store.activeCascadeId)
+        hasher.combine(store.activeRoute)
+        hasher.combine(searchQuery)
+        hasher.combine(lang)
+        return hasher.finalize()
+    }
+
+    private func computeLiveSnapshotTaskKey(structuralScopeKey: Int) -> Int {
+        var hasher = Hasher()
+        hasher.combine(structuralScopeKey)
+        hasher.combine(store.sidebarSnapshotRevision)
+        hasher.combine(store.summaries.count)
+        hasher.combine(store.projects.count)
+        hasher.combine(store.lastFailedSendByCascadeId.count)
+        hasher.combine(store.retryingOutboxByCascadeId.count)
+        return hasher.finalize()
+    }
+
     public var body: some View {
         let topIconFill = colorScheme == .dark
             ? Color.white.opacity(0.07)
@@ -2521,27 +2590,12 @@ public struct AgentsSidebarDrawerPanelView: View {
         // background sync ticks never recompute drawer list sections until the drawer becomes visible.
         let pauseSnapshotUpdates = !isVisible && usesLiveData && !store.isVerificationMode
         let shouldDeferLiveSnapshot = !pauseSnapshotUpdates && usesLiveData && !store.isVerificationMode && store.summaries.count > 40
-        let liveSnapshotTaskKey: Int = {
-            guard !pauseSnapshotUpdates && usesLiveData && !store.isVerificationMode else { return 0 }
-            var hasher = Hasher()
-            hasher.combine(store.sidebarSnapshotRevision)
-            hasher.combine(store.summaries.count)
-            hasher.combine(store.projects.count)
-            hasher.combine(store.selectedHostScope)
-            hasher.combine(store.displayOptions.groupBy)
-            hasher.combine(store.displayOptions.sortBy)
-            hasher.combine(store.displayOptions.newestFirst)
-            hasher.combine(store.displayOptions.archivedOnly)
-            hasher.combine(store.displayOptions.filterScopeLabel)
-            hasher.combine(store.displayOptions.sortProjectsOrder)
-            hasher.combine(store.activeCascadeId)
-            hasher.combine(store.activeRoute)
-            hasher.combine(searchQuery)
-            hasher.combine(lang)
-            hasher.combine(store.lastFailedSendByCascadeId.count)
-            hasher.combine(store.retryingOutboxByCascadeId.count)
-            return hasher.finalize()
-        }()
+        let structuralScopeKey: Int = (!pauseSnapshotUpdates && usesLiveData && !store.isVerificationMode)
+            ? computeStructuralScopeKey()
+            : 0
+        let liveSnapshotTaskKey: Int = (!pauseSnapshotUpdates && usesLiveData && !store.isVerificationMode)
+            ? computeLiveSnapshotTaskKey(structuralScopeKey: structuralScopeKey)
+            : 0
 
         VStack(alignment: .leading, spacing: 0) {
             // Drawer Top Bar
@@ -2779,18 +2833,21 @@ public struct AgentsSidebarDrawerPanelView: View {
             // collapse / blank-viewport bugs while scrolling long lists. Sticky headers track per-row frames.
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let stickyBoundaryIds = flatLayout.stickyIndexMap.boundaryEntryIds
                     ForEach(flatLayout.entries) { entry in
                         drawerFlatEntryView(entry)
-                            .modifier(
-                                DrawerStickyBoundaryGeometryModifier(
-                                    entryId: entry.id,
-                                    isBoundary: stickyBoundaryIds.contains(entry.id),
-                                    coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                                    tracker: stickyTracker
-                                )
-                            )
                     }
+
+                    // Zero-height bottom sentinel anchoring the trailing edge of the final section/project
+                    // so conversation rows never require `.onGeometryChange` modifiers.
+                    Color.clear
+                        .frame(height: 0)
+                        .modifier(
+                            DrawerStickyHeaderBoundsModifier(
+                                entryId: DrawerStickyIndexMap.listEndSentinelId,
+                                coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                                tracker: stickyTracker
+                            )
+                        )
 
                     let hasAnyVisibleDrawerContent = !pinnedRows.isEmpty
                         || !pinnedProjectGroups.isEmpty
@@ -2866,9 +2923,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             .onScrollPhaseChange { _, newPhase in
                 preloadCoalescer.setScrolling(newPhase != .idle) { ids in
-                    for id in ids {
-                        store.requestPreloadForVisibleConversation(id)
-                    }
+                    store.requestPreloadForVisibleConversations(ids)
                 }
             }
             .onChange(of: drawerScrollResetKey) { _, _ in
@@ -3056,9 +3111,17 @@ public struct AgentsSidebarDrawerPanelView: View {
                 sideEffectState.prewarmSnapshotTask = Task { @MainActor in
                     await Task.yield()
                     guard !Task.isCancelled, cachedLiveSnapshot == nil else { return }
+                    let scopeKey = computeStructuralScopeKey()
+                    let taskKey = computeLiveSnapshotTaskKey(structuralScopeKey: scopeKey)
                     let snapshot = computeSidebarSnapshot()
                     sideEffectState.lastRenderedSnapshot = snapshot
+                    sideEffectState.lastComputedSnapshotKey = taskKey
+                    sideEffectState.lastStructuralScopeKey = scopeKey
                     cachedLiveSnapshot = snapshot
+                    cachedLiveSnapshotKey = taskKey
+                    if searchQuery.isEmpty {
+                        Self.storePersistentSnapshot(snapshot, key: taskKey, for: store)
+                    }
                 }
             }
         }
@@ -3091,23 +3154,37 @@ public struct AgentsSidebarDrawerPanelView: View {
             if let cached = cachedLiveSnapshot, cachedLiveSnapshotKey == liveSnapshotTaskKey {
                 sideEffectState.lastRenderedSnapshot = cached
                 sideEffectState.lastComputedSnapshotKey = liveSnapshotTaskKey
+                sideEffectState.lastStructuralScopeKey = structuralScopeKey
                 return
             }
             if let persistent = Self.cachedPersistentSnapshot(for: store), persistent.key == liveSnapshotTaskKey {
                 sideEffectState.lastRenderedSnapshot = persistent.snapshot
                 sideEffectState.lastComputedSnapshotKey = liveSnapshotTaskKey
+                sideEffectState.lastStructuralScopeKey = structuralScopeKey
                 cachedLiveSnapshot = persistent.snapshot
                 cachedLiveSnapshotKey = liveSnapshotTaskKey
                 return
             }
             guard sideEffectState.lastComputedSnapshotKey != liveSnapshotTaskKey else { return }
+            let hasWarmSnapshot = (cachedLiveSnapshot != nil || sideEffectState.lastRenderedSnapshot != nil)
             if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+            } else if hasWarmSnapshot && sideEffectState.lastStructuralScopeKey == structuralScopeKey {
+                // Coalesce rapid background `sidebarSnapshotRevision` bursts (summary stream / preload
+                // hydration) and avoid running `computeSidebarSnapshot()` mid-open-spring.
+                try? await Task.sleep(for: .milliseconds(360))
+                guard !Task.isCancelled else { return }
+            } else if hasWarmSnapshot {
+                // Yield past the triggering Frame 0 transaction commit so `.task(id:)` never runs
+                // synchronously inside the swipe/open `onChange` dispatch.
+                await Task.yield()
                 guard !Task.isCancelled else { return }
             }
             let updated = computeSidebarSnapshot()
             sideEffectState.lastRenderedSnapshot = updated
             sideEffectState.lastComputedSnapshotKey = liveSnapshotTaskKey
+            sideEffectState.lastStructuralScopeKey = structuralScopeKey
             cachedLiveSnapshot = updated
             cachedLiveSnapshotKey = liveSnapshotTaskKey
             if searchQuery.isEmpty {
@@ -3337,9 +3414,16 @@ public struct AgentsSidebarDrawerPanelView: View {
     @ViewBuilder
     private func drawerFlatEntryView(_ entry: DrawerFlatEntry) -> some View {
         switch entry {
-        case .sectionSpacer(_, let height):
+        case .sectionSpacer(let id, let height):
             Color.clear
                 .frame(height: height)
+                .modifier(
+                    DrawerStickyHeaderBoundsModifier(
+                        entryId: id,
+                        coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                        tracker: stickyTracker
+                    )
+                )
 
         case .pinnedHeader(let isCollapsed, let entryCount):
             drawerPinnedSectionHeader(
@@ -3347,11 +3431,14 @@ public struct AgentsSidebarDrawerPanelView: View {
                 pinnedEntryCount: entryCount,
                 isSticky: false
             )
-            .onGeometryChange(for: Double.self) { proxy in
-                Double(proxy.size.height)
-            } action: { height in
-                stickyTracker.updateSectionHeaderHeight(.pinned, height: height)
-            }
+            .modifier(
+                DrawerStickyHeaderBoundsModifier(
+                    entryId: entry.id,
+                    coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                    tracker: stickyTracker,
+                    sectionKind: .pinned
+                )
+            )
 
         case .pinnedConversation(let row):
             drawerConversationItem(row, indentLevel: 0)
@@ -3364,15 +3451,25 @@ public struct AgentsSidebarDrawerPanelView: View {
 
         case .projectsSectionHeader(let groupBy):
             drawerProjectsSectionHeader(groupBy: groupBy, isSticky: false)
-                .onGeometryChange(for: Double.self) { proxy in
-                    Double(proxy.size.height)
-                } action: { height in
-                    stickyTracker.updateSectionHeaderHeight(.projects, height: height)
-                }
+                .modifier(
+                    DrawerStickyHeaderBoundsModifier(
+                        entryId: entry.id,
+                        coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                        tracker: stickyTracker,
+                        sectionKind: .projects
+                    )
+                )
 
         case .runtimeSectionHeader(let isCloud, let topPadding):
             drawerRuntimeSectionHeader(isCloud: isCloud, topPadding: topPadding)
                 .padding(.top, 2)
+                .modifier(
+                    DrawerStickyHeaderBoundsModifier(
+                        entryId: entry.id,
+                        coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                        tracker: stickyTracker
+                    )
+                )
 
         case .projectHeader(let group, let nestedUnderRuntime, let isPinnedGroup, let isLastInRuntimeSection):
             drawerProjectGroupHeaderRow(
@@ -3381,17 +3478,20 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isPinnedGroup: isPinnedGroup,
                 isSticky: false
             )
-            .onGeometryChange(for: Double.self) { proxy in
-                Double(proxy.size.height)
-            } action: { height in
-                stickyTracker.updateProjectHeaderHeight(id: group.id, height: height)
-            }
             .padding(.top, 2)
             .overlay(alignment: .leading) {
                 if nestedUnderRuntime {
                     drawerRuntimeGuideLine(isLastInRuntimeSection: isLastInRuntimeSection)
                 }
             }
+            .modifier(
+                DrawerStickyHeaderBoundsModifier(
+                    entryId: entry.id,
+                    coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                    tracker: stickyTracker,
+                    projectId: group.id
+                )
+            )
 
         case .projectConversation(let row, _, let nestedUnderRuntime, _, let isLastInRuntimeSection):
             drawerConversationItem(row, indentLevel: nestedUnderRuntime ? 2 : 1)
@@ -3424,11 +3524,14 @@ public struct AgentsSidebarDrawerPanelView: View {
                 isRecentsCollapsed: isCollapsed,
                 isSticky: false
             )
-            .onGeometryChange(for: Double.self) { proxy in
-                Double(proxy.size.height)
-            } action: { height in
-                stickyTracker.updateSectionHeaderHeight(.recents, height: height)
-            }
+            .modifier(
+                DrawerStickyHeaderBoundsModifier(
+                    entryId: entry.id,
+                    coordinateSpaceName: Self.drawerContentCoordinateSpace,
+                    tracker: stickyTracker,
+                    sectionKind: .recents
+                )
+            )
 
         case .recentsConversation(let row):
             drawerConversationItem(row, indented: false)
@@ -3842,12 +3945,16 @@ public struct AgentsSidebarDrawerPanelView: View {
         sideEffectState.openSideEffectTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, store.isSidebarPresented else { return }
+            var flushedVisibleIds = false
             preloadCoalescer.setPresentationSettling(false) { ids in
-                for id in ids {
-                    store.requestPreloadForVisibleConversation(id)
+                if !ids.isEmpty {
+                    flushedVisibleIds = true
+                    store.requestPreloadForVisibleConversations(ids)
                 }
             }
-            store.scheduleConversationPreload()
+            if !flushedVisibleIds {
+                store.scheduleConversationPreload()
+            }
             if includeOfflineRecovery && (!store.isLiveBackendConnected || !store.activeHost.isOnline) {
                 store.triggerPassiveOfflineRecoveryIfNeeded()
             }

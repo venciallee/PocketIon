@@ -329,11 +329,103 @@ public final class AntigravitySessionStore {
         }
     }
 
+    /// Pre-indexed O(1) lookup table for batch `isSummaryCloudRuntime` checks inside
+    /// sidebar snapshot builds and conversation preload scheduling.
+    public struct SummaryCloudLookupIndex: Sendable {
+        private let knownCloudIds: Set<String>
+        private let cloudIdIsCloud: [String: Bool]
+        private let workspaceUriLowerIsCloud: [String: Bool]
+        /// Maps project id/name to `true`/`false` ONLY when unique (matches `slugMatches.count == 1`).
+        private let uniqueSlugIsCloud: [String: Bool?]
+
+        public init(projects: [ProjectWorkspace], knownCloudIds: Set<String>) {
+            self.knownCloudIds = knownCloudIds
+            var cloudIds: [String: Bool] = [:]
+            var uriMap: [String: Bool] = [:]
+            var slugCount: [String: Int] = [:]
+            var slugFirstIsCloud: [String: Bool] = [:]
+            cloudIds.reserveCapacity(projects.count * 2)
+            uriMap.reserveCapacity(projects.count)
+            slugCount.reserveCapacity(projects.count * 2)
+
+            for proj in projects {
+                let isCloud = (proj.runtime == .cloud)
+                if let cpid = proj.cloudProjectId, !cpid.isEmpty, cloudIds[cpid] == nil {
+                    cloudIds[cpid] = isCloud
+                }
+                if !proj.id.isEmpty, cloudIds[proj.id] == nil {
+                    cloudIds[proj.id] = isCloud
+                }
+                if !proj.workspaceUri.isEmpty {
+                    let key = proj.workspaceUri.lowercased()
+                    if uriMap[key] == nil {
+                        uriMap[key] = isCloud
+                    }
+                }
+                if !proj.id.isEmpty {
+                    slugCount[proj.id, default: 0] += 1
+                    if slugFirstIsCloud[proj.id] == nil { slugFirstIsCloud[proj.id] = isCloud }
+                }
+                if !proj.name.isEmpty && proj.name != proj.id {
+                    slugCount[proj.name, default: 0] += 1
+                    if slugFirstIsCloud[proj.name] == nil { slugFirstIsCloud[proj.name] = isCloud }
+                }
+            }
+            var uniqueSlugs: [String: Bool?] = [:]
+            uniqueSlugs.reserveCapacity(slugCount.count)
+            for (slug, count) in slugCount {
+                uniqueSlugs[slug] = (count == 1) ? slugFirstIsCloud[slug] : nil
+            }
+            self.cloudIdIsCloud = cloudIds
+            self.workspaceUriLowerIsCloud = uriMap
+            self.uniqueSlugIsCloud = uniqueSlugs
+        }
+
+        public func isSummaryCloudRuntime(_ summary: CascadeSummary) -> Bool {
+            if summary.isCloud || knownCloudIds.contains(summary.cascadeId) {
+                return true
+            }
+            let bareId = AntigravityCloudDetector.bareCascadeIdentifier(summary.cascadeId)
+            if bareId != summary.cascadeId && knownCloudIds.contains(bareId) {
+                return true
+            }
+            if AntigravityCloudDetector.isCloudWorkspaceURI(summary.workspaceUri, cascadeId: summary.cascadeId) {
+                return true
+            }
+            if summary.workspaceUri.hasPrefix("file://")
+                && !AntigravityCloudDetector.isPlaygroundScratchURI(summary.workspaceUri) {
+                return false
+            }
+            if let cpid = summary.cloudProjectId, !cpid.isEmpty,
+               let matched = cloudIdIsCloud[cpid] {
+                return matched
+            }
+            if !summary.workspaceUri.isEmpty,
+               let matched = workspaceUriLowerIsCloud[summary.workspaceUri.lowercased()] {
+                return matched
+            }
+            if !summary.projectSlug.isEmpty,
+               let maybeCloud = uniqueSlugIsCloud[summary.projectSlug],
+               let isCloud = maybeCloud {
+                return isCloud
+            }
+            return false
+        }
+    }
+
+    /// Builds a reusable O(1) lookup index for batch `isSummaryCloudRuntime` resolution.
+    public func makeSummaryCloudLookupIndex() -> SummaryCloudLookupIndex {
+        SummaryCloudLookupIndex(projects: projects, knownCloudIds: knownCloudCascadeIds)
+    }
+
     /// Determines accurately whether a conversation summary targets Antigravity Cloud vs a paired local Mac/PC,
     /// without letting a same-name Cloud project or stale Home selection hijack a local workspace.
     public func isSummaryCloudRuntime(_ summary: CascadeSummary) -> Bool {
+        if summary.isCloud || knownCloudCascadeIds.contains(summary.cascadeId) {
+            return true
+        }
         let bareId = AntigravityCloudDetector.bareCascadeIdentifier(summary.cascadeId)
-        if summary.isCloud || knownCloudCascadeIds.contains(summary.cascadeId) || knownCloudCascadeIds.contains(bareId) {
+        if bareId != summary.cascadeId && knownCloudCascadeIds.contains(bareId) {
             return true
         }
         if AntigravityCloudDetector.isCloudWorkspaceURI(summary.workspaceUri, cascadeId: summary.cascadeId) {
@@ -354,9 +446,15 @@ public final class AntigravitySessionStore {
             return matchedUri.runtime == .cloud
         }
         if !summary.projectSlug.isEmpty {
-            let slugMatches = projects.filter { $0.id == summary.projectSlug || $0.name == summary.projectSlug }
-            if slugMatches.count == 1 {
-                return slugMatches[0].runtime == .cloud
+            var matchedRuntime: Bool? = nil
+            var matchCount = 0
+            for proj in projects where proj.id == summary.projectSlug || proj.name == summary.projectSlug {
+                matchCount += 1
+                if matchCount > 1 { return false }
+                matchedRuntime = (proj.runtime == .cloud)
+            }
+            if matchCount == 1, let matchedRuntime {
+                return matchedRuntime
             }
             return false
         }

@@ -764,12 +764,50 @@ public enum AntigravityCloudDetector {
         return isNoProjectSlug(cleaned) ? fallback : cleaned
     }
 
+    @inline(__always)
+    private static func fastPercentDecode(_ value: String) -> String {
+        guard value.utf8.contains(UInt8(ascii: "%")) else { return value }
+        return value.removingPercentEncoding ?? value
+    }
+
+    /// Zero-allocation case-insensitive ASCII substring check over UTF-8 bytes to avoid
+    /// Foundation `StringProtocol.contains` (`CFString` bridging + Unicode NFC normalization)
+    /// on hot summary/preload loops.
+    @inline(__always)
+    private static func containsASCIIInsensitive(_ haystack: String, needleLowerASCII: StaticString) -> Bool {
+        let hBytes = haystack.utf8
+        let nLen = needleLowerASCII.utf8CodeUnitCount
+        guard nLen > 0, hBytes.count >= nLen else { return false }
+        return needleLowerASCII.withUTF8Buffer { nBuf in
+            var i = hBytes.startIndex
+            let lastStartOffset = hBytes.count - nLen
+            var offset = 0
+            while offset <= lastStartOffset {
+                var hi = i
+                var matched = true
+                for j in 0..<nLen {
+                    var b = hBytes[hi]
+                    if b >= 65 && b <= 90 { b &+= 32 } // 'A'...'Z' -> 'a'...'z'
+                    if b != nBuf[j] {
+                        matched = false
+                        break
+                    }
+                    hi = hBytes.index(after: hi)
+                }
+                if matched { return true }
+                i = hBytes.index(after: i)
+                offset += 1
+            }
+            return false
+        }
+    }
+
     public static func isGenericContainerURI(_ rawURI: String) -> Bool {
         let trimmed = rawURI.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return true
         }
-        let decoded = (trimmed.removingPercentEncoding ?? trimmed)
+        let decoded = fastPercentDecode(trimmed)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let lower = decoded.lowercased()
         if lower.hasPrefix("cloud://") {
@@ -810,7 +848,15 @@ public enum AntigravityCloudDetector {
     }
 
     public static func isPlaygroundScratchURI(_ rawURI: String) -> Bool {
-        let decoded = (rawURI.removingPercentEncoding ?? rawURI)
+        guard !rawURI.isEmpty else { return false }
+        // Fast reject: almost all workspace URIs contain neither "playground" nor "scratch".
+        if !rawURI.utf8.contains(UInt8(ascii: "%")) {
+            guard containsASCIIInsensitive(rawURI, needleLowerASCII: "playground")
+                || containsASCIIInsensitive(rawURI, needleLowerASCII: "scratch") else {
+                return false
+            }
+        }
+        let decoded = fastPercentDecode(rawURI)
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         return decoded.contains("/.gemini/antigravity/playground/")
@@ -828,16 +874,22 @@ public enum AntigravityCloudDetector {
         cascadeId: String = "",
         sourceHint: String = ""
     ) -> Bool {
-        let cid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if cid.hasPrefix("v1/") || cid.contains("jetski_remote_agents") || cid.contains("remote_agent") {
-            return true
+        if !cascadeId.isEmpty {
+            let cid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if cid.hasPrefix("v1/") || cid.contains("jetski_remote_agents") || cid.contains("remote_agent") {
+                return true
+            }
         }
-        let src = sourceHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if src.contains("cloud") || src.contains("remote") || src.contains("jetski") || src.contains("github") {
-            return true
+        if !sourceHint.isEmpty {
+            let src = sourceHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if src.contains("cloud") || src.contains("remote") || src.contains("jetski") || src.contains("github") {
+                return true
+            }
         }
+        guard !rawURI.isEmpty else { return false }
         let trimmed = rawURI.trimmingCharacters(in: .whitespacesAndNewlines)
-        let decoded = (trimmed.removingPercentEncoding ?? trimmed)
+        guard !trimmed.isEmpty else { return false }
+        let decoded = fastPercentDecode(trimmed)
         let lower = decoded.lowercased()
         if cloudURIPrefixes.contains(where: { lower.hasPrefix($0) }) {
             return true
@@ -854,7 +906,7 @@ public enum AntigravityCloudDetector {
         if isGenericContainerURI(trimmed) {
             return ""
         }
-        let decoded = (trimmed.removingPercentEncoding ?? trimmed)
+        let decoded = fastPercentDecode(trimmed)
         let lower = decoded.lowercased()
 
         if lower.hasPrefix("https://github.com/") || lower.hasPrefix("http://github.com/") {

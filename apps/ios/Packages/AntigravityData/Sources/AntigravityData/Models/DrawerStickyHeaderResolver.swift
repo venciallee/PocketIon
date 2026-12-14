@@ -88,6 +88,9 @@ public struct DrawerStickyIndexMap: Sendable, Equatable {
 
     public static let empty = DrawerStickyIndexMap()
 
+    /// Static sentinel ID representing the bottom edge immediately after the last flat entry.
+    public static let listEndSentinelId = "drawer-list-end"
+
     /// Entry IDs that sit on a section or project boundary (`headerIndex` or `endIndexInclusive`).
     /// Only these rows need static content-space geometry measurement for 2-tier sticky headers.
     public var boundaryEntryIds: Set<String> {
@@ -108,6 +111,21 @@ public struct DrawerStickyIndexMap: Sendable, Equatable {
             if entryIds.indices.contains(range.endIndexInclusive) {
                 ids.insert(entryIds[range.endIndexInclusive])
             }
+        }
+        return ids
+    }
+
+    /// Boundary entry IDs including next-entry headers/spacers (`endIndexInclusive + 1`) and
+    /// `listEndSentinelId`, allowing sticky resolution without measuring any conversation row.
+    public var structuralBoundaryEntryIds: Set<String> {
+        var ids = boundaryEntryIds
+        for range in sections {
+            let nextIndex = range.endIndexInclusive + 1
+            ids.insert(entryIds.indices.contains(nextIndex) ? entryIds[nextIndex] : Self.listEndSentinelId)
+        }
+        for range in projects {
+            let nextIndex = range.endIndexInclusive + 1
+            ids.insert(entryIds.indices.contains(nextIndex) ? entryIds[nextIndex] : Self.listEndSentinelId)
         }
         return ids
     }
@@ -323,20 +341,31 @@ public enum DrawerStickyHeaderResolver {
         func viewportBounds(headerIndex: Int, endIndexInclusive: Int) -> DrawerStickyBounds? {
             guard endIndexInclusive >= headerIndex else { return nil }
             let headerFrame = contentFramesByIndex[headerIndex]
-            let endFrame = contentFramesByIndex[endIndexInclusive]
+            // Prefer the last row's explicit `maxY` when measured, or derive it in O(1) from
+            // the immediately following header/spacer/sentinel's `minY` (`endIndexInclusive + 1`)
+            // so conversation rows never need `.onGeometryChange` modifiers at all.
+            let contentEndY: Double? = {
+                if let endFrame = contentFramesByIndex[endIndexInclusive] {
+                    return endFrame.maxY
+                }
+                if let nextFrame = contentFramesByIndex[endIndexInclusive + 1] {
+                    return nextFrame.minY
+                }
+                return nil
+            }()
 
             let minY: Double
             if let headerFrame {
                 minY = headerFrame.minY - scrollOffsetY
-            } else if let endFrame, (endFrame.maxY - scrollOffsetY) > activationEpsilon {
+            } else if let contentEndY, (contentEndY - scrollOffsetY) > activationEpsilon {
                 minY = -offscreenExtent
             } else {
                 return nil
             }
 
             let maxY: Double
-            if let endFrame {
-                maxY = endFrame.maxY - scrollOffsetY
+            if let contentEndY {
+                maxY = contentEndY - scrollOffsetY
             } else if minY < -activationEpsilon {
                 maxY = offscreenExtent
             } else {

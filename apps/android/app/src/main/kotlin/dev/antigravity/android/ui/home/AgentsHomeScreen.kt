@@ -3486,18 +3486,23 @@ fun AgentsSidebarDrawerContent(
             snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
                 if (!scrolling) {
                     val visibleItems = listState.layoutInfo.visibleItemsInfo
-                    for (item in visibleItems) {
-                        val entry = drawerListEntries.getOrNull(item.index) ?: continue
-                        val cascadeId = when (entry) {
-                            is DrawerListEntry.PinnedConversation -> entry.summary.cascadeId
-                            is DrawerListEntry.ProjectConversation -> entry.summary.cascadeId
-                            is DrawerListEntry.FlatConversation -> entry.summary.cascadeId
-                            is DrawerListEntry.RecentsConversation -> entry.summary.cascadeId
-                            else -> null
+                    val visibleCascadeIds = buildList(visibleItems.size) {
+                        for (item in visibleItems) {
+                            val entry = drawerListEntries.getOrNull(item.index) ?: continue
+                            val cascadeId = when (entry) {
+                                is DrawerListEntry.PinnedConversation -> entry.summary.cascadeId
+                                is DrawerListEntry.ProjectConversation -> entry.summary.cascadeId
+                                is DrawerListEntry.FlatConversation -> entry.summary.cascadeId
+                                is DrawerListEntry.RecentsConversation -> entry.summary.cascadeId
+                                else -> null
+                            }
+                            if (cascadeId != null) {
+                                add(cascadeId)
+                            }
                         }
-                        if (cascadeId != null) {
-                            coordinator.prioritizeConversationPreload(cascadeId)
-                        }
+                    }
+                    if (visibleCascadeIds.isNotEmpty()) {
+                        coordinator.prioritizeConversationPreloads(visibleCascadeIds)
                     }
                 }
             }

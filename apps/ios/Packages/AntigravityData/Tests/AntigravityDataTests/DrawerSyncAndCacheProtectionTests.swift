@@ -401,4 +401,146 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
         XCTAssertTrue(hasMore, "lightweightPoll with nextPageToken must report hasMoreCloudPagesInLatestSync=true")
         XCTAssertFalse(hasPendingToken, "lightweightPoll must not clobber backfill pendingCloudNextPageToken")
     }
+
+    @MainActor
+    func testSummaryCloudLookupIndexMatchesSingleItemResolverAndFastPercentDecode() {
+        let localProj = ProjectWorkspace(
+            id: "shared-repo",
+            name: "shared-repo",
+            pathDisplay: "/Users/dev/shared-repo",
+            workspaceUri: "file:///Users/dev/shared-repo",
+            runtime: .macBookPro,
+            hostName: "Mac-Dev",
+            activeBranch: "main"
+        )
+        let cloudDupProj = ProjectWorkspace(
+            id: "cloud:shared-repo",
+            name: "shared-repo",
+            pathDisplay: "Cloud · shared-repo",
+            workspaceUri: "cloud://org/shared-repo",
+            runtime: .cloud,
+            hostName: "Antigravity Cloud",
+            activeBranch: "main",
+            cloudProjectId: "cp-shared"
+        )
+        let cloudUniqueProj = ProjectWorkspace(
+            id: "cloud-only",
+            name: "cloud-only",
+            pathDisplay: "Cloud · cloud-only",
+            workspaceUri: "cloud://org/cloud-only",
+            runtime: .cloud,
+            hostName: "Antigravity Cloud",
+            activeBranch: "main"
+        )
+
+        let host = RemoteHostInstance(
+            instanceId: "mac-index-test",
+            hostname: "Mac-Dev",
+            version: "2.38.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/mac-index-test")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            projects: [localProj, cloudDupProj, cloudUniqueProj],
+            summaries: []
+        )
+        let index = store.makeSummaryCloudLookupIndex()
+
+        let samples: [CascadeSummary] = [
+            CascadeSummary(
+                cascadeId: "local-1",
+                title: "Local file",
+                projectSlug: "shared-repo",
+                workspaceUri: "file:///Users/dev/shared-repo",
+                branchName: "main",
+                status: .done,
+                stepCount: 2,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isCloud: false
+            ),
+            CascadeSummary(
+                cascadeId: "cloud-by-flag",
+                title: "Cloud flag",
+                projectSlug: "shared-repo",
+                workspaceUri: "",
+                branchName: "main",
+                status: .done,
+                stepCount: 2,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isCloud: true
+            ),
+            CascadeSummary(
+                cascadeId: "cloud-by-cpid",
+                title: "Cloud cpId",
+                projectSlug: "shared-repo",
+                workspaceUri: "",
+                branchName: "main",
+                status: .done,
+                stepCount: 2,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isCloud: false,
+                cloudProjectId: "cp-shared"
+            ),
+            CascadeSummary(
+                cascadeId: "cloud-by-unique-slug",
+                title: "Cloud unique slug",
+                projectSlug: "cloud-only",
+                workspaceUri: "",
+                branchName: "main",
+                status: .done,
+                stepCount: 2,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isCloud: false
+            ),
+            CascadeSummary(
+                cascadeId: "ambiguous-slug",
+                title: "Ambiguous local+cloud name",
+                projectSlug: "shared-repo",
+                workspaceUri: "",
+                branchName: "main",
+                status: .done,
+                stepCount: 2,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isCloud: false
+            ),
+            CascadeSummary(
+                cascadeId: "scratch-local",
+                title: "Playground scratch",
+                projectSlug: "cloud-only",
+                workspaceUri: "file:///Users/dev/.gemini/antigravity/playground/demo",
+                branchName: "main",
+                status: .done,
+                stepCount: 2,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isCloud: false
+            )
+        ]
+
+        for sample in samples {
+            XCTAssertEqual(
+                index.isSummaryCloudRuntime(sample),
+                store.isSummaryCloudRuntime(sample),
+                "SummaryCloudLookupIndex must match isSummaryCloudRuntime for \(sample.cascadeId)"
+            )
+        }
+
+        XCTAssertTrue(AntigravityCloudDetector.isPlaygroundScratchURI("file:///Users/dev/.gemini/antigravity/playground/test"))
+        XCTAssertTrue(AntigravityCloudDetector.isPlaygroundScratchURI("file:///Users/dev/.gemini/antigravity/%70layground/test"))
+        XCTAssertFalse(AntigravityCloudDetector.isPlaygroundScratchURI("file:///Users/dev/code/PocketIon"))
+    }
 }

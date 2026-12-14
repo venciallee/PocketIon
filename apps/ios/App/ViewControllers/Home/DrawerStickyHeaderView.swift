@@ -28,27 +28,53 @@ final class DrawerStickyTracker {
         if indexMap == map { return }
         indexMap = map
         var ids: [String: Int] = [:]
-        ids.reserveCapacity(map.entryIds.count)
+        ids.reserveCapacity(map.entryIds.count + 1)
         for (index, id) in map.entryIds.enumerated() where ids[id] == nil {
             ids[id] = index
         }
+        ids[DrawerStickyIndexMap.listEndSentinelId] = map.entryIds.count
         indexById = ids
-        let boundaryIds = map.boundaryEntryIds
+        let boundaryIds = map.structuralBoundaryEntryIds
         contentFramesById = contentFramesById.filter { boundaryIds.contains($0.key) }
         rebuildContentFramesByIndex()
         recompute()
     }
 
-    /// Updates a boundary row's static frame in scroll-content space (never fires while scrolling).
-    func updateContentFrame(id: String, bounds: DrawerStickyBounds) {
-        if let existing = contentFramesById[id],
-           abs(existing.minY - bounds.minY) < 0.5,
-           abs(existing.maxY - bounds.maxY) < 0.5 {
-            return
+    /// Updates a header/spacer/sentinel row's static frame in scroll-content space (never fires while scrolling).
+    func updateContentFrame(
+        id: String,
+        bounds: DrawerStickyBounds,
+        sectionKind: DrawerStickySectionKind? = nil,
+        projectId: String? = nil
+    ) {
+        let height = max(0, bounds.maxY - bounds.minY)
+        var changed = false
+        if let sectionKind {
+            let existing = sectionHeaderHeights[sectionKind]
+            if existing == nil || abs(existing! - height) >= 0.25 {
+                sectionHeaderHeights[sectionKind] = height
+                changed = true
+            }
         }
-        contentFramesById[id] = bounds
-        if let index = indexById[id] {
-            contentFramesByIndex[index] = bounds
+        if let projectId {
+            let existing = projectHeaderHeights[projectId]
+            if existing == nil || abs(existing! - height) >= 0.25 {
+                projectHeaderHeights[projectId] = height
+                changed = true
+            }
+        }
+        let frameUnchanged: Bool = {
+            guard let existing = contentFramesById[id] else { return false }
+            return abs(existing.minY - bounds.minY) < 0.5 && abs(existing.maxY - bounds.maxY) < 0.5
+        }()
+        if !frameUnchanged {
+            contentFramesById[id] = bounds
+            if let index = indexById[id] {
+                contentFramesByIndex[index] = bounds
+                changed = true
+            }
+        }
+        if changed {
             recompute()
         }
     }
@@ -219,24 +245,27 @@ struct DrawerStickyOverlayView<Tier1Content: View, Tier2Content: View>: View {
     }
 }
 
-/// Uniform row modifier that measures static scroll-content bounds ONLY for sticky boundary rows
-/// without branching inside `LazyVStack` `ForEach` (`_ConditionalContent`), preventing SwiftUI
-/// structural identity flips and blank viewports when project/section boundaries shift mid-scroll.
-struct DrawerStickyBoundaryGeometryModifier: ViewModifier {
+/// Measures a header, spacer, or list-end sentinel row's static scroll-content bounds (and header
+/// height in the same pass). Attached strictly to structural non-conversation `DrawerFlatEntry` cases
+/// so conversation rows incur zero `_GeometryActionModifier` overhead during scrolling or updates.
+struct DrawerStickyHeaderBoundsModifier: ViewModifier {
     let entryId: String
-    let isBoundary: Bool
     let coordinateSpaceName: String
     let tracker: DrawerStickyTracker
+    var sectionKind: DrawerStickySectionKind? = nil
+    var projectId: String? = nil
 
     func body(content: Content) -> some View {
-        content.onGeometryChange(for: DrawerStickyBounds?.self) { proxy in
-            guard isBoundary else { return nil }
+        content.onGeometryChange(for: DrawerStickyBounds.self) { proxy in
             let frame = proxy.frame(in: .named(coordinateSpaceName))
             return DrawerStickyBounds(minY: Double(frame.minY), maxY: Double(frame.maxY))
         } action: { bounds in
-            if let bounds {
-                tracker.updateContentFrame(id: entryId, bounds: bounds)
-            }
+            tracker.updateContentFrame(
+                id: entryId,
+                bounds: bounds,
+                sectionKind: sectionKind,
+                projectId: projectId
+            )
         }
     }
 }

@@ -3115,23 +3115,58 @@ public class AntigravityCoreCoordinator(
      * through long project lists silently hydrates titles and caches lightweight steps.
      */
     public fun prioritizeConversationPreload(cascadeId: String) {
-        if (!autoPreloadConversations || isVerificationMode || cascadeId.isBlank()) return
-        if (cascadeId.startsWith("cascade-new-")) return
+        prioritizeConversationPreloads(listOf(cascadeId))
+    }
+
+    /**
+     * Batches visible conversation preload requests (e.g. from drawer scroll-idle coalescing)
+     * into a single scheduling pass instead of repeating full summary scans per visible row.
+     */
+    public fun prioritizeConversationPreloads(cascadeIds: List<String>) {
+        if (!autoPreloadConversations || isVerificationMode || cascadeIds.isEmpty()) return
+        val candidateIds = buildList(cascadeIds.size) {
+            val seen = HashSet<String>(cascadeIds.size)
+            for (cid in cascadeIds) {
+                if (cid.isNotBlank() && !cid.startsWith("cascade-new-") && seen.add(cid)) {
+                    add(cid)
+                }
+            }
+        }
+        if (candidateIds.isEmpty()) return
+
         val conn = connectionStore.state.value
         val sync = conversationSyncStore.state.value
-        val summary = sync.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return
-        if (conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            if (isSummaryCloud(summary) || !isSummaryHostReachable(summary, conn)) return
-            if (summary.stepCount > MAX_CLOUD_RELAY_PRELOAD_STEP_COUNT) return
-            val canWarmRelayLocalSteps = !powerStateProvider.isLowPowerModeEnabled &&
-                !conn.isNetworkExpensiveOrConstrained
-            val activeUuid = conn.activeHost?.instanceId
-            val isActiveHostLocal = summary.originInstanceUuid == null || summary.originInstanceUuid == activeUuid
-            if (!canWarmRelayLocalSteps && (!summary.needsTitleHydration || !isActiveHostLocal)) return
+        val targetSet = candidateIds.toHashSet()
+        val summaryById = HashMap<String, CascadeSummary>(targetSet.size)
+        for (summary in sync.summaries) {
+            if (summary.cascadeId in targetSet) {
+                summaryById[summary.cascadeId] = summary
+                if (summaryById.size == targetSet.size) break
+            }
         }
-        val hasCachedSteps = !chatStore.state.value.stepsByCascadeId[cascadeId].isNullOrEmpty()
-        if ((!summary.needsTitleHydration || cascadeId in sync.settledEmptyTitleCascadeIds) && hasCachedSteps) return
-        scheduleConversationPreload(priorityCascadeIds = listOf(cascadeId))
+        if (summaryById.isEmpty()) return
+
+        val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+        val canWarmRelayLocalSteps = !powerStateProvider.isLowPowerModeEnabled &&
+            !conn.isNetworkExpensiveOrConstrained
+        val activeUuid = conn.activeHost?.instanceId
+        val stepsById = chatStore.state.value.stepsByCascadeId
+        val eligibleIds = buildList(candidateIds.size) {
+            for (cascadeId in candidateIds) {
+                val summary = summaryById[cascadeId] ?: continue
+                if (isCloudRelay) {
+                    if (isSummaryCloud(summary) || !isSummaryHostReachable(summary, conn)) continue
+                    if (summary.stepCount > MAX_CLOUD_RELAY_PRELOAD_STEP_COUNT) continue
+                    val isActiveHostLocal = summary.originInstanceUuid == null || summary.originInstanceUuid == activeUuid
+                    if (!canWarmRelayLocalSteps && (!summary.needsTitleHydration || !isActiveHostLocal)) continue
+                }
+                val hasCachedSteps = !stepsById[cascadeId].isNullOrEmpty()
+                if ((!summary.needsTitleHydration || cascadeId in sync.settledEmptyTitleCascadeIds) && hasCachedSteps) continue
+                add(cascadeId)
+            }
+        }
+        if (eligibleIds.isEmpty()) return
+        scheduleConversationPreload(priorityCascadeIds = eligibleIds)
     }
 
     /**
@@ -3169,6 +3204,61 @@ public class AntigravityCoreCoordinator(
             if (canWarmRelayLocalSteps) return true
             if (!s.needsTitleHydration) return false
             return s.originInstanceUuid == null || s.originInstanceUuid == activeHostUuid
+        }
+
+        // Fast-path: when a background worker is already active and the caller is bumping visible
+        // priority rows on scroll idle, prepend eligible priority IDs in O(K) without re-scanning
+        // and re-sorting the full `sync.summaries` list.
+        if (preloadWorkerJob?.isActive == true && priorityCascadeIds.isNotEmpty()) {
+            val prioritySet = priorityCascadeIds.toHashSet()
+            val summaryById = if (isCloudRelay) {
+                HashMap<String, CascadeSummary>(prioritySet.size).also { map ->
+                    for (s in sync.summaries) {
+                        if (s.cascadeId in prioritySet) {
+                            map[s.cascadeId] = s
+                            if (map.size == prioritySet.size) break
+                        }
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+            val accepted = buildList(priorityCascadeIds.size) {
+                val seen = HashSet<String>(priorityCascadeIds.size)
+                for (id in priorityCascadeIds) {
+                    if (id.isNotBlank() && !id.startsWith("cascade-new-") && seen.add(id)) {
+                        if (isCloudRelay) {
+                            val summary = summaryById[id] ?: continue
+                            if (!isRelayPreloadEligible(summary)) continue
+                        }
+                        add(id)
+                    }
+                }
+            }
+            if (accepted.isEmpty()) return
+            scope.launch {
+                try {
+                    preloadMutex.withLock {
+                        for (cid in accepted.asReversed()) {
+                            preloadQueue.remove(cid)
+                            preloadQueue.addFirst(cid)
+                        }
+                        if (preloadWorkerJob?.isActive == true) return@withLock
+                        preloadWorkerJob = scope.launch {
+                            try {
+                                runPreloadWorkers()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                AntigravityLogger.warn("Preload", "Conversation preload worker failed: ${e.message}")
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                }
+            }
+            return
         }
 
         val candidates = buildList {

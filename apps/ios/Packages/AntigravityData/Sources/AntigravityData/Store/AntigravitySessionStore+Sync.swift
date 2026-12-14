@@ -3630,25 +3630,77 @@ extension AntigravitySessionStore {
 
     /// Prioritizes preloading a conversation as soon as its row scrolls into view in the sidebar or project list.
     public func requestPreloadForVisibleConversation(_ cascadeId: String) {
+        requestPreloadForVisibleConversations([cascadeId])
+    }
+
+    /// Batches visible conversation preload requests (e.g. from scroll-idle coalescing) into a single
+    /// O(N) scheduling pass instead of repeating full summary scans per visible row.
+    public func requestPreloadForVisibleConversations(_ cascadeIds: [String]) {
+        guard !cascadeIds.isEmpty else { return }
         guard !isVerificationMode, !isNetworkingSuspended, isDeviceNetworkReachable else { return }
         guard hasPairedBackend || isLiveBackendConnected else { return }
-        guard !cascadeId.isEmpty, !locallyCreatedEmptyCascadeIds.contains(cascadeId) else { return }
-        guard !(cascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cascadeId)) else { return }
-        guard let summary = summaries.first(where: { $0.cascadeId == cascadeId }) else { return }
-        if activeHost.channel == .cloudRelay {
-            guard !isSummaryCloudRuntime(summary), isSummaryHostOnline(summary) else { return }
-            guard summary.stepCount <= Self.maxCloudRelayPreloadStepCount else { return }
-            let canWarmRelayLocalSteps = !isLowPowerModeEnabled && !isNetworkExpensiveOrConstrained
-            let isActiveHostLocal = summary.originInstanceUuid == nil || summary.originInstanceUuid == activeHost.instanceId
-            if !canWarmRelayLocalSteps && (!summary.needsTitleHydration || !isActiveHostLocal) {
-                return
+
+        var candidateIds: [String] = []
+        candidateIds.reserveCapacity(cascadeIds.count)
+        var dedup = Set<String>()
+        for cascadeId in cascadeIds {
+            guard !cascadeId.isEmpty,
+                  !locallyCreatedEmptyCascadeIds.contains(cascadeId),
+                  !(cascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cascadeId)),
+                  dedup.insert(cascadeId).inserted else {
+                continue
             }
+            candidateIds.append(cascadeId)
         }
-        let hasCachedSteps = !(stepsByCascadeId[cascadeId] ?? []).isEmpty
-        if (!summary.needsTitleHydration || settledEmptyTitleCascadeIds.contains(cascadeId)) && hasCachedSteps {
-            return
+        guard !candidateIds.isEmpty else { return }
+
+        let targetSet = Set(candidateIds)
+        var summaryById: [String: CascadeSummary] = [:]
+        summaryById.reserveCapacity(candidateIds.count)
+        for s in summaries where targetSet.contains(s.cascadeId) {
+            summaryById[s.cascadeId] = s
+            if summaryById.count == targetSet.count { break }
         }
-        scheduleConversationPreload(priorityCascadeIds: [cascadeId])
+        guard !summaryById.isEmpty else { return }
+
+        let isCloudRelay = (activeHost.channel == .cloudRelay)
+        let canWarmRelayLocalSteps = !isLowPowerModeEnabled && !isNetworkExpensiveOrConstrained
+        let activeHostUuid = activeHost.instanceId
+        let cloudIndex = makeSummaryCloudLookupIndex()
+        var localOnlineMemo: [String: Bool] = [:]
+
+        func isLocalOnlineCached(instanceId: String?, hostname: String?) -> Bool {
+            let key = "\(instanceId ?? "")|\(hostname ?? "")"
+            if let cached = localOnlineMemo[key] { return cached }
+            let online = isLocalHostOnline(instanceId: instanceId, hostname: hostname)
+            localOnlineMemo[key] = online
+            return online
+        }
+
+        var eligibleIds: [String] = []
+        eligibleIds.reserveCapacity(candidateIds.count)
+        for cascadeId in candidateIds {
+            guard let summary = summaryById[cascadeId] else { continue }
+            if isCloudRelay {
+                guard !cloudIndex.isSummaryCloudRuntime(summary) else { continue }
+                guard isLocalOnlineCached(
+                    instanceId: summary.originInstanceUuid,
+                    hostname: summary.originHostName
+                ) else { continue }
+                guard summary.stepCount <= Self.maxCloudRelayPreloadStepCount else { continue }
+                let isActiveHostLocal = summary.originInstanceUuid == nil || summary.originInstanceUuid == activeHostUuid
+                if !canWarmRelayLocalSteps && (!summary.needsTitleHydration || !isActiveHostLocal) {
+                    continue
+                }
+            }
+            let hasCachedSteps = !(stepsByCascadeId[cascadeId] ?? []).isEmpty
+            if (!summary.needsTitleHydration || settledEmptyTitleCascadeIds.contains(cascadeId)) && hasCachedSteps {
+                continue
+            }
+            eligibleIds.append(cascadeId)
+        }
+        guard !eligibleIds.isEmpty else { return }
+        scheduleConversationPreload(priorityCascadeIds: eligibleIds)
     }
 
     /// Schedules bounded-concurrency background preloading of top recent conversations' steps and
@@ -3665,15 +3717,28 @@ extension AntigravitySessionStore {
         let maxBackgroundHydrateCount = isCloudRelay ? 4 : 32
         let maxRecentStepPreloadCount = isCloudRelay ? (canWarmRelayLocalSteps ? 12 : 0) : 8
         let collapsedIds = appearancePreferences.collapsedProjectIds
-        var candidates: [String] = []
-        var seen = Set<String>()
+        let cloudIndex = makeSummaryCloudLookupIndex()
+        let cloudHostOnline: Bool = isCloudRelay
+            ? ((isCloudOnline || hasAnyOnlineLocalHost) && !isCloudReauthRequired)
+            : (isLiveBackendConnected && activeHost.isOnline)
+        var localOnlineMemo: [String: Bool] = [:]
 
-        func isRelayPreloadEligible(_ s: CascadeSummary) -> Bool {
+        func isSummaryHostOnlineCached(_ s: CascadeSummary, isCloud: Bool) -> Bool {
+            guard hasPairedBackend else { return true }
+            if isCloud { return cloudHostOnline }
+            let key = "\(s.originInstanceUuid ?? "")|\(s.originHostName ?? "")"
+            if let cached = localOnlineMemo[key] { return cached }
+            let online = isLocalHostOnline(instanceId: s.originInstanceUuid, hostname: s.originHostName)
+            localOnlineMemo[key] = online
+            return online
+        }
+
+        func isRelayPreloadEligible(_ s: CascadeSummary, isCloud: Bool) -> Bool {
             guard isCloudRelay else { return true }
             // Never open speculative background Cloud streams (`StreamAgentStateUpdates`): Cloud
             // conversations hydrate directly via 1-hop `aicode.clients6.google.com/GetConversation`
             // even when all paired Desktop Macs are offline.
-            guard !isSummaryCloudRuntime(s), isSummaryHostOnline(s) else { return false }
+            guard !isCloud, isSummaryHostOnlineCached(s, isCloud: false) else { return false }
             // Never block the single-concurrency Cloud Relay background worker with oversized
             // trajectories (e.g. 500+ steps); large histories load via tail-first fast-paint on tap.
             guard s.stepCount <= Self.maxCloudRelayPreloadStepCount else { return false }
@@ -3684,16 +3749,66 @@ extension AntigravitySessionStore {
             return s.originInstanceUuid == nil || s.originInstanceUuid == activeHostUuid
         }
 
-        func appendCandidate(_ cid: String) {
+        // Fast-path: if a background preload worker is already active and the caller is simply
+        // bumping visible priority IDs on scroll idle, prepend only the eligible priority IDs
+        // in O(K) without re-scanning and sorting the full `summaries` array.
+        if conversationPreloadTask != nil && !priorityCascadeIds.isEmpty {
+            let prioritySet = Set(priorityCascadeIds)
+            var prioritySummaryById: [String: CascadeSummary] = [:]
+            if isCloudRelay {
+                prioritySummaryById.reserveCapacity(prioritySet.count)
+                for s in summaries where prioritySet.contains(s.cascadeId) {
+                    prioritySummaryById[s.cascadeId] = s
+                    if prioritySummaryById.count == prioritySet.count { break }
+                }
+            }
+            var acceptedPriority: [String] = []
+            var seenPriority = Set<String>()
+            for cid in priorityCascadeIds {
+                guard !cid.isEmpty,
+                      !locallyCreatedEmptyCascadeIds.contains(cid),
+                      !(cid.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cid)),
+                      seenPriority.insert(cid).inserted else {
+                    continue
+                }
+                if isCloudRelay {
+                    guard let summary = prioritySummaryById[cid] else { continue }
+                    let isCloud = cloudIndex.isSummaryCloudRuntime(summary)
+                    guard isRelayPreloadEligible(summary, isCloud: isCloud) else { continue }
+                }
+                acceptedPriority.append(cid)
+            }
+            guard !acceptedPriority.isEmpty else { return }
+            let acceptedSet = Set(acceptedPriority)
+            conversationPreloadQueue.removeAll { acceptedSet.contains($0) }
+            conversationPreloadQueue.insert(contentsOf: acceptedPriority, at: 0)
+            return
+        }
+
+        var candidates: [String] = []
+        var seen = Set<String>()
+
+        var prioritySummaryById: [String: CascadeSummary] = [:]
+        if isCloudRelay && !priorityCascadeIds.isEmpty {
+            let prioritySet = Set(priorityCascadeIds)
+            prioritySummaryById.reserveCapacity(prioritySet.count)
+            for s in summaries where prioritySet.contains(s.cascadeId) {
+                prioritySummaryById[s.cascadeId] = s
+                if prioritySummaryById.count == prioritySet.count { break }
+            }
+        }
+
+        func appendCandidate(_ cid: String, alreadyVerified: Bool = false) {
             guard !cid.isEmpty,
                   !locallyCreatedEmptyCascadeIds.contains(cid),
                   !(cid.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cid)),
                   seen.insert(cid).inserted else {
                 return
             }
-            if isCloudRelay {
-                guard let summary = summaries.first(where: { $0.cascadeId == cid }),
-                      isRelayPreloadEligible(summary) else {
+            if isCloudRelay && !alreadyVerified {
+                guard let summary = prioritySummaryById[cid] else { return }
+                let isCloud = cloudIndex.isSummaryCloudRuntime(summary)
+                guard isRelayPreloadEligible(summary, isCloud: isCloud) else {
                     return
                 }
             }
@@ -3704,68 +3819,81 @@ extension AntigravitySessionStore {
             appendCandidate(cid)
         }
 
+        // Single pass over `summaries` to gather unhydrated titles and recent uncached histories
+        // without repeating `isSummaryCloudRuntime` / `isSummaryHostOnline` across 3 passes.
+        var unresolvedExpandedIds: [String] = []
+        var unresolvedCollapsedIds: [String] = []
+        var recentExpanded: [CascadeSummary] = []
+        var recentCollapsed: [CascadeSummary] = []
+
+        for s in summaries {
+            guard !s.isArchived else { continue }
+            let isCloud = cloudIndex.isSummaryCloudRuntime(s)
+            guard isSummaryHostOnlineCached(s, isCloud: isCloud) else { continue }
+            let isCollapsed = collapsedIds.contains(s.projectSlug)
+
+            if s.needsTitleHydration && !settledEmptyTitleCascadeIds.contains(s.cascadeId) {
+                if !isCollapsed {
+                    if unresolvedExpandedIds.count < maxBackgroundHydrateCount
+                        && isRelayPreloadEligible(s, isCloud: isCloud) {
+                        unresolvedExpandedIds.append(s.cascadeId)
+                    }
+                } else if !isCloudRelay && unresolvedCollapsedIds.count < maxBackgroundHydrateCount {
+                    unresolvedCollapsedIds.append(s.cascadeId)
+                }
+            }
+
+            if maxRecentStepPreloadCount > 0
+                && (stepsByCascadeId[s.cascadeId] ?? []).isEmpty
+                && isRelayPreloadEligible(s, isCloud: isCloud) {
+                if !isCollapsed {
+                    recentExpanded.append(s)
+                } else if isCloudRelay {
+                    recentCollapsed.append(s)
+                }
+            }
+        }
+
         // 1. Prioritize lightweight unhydrated titles in expanded projects BEFORE bulk offline
         //    step warming so small untitled chats never wait behind large histories.
-        let unresolvedExpanded = summaries.filter { s in
-            !s.isArchived && s.needsTitleHydration
-                && !settledEmptyTitleCascadeIds.contains(s.cascadeId)
-                && !collapsedIds.contains(s.projectSlug)
-                && isSummaryHostOnline(s)
-                && isRelayPreloadEligible(s)
-        }
-        for s in unresolvedExpanded.prefix(maxBackgroundHydrateCount) {
-            appendCandidate(s.cascadeId)
+        for cid in unresolvedExpandedIds {
+            appendCandidate(cid, alreadyVerified: true)
         }
 
         // 2. Preload recent local Desktop conversations on Direct LAN and on Cloud Relay (Wi-Fi + normal power)
         //    so recent local histories remain readable offline if the paired Mac sleeps or disconnects later.
         if maxRecentStepPreloadCount > 0 {
-            let recentExpanded = summaries.filter { s in
-                !s.isArchived
-                    && !collapsedIds.contains(s.projectSlug)
-                    && (stepsByCascadeId[s.cascadeId] ?? []).isEmpty
-                    && isSummaryHostOnline(s)
-                    && isRelayPreloadEligible(s)
-            }.sorted { $0.updatedAt > $1.updatedAt }
+            recentExpanded.sort { $0.updatedAt > $1.updatedAt }
             for s in recentExpanded.prefix(maxRecentStepPreloadCount) {
-                appendCandidate(s.cascadeId)
+                appendCandidate(s.cascadeId, alreadyVerified: true)
             }
             if isCloudRelay && recentExpanded.count < maxRecentStepPreloadCount {
                 let remaining = maxRecentStepPreloadCount - recentExpanded.count
-                let recentCollapsed = summaries.filter { s in
-                    !s.isArchived
-                        && collapsedIds.contains(s.projectSlug)
-                        && (stepsByCascadeId[s.cascadeId] ?? []).isEmpty
-                        && isSummaryHostOnline(s)
-                        && isRelayPreloadEligible(s)
-                }.sorted { $0.updatedAt > $1.updatedAt }
+                recentCollapsed.sort { $0.updatedAt > $1.updatedAt }
                 for s in recentCollapsed.prefix(remaining) {
-                    appendCandidate(s.cascadeId)
+                    appendCandidate(s.cascadeId, alreadyVerified: true)
                 }
             }
         }
 
         // 3. Hydrate unhydrated titles in collapsed projects last (Direct LAN only)
         if !isCloudRelay {
-            let unresolvedCollapsed = summaries.filter { s in
-                !s.isArchived && s.needsTitleHydration
-                    && !settledEmptyTitleCascadeIds.contains(s.cascadeId)
-                    && collapsedIds.contains(s.projectSlug)
-                    && isSummaryHostOnline(s)
-            }
-            for s in unresolvedCollapsed.prefix(maxBackgroundHydrateCount) {
-                appendCandidate(s.cascadeId)
+            for cid in unresolvedCollapsedIds {
+                appendCandidate(cid, alreadyVerified: true)
             }
         }
 
         guard !candidates.isEmpty else { return }
 
         // Place explicit priority IDs at the very front of the queue
-        for cid in priorityCascadeIds.reversed() where seen.contains(cid) {
-            conversationPreloadQueue.removeAll { $0 == cid }
-            conversationPreloadQueue.insert(cid, at: 0)
+        let priorityAccepted = priorityCascadeIds.filter { seen.contains($0) }
+        if !priorityAccepted.isEmpty {
+            let prioritySet = Set(priorityAccepted)
+            conversationPreloadQueue.removeAll { prioritySet.contains($0) }
+            conversationPreloadQueue.insert(contentsOf: priorityAccepted, at: 0)
         }
-        for cid in candidates where !conversationPreloadQueue.contains(cid) {
+        var queuedSet = Set(conversationPreloadQueue)
+        for cid in candidates where queuedSet.insert(cid).inserted {
             conversationPreloadQueue.append(cid)
         }
 

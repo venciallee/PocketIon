@@ -460,18 +460,11 @@ public struct AntigravityRootContainerView: View {
             } else {
                 ZStack(alignment: .leading) {
                     detailNavigationStack
-                        .modifier(
-                            SidebarDrawerParallaxModifier(
-                                motion: drawerMotion,
-                                parallaxPt: designProfile.drawerBackgroundParallaxPt,
-                                layoutDirection: layoutDirection
-                            )
-                        )
 
-                    // Slide-over Left Sidebar Drawer (`UE01B`) — progress and `isSidebarPresented`
-                    // are isolated inside leaf views/modifiers so 60–120Hz interactive drags and
-                    // open/close toggles never re-evaluate the root shell, NavigationStack, or
-                    // home screen composer.
+                    // Slide-over Left Sidebar Drawer (`UE01B`) — driven directly on UIKit `CALayer`
+                    // transforms and `UIViewPropertyAnimator` springs so 120Hz drags and open/close
+                    // settles trigger zero SwiftUI `View Transform`, `LazyVStack`, or iOS 26+ Liquid
+                    // Glass `GlassEffectLayout` re-evaluations per frame.
                     SidebarDrawerOverlayMountHost(
                         store: store,
                         motion: drawerMotion,
@@ -485,6 +478,7 @@ public struct AntigravityRootContainerView: View {
                     ) { isPanelVisible in
                         sidebarPanelView(isDocked: false, isVisible: isPanelVisible)
                     }
+                    .ignoresSafeArea()
                     .zIndex(50)
                 }
             }
@@ -513,7 +507,7 @@ public struct AntigravityRootContainerView: View {
                 handler: sidebarGestureHandler,
                 isExpandedWorkbench: isExpandedWorkbench,
                 canOpenBySwipe: canOpenSidebarBySwipe,
-                currentProgress: { drawerMotion.isMounted ? drawerMotion.progress : 0.0 },
+                currentProgress: { drawerMotion.liveVisualProgress },
                 onDragBegan: { startProgress in
                     handleSidebarDragBegan(startProgress)
                 },
@@ -550,9 +544,16 @@ public struct AntigravityRootContainerView: View {
                     drawerMotion.isSettledClosed = false
                     drawerMotion.isMounted = true
                 } else {
+                    drawerMotion.progress = 0.0
                     drawerMotion.isSettledClosed = true
                 }
             }
+            #if canImport(UIKit)
+            drawerMotion.overlayController?.syncImmediate(
+                progress: drawerMotion.progress,
+                isSettledClosed: drawerMotion.isSettledClosed
+            )
+            #endif
             if !store.isSidebarPresented {
                 scheduleIdleDrawerPrewarmIfNeeded()
             }
@@ -823,12 +824,15 @@ public struct AntigravityRootContainerView: View {
             drawerMotion.idlePrewarmTask = nil
             drawerMotion.animationGeneration &+= 1
             drawerMotion.isAnimatingClose = false
-            var resetTransaction = Transaction()
-            resetTransaction.disablesAnimations = true
-            withTransaction(resetTransaction) {
-                drawerMotion.progress = 0.0
-                drawerMotion.isSettledClosed = true
-                if unmount {
+            drawerMotion.progress = 0.0
+            drawerMotion.isSettledClosed = true
+            #if canImport(UIKit)
+            drawerMotion.overlayController?.syncImmediate(progress: 0.0, isSettledClosed: true)
+            #endif
+            if unmount && drawerMotion.isMounted {
+                var resetTransaction = Transaction()
+                resetTransaction.disablesAnimations = true
+                withTransaction(resetTransaction) {
                     drawerMotion.isMounted = false
                 }
             }
@@ -848,30 +852,52 @@ public struct AntigravityRootContainerView: View {
         drawerMotion.targetPresented = true
         drawerMotion.isAnimatingClose = false
         if !drawerMotion.isMounted {
+            drawerMotion.progress = 0.0
+            drawerMotion.isSettledClosed = false
+            drawerMotion.pendingOpenAnimation = (gen, initialVelocity, reduceMotion)
             var mountTransaction = Transaction()
             mountTransaction.disablesAnimations = true
             withTransaction(mountTransaction) {
-                drawerMotion.progress = 0.0
-                drawerMotion.isSettledClosed = false
                 drawerMotion.isMounted = true
             }
             Task { @MainActor in
                 guard drawerMotion.animationGeneration == gen,
                       store.isSidebarPresented,
                       !drawerMotion.isDragging else { return }
+                #if canImport(UIKit)
+                if let overlay = drawerMotion.overlayController,
+                   drawerMotion.pendingOpenAnimation?.generation == gen {
+                    drawerMotion.pendingOpenAnimation = nil
+                    drawerMotion.progress = 1.0
+                    overlay.animate(
+                        toOpen: true,
+                        initialVelocity: initialVelocity,
+                        reduceMotion: reduceMotion
+                    ) { _ in }
+                    return
+                }
+                #else
+                drawerMotion.pendingOpenAnimation = nil
                 withAnimation(AntigravityMotion.drawerOpen(reduceMotion: reduceMotion)) {
                     drawerMotion.progress = 1.0
                 }
+                #endif
             }
         } else {
-            if drawerMotion.isSettledClosed {
-                var revealTransaction = Transaction()
-                revealTransaction.disablesAnimations = true
-                withTransaction(revealTransaction) {
-                    drawerMotion.isSettledClosed = false
+            drawerMotion.isSettledClosed = false
+            let liveProgress = drawerMotion.liveVisualProgress
+            if fromCurrentProgress || liveProgress < 0.999 {
+                #if canImport(UIKit)
+                if let overlay = drawerMotion.overlayController {
+                    drawerMotion.progress = 1.0
+                    overlay.animate(
+                        toOpen: true,
+                        initialVelocity: initialVelocity,
+                        reduceMotion: reduceMotion
+                    ) { _ in }
+                    return
                 }
-            }
-            if fromCurrentProgress || drawerMotion.progress < 0.999 {
+                #endif
                 let animation = abs(initialVelocity) > 0.05
                     ? AntigravityMotion.drawerSettle(
                         initialVelocity: initialVelocity,
@@ -899,17 +925,37 @@ public struct AntigravityRootContainerView: View {
         }
         drawerMotion.animationGeneration &+= 1
         let gen = drawerMotion.animationGeneration
-        if drawerMotion.progress <= 0.001 {
+        let liveProgress = drawerMotion.liveVisualProgress
+        if liveProgress <= 0.001 {
             drawerMotion.isAnimatingClose = false
-            var settleTransaction = Transaction()
-            settleTransaction.disablesAnimations = true
-            withTransaction(settleTransaction) {
-                drawerMotion.progress = 0.0
-                drawerMotion.isSettledClosed = true
-            }
+            drawerMotion.progress = 0.0
+            drawerMotion.isSettledClosed = true
+            #if canImport(UIKit)
+            drawerMotion.overlayController?.syncImmediate(progress: 0.0, isSettledClosed: true)
+            #endif
             return
         }
         drawerMotion.isAnimatingClose = true
+        #if canImport(UIKit)
+        if let overlay = drawerMotion.overlayController {
+            drawerMotion.progress = 0.0
+            overlay.animate(
+                toOpen: false,
+                initialVelocity: initialVelocity,
+                reduceMotion: reduceMotion
+            ) { finished in
+                guard finished,
+                      drawerMotion.animationGeneration == gen,
+                      !store.isSidebarPresented,
+                      !drawerMotion.isDragging else { return }
+                drawerMotion.isAnimatingClose = false
+                drawerMotion.progress = 0.0
+                drawerMotion.isSettledClosed = true
+                overlay.syncImmediate(progress: 0.0, isSettledClosed: true)
+            }
+            return
+        }
+        #endif
         let animation = abs(initialVelocity) > 0.05
             ? AntigravityMotion.drawerSettle(
                 initialVelocity: initialVelocity,
@@ -925,26 +971,6 @@ public struct AntigravityRootContainerView: View {
                 && !drawerMotion.isDragging
                 && drawerMotion.progress <= 0.001 {
                 drawerMotion.isAnimatingClose = false
-                var settleTransaction = Transaction()
-                settleTransaction.disablesAnimations = true
-                withTransaction(settleTransaction) {
-                    drawerMotion.progress = 0.0
-                    drawerMotion.isSettledClosed = true
-                }
-            }
-        }
-        // Generous safety fallback settle only after the spring has fully settled so it never clips motion.
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(520))
-            guard drawerMotion.animationGeneration == gen,
-                  !store.isSidebarPresented,
-                  !drawerMotion.isDragging,
-                  drawerMotion.isMounted,
-                  !drawerMotion.isSettledClosed else { return }
-            drawerMotion.isAnimatingClose = false
-            var settleTransaction = Transaction()
-            settleTransaction.disablesAnimations = true
-            withTransaction(settleTransaction) {
                 drawerMotion.progress = 0.0
                 drawerMotion.isSettledClosed = true
             }
@@ -961,26 +987,30 @@ public struct AntigravityRootContainerView: View {
         drawerMotion.animationGeneration &+= 1
         drawerMotion.isAnimatingClose = false
         drawerMotion.isDragging = true
-        var beginTransaction = Transaction()
-        beginTransaction.disablesAnimations = true
-        withTransaction(beginTransaction) {
-            if drawerMotion.isSettledClosed {
-                drawerMotion.isSettledClosed = false
-            }
-            if !drawerMotion.isMounted {
-                drawerMotion.progress = startProgress
+        drawerMotion.isSettledClosed = false
+        if !drawerMotion.isMounted {
+            drawerMotion.progress = startProgress
+            var beginTransaction = Transaction()
+            beginTransaction.disablesAnimations = true
+            withTransaction(beginTransaction) {
                 drawerMotion.isMounted = true
             }
+        } else {
+            #if canImport(UIKit)
+            let snapped = drawerMotion.overlayController?.beginInteractiveDrag(fallbackProgress: startProgress) ?? startProgress
+            drawerMotion.progress = snapped
+            #else
+            drawerMotion.progress = startProgress
+            #endif
         }
     }
 
     private func handleSidebarDragChanged(_ progress: CGFloat) {
         guard drawerMotion.isDragging else { return }
-        var dragTransaction = Transaction()
-        dragTransaction.disablesAnimations = true
-        withTransaction(dragTransaction) {
-            drawerMotion.progress = progress
-        }
+        drawerMotion.progress = progress
+        #if canImport(UIKit)
+        drawerMotion.overlayController?.setInteractiveProgress(progress)
+        #endif
     }
 
     private func handleSidebarDragEnded(
@@ -1461,56 +1491,52 @@ private struct AntigravityDuoVerifySceneHost<Sidebar: View, RawScene: View>: Vie
     }
 }
 
-/// Observable motion state isolated from `AntigravityRootContainerView.body` so per-frame
-/// drag updates only invalidate minimal transform/opacity leaf views and never rebuild the
-/// sidebar list or NavigationStack content.
+#if canImport(UIKit)
+@MainActor
+private protocol SidebarDrawerOverlayControlling: AnyObject {
+    var liveVisualProgress: CGFloat { get }
+    func beginInteractiveDrag(fallbackProgress: CGFloat) -> CGFloat
+    func setInteractiveProgress(_ progress: CGFloat)
+    func syncImmediate(progress: CGFloat, isSettledClosed: Bool)
+    func animate(
+        toOpen: Bool,
+        initialVelocity: CGFloat,
+        reduceMotion: Bool,
+        completion: @escaping @MainActor (Bool) -> Void
+    )
+}
+#endif
+
+/// Motion state isolated from `AntigravityRootContainerView.body`.
+/// Only `isMounted` is `@Observable` (flipped once on idle prewarm or cold open); per-frame
+/// swipe progress and spring settles run imperatively on UIKit `CALayer` transforms so 120Hz
+/// side-swipes trigger zero SwiftUI `body`, `View Transform`, or Liquid Glass layout updates.
 @MainActor
 @Observable
 private final class SidebarDrawerMotionState {
-    var progress: CGFloat = 0.0
     var isMounted: Bool = false
-    var isDragging: Bool = false
+    @ObservationIgnored var progress: CGFloat = 0.0
+    @ObservationIgnored var isDragging: Bool = false
     /// True once the kept-alive drawer has finished closing (or during idle prewarm) so the
     /// offscreen subtree is hidden from rendering, hit-testing, and accessibility without unmounting.
-    var isSettledClosed: Bool = true
+    @ObservationIgnored var isSettledClosed: Bool = true
     @ObservationIgnored var targetPresented: Bool = false
     @ObservationIgnored var isAnimatingClose: Bool = false
     @ObservationIgnored var animationGeneration: UInt64 = 0
     @ObservationIgnored var dragSignpost: AntigravityPerfSignpost.IntervalState? = nil
     @ObservationIgnored var idlePrewarmTask: Task<Void, Never>? = nil
-}
+    @ObservationIgnored var pendingOpenAnimation: (generation: UInt64, initialVelocity: CGFloat, reduceMotion: Bool)? = nil
+    #if canImport(UIKit)
+    @ObservationIgnored weak var overlayController: (any SidebarDrawerOverlayControlling)? = nil
+    #endif
 
-/// GPU-only horizontal translation modifier that preserves SwiftUI spring interpolation
-/// via `Animatable` without mutating layout geometry or triggering descendant `GeometryReader`,
-/// `onGeometryChange`, or `UINavigationController.__viewWillLayoutSubviews` passes at 120Hz.
-nonisolated private struct VisualHorizontalSlideModifier: ViewModifier, Animatable {
-    var offsetX: CGFloat
-
-    var animatableData: CGFloat {
-        get { offsetX }
-        set { offsetX = newValue }
-    }
-
-    @MainActor
-    func body(content: Content) -> some View {
-        let currentOffsetX = offsetX
-        content.visualEffect { effect, _ in
-            effect.offset(x: currentOffsetX)
+    var liveVisualProgress: CGFloat {
+        #if canImport(UIKit)
+        if let overlayController {
+            return overlayController.liveVisualProgress
         }
-    }
-}
-
-private struct SidebarDrawerParallaxModifier: ViewModifier {
-    let motion: SidebarDrawerMotionState
-    let parallaxPt: CGFloat
-    let layoutDirection: LayoutDirection
-
-    func body(content: Content) -> some View {
-        let clamped = min(max(motion.progress, 0.0), 1.0)
-        let xOffset: CGFloat = motion.isMounted
-            ? (layoutDirection == .rightToLeft ? -1.0 : 1.0) * clamped * parallaxPt
-            : 0.0
-        content.modifier(VisualHorizontalSlideModifier(offsetX: xOffset))
+        #endif
+        return isMounted ? progress : 0.0
     }
 }
 
@@ -1526,126 +1552,492 @@ private struct SidebarDrawerOverlayMountHost<PanelContent: View>: View {
 
     var body: some View {
         if motion.isMounted {
-            let isPanelVisible = store.isSidebarPresented || motion.isDragging
+            // Keep `isPanelVisible` bound strictly to committed `store.isSidebarPresented` (never
+            // `motion.isDragging`) so Frame 0 of an interactive swipe never triggers a synchronous
+            // drawer `body` or snapshot recomputation while the finger is moving.
+            let isPanelVisible = store.isSidebarPresented
+            #if canImport(UIKit)
+            SidebarDrawerOverlayRepresentable(
+                motion: motion,
+                drawerWidth: drawerWidth,
+                layoutDirection: layoutDirection,
+                colorScheme: colorScheme,
+                designProfile: designProfile,
+                onTapScrim: onTapScrim,
+                panelContent: panelContent(isPanelVisible)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #else
             ZStack(alignment: .leading) {
-                SidebarDrawerScrimView(
-                    store: store,
-                    motion: motion,
-                    colorScheme: colorScheme,
-                    designProfile: designProfile,
-                    onTapScrim: onTapScrim
-                )
-                .zIndex(49)
-
+                Color.black.opacity(designProfile.drawerScrimOpacity(for: colorScheme))
+                    .ignoresSafeArea()
+                    .opacity(motion.isSettledClosed ? 0.0 : min(max(motion.progress, 0.0), 1.0))
+                    .onTapGesture(perform: onTapScrim)
                 panelContent(isPanelVisible)
                     .frame(width: drawerWidth)
                     .frame(maxHeight: .infinity)
-                    .background {
-                        SidebarDrawerShadowBackdropView(
-                            motion: motion,
-                            layoutDirection: layoutDirection,
-                            colorScheme: colorScheme,
-                            designProfile: designProfile
-                        )
-                    }
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
-                    .modifier(
-                        SidebarDrawerPanelSlideModifier(
-                            store: store,
-                            motion: motion,
-                            drawerWidth: drawerWidth,
-                            layoutDirection: layoutDirection
-                        )
-                    )
-                    .zIndex(50)
+                    .offset(x: (layoutDirection == .rightToLeft ? drawerWidth : -drawerWidth) * (1.0 - min(max(motion.progress, 0.0), 1.0)))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            #endif
         }
     }
 }
 
-private struct SidebarDrawerScrimView: View {
-    let store: AntigravitySessionStore
-    let motion: SidebarDrawerMotionState
-    let colorScheme: ColorScheme
-    let designProfile: AntigravityDesignProfile
-    let onTapScrim: () -> Void
-
-    var body: some View {
-        let clampedProgress = min(max(motion.progress, 0.0), 1.0)
-        let isInteractive = !motion.isSettledClosed
-            && (store.isSidebarPresented || motion.isDragging)
-            && clampedProgress > 0.01
-        // Keep the scrim permanently mounted while `motion.isMounted` is true (never conditionally
-        // omitted via `if !motion.isSettledClosed`) so the overlay `ZStack` keeps full-screen
-        // hit-test bounds from prewarm and `.onTapGesture` is never dropped when opening.
-        Color.black.opacity(designProfile.drawerScrimOpacity(for: colorScheme))
-            .ignoresSafeArea()
-            .opacity(motion.isSettledClosed ? 0.0 : clampedProgress)
-            .contentShape(Rectangle())
-            .allowsHitTesting(isInteractive)
-            .onTapGesture(perform: onTapScrim)
-            .accessibilityIdentifier(motion.isSettledClosed ? "" : "sidebar-drawer-scrim")
-            .accessibilityHidden(motion.isSettledClosed)
-    }
-}
-
-private struct SidebarDrawerShadowBackdropView: View {
-    let motion: SidebarDrawerMotionState
-    let layoutDirection: LayoutDirection
-    let colorScheme: ColorScheme
-    let designProfile: AntigravityDesignProfile
-
-    var body: some View {
-        let clampedProgress = min(max(motion.progress, 0.0), 1.0)
-        let shadowOpacity = designProfile.drawerShadowOpacity(for: colorScheme)
-        let isRTL = (layoutDirection == .rightToLeft)
-        // Use a GPU-composited trailing gradient strip instead of a full-height 24pt `.shadow(...)`
-        // so CoreAnimation never performs an offscreen Gaussian blur pass on Frame 0 of cold mount.
-        Rectangle()
-            .fill(AntigravityTheme.surfaceSheet)
-            .ignoresSafeArea(edges: [.vertical, .leading])
-            .overlay(alignment: .trailing) {
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(shadowOpacity),
-                        Color.black.opacity(shadowOpacity * 0.35),
-                        Color.clear
-                    ],
-                    startPoint: isRTL ? .trailing : .leading,
-                    endPoint: isRTL ? .leading : .trailing
-                )
-                .frame(width: 24)
-                .offset(x: isRTL ? -24 : 24)
-                .ignoresSafeArea(edges: .vertical)
-            }
-            .opacity(motion.isSettledClosed ? 0.0 : clampedProgress)
-            .allowsHitTesting(false)
-    }
-}
-
-private struct SidebarDrawerPanelSlideModifier: ViewModifier {
-    let store: AntigravitySessionStore
+#if canImport(UIKit)
+private struct SidebarDrawerOverlayRepresentable<PanelContent: View>: UIViewControllerRepresentable {
     let motion: SidebarDrawerMotionState
     let drawerWidth: CGFloat
     let layoutDirection: LayoutDirection
+    let colorScheme: ColorScheme
+    let designProfile: AntigravityDesignProfile
+    let onTapScrim: () -> Void
+    let panelContent: PanelContent
 
-    func body(content: Content) -> some View {
-        let clampedProgress = min(max(motion.progress, 0.0), 1.0)
-        let slideOriginX: CGFloat = (layoutDirection == .rightToLeft ? drawerWidth : -drawerWidth)
-        let dragOffsetX: CGFloat = slideOriginX * (1.0 - clampedProgress)
-        let isInteractive = !motion.isSettledClosed
-            && (store.isSidebarPresented || motion.isDragging)
-            && clampedProgress > 0.01
-        content
-            .modifier(VisualHorizontalSlideModifier(offsetX: dragOffsetX))
-            .opacity(motion.isSettledClosed ? 0.0 : 1.0)
-            .allowsHitTesting(isInteractive)
-            .accessibilityElement(children: motion.isSettledClosed ? .ignore : .contain)
-            .accessibilityIdentifier(motion.isSettledClosed ? "" : "sidebar-drawer-panel")
-            .accessibilityHidden(motion.isSettledClosed)
+    func makeUIViewController(context: Context) -> SidebarDrawerOverlayViewController<PanelContent> {
+        let controller = SidebarDrawerOverlayViewController(
+            panelContent: panelContent,
+            drawerWidth: drawerWidth,
+            isRTL: layoutDirection == .rightToLeft,
+            scrimOpacity: designProfile.drawerScrimOpacity(for: colorScheme),
+            shadowOpacity: designProfile.drawerShadowOpacity(for: colorScheme),
+            designProfile: designProfile,
+            initialProgress: motion.progress,
+            initialSettledClosed: motion.isSettledClosed,
+            onTapScrim: onTapScrim
+        )
+        motion.overlayController = controller
+        if let pending = motion.pendingOpenAnimation {
+            motion.pendingOpenAnimation = nil
+            let gen = pending.generation
+            let velocity = pending.initialVelocity
+            let rm = pending.reduceMotion
+            Task { @MainActor [weak controller] in
+                await Task.yield()
+                guard let controller,
+                      motion.animationGeneration == gen,
+                      motion.targetPresented,
+                      !motion.isDragging else { return }
+                motion.progress = 1.0
+                controller.animate(
+                    toOpen: true,
+                    initialVelocity: velocity,
+                    reduceMotion: rm
+                ) { _ in }
+            }
+        }
+        return controller
+    }
+
+    func updateUIViewController(
+        _ uiViewController: SidebarDrawerOverlayViewController<PanelContent>,
+        context: Context
+    ) {
+        motion.overlayController = uiViewController
+        uiViewController.updateConfiguration(
+            panelContent: panelContent,
+            drawerWidth: drawerWidth,
+            isRTL: layoutDirection == .rightToLeft,
+            scrimOpacity: designProfile.drawerScrimOpacity(for: colorScheme),
+            shadowOpacity: designProfile.drawerShadowOpacity(for: colorScheme),
+            designProfile: designProfile,
+            onTapScrim: onTapScrim
+        )
+    }
+
+    static func dismantleUIViewController(
+        _ uiViewController: SidebarDrawerOverlayViewController<PanelContent>,
+        coordinator: ()
+    ) {
+        uiViewController.teardown()
     }
 }
+
+private final class SidebarDrawerOverlayContainerView: UIView {
+    var isSettledClosed: Bool = true
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isSettledClosed else { return nil }
+        let hit = super.hitTest(point, with: event)
+        return (hit === self) ? nil : hit
+    }
+}
+
+@MainActor
+private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIViewController, SidebarDrawerOverlayControlling {
+    private let overlayContainer = SidebarDrawerOverlayContainerView(frame: .zero)
+    private let scrimView = UIView(frame: .zero)
+    private let scrimDismissTargetView = UIView(frame: .zero)
+    private let panelContainerView = UIView(frame: .zero)
+    private let shadowStripLayer = CAGradientLayer()
+    private let panelHostingController: UIHostingController<AnyView>
+
+    private var drawerWidth: CGFloat
+    private var isRTL: Bool
+    private var maxScrimOpacity: CGFloat
+    private var maxShadowOpacity: CGFloat
+    private var designProfile: AntigravityDesignProfile
+    private var onTapScrim: () -> Void
+
+    private var committedProgress: CGFloat
+    private var isSettledClosed: Bool
+    private var activeAnimator: UIViewPropertyAnimator?
+    private var animationGeneration: UInt64 = 0
+
+    init(
+        panelContent: PanelContent,
+        drawerWidth: CGFloat,
+        isRTL: Bool,
+        scrimOpacity: Double,
+        shadowOpacity: Double,
+        designProfile: AntigravityDesignProfile,
+        initialProgress: CGFloat,
+        initialSettledClosed: Bool,
+        onTapScrim: @escaping () -> Void
+    ) {
+        self.drawerWidth = drawerWidth
+        self.isRTL = isRTL
+        self.maxScrimOpacity = CGFloat(scrimOpacity)
+        self.maxShadowOpacity = CGFloat(shadowOpacity)
+        self.designProfile = designProfile
+        self.committedProgress = min(max(initialProgress, 0.0), 1.0)
+        self.isSettledClosed = initialSettledClosed
+        self.onTapScrim = onTapScrim
+        self.panelHostingController = UIHostingController(
+            rootView: Self.wrappedRootView(panelContent, designProfile: designProfile)
+        )
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private static func wrappedRootView(
+        _ content: PanelContent,
+        designProfile: AntigravityDesignProfile
+    ) -> AnyView {
+        AnyView(
+            content
+                .environment(\.antigravityDesignProfile, designProfile)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("sidebar-drawer-panel")
+        )
+    }
+
+    override func loadView() {
+        overlayContainer.backgroundColor = .clear
+        overlayContainer.isSettledClosed = isSettledClosed
+        self.view = overlayContainer
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        scrimView.backgroundColor = .black
+        scrimView.isUserInteractionEnabled = true
+        scrimView.isAccessibilityElement = false
+        let scrimTap = UITapGestureRecognizer(target: self, action: #selector(handleScrimTap))
+        scrimView.addGestureRecognizer(scrimTap)
+        overlayContainer.addSubview(scrimView)
+
+        scrimDismissTargetView.backgroundColor = .clear
+        scrimDismissTargetView.isUserInteractionEnabled = true
+        scrimDismissTargetView.accessibilityTraits = .button
+        let stripTap = UITapGestureRecognizer(target: self, action: #selector(handleScrimTap))
+        scrimDismissTargetView.addGestureRecognizer(stripTap)
+        overlayContainer.addSubview(scrimDismissTargetView)
+
+        panelContainerView.backgroundColor = UIColor(AntigravityTheme.surfaceSheet)
+        panelContainerView.clipsToBounds = false
+        overlayContainer.addSubview(panelContainerView)
+
+        shadowStripLayer.locations = [0.0, 0.5, 1.0]
+        panelContainerView.layer.addSublayer(shadowStripLayer)
+        updateShadowGradientAppearance()
+
+        addChild(panelHostingController)
+        panelHostingController.safeAreaRegions = .container
+        panelHostingController.view.backgroundColor = .clear
+        panelHostingController.view.clipsToBounds = true
+        panelContainerView.addSubview(panelHostingController.view)
+        panelHostingController.didMove(toParent: self)
+
+        applyVisibilityAndAccessibility()
+        applyProgressImmediate(committedProgress)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bounds = overlayContainer.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+
+        let resolvedWidth = min(max(drawerWidth, 260.0), bounds.width)
+        scrimView.frame = bounds
+
+        let stripWidth = max(0, bounds.width - resolvedWidth)
+        scrimDismissTargetView.frame = CGRect(
+            x: isRTL ? 0.0 : resolvedWidth,
+            y: 0.0,
+            width: stripWidth,
+            height: bounds.height
+        )
+
+        // Update bounds + center (never `frame`) so an active translation transform is preserved cleanly.
+        panelContainerView.bounds = CGRect(x: 0.0, y: 0.0, width: resolvedWidth, height: bounds.height)
+        panelContainerView.center = CGPoint(
+            x: isRTL ? (bounds.width - resolvedWidth * 0.5) : (resolvedWidth * 0.5),
+            y: bounds.height * 0.5
+        )
+        panelHostingController.view.frame = panelContainerView.bounds
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shadowStripLayer.frame = CGRect(
+            x: isRTL ? -24.0 : resolvedWidth,
+            y: 0.0,
+            width: 24.0,
+            height: bounds.height
+        )
+        CATransaction.commit()
+
+        // Restore real window top/bottom safe areas because `.ignoresSafeArea()` on the
+        // representable zeroes SwiftUI's inherited safe-area proposal on this container.
+        if let windowInsets = view.window?.safeAreaInsets {
+            let neededTop = max(0.0, windowInsets.top - view.safeAreaInsets.top)
+            let neededBottom = max(0.0, windowInsets.bottom - view.safeAreaInsets.bottom)
+            let desired = UIEdgeInsets(top: neededTop, left: 0.0, bottom: neededBottom, right: 0.0)
+            if panelHostingController.additionalSafeAreaInsets != desired {
+                panelHostingController.additionalSafeAreaInsets = desired
+            }
+        }
+
+        if activeAnimator == nil {
+            applyProgressImmediate(committedProgress)
+        }
+    }
+
+    func updateConfiguration(
+        panelContent: PanelContent,
+        drawerWidth: CGFloat,
+        isRTL: Bool,
+        scrimOpacity: Double,
+        shadowOpacity: Double,
+        designProfile: AntigravityDesignProfile,
+        onTapScrim: @escaping () -> Void
+    ) {
+        let geometryChanged = abs(self.drawerWidth - drawerWidth) > 0.5 || self.isRTL != isRTL
+        let appearanceChanged = abs(self.maxScrimOpacity - CGFloat(scrimOpacity)) > 0.001
+            || abs(self.maxShadowOpacity - CGFloat(shadowOpacity)) > 0.001
+            || self.isRTL != isRTL
+        self.drawerWidth = drawerWidth
+        self.isRTL = isRTL
+        self.maxScrimOpacity = CGFloat(scrimOpacity)
+        self.maxShadowOpacity = CGFloat(shadowOpacity)
+        self.designProfile = designProfile
+        self.onTapScrim = onTapScrim
+
+        panelHostingController.rootView = Self.wrappedRootView(panelContent, designProfile: designProfile)
+
+        if isViewLoaded {
+            panelContainerView.backgroundColor = UIColor(AntigravityTheme.surfaceSheet)
+            if appearanceChanged {
+                updateShadowGradientAppearance()
+                if activeAnimator == nil {
+                    applyProgressImmediate(committedProgress)
+                }
+            }
+            if geometryChanged {
+                view.setNeedsLayout()
+            }
+        }
+    }
+
+    var liveVisualProgress: CGFloat {
+        guard isViewLoaded else { return committedProgress }
+        if activeAnimator != nil,
+           let presentationLayer = panelContainerView.layer.presentation() {
+            let tx = presentationLayer.affineTransform().tx
+            let originX = slideOriginX
+            if abs(originX) > 1.0 {
+                let derived = 1.0 - (tx / originX)
+                return min(max(derived, 0.0), 1.0)
+            }
+        }
+        return committedProgress
+    }
+
+    func beginInteractiveDrag(fallbackProgress: CGFloat) -> CGFloat {
+        animationGeneration &+= 1
+        let startProgress = (activeAnimator != nil)
+            ? liveVisualProgress
+            : (isSettledClosed ? min(max(fallbackProgress, 0.0), 1.0) : committedProgress)
+        stopActiveAnimator()
+        isSettledClosed = false
+        committedProgress = startProgress
+        applyVisibilityAndAccessibility()
+        applyProgressImmediate(startProgress)
+        return startProgress
+    }
+
+    func setInteractiveProgress(_ progress: CGFloat) {
+        let clamped = min(max(progress, 0.0), 1.0)
+        if isSettledClosed {
+            isSettledClosed = false
+            applyVisibilityAndAccessibility()
+        }
+        committedProgress = clamped
+        applyProgressImmediate(clamped)
+    }
+
+    func syncImmediate(progress: CGFloat, isSettledClosed: Bool) {
+        animationGeneration &+= 1
+        stopActiveAnimator()
+        self.committedProgress = min(max(progress, 0.0), 1.0)
+        self.isSettledClosed = isSettledClosed
+        applyVisibilityAndAccessibility()
+        applyProgressImmediate(self.committedProgress)
+    }
+
+    func animate(
+        toOpen: Bool,
+        initialVelocity: CGFloat,
+        reduceMotion: Bool,
+        completion: @escaping @MainActor (Bool) -> Void
+    ) {
+        animationGeneration &+= 1
+        let gen = animationGeneration
+        let startProgress = liveVisualProgress
+        stopActiveAnimator()
+
+        isSettledClosed = false
+        applyVisibilityAndAccessibility()
+        applyProgressImmediate(startProgress)
+
+        let targetProgress: CGFloat = toOpen ? 1.0 : 0.0
+        committedProgress = targetProgress
+
+        let animator: UIViewPropertyAnimator
+        if reduceMotion {
+            animator = UIViewPropertyAnimator(
+                duration: toOpen ? 0.18 : 0.16,
+                curve: .easeOut
+            )
+        } else {
+            let clampedVelocity = min(max(initialVelocity, -14.0), 14.0)
+            let timing = UISpringTimingParameters(
+                duration: toOpen ? 0.34 : 0.28,
+                bounce: toOpen ? 0.02 : 0.0,
+                initialVelocity: CGVector(dx: clampedVelocity, dy: 0.0)
+            )
+            animator = UIViewPropertyAnimator(duration: 0.0, timingParameters: timing)
+        }
+
+        let targetTransform = panelTransform(for: targetProgress)
+        let targetScrimAlpha = maxScrimOpacity * targetProgress
+        let targetShadowOpacity = Float(targetProgress)
+
+        animator.addAnimations { [weak self] in
+            guard let self else { return }
+            self.panelContainerView.transform = targetTransform
+            self.scrimView.alpha = targetScrimAlpha
+        }
+        animator.addCompletion { [weak self] position in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.activeAnimator === animator {
+                    self.activeAnimator = nil
+                }
+                guard self.animationGeneration == gen else {
+                    completion(false)
+                    return
+                }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.shadowStripLayer.opacity = targetShadowOpacity
+                CATransaction.commit()
+                completion(position == .end)
+            }
+        }
+
+        // Sync gradient strip opacity on CA without forcing a SwiftUI re-render.
+        let shadowAnim = CABasicAnimation(keyPath: "opacity")
+        shadowAnim.fromValue = shadowStripLayer.presentation()?.opacity ?? shadowStripLayer.opacity
+        shadowAnim.toValue = targetShadowOpacity
+        shadowAnim.duration = toOpen ? 0.24 : 0.20
+        shadowAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        shadowStripLayer.opacity = targetShadowOpacity
+        shadowStripLayer.add(shadowAnim, forKey: "drawerShadowOpacity")
+
+        activeAnimator = animator
+        animator.startAnimation()
+    }
+
+    func teardown() {
+        animationGeneration &+= 1
+        stopActiveAnimator()
+    }
+
+    private var slideOriginX: CGFloat {
+        let width = panelContainerView.bounds.width > 0 ? panelContainerView.bounds.width : drawerWidth
+        return isRTL ? width : -width
+    }
+
+    private func panelTransform(for progress: CGFloat) -> CGAffineTransform {
+        let clamped = min(max(progress, 0.0), 1.0)
+        return CGAffineTransform(translationX: slideOriginX * (1.0 - clamped), y: 0.0)
+    }
+
+    private func applyProgressImmediate(_ progress: CGFloat) {
+        guard isViewLoaded else { return }
+        let clamped = min(max(progress, 0.0), 1.0)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shadowStripLayer.removeAnimation(forKey: "drawerShadowOpacity")
+        panelContainerView.transform = panelTransform(for: clamped)
+        scrimView.alpha = isSettledClosed ? 0.0 : (maxScrimOpacity * clamped)
+        shadowStripLayer.opacity = isSettledClosed ? 0.0 : Float(clamped)
+        CATransaction.commit()
+    }
+
+    private func applyVisibilityAndAccessibility() {
+        guard isViewLoaded else { return }
+        overlayContainer.isSettledClosed = isSettledClosed
+        scrimView.isHidden = isSettledClosed
+        scrimDismissTargetView.isHidden = isSettledClosed
+        scrimDismissTargetView.isAccessibilityElement = !isSettledClosed
+        scrimDismissTargetView.accessibilityIdentifier = isSettledClosed ? nil : "sidebar-drawer-scrim"
+        scrimDismissTargetView.accessibilityElementsHidden = isSettledClosed
+        panelContainerView.isHidden = isSettledClosed
+        panelContainerView.accessibilityElementsHidden = isSettledClosed
+    }
+
+    private func updateShadowGradientAppearance() {
+        shadowStripLayer.startPoint = CGPoint(x: isRTL ? 1.0 : 0.0, y: 0.5)
+        shadowStripLayer.endPoint = CGPoint(x: isRTL ? 0.0 : 1.0, y: 0.5)
+        shadowStripLayer.colors = [
+            UIColor.black.withAlphaComponent(maxShadowOpacity).cgColor,
+            UIColor.black.withAlphaComponent(maxShadowOpacity * 0.35).cgColor,
+            UIColor.clear.cgColor
+        ]
+    }
+
+    private func stopActiveAnimator() {
+        guard let animator = activeAnimator else { return }
+        activeAnimator = nil
+        animator.stopAnimation(true)
+        if animator.state == .stopped {
+            animator.finishAnimation(at: .current)
+        }
+    }
+
+    @objc
+    private func handleScrimTap() {
+        guard !isSettledClosed else { return }
+        onTapScrim()
+    }
+}
+#endif
 
 /// Zero-size leaf observer that isolates `store.isSidebarPresented` tracking from
 /// `AntigravityRootContainerView.pairedShellView` so toggling the drawer never re-evaluates
