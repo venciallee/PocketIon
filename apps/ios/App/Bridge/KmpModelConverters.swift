@@ -25,7 +25,11 @@ enum KmpModelConverters {
 
     @inline(__always)
     private static func nativeArray(_ raw: [String]) -> [String] {
-        raw.map(native)
+        raw.map { element in
+            var copy = element
+            copy.makeContiguousUTF8()
+            return copy
+        }
     }
 
     // MARK: - Error Mapping (KMP -> Swift)

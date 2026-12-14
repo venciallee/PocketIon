@@ -175,6 +175,10 @@ public struct UserPromptContextBubbleView: View {
 
     public var body: some View {
         let base = bubbleContent
+            .onChange(of: stepIndex) { _, _ in
+                if didCopyPrompt { didCopyPrompt = false }
+                if isConfirmingRevert { isConfirmingRevert = false }
+            }
         if onRequestRevert != nil && parentOpenImagePreview != nil && parentInspectArtifact != nil {
             // Fast path inside `CascadeChatViewController`: all modals are hoisted to one root host
             // so scrolling through dozens of user bubbles registers zero per-cell presentation anchors.
@@ -236,10 +240,6 @@ public struct UserPromptContextBubbleView: View {
                         RemoteArtifactPreviewSheet(uri: uri, store: store)
                     }
                 }
-        }
-        .onChange(of: stepIndex) { _, _ in
-            if didCopyPrompt { didCopyPrompt = false }
-            if isConfirmingRevert { isConfirmingRevert = false }
         }
     }
 

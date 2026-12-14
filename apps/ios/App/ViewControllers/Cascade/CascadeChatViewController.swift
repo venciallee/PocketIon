@@ -4043,7 +4043,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
         view.addSubview(collectionView)
 
-        let makeRegistration = { [weak self] () -> UICollectionView.CellRegistration<UICollectionViewCell, String> in
+        func makeRegistration() -> UICollectionView.CellRegistration<UICollectionViewCell, String> {
             UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, itemId in
                 guard let self else {
                     cell.contentConfiguration = nil

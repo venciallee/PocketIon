@@ -10474,8 +10474,8 @@ class CoreDomainStoreTest {
     }
 
     @Test
-    fun loadEarlierHistoryPageStepsBackwardAndPreservesExistingTail() {
-        runBlocking {
+    fun loadEarlierHistoryPageStepsBackwardAndPreservesExistingTail() = runTest {
+        withContext(Dispatchers.Default) {
             val cid = "cascade-paged-earlier-300"
             val offsetMutex = Mutex()
             val requestedOffsets = mutableListOf<Int>()

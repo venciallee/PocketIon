@@ -84,7 +84,7 @@ internal struct MarkdownAgentEmbedCardView: View {
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var resolved: ResolvedEmbedResource?
     @State private var isLoading: Bool
-    @State private var webViewHeight: CGFloat = 260
+    @State private var webViewHeight: CGFloat
     @State private var showFullScreenSheet: Bool = false
     @State private var showSourceCode: Bool = false
     @State private var didCopyPath: Bool = false
@@ -1459,7 +1459,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     /// instead of cold-booting a brand-new WebContent XPC process on every cell scroll-in.
     @MainActor private static let sharedNonPersistentDataStore: WKWebsiteDataStore = .nonPersistent()
 
-    private struct ContentSignature: Equatable {
+    fileprivate struct ContentSignature: Equatable {
         let isDarkMode: Bool
         let scaleToFitWidth: Bool
         let htmlContent: String?
