@@ -1,9 +1,9 @@
 import SwiftUI
 import AntigravityData
 
-/// Reusable Antigravity 2.x Local & Remote Permissions preset card (`Request Review`, `Auto`, `Turbo` locally;
-/// `Request Review`, `Turbo` on remote Cloud sessions).
-/// Mirrors Antigravity Desktop & Web's `This Computer` / `Remote` Settings and per-conversation Permissions selector.
+/// Reusable PocketIon v2 Local & Remote Permissions preset card (Boards `094`, `095`).
+/// Presents `Request Review` (Emerald), `Auto` (Ion Blue), and `Turbo` (Amber) locally,
+/// and `Request Review` / `Turbo` on remote Cloud sessions with monochrome check circles.
 public struct PermissionsPresetListCard: View {
     @Bindable public var store: AntigravitySessionStore
     public var isRemoteOverride: Bool?
@@ -13,6 +13,8 @@ public struct PermissionsPresetListCard: View {
     public var footerTextOverride: String?
     public var isInsideGlassSheet: Bool
     public var onSelectPreset: ((AgentPermissionPreset) -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         store: AntigravitySessionStore,
@@ -63,27 +65,23 @@ public struct PermissionsPresetListCard: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             Group {
                 if isInsideGlassSheet {
-                    presetListStack
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .antigravityGlassSheetCard(cornerRadius: 20)
+                    PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                        presetListStack
+                    }
                 } else {
-                    presetListStack
-                        .background(AntigravityTheme.surfaceSheetGroup)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                        )
+                    PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                        presetListStack
+                    }
                 }
             }
 
             if selectedPreset == .turbo && footerTextOverride == nil {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "exclamationmark.shield")
-                        .font(.system(size: 12, weight: .semibold))
+                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
                         .padding(.top, 1)
                     Text(
                         isGlobalSettings
@@ -94,40 +92,46 @@ public struct PermissionsPresetListCard: View {
                             )
                             : lang.t("Turbo skips command confirmations for this conversation only. Mac/PC global settings stay unchanged.", "Turbo 将跳过当前对话的所有命令审批（仅作用于本对话，不修改主机全局设置）。")
                     )
-                    .font(.system(size: 12, weight: .medium))
+                    .pocketIonFont(.footnote, maxPointSize: 16)
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                .foregroundStyle(AntigravityTheme.statusWaiting)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
+                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                         .fill(AntigravityTheme.statusWaiting.opacity(0.10))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.22), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                        .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.24), lineWidth: 1)
                 )
-                .padding(.top, 2)
             } else {
-                HStack(alignment: .top, spacing: 5) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .padding(.top, 1.5)
+                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .padding(.top, 1)
                     Text(
                         footerTextOverride ?? (
                             isRemote
-                                ? lang.t("Applies to this conversation. Remote global default is managed in Settings.", "仅作用于当前对话。云端全局默认策略请在设置中修改。")
-                                : lang.t("Applies to this conversation without changing your Mac/PC Settings.", "仅作用于当前对话，不会修改 Mac/PC 全局设置。")
+                                ? lang.t(
+                                    "Applies to this conversation. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
+                                    "仅作用于当前对话。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
+                                )
+                                : lang.t(
+                                    "Applies to this conversation without changing your Mac/PC Settings. Auto is local-only: Cloud conversations offer Request Review or Turbo.",
+                                    "仅作用于当前对话，不会修改 Mac/PC 全局设置。Auto 仅限本机：云端对话提供 Request Review 或 Turbo。"
+                                )
                         )
                     )
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .padding(.leading, 4)
-                .padding(.top, 2)
+                .padding(.horizontal, PocketIonSpacing.s6)
             }
         }
     }
@@ -135,145 +139,185 @@ public struct PermissionsPresetListCard: View {
     private var presetListStack: some View {
         VStack(spacing: 0) {
             ForEach(Array(presets.enumerated()), id: \.element.id) { idx, preset in
-                presetRow(preset)
-                if idx < presets.count - 1 {
-                    Divider()
-                        .overlay(AntigravityTheme.subtleDivider)
-                        .padding(.leading, 60)
-                }
-            }
-        }
-    }
-
-    private func presetRow(_ preset: AgentPermissionPreset) -> some View {
-        let isSelected = (selectedPreset == preset)
-        let isFromSettings = !isGlobalSettings && (preset == globalSettingsPreset)
-        let isRuntimeDefaultBadge = isGlobalSettings && (preset == defaultPreset)
-        let semanticTone = Self.semanticTone(for: preset)
-        let semanticTint = semanticTone.tintColor
-
-        return Button {
-            withAnimation(.snappy(duration: 0.2)) {
-                if isGlobalSettings {
-                    Task {
-                        _ = await store.updateGlobalPermissionPreset(preset, isRemote: isRemote)
-                    }
-                } else {
-                    Task {
-                        _ = await store.updateConversationPermissionPreset(
-                            preset,
-                            for: conversationCascadeId,
-                            isRemoteOverride: isRemote
-                        )
-                    }
-                }
-            }
-            onSelectPreset?(preset)
-        } label: {
-            HStack(spacing: 12) {
-                AntigravityIconBadge(
-                    systemName: preset.semanticIcon.sfSymbolName,
-                    tone: semanticTone
+                let isSelected = (selectedPreset == preset)
+                let showsDefaultBadge = isGlobalSettings ? (preset == defaultPreset) : (preset == globalSettingsPreset)
+                PermissionsPresetRowView(
+                    preset: preset,
+                    isSelected: isSelected,
+                    showsDefaultBadge: showsDefaultBadge,
+                    isGlobalSettings: isGlobalSettings,
+                    lang: lang,
+                    accessibilityId: "\(accessibilityIdPrefix)-\(preset.rawValue)",
+                    onSelect: { selectPreset(preset) }
                 )
+                .equatable()
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(preset.localizedTitle(for: lang))
-                            .font(.system(size: 15.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-
-                        if isFromSettings {
-                            Text(lang.t("From settings", "来自设置"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(AntigravityTheme.inkSecondary.opacity(0.14))
-                                .clipShape(Capsule())
-                        } else if isRuntimeDefaultBadge {
-                            HStack(spacing: 3) {
-                                Text(lang.t("Default", "默认"))
-                                Image(systemName: "info.circle")
-                                    .font(.system(size: 9.5, weight: .medium))
-                            }
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(AntigravityTheme.inkSecondary.opacity(0.14))
-                            .clipShape(Capsule())
-                        }
-
-                        if preset == .turbo {
-                            Text(lang.t("Unrestricted", "高风险"))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.statusWaiting)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(AntigravityTheme.statusWaiting.opacity(0.14))
-                                .clipShape(Capsule())
-                        }
-                    }
-
-                    Text(preset.localizedSummaryDescription(for: lang))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(isSelected ? AntigravityTheme.inkLabel : AntigravityTheme.inkSecondary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 4)
-
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(semanticTint)
+                if idx < presets.count - 1 {
+                    PocketIonInsetDivider()
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .background(
-                isSelected
-                    ? (preset == .turbo ? AntigravityTheme.statusWaiting.opacity(0.09) : AntigravityTheme.surfaceSheetChip.opacity(0.65))
-                    : Color.clear
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("\(accessibilityIdPrefix)-\(preset.rawValue)")
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-        .accessibilityValue(isSelected ? "selected" : "unselected")
+        .animation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion), value: selectedPreset)
     }
 
-    static func semanticTone(for preset: AgentPermissionPreset) -> AntigravityIconTone {
+    private func selectPreset(_ preset: AgentPermissionPreset) {
+        if selectedPreset != preset {
+            AntigravityHaptics.selection()
+        }
+        Task {
+            if isGlobalSettings {
+                _ = await store.updateGlobalPermissionPreset(preset, isRemote: isRemote)
+            } else {
+                _ = await store.updateConversationPermissionPreset(
+                    preset,
+                    for: conversationCascadeId,
+                    isRemoteOverride: isRemote
+                )
+            }
+        }
+        onSelectPreset?(preset)
+    }
+
+    /// Closed 7-slot semantic Risk Ramp (Board 001 / Boards 094 & 095):
+    /// Request Review = Emerald, Auto = Ion Blue, Turbo = Amber.
+    static func semanticSlot(for preset: AgentPermissionPreset) -> PocketIonAccentSlot {
         switch preset {
         case .requestReview:
-            return .teal
+            return .emerald
         case .defaultPolicy:
-            return .indigo
+            return .violet
         case .auto:
             return .ionBlue
         case .turbo:
             return .amber
         case .inheritGlobal:
-            return .obsidian
+            return .neutral
         }
     }
 
-    static func semanticTint(for preset: AgentPermissionPreset) -> Color {
-        semanticTone(for: preset).tintColor
+    static func localizedSubtitle(for preset: AgentPermissionPreset, language: AppLanguage) -> String {
+        switch preset {
+        case .auto:
+            return language.t(
+                "Sandboxed, agent decides the rest.",
+                "沙箱隔离，由代理自动判断其余命令。"
+            )
+        default:
+            return preset.localizedSummaryDescription(for: language)
+        }
     }
 }
 
-/// Compact native iOS sheet for selecting `Remote Permissions` / `Permissions` directly from the composer shield button.
+/// Equatable permission preset row conforming to Board 005 (`16 | 34 | 12 | x=62`) and Boards 094/095
+/// monochrome `26×26pt` solid selection circle.
+private struct PermissionsPresetRowView: View, Equatable {
+    let preset: AgentPermissionPreset
+    let isSelected: Bool
+    let showsDefaultBadge: Bool
+    let isGlobalSettings: Bool
+    let lang: AppLanguage
+    let accessibilityId: String
+    let onSelect: () -> Void
+
+    nonisolated static func == (lhs: PermissionsPresetRowView, rhs: PermissionsPresetRowView) -> Bool {
+        lhs.preset == rhs.preset
+            && lhs.isSelected == rhs.isSelected
+            && lhs.showsDefaultBadge == rhs.showsDefaultBadge
+            && lhs.isGlobalSettings == rhs.isGlobalSettings
+            && lhs.lang == rhs.lang
+            && lhs.accessibilityId == rhs.accessibilityId
+    }
+
+    var body: some View {
+        let slot = PermissionsPresetListCard.semanticSlot(for: preset)
+
+        Button(action: onSelect) {
+            HStack(alignment: .center, spacing: PocketIonSpacing.rowLeadToTextGap) {
+                AntigravityIconBadge(
+                    systemName: preset.semanticIcon.sfSymbolName,
+                    slot: slot
+                )
+
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        Text(preset.localizedTitle(for: lang))
+                            .font(.system(size: 16.5, weight: .bold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+
+                        if showsDefaultBadge {
+                            HStack(spacing: 3) {
+                                Text(lang.t("Default", "默认"))
+                                if isGlobalSettings {
+                                    Image(systemName: "info.circle")
+                                        .font(.system(size: 10, weight: .medium))
+                                }
+                            }
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, PocketIonSpacing.s8)
+                            .frame(height: 22)
+                            .background(AntigravityTheme.surfaceWell, in: Capsule())
+                        }
+
+                        if preset == .turbo {
+                            Text(lang.t("Unrestricted", "无限制"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, PocketIonSpacing.s8)
+                                .frame(height: 22)
+                                .background(AntigravityTheme.statusWaiting.opacity(0.14), in: Capsule())
+                        }
+                    }
+
+                    Text(PermissionsPresetListCard.localizedSubtitle(for: preset, language: lang))
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineSpacing(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                ZStack {
+                    if isSelected {
+                        Circle()
+                            .fill(AntigravityTheme.monochromeCTABackground)
+                            .frame(width: 26, height: 26)
+                            .overlay {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
+                            }
+                    }
+                }
+                .frame(width: 26, height: 26)
+            }
+            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
+            .padding(.vertical, PocketIonSpacing.s14)
+            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            .background(
+                isSelected
+                    ? (preset == .turbo
+                        ? AntigravityTheme.statusWaiting.opacity(0.08)
+                        : AntigravityTheme.surfaceBubble.opacity(0.60))
+                    : Color.clear
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityId)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityValue(isSelected ? "selected" : "unselected")
+    }
+}
+
+/// Native iOS sheet for selecting `Permissions` / `Remote Permissions` (Boards `094`, `095`).
 public struct PermissionsSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isRemoteOverride: Bool?
@@ -314,34 +358,28 @@ public struct PermissionsSheetView: View {
         if resolvedIsRemote {
             return lang.t("Remote Permissions", "远程权限")
         }
-        if !resolvedCascadeId.isEmpty && store.hasConversationPermissionOverride(for: resolvedCascadeId, isRemoteOverride: false) {
-            return lang.t("This Conversation", "当前对话权限")
-        }
         return lang.t("Permissions", "权限设置")
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Text(headerTitle)
-                    .font(.system(size: 17.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-
-                HStack {
-                    Spacer()
-                    AntigravityGlassCapsuleButton(
-                        title: lang.t("Done", "完成"),
-                        foregroundColor: AntigravityTheme.inkReading,
-                        accessibilityIdentifier: "btn-permissions-done"
-                    ) {
-                        onDismiss?()
-                    }
+            PocketIonSheetHeaderBar(
+                title: headerTitle,
+                horizontalPadding: PocketIonSpacing.s16
+            ) {
+                EmptyView()
+            } trailing: {
+                PocketIonSheetNestedPillButton(
+                    lang.t("Done", "完成"),
+                    foregroundColor: AntigravityTheme.inkReading,
+                    height: 40,
+                    accessibilityIdentifier: "btn-permissions-done"
+                ) {
+                    onDismiss?()
                 }
             }
-            .frame(height: 44)
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 8)
+            .padding(.top, PocketIonSpacing.s14)
+            .padding(.bottom, PocketIonSpacing.s10)
 
             ScrollView(.vertical, showsIndicators: false) {
                 PermissionsPresetListCard(
@@ -351,11 +389,10 @@ public struct PermissionsSheetView: View {
                     conversationCascadeId: resolvedCascadeId,
                     isInsideGlassSheet: true
                 )
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s6)
+                .padding(.bottom, PocketIonSpacing.s24)
             }
-            .scrollBounceBehavior(.basedOnSize)
             .antigravitySoftVerticalScrollEdges()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -415,7 +452,6 @@ public struct PermissionsPresetPopoverView: View {
 
     public var body: some View {
         ZStack(alignment: .bottom) {
-            // Dimmed New Conversation backdrop (`ios-preset.png`)
             Group {
                 if showHomeBackdrop {
                     VStack {
@@ -429,7 +465,7 @@ public struct PermissionsPresetPopoverView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
                 } else {
-                    Color.black.opacity(0.45).ignoresSafeArea()
+                    AntigravityTheme.sheetScrimOverlay.ignoresSafeArea()
                 }
             }
             .contentShape(Rectangle())
@@ -437,26 +473,25 @@ public struct PermissionsPresetPopoverView: View {
                 onDismiss?()
             }
 
-            VStack(spacing: 12) {
-                // Anchored Popover Card aligned above `🛡 Default ⌄` pill
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(spacing: PocketIonSpacing.s12) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
                     Text(
                         resolvedIsRemote
                             ? lang.t("Remote Permissions", "远程权限")
                             : lang.t("Permissions for this conversation", "当前对话权限")
                     )
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 14)
-                        .padding(.bottom, 4)
+                    .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s14)
+                    .padding(.bottom, PocketIonSpacing.s4)
 
                     ForEach(presets) { preset in
                         let isSelected = (selectedPreset == preset)
-                        let isFromSettings = (preset == globalPreset)
-                        let semanticTone = PermissionsPresetListCard.semanticTone(for: preset)
-                        let semanticTint = semanticTone.tintColor
+                        let isDefault = (preset == globalPreset)
+                        let slot = PermissionsPresetListCard.semanticSlot(for: preset)
                         Button {
+                            AntigravityHaptics.selection()
                             Task {
                                 _ = await store.updateConversationPermissionPreset(
                                     preset,
@@ -466,71 +501,76 @@ public struct PermissionsPresetPopoverView: View {
                             }
                             onDismiss?()
                         } label: {
-                            HStack(alignment: .center, spacing: 12) {
+                            HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
                                 AntigravityIconBadge(
                                     systemName: preset.semanticIcon.sfSymbolName,
-                                    tone: semanticTone
+                                    slot: slot
                                 )
 
                                 VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: PocketIonSpacing.s6) {
                                         Text(preset.localizedTitle(for: lang))
                                             .font(.system(size: 16, weight: .semibold))
-                                            .foregroundStyle(AntigravityTheme.textPrimary)
-                                        if isFromSettings {
-                                            Text(lang.t("From settings", "来自设置"))
+                                            .foregroundStyle(AntigravityTheme.inkReading)
+                                        if isDefault {
+                                            Text(lang.t("Default", "默认"))
                                                 .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(AntigravityTheme.textSecondary)
-                                                .padding(.horizontal, 6)
+                                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                                .padding(.horizontal, PocketIonSpacing.s6)
                                                 .padding(.vertical, 2)
-                                                .background(AntigravityTheme.textSecondary.opacity(0.16))
-                                                .clipShape(Capsule())
+                                                .background(AntigravityTheme.surfaceWell, in: Capsule())
                                         }
                                         if preset == .turbo {
-                                            Text(lang.t("Unrestricted", "高风险"))
+                                            Text(lang.t("Unrestricted", "无限制"))
                                                 .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(AntigravityTheme.statusWaiting)
-                                                .padding(.horizontal, 6)
+                                                .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                                                .padding(.horizontal, PocketIonSpacing.s6)
                                                 .padding(.vertical, 2)
-                                                .background(AntigravityTheme.statusWaiting.opacity(0.14))
-                                                .clipShape(Capsule())
+                                                .background(AntigravityTheme.statusWaiting.opacity(0.14), in: Capsule())
                                         }
                                     }
-                                    Text(preset.localizedSummaryDescription(for: lang))
-                                        .font(.system(size: 13.5, weight: .regular))
-                                        .foregroundStyle(AntigravityTheme.textSecondary)
+                                    Text(PermissionsPresetListCard.localizedSubtitle(for: preset, language: lang))
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(AntigravityTheme.inkSecondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
                                 if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(semanticTint)
+                                    Circle()
+                                        .fill(AntigravityTheme.monochromeCTABackground)
+                                        .frame(width: 24, height: 24)
+                                        .overlay {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 11.5, weight: .bold))
+                                                .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
+                                        }
                                 }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, PocketIonSpacing.s14)
+                            .padding(.vertical, PocketIonSpacing.s12)
                             .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
                                     .fill(
                                         isSelected
-                                            ? (preset == .turbo ? AntigravityTheme.statusWaiting.opacity(0.10) : AntigravityTheme.surfaceSheetChip)
+                                            ? (preset == .turbo
+                                                ? AntigravityTheme.statusWaiting.opacity(0.10)
+                                                : AntigravityTheme.surfaceBubble)
                                             : Color.clear
                                     )
                             )
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, PocketIonSpacing.s8)
                         .accessibilityIdentifier("preset-option-\(preset.rawValue)")
                     }
 
-                    Divider()
-                        .overlay(AntigravityTheme.subtleDivider)
-                        .padding(.top, 4)
+                    PocketIonInsetDivider(leadingInset: 0)
+                        .padding(.top, PocketIonSpacing.s4)
 
                     Button {
+                        AntigravityHaptics.selection()
                         if let onOpenSettings {
                             onOpenSettings()
                         } else {
@@ -541,24 +581,24 @@ public struct PermissionsPresetPopoverView: View {
                         HStack {
                             Text(lang.t("Default for new turns: Settings › Permissions", "新对话默认权限：设置 › 权限"))
                                 .font(.system(size: 13.5, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .multilineTextAlignment(.leading)
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
+                                .foregroundStyle(AntigravityTheme.inkMuted)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.vertical, PocketIonSpacing.s12)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("preset-settings-footer")
                 }
-                .frame(maxWidth: 324)
-                .antigravityLiquidGlassPopover(cornerRadius: 24)
+                .frame(maxWidth: PocketIonSpacing.drawerWidthPt)
+                .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.popover)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, PocketIonSpacing.s14)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("permissions-preset-popover")
 
@@ -570,8 +610,8 @@ public struct PermissionsPresetPopoverView: View {
                         language: lang,
                         permissionPreset: selectedPreset
                     )
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.bottom, PocketIonSpacing.s10)
                 }
             }
         }
@@ -652,7 +692,7 @@ public struct SlashCommandMenuOverlayView: View {
                 if showHomeBackdrop {
                     AntigravityTheme.canvasObsidian.ignoresSafeArea()
                 } else {
-                    Color.black.opacity(0.45).ignoresSafeArea()
+                    AntigravityTheme.sheetScrimOverlay.ignoresSafeArea()
                 }
             }
             .contentShape(Rectangle())
@@ -660,7 +700,7 @@ public struct SlashCommandMenuOverlayView: View {
                 onDismiss?()
             }
 
-            VStack(spacing: 12) {
+            VStack(spacing: PocketIonSpacing.s12) {
                 Group {
                     if store.isVerificationMode {
                         slashMenuCardContent
@@ -671,8 +711,8 @@ public struct SlashCommandMenuOverlayView: View {
                         .frame(maxHeight: 460)
                     }
                 }
-                .antigravityLiquidGlassPopover(cornerRadius: 24)
-                .padding(.horizontal, 14)
+                .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.menu)
+                .padding(.horizontal, PocketIonSpacing.s14)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("slash-menu-card")
 
@@ -683,8 +723,8 @@ public struct SlashCommandMenuOverlayView: View {
                         draftText: "/",
                         language: lang
                     )
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.bottom, PocketIonSpacing.s10)
                 }
             }
         }
@@ -692,16 +732,17 @@ public struct SlashCommandMenuOverlayView: View {
     }
 
     private var slashMenuCardContent: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
             Text(lang.t("Actions", "快捷指令"))
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
+                .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s14)
 
             ForEach(Array(actionItems.enumerated()), id: \.element.cmd) { idx, item in
                 let isHighlighted = (idx == 0)
                 Button {
+                    AntigravityHaptics.selection()
                     if let onSelectCommand {
                         onSelectCommand(item.cmd)
                     } else if store.activeRoute == .tabRoot {
@@ -711,48 +752,45 @@ public struct SlashCommandMenuOverlayView: View {
                     }
                     onDismiss?()
                 } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "slash.circle")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(isHighlighted ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(isHighlighted ? AntigravityTheme.surfaceSheetSelectionWash : AntigravityTheme.surfaceSheetChip)
-                            )
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: PocketIonSpacing.s12) {
+                        AntigravityIconBadge(
+                            systemName: "slash.circle",
+                            slot: isHighlighted ? .ionBlue : .neutral
+                        )
+                        VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                             Text(item.cmd)
                                 .font(.system(size: 15.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.textPrimary)
+                                .foregroundStyle(AntigravityTheme.inkReading)
                             Text(item.desc)
                                 .font(.system(size: 13))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .lineLimit(1)
                         }
                         Spacer()
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, PocketIonSpacing.s12)
                     .padding(.vertical, 9)
                     .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isHighlighted ? AntigravityTheme.surfaceSheetChip : Color.clear)
+                        RoundedRectangle(cornerRadius: PocketIonRadii.iconBadge, style: .continuous)
+                            .fill(isHighlighted ? AntigravityTheme.surfaceBubble : Color.clear)
                     )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, PocketIonSpacing.s8)
                 .accessibilityIdentifier("slash-item-\(item.cmd.dropFirst())")
             }
 
             if !skillItems.isEmpty {
                 Text(lang.t("Skills", "技能"))
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
+                    .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s6)
 
                 ForEach(skillItems, id: \.cmd) { item in
                     Button {
+                        AntigravityHaptics.selection()
                         if let onSelectCommand {
                             onSelectCommand(item.cmd)
                         } else if store.activeRoute == .tabRoot {
@@ -762,37 +800,33 @@ public struct SlashCommandMenuOverlayView: View {
                         }
                         onDismiss?()
                     } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "cube")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(AntigravityTheme.surfaceSheetChip)
-                                )
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: PocketIonSpacing.s12) {
+                            AntigravityIconBadge(
+                                systemName: "cube",
+                                slot: .cyan
+                            )
+                            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                                 Text(item.cmd)
                                     .font(.system(size: 15.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(AntigravityTheme.textPrimary)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
                                 Text(item.desc)
                                     .font(.system(size: 13))
-                                    .foregroundStyle(AntigravityTheme.textSecondary)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
                                     .lineLimit(1)
                             }
                             Spacer()
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, PocketIonSpacing.s12)
                         .padding(.vertical, 9)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, PocketIonSpacing.s8)
                     .accessibilityIdentifier("slash-skill-\(item.cmd.dropFirst())")
                 }
             }
         }
-        .padding(.bottom, 10)
+        .padding(.bottom, PocketIonSpacing.s10)
     }
 }
 
@@ -805,39 +839,39 @@ func dockedBackdropComposerBar(
     language: AppLanguage = .english,
     permissionPreset: AgentPermissionPreset = .requestReview
 ) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 14) {
+    VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+        HStack(spacing: PocketIonSpacing.s14) {
             Text("ledger-svc")
                 .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
             Text("main")
                 .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
             Spacer()
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, PocketIonSpacing.s6)
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
             Text(draftText ?? language.t("Ask anything, @ to mention, / for actions", "输入任何问题，@ 引用上下文，/ 使用快捷指令"))
                 .font(.system(size: 16, weight: draftText != nil ? .medium : .regular))
-                .foregroundStyle(draftText != nil ? AntigravityTheme.textPrimary : AntigravityTheme.textSecondary.opacity(0.65))
-                .padding(.horizontal, 4)
+                .foregroundStyle(draftText != nil ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary.opacity(0.65))
+                .padding(.horizontal, PocketIonSpacing.s4)
 
-            HStack(spacing: 10) {
+            HStack(spacing: PocketIonSpacing.s10) {
                 Image(systemName: "plus")
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(highlightAdd ? AntigravityTheme.textPrimary : AntigravityTheme.textSecondary)
+                    .foregroundStyle(highlightAdd ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(highlightAdd ? AntigravityTheme.surfaceElevated : Color.clear))
+                    .background(Circle().fill(highlightAdd ? AntigravityTheme.surfaceWell : Color.clear))
 
-                HStack(spacing: 4) {
+                HStack(spacing: PocketIonSpacing.s4) {
                     Text("Gemini 4 Neon")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textBody)
+                        .foregroundStyle(AntigravityTheme.inkLabel)
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
 
                 Spacer()
@@ -848,8 +882,8 @@ func dockedBackdropComposerBar(
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(
                                 permissionPreset == .turbo
-                                    ? AntigravityTheme.statusWaiting
-                                    : AntigravityTheme.textPrimary
+                                    ? PocketIonAccentSlot.amber.textColor
+                                    : AntigravityTheme.inkReading
                             )
                     }
                     Text(permissionPreset.localizedTitle(for: language))
@@ -859,45 +893,45 @@ func dockedBackdropComposerBar(
                             .font(.system(size: 10, weight: .semibold))
                     }
                 }
-                .foregroundStyle(highlightPermissions ? AntigravityTheme.textPrimary : AntigravityTheme.textSecondary)
-                .padding(.horizontal, highlightPermissions ? 12 : 4)
+                .foregroundStyle(highlightPermissions ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
+                .padding(.horizontal, highlightPermissions ? PocketIonSpacing.s12 : PocketIonSpacing.s4)
                 .frame(height: 34)
                 .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(highlightPermissions ? AntigravityTheme.surfaceElevated : Color.clear)
+                    Capsule()
+                        .fill(highlightPermissions ? AntigravityTheme.surfaceWell : Color.clear)
                 )
 
                 Circle()
-                    .fill(draftText != nil ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.surfaceElevated)
+                    .fill(draftText != nil ? AntigravityTheme.monochromeCTABackground : AntigravityTheme.surfaceWell)
                     .frame(width: 36, height: 36)
                     .overlay(
                         Group {
                             if draftText != nil {
                                 Image(systemName: "arrow.right")
                                     .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
+                                    .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
                             }
                         }
                     )
             }
         }
-        .padding(12)
+        .padding(PocketIonSpacing.s12)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.composer, style: .continuous)
                 .fill(AntigravityTheme.surfaceObsidian)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: PocketIonRadii.composer, style: .continuous)
                 .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
         )
     }
-    .padding(10)
+    .padding(PocketIonSpacing.s10)
     .background(
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
+        RoundedRectangle(cornerRadius: PocketIonRadii.dock, style: .continuous)
             .fill(AntigravityTheme.surfaceCard)
     )
     .overlay(
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
+        RoundedRectangle(cornerRadius: PocketIonRadii.dock, style: .continuous)
             .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
     )
 }
