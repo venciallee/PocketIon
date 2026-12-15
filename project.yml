@@ -37,6 +37,8 @@ targets:
         excludes:
           - "**/*Bundle*"
           - "**/Info.plist"
+      - path: assets/vendor/mermaid.min.js
+        buildPhase: resources
     dependencies:
       - package: AntigravityData
       - framework: shared/umbrella/build/XCFrameworks/debug/AntigravityShared.xcframework

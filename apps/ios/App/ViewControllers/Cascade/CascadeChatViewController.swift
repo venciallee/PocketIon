@@ -86,6 +86,7 @@ public struct CascadeChatViewController: View {
     @State private var isLoadingOlderMessages: Bool = false
     @State private var isPullRefreshing: Bool = false
     @State private var hasSettledInitialScroll: Bool = false
+    @State private var idlePreloadedCascadeId: String? = nil
     @State private var anchoredCascadeId: String? = nil
     @State private var scrollOverlayState = ChatScrollOverlayState()
     @State private var scrollBookkeeping = ChatScrollBookkeeping()
@@ -1481,6 +1482,54 @@ public struct CascadeChatViewController: View {
                                 }
                                 try? await Task.sleep(nanoseconds: intervalNs)
                             }
+                        }
+                        .task(id: "\(store.activeCascadeId)|\(hasSettledInitialScroll)|\(hasUnloadedServerHistoryPrefix)|\(hiddenPrefixCount)|\(store.isCascadeStreaming)") {
+                            let targetCid = store.activeCascadeId
+                            guard !targetCid.isEmpty else { return }
+                            let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
+                            let eligibleNow = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+                                hasSettledInitialScroll: hasSettledInitialScroll,
+                                hiddenPrefixCount: hiddenPrefixCount,
+                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                firstStepIndex: firstStepIdx,
+                                isCascadeStreaming: store.isCascadeStreaming,
+                                isLoadingSteps: store.isLoadingSteps,
+                                isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+                                isLoadingOlderMessages: isLoadingOlderMessages,
+                                isPullRefreshing: isPullRefreshing,
+                                isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+                                isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+                                isLowPowerMode: store.isLowPowerModeEnabled,
+                                isVerificationMode: store.isVerificationMode,
+                                isCloudSession: isActiveSessionCloud,
+                                hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
+                                failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                            )
+                            guard eligibleNow else { return }
+                            try? await Task.sleep(nanoseconds: ChatEarlierServerHistoryAutoLoadPolicy.idlePreloadDelayNanoseconds)
+                            guard !Task.isCancelled, store.activeCascadeId == targetCid else { return }
+                            let settledFirstIdx = store.activeSteps.first?.stepIndex ?? 0
+                            let stillEligible = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+                                hasSettledInitialScroll: hasSettledInitialScroll,
+                                hiddenPrefixCount: hiddenPrefixCount,
+                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                firstStepIndex: settledFirstIdx,
+                                isCascadeStreaming: store.isCascadeStreaming,
+                                isLoadingSteps: store.isLoadingSteps,
+                                isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+                                isLoadingOlderMessages: isLoadingOlderMessages,
+                                isPullRefreshing: isPullRefreshing,
+                                isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+                                isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+                                isLowPowerMode: store.isLowPowerModeEnabled,
+                                isVerificationMode: store.isVerificationMode,
+                                isCloudSession: isActiveSessionCloud,
+                                hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
+                                failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                            )
+                            guard stillEligible else { return }
+                            idlePreloadedCascadeId = targetCid
+                            store.loadFullHistoryForCascade(targetCid, silentBackgroundPreload: true)
                         }
                     }
 

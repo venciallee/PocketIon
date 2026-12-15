@@ -26,65 +26,26 @@ public struct AutomationDetailView: View {
         self.onEdit = onEdit
     }
 
-    private var item: AutomationItem {
+    private var resolvedItem: AutomationItem? {
         if let automationId,
            let match = store.automations.first(where: { $0.id == automationId }) {
             return match
         }
-        if let selected = store.selectedAutomation {
-            return selected
-        }
-        return AutomationItem(
-            id: "auto-nightly-audit",
-            title: "Nightly dependency audit",
-            projectSlug: "ledger-svc",
-            scheduleSummary: "ledger-svc · Daily at 02:00 · Flash",
-            section: .scheduled,
-            nextRunText: "Tonight, 2:00 AM (GMT+8:00)",
-            lastRunText: "Succeeded · 22h ago",
-            prompt: "Check go.mod for outdated or vulnerable modules. Open a PR for patch bumps only and summarize the rest.",
-            modelLabel: "Flash",
-            repeatsLabel: "Every day · 2:00 AM",
-            timeLabel: "2:00 AM",
-            timezoneLabel: "GMT+8:00",
-            recentRuns: [
-                AutomationRunRecord(
-                    id: "run-1",
-                    status: .succeeded,
-                    relativeTimeLabel: "22h ago",
-                    summaryText: "No vulnerable modules · 2 patch bumps",
-                    cascadeId: "cas-rate-limiter"
-                ),
-                AutomationRunRecord(
-                    id: "run-2",
-                    status: .needsReview,
-                    relativeTimeLabel: "2d ago",
-                    summaryText: "PR for golang.org/x/net waiting",
-                    cascadeId: "cas-flaky-settlement"
-                ),
-                AutomationRunRecord(
-                    id: "run-3",
-                    status: .failed,
-                    relativeTimeLabel: "3d ago",
-                    summaryText: "Google sign-in expired",
-                    cascadeId: nil
-                )
-            ]
-        )
+        return store.selectedAutomation
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
 
-    private var isPaused: Bool {
+    private func isPaused(_ item: AutomationItem) -> Bool {
         item.section == .paused || !item.isEnabled
     }
 
-    private var triggerLabel: String {
+    private func triggerLabel(for item: AutomationItem) -> String {
         item.section == .alwaysOn ? lang.t("Always on", "常驻运行") : lang.t("Schedule", "定时触发")
     }
 
-    private var statusBadgeTitle: String {
-        if isPaused {
+    private func statusBadgeTitle(for item: AutomationItem) -> String {
+        if isPaused(item) {
             return lang.t("Paused", "已暂停")
         }
         return item.section == .alwaysOn
@@ -92,184 +53,203 @@ public struct AutomationDetailView: View {
             : lang.t("Scheduled · Active", "定时 · 运行中")
     }
 
-    private var displayNextRun: String {
-        if item.nextRunText == "Paused" {
+    private func displayNextRun(for item: AutomationItem) -> String {
+        if isPaused(item) || item.nextRunText == "Paused" {
             return lang.t("Paused", "已暂停")
-        }
-        if item.nextRunText.contains("GMT") || item.nextRunText.contains("PDT") {
-            return item.nextRunText
         }
         if item.nextRunText == "Tonight, 02:00" {
             return "Tonight, 2:00 AM (GMT+8:00)"
         }
-        return "\(item.nextRunText) (\(item.timezoneLabel))"
+        let tz = item.timezoneLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if tz.isEmpty
+            || item.nextRunText.contains("(")
+            || item.nextRunText.contains("GMT")
+            || item.nextRunText.contains("PDT")
+            || item.nextRunText.contains("UTC") {
+            return item.nextRunText
+        }
+        return "\(item.nextRunText) (\(tz))"
     }
 
-    private var displayRepeats: String {
-        if item.repeatsLabel.contains("·") {
-            return item.repeatsLabel
+    private func displayRepeats(for item: AutomationItem) -> String {
+        let base = item.repeatsLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let time = item.timeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty {
+            return time.isEmpty ? lang.t("Scheduled", "定时触发") : time
         }
-        if item.repeatsLabel.caseInsensitiveCompare("Daily") == .orderedSame {
-            return "Every day · 2:00 AM"
+        let lower = base.lowercased()
+        let alreadyHasTimeOrCadence = base.contains("·")
+            || base.contains(":")
+            || lower.contains("am")
+            || lower.contains("pm")
+            || lower.contains("hour")
+            || lower.hasPrefix("every ") && (lower.hasSuffix("m") || lower.hasSuffix("h"))
+            || lower.contains("always")
+            || lower.contains("event")
+            || lower.contains("custom")
+            || lower == "scheduled"
+        if alreadyHasTimeOrCadence || time.isEmpty {
+            return base
         }
-        return "\(item.repeatsLabel) · \(item.timeLabel)"
-    }
-
-    private var displayedRecentRuns: [AutomationRunRecord] {
-        if !item.recentRuns.isEmpty {
-            return item.recentRuns
-        }
-        return [
-            AutomationRunRecord(
-                id: "run-1",
-                status: .succeeded,
-                relativeTimeLabel: "22h ago",
-                summaryText: "No vulnerable modules · 2 patch bumps",
-                cascadeId: item.lastRunCascadeId ?? "cas-rate-limiter"
-            ),
-            AutomationRunRecord(
-                id: "run-2",
-                status: .needsReview,
-                relativeTimeLabel: "2d ago",
-                summaryText: "PR for golang.org/x/net waiting",
-                cascadeId: "cas-flaky-settlement"
-            ),
-            AutomationRunRecord(
-                id: "run-3",
-                status: .failed,
-                relativeTimeLabel: "3d ago",
-                summaryText: "Google sign-in expired",
-                cascadeId: nil
-            )
-        ]
+        return "\(base) · \(time)"
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                headerSection
-                actionButtonsRow
-                promptCard
-                scheduleMetadataCard
-                recentRunsSection
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 28)
-        }
-        .antigravitySoftTopScrollEdge()
-        .safeAreaInset(edge: .top, spacing: 0) {
-            topNavBar
-        }
-        .toolbar {
-            if duoLayout.usesVerticalSystemBar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        if let onEdit {
-                            onEdit(item.id)
+        Group {
+            if let item = resolvedItem {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        headerSection(for: item)
+                        actionButtonsRow(for: item)
+                        promptCard(for: item)
+                        scheduleMetadataCard(for: item)
+                        recentRunsSection(for: item)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
+                }
+                .antigravitySoftTopScrollEdge()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    topNavBar(for: item)
+                }
+                .toolbar {
+                    if duoLayout.usesVerticalSystemBar {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                if let onEdit {
+                                    onEdit(item.id)
+                                } else {
+                                    isPresentingEditSheet = true
+                                }
+                            } label: {
+                                Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+                            }
+                            .accessibilityIdentifier("toolbar-edit-automation")
+                        }
+                        .antigravityDuoToolbarVisibilityPriority(.high)
+
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                store.triggerAutomationNow(item.id)
+                            } label: {
+                                Label(lang.t("Run Now", "立即运行"), systemImage: "play.fill")
+                            }
+                            .accessibilityIdentifier("toolbar-run-automation")
+                        }
+                        .antigravityDuoToolbarVisibilityPriority(.automatic)
+
+                        #if ANTIGRAVITY_IOS27_SDK && os(iOS)
+                        if #available(iOS 27.0, *) {
+                            ToolbarOverflowMenu {
+                                automationOverflowMenuActions(for: item)
+                            }
                         } else {
-                            isPresentingEditSheet = true
+                            ToolbarItem(placement: .primaryAction) {
+                                Menu {
+                                    automationOverflowMenuActions(for: item)
+                                } label: {
+                                    Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+                                }
+                            }
                         }
-                    } label: {
-                        Label(lang.t("Edit", "编辑"), systemImage: "pencil")
+                        #else
+                        ToolbarItem(placement: .primaryAction) {
+                            Menu {
+                                automationOverflowMenuActions(for: item)
+                            } label: {
+                                Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+                            }
+                        }
+                        #endif
                     }
-                    .accessibilityIdentifier("toolbar-edit-automation")
                 }
-                .antigravityDuoToolbarVisibilityPriority(.high)
-
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        store.triggerAutomationNow(item.id)
-                    } label: {
-                        Label(lang.t("Run Now", "立即运行"), systemImage: "play.fill")
-                    }
-                    .accessibilityIdentifier("toolbar-run-automation")
+                .sheet(isPresented: $isPresentingEditSheet) {
+                    AutomationEditSheetView(
+                        store: store,
+                        automationId: item.id,
+                        onDismiss: {
+                            isPresentingEditSheet = false
+                        },
+                        onDeleted: {
+                            isPresentingEditSheet = false
+                            if let onBack {
+                                onBack()
+                            } else {
+                                store.activeRoute = .tabRoot
+                            }
+                        }
+                    )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
                 }
-                .antigravityDuoToolbarVisibilityPriority(.automatic)
-
-                #if ANTIGRAVITY_IOS27_SDK && os(iOS)
-                if #available(iOS 27.0, *) {
-                    ToolbarOverflowMenu {
-                        automationOverflowMenuActions
-                    }
-                } else {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            automationOverflowMenuActions
-                        } label: {
-                            Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+                .alert(
+                    lang.t("Delete Task", "删除任务"),
+                    isPresented: $isShowingDeleteConfirm
+                ) {
+                    Button(lang.t("Delete", "删除"), role: .destructive) {
+                        store.deleteAutomation(item.id)
+                        if let onBack {
+                            onBack()
+                        } else {
+                            store.selectedTab = .automations
+                            store.activeRoute = .tabRoot
                         }
                     }
+                    Button(lang.t("Cancel", "取消"), role: .cancel) {}
+                } message: {
+                    Text(
+                        lang.t(
+                            "Are you sure you want to delete \"\(item.title)\"? Existing conversation history will remain intact.",
+                            "确定要删除“\(item.title)”吗？已有对话记录将保留。"
+                        )
+                    )
                 }
-                #else
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        automationOverflowMenuActions
-                    } label: {
-                        Label(lang.t("Actions", "更多操作"), systemImage: "ellipsis")
+            } else {
+                VStack(spacing: 12) {
+                    Spacer()
+                    Text(lang.t("Automation not found", "未找到该自动化任务"))
+                        .font(.system(size: 15.5, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.textSecondary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    AntigravityFloatingBackBar(
+                        backAccessibilityLabel: lang.t("Back", "返回"),
+                        backAccessibilityIdentifier: "btn-back-automations",
+                        onBack: {
+                            if let onBack {
+                                onBack()
+                            } else {
+                                store.selectedTab = .automations
+                                store.activeRoute = .tabRoot
+                            }
+                        }
+                    ) {
+                        EmptyView()
                     }
                 }
-                #endif
             }
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("automation-detail-screen")
-        .sheet(isPresented: $isPresentingEditSheet) {
-            AutomationEditSheetView(
-                store: store,
-                automationId: item.id,
-                onDismiss: {
-                    isPresentingEditSheet = false
-                },
-                onDeleted: {
-                    isPresentingEditSheet = false
-                    if let onBack {
-                        onBack()
-                    } else {
-                        store.activeRoute = .tabRoot
-                    }
-                }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
-        .alert(
-            lang.t("Delete Task", "删除任务"),
-            isPresented: $isShowingDeleteConfirm
-        ) {
-            Button(lang.t("Delete", "删除"), role: .destructive) {
-                store.deleteAutomation(item.id)
-                if let onBack {
-                    onBack()
-                } else {
-                    store.selectedTab = .automations
-                    store.activeRoute = .tabRoot
-                }
-            }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
-        } message: {
-            Text(
-                lang.t(
-                    "Are you sure you want to delete \"\(item.title)\"? Existing conversation history will remain intact.",
-                    "确定要删除“\(item.title)”吗？已有对话记录将保留。"
-                )
-            )
-        }
     }
 
     @ViewBuilder
-    private var automationOverflowMenuActions: some View {
+    private func automationOverflowMenuActions(for item: AutomationItem) -> some View {
+        let paused = isPaused(item)
         Button {
-            if isPaused {
+            if paused {
                 store.resumeAutomation(item.id)
             } else {
                 store.pauseAutomation(item.id)
             }
         } label: {
             Label(
-                isPaused ? lang.t("Resume", "恢复") : lang.t("Pause", "暂停"),
-                systemImage: isPaused ? "play.circle" : "pause.circle"
+                paused ? lang.t("Resume", "恢复") : lang.t("Pause", "暂停"),
+                systemImage: paused ? "play.circle" : "pause.circle"
             )
         }
         .accessibilityIdentifier("toolbar-pause-automation")
@@ -282,7 +262,7 @@ public struct AutomationDetailView: View {
         .accessibilityIdentifier("toolbar-delete-automation")
     }
 
-    private var topNavBar: some View {
+    private func topNavBar(for item: AutomationItem) -> some View {
         AntigravityFloatingBackBar(
             backAccessibilityLabel: lang.t("Back", "返回"),
             backAccessibilityIdentifier: "btn-back-automations",
@@ -337,8 +317,9 @@ public struct AutomationDetailView: View {
         }
     }
 
-    private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func headerSection(for item: AutomationItem) -> some View {
+        let paused = isPaused(item)
+        return VStack(alignment: .leading, spacing: 10) {
             Text(item.title)
                 .font(.system(size: 29, weight: .bold))
                 .tracking(-0.4)
@@ -348,17 +329,17 @@ public struct AutomationDetailView: View {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(isPaused ? AntigravityTheme.textSecondary : AntigravityTheme.statusDone)
+                        .fill(paused ? AntigravityTheme.textSecondary : AntigravityTheme.statusDone)
                         .frame(width: 7, height: 7)
-                    Text(statusBadgeTitle)
+                    Text(statusBadgeTitle(for: item))
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(isPaused ? AntigravityTheme.textSecondary : AntigravityTheme.statusDone)
+                        .foregroundStyle(paused ? AntigravityTheme.textSecondary : AntigravityTheme.statusDone)
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)
                 .background(
                     Capsule()
-                        .fill(isPaused ? AntigravityTheme.surfaceElevated : AntigravityTheme.statusDone.opacity(0.14))
+                        .fill(paused ? AntigravityTheme.surfaceElevated : AntigravityTheme.statusDone.opacity(0.14))
                 )
                 .accessibilityIdentifier("automation-detail-status-badge")
 
@@ -370,8 +351,9 @@ public struct AutomationDetailView: View {
         }
     }
 
-    private var actionButtonsRow: some View {
-        HStack(spacing: 10) {
+    private func actionButtonsRow(for item: AutomationItem) -> some View {
+        let paused = isPaused(item)
+        return HStack(spacing: 10) {
             Button {
                 store.triggerAutomationNow(item.id)
             } label: {
@@ -389,16 +371,16 @@ public struct AutomationDetailView: View {
             .accessibilityIdentifier("btn-automation-run-now")
 
             Button {
-                if isPaused {
+                if paused {
                     store.resumeAutomation(item.id)
                 } else {
                     store.pauseAutomation(item.id)
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: isPaused ? "play.fill" : "pause")
+                    Image(systemName: paused ? "play.fill" : "pause")
                         .font(.system(size: 12, weight: .bold))
-                    Text(isPaused ? lang.t("Resume", "恢复") : lang.t("Pause", "暂停"))
+                    Text(paused ? lang.t("Resume", "恢复") : lang.t("Pause", "暂停"))
                         .font(.system(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AntigravityTheme.textPrimary)
@@ -415,7 +397,7 @@ public struct AutomationDetailView: View {
         .padding(.top, 2)
     }
 
-    private var promptCard: some View {
+    private func promptCard(for item: AutomationItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(lang.t("PROMPT", "提示词"))
                 .font(.system(size: 11.5, weight: .semibold))
@@ -441,17 +423,17 @@ public struct AutomationDetailView: View {
         .accessibilityIdentifier("automation-detail-prompt-card")
     }
 
-    private var scheduleMetadataCard: some View {
+    private func scheduleMetadataCard(for item: AutomationItem) -> some View {
         VStack(spacing: 0) {
-            metadataRow(label: lang.t("Trigger", "触发方式"), value: triggerLabel)
+            metadataRow(label: lang.t("Trigger", "触发方式"), value: triggerLabel(for: item))
             Divider()
                 .overlay(AntigravityTheme.subtleDivider)
                 .padding(.horizontal, 16)
-            metadataRow(label: lang.t("Repeats", "重复频率"), value: displayRepeats)
+            metadataRow(label: lang.t("Repeats", "重复频率"), value: displayRepeats(for: item))
             Divider()
                 .overlay(AntigravityTheme.subtleDivider)
                 .padding(.horizontal, 16)
-            metadataRow(label: lang.t("Next run", "下次运行"), value: displayNextRun)
+            metadataRow(label: lang.t("Next run", "下次运行"), value: displayNextRun(for: item))
         }
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -480,8 +462,9 @@ public struct AutomationDetailView: View {
         .frame(minHeight: 48)
     }
 
-    private var recentRunsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func recentRunsSection(for item: AutomationItem) -> some View {
+        let runs = item.recentRuns
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(lang.t("RECENT RUNS", "近期运行"))
                     .font(.system(size: 11.5, weight: .semibold))
@@ -496,12 +479,36 @@ public struct AutomationDetailView: View {
             .padding(.top, 2)
 
             VStack(spacing: 0) {
-                ForEach(Array(displayedRecentRuns.enumerated()), id: \.element.id) { idx, run in
-                    recentRunRow(run)
-                    if idx < displayedRecentRuns.count - 1 {
-                        Divider()
-                            .overlay(AntigravityTheme.subtleDivider)
-                            .padding(.leading, 46)
+                if runs.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.textMuted)
+                            .frame(width: 22)
+
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text(lang.t("No runs yet", "暂无运行记录"))
+                                .font(.system(size: 15.5, weight: .medium))
+                                .foregroundStyle(AntigravityTheme.textPrimary)
+                            Text(lang.t("Tap Run Now or wait for the next trigger.", "点击“立即运行”或等待下次触发后显示"))
+                                .font(.system(size: 13.5, weight: .regular))
+                                .foregroundStyle(AntigravityTheme.textSecondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("automation-recent-runs-empty")
+                } else {
+                    ForEach(Array(runs.enumerated()), id: \.element.id) { idx, run in
+                        recentRunRow(run, for: item)
+                        if idx < runs.count - 1 {
+                            Divider()
+                                .overlay(AntigravityTheme.subtleDivider)
+                                .padding(.leading, 46)
+                        }
                     }
                 }
             }
@@ -517,7 +524,7 @@ public struct AutomationDetailView: View {
     }
 
     @ViewBuilder
-    private func recentRunRow(_ run: AutomationRunRecord) -> some View {
+    private func recentRunRow(_ run: AutomationRunRecord, for item: AutomationItem) -> some View {
         let titleColor: Color = {
             switch run.status {
             case .succeeded: return AntigravityTheme.textPrimary
@@ -526,6 +533,13 @@ public struct AutomationDetailView: View {
             case .running: return AntigravityTheme.accentPeriwinkle
             }
         }()
+        let localizedTime = AppLocalizationFormatter.localizeRelativeTime(run.relativeTimeLabel, language: lang)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rowHeader = localizedTime.isEmpty
+            ? run.status.localizedTitle(for: lang)
+            : "\(run.status.localizedTitle(for: lang)) · \(localizedTime)"
+        let targetCascadeId = run.cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasLinkedConversation = (targetCascadeId?.isEmpty == false)
 
         HStack(spacing: 12) {
             Group {
@@ -551,7 +565,7 @@ public struct AutomationDetailView: View {
             .frame(width: 22)
 
             VStack(alignment: .leading, spacing: 2.5) {
-                Text("\(run.status.localizedTitle(for: lang)) · \(AppLocalizationFormatter.localizeRelativeTime(run.relativeTimeLabel, language: lang))")
+                Text(rowHeader)
                     .font(.system(size: 15.5, weight: .medium))
                     .foregroundStyle(titleColor)
                 Text(run.summaryText)
@@ -561,7 +575,7 @@ public struct AutomationDetailView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                if let cid = run.cascadeId, !cid.isEmpty {
+                if let cid = targetCascadeId, !cid.isEmpty {
                     store.selectCascade(cid)
                 }
             }
@@ -585,7 +599,7 @@ public struct AutomationDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("btn-retry-run-\(run.id)")
-            } else {
+            } else if hasLinkedConversation {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.textMuted)
@@ -631,10 +645,9 @@ public struct AutomationEditSheetView: View {
 
         let target = (automationId.flatMap { id in store.automations.first(where: { $0.id == id }) })
             ?? store.selectedAutomation
-        let initialName = target?.title ?? "Nightly dependency audit"
-        let initialPrompt = target?.prompt
-            ?? "Check go.mod for outdated or vulnerable modules. Open a PR for patch bumps only and summarize the rest."
-        let initialProject = target?.projectSlug ?? "ledger-svc"
+        let initialName = target?.title ?? ""
+        let initialPrompt = target?.prompt ?? ""
+        let initialProject = target?.projectSlug ?? ""
         self.isAlwaysOnAutomation = (target?.section == .alwaysOn)
         let initialRepeat: String = {
             let raw = target?.repeatsLabel.lowercased() ?? "every day"

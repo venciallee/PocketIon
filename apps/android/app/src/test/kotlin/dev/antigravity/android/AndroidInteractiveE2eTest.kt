@@ -863,6 +863,29 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc20b_automationDetailWithEmptyRecentRunsShowsHonestEmptyStateAndRealNextRun() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val weekly = coordinator.workspaceStore.state.value.automations.first { it.id == "auto-weekly-flaky" }
+        assertTrue(weekly.recentRuns.isEmpty())
+
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.automations.AutomationDetailScreen(
+                    coordinator = coordinator,
+                    automationId = "auto-weekly-flaky",
+                    onBack = {},
+                    onEdit = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("automation-recent-runs-empty").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("No runs yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Mon, 09:00 (GMT+8:00)").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Google sign-in expired").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun atc21_permissionsPresetPopoverAndSlashMenuInsertAction() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {
@@ -10066,6 +10089,110 @@ class AndroidInteractiveE2eTest {
                     .fetchSemanticsNodes().size,
             )
             composeRule.onNodeWithText("Cancelled pending merge command.", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun homeBranchPickerDefaultsToActiveBranchWithoutRepoDefaultAndResetsOnProjectSwitch() {
+        val storage = dev.antigravity.shared.domain.InMemoryProjectionStorage()
+        val coordinator = AntigravityCoreCoordinator(
+            projectionStorage = storage,
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        val localHost = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "uuid-dev-mac",
+            hostname = "MacBook-Dev",
+            endpointUrl = "https://antigravity.google.com/r/uuid-dev-mac",
+            channel = dev.antigravity.shared.model.RemoteConnectionChannel.CLOUD_RELAY,
+            isOnline = true,
+        )
+        val mainProject = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "demo-main",
+            name = "demo-main",
+            pathDisplay = "~/code/demo-main",
+            workspaceUri = "file:///Users/dev/code/demo-main",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "MacBook-Dev",
+            originInstanceUuid = "uuid-dev-mac",
+            activeBranch = "main",
+        )
+        val developProject = dev.antigravity.shared.model.ProjectWorkspace(
+            id = "demo-develop",
+            name = "demo-develop",
+            pathDisplay = "~/code/demo-develop",
+            workspaceUri = "file:///Users/dev/code/demo-develop",
+            runtime = dev.antigravity.shared.model.ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "MacBook-Dev",
+            originInstanceUuid = "uuid-dev-mac",
+            activeBranch = "develop",
+        )
+        val seededProjects = listOf(mainProject, developProject)
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = localHost,
+            knownHosts = listOf(localHost),
+            userDisplayName = "Dev",
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = seededProjects,
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = mainProject.id,
+        )
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = seededProjects,
+            summaries = emptyList(),
+        )
+        coordinator.isVerificationMode = false
+
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = null,
+                )
+            }
+            composeRule.waitForIdle()
+
+            // Default label shows the repo's actual default branch ("main"), never "Repo default"
+            composeRule.onNodeWithTag("home-branch-picker")
+                .assertIsDisplayed()
+                .assertTextContains("main", substring = false)
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithText("Repo default", substring = true, useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+
+            // Open branch menu: shows "main" and "New worktree", never "Repo default"
+            composeRule.onNodeWithTag("home-branch-picker").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-branch-option-main").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-branch-option-New worktree").assertIsDisplayed()
+            assertEquals(
+                0,
+                composeRule.onAllNodesWithText("Repo default", substring = true, useUnmergedTree = true)
+                    .fetchSemanticsNodes().size,
+            )
+
+            // Pick "New worktree" on demo-main, then switch project to demo-develop -> resets to "develop"
+            composeRule.onNodeWithTag("home-branch-option-New worktree").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-branch-picker")
+                .assertTextContains("New worktree", substring = false)
+
+            composeRule.onNodeWithTag("home-project-picker").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-project-option-demo-develop").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("home-branch-picker")
+                .assertIsDisplayed()
+                .assertTextContains("develop", substring = false)
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }

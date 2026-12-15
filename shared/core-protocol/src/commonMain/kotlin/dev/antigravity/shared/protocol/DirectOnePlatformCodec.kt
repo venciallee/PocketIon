@@ -3,6 +3,8 @@ package dev.antigravity.shared.protocol
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationRunRecord
+import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.CascadeSummary
@@ -1183,6 +1185,37 @@ public object DirectOnePlatformCodec {
             isCron -> if (cronExpr.isNotEmpty()) humanCronSummary(cronExpr) else "Active (Cloud)"
             else -> "Listening"
         }
+        val recentRuns = buildList {
+            if (hasError) {
+                val rel = if (lastFiredMs != null) {
+                    formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
+                } else {
+                    "recently"
+                }
+                add(
+                    AutomationRunRecord(
+                        id = "$triggerId-last-error",
+                        status = AutomationRunStatus.FAILED,
+                        timestampLabel = "Failed · $rel",
+                        summary = "Cloud trigger error ($lastErrorCode)",
+                        canRetry = true,
+                        cascadeId = lastErrorCid ?: interactionId,
+                    )
+                )
+            } else if (lastFiredMs != null) {
+                val rel = formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
+                add(
+                    AutomationRunRecord(
+                        id = "$triggerId-last-run",
+                        status = AutomationRunStatus.SUCCEEDED,
+                        timestampLabel = "Succeeded · $rel",
+                        summary = if (isCron) "Scheduled run completed" else "Event run completed",
+                        canRetry = false,
+                        cascadeId = interactionId,
+                    )
+                )
+            }
+        }
 
         return AutomationItem(
             id = triggerId,
@@ -1206,7 +1239,9 @@ public object DirectOnePlatformCodec {
             isScheduleBuiltin = isCron,
             originInstanceUuid = CLOUD_TRIGGER_ORIGIN_UUID,
             repeatsLabel = scheduleLabel,
+            timeLabel = extractCronTimeLabel(cronExpr),
             timezoneLabel = timeZone,
+            recentRuns = recentRuns,
             optionId = optionId.takeIf { it.isNotEmpty() },
             credentialExpirationTimeEpochMs = credentialExpirationMs,
         )
@@ -2298,6 +2333,46 @@ public object DirectOnePlatformCodec {
             "1-5" -> "Weekdays $timeStr"
             "0,6", "6,0" -> "Weekends $timeStr"
             else -> "Scheduled $timeStr"
+        }
+    }
+
+    internal fun extractCronTimeLabel(cron: String): String {
+        val rawTokens = cron.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val parts = if (rawTokens.firstOrNull()?.let { it.startsWith("CRON_TZ=") || it.startsWith("TZ=") } == true) {
+            rawTokens.drop(1)
+        } else {
+            rawTokens
+        }
+        if (parts.size < 5) return ""
+        val min = parts[0].toIntOrNull() ?: return ""
+        val hour = parts[1].toIntOrNull() ?: return ""
+        if (hour !in 0..23 || min !in 0..59) return ""
+        val amPm = if (hour < 12) "AM" else "PM"
+        val hour12 = when {
+            hour == 0 -> 12
+            hour > 12 -> hour - 12
+            else -> hour
+        }
+        return "$hour12:${min.toString().padStart(2, '0')} $amPm"
+    }
+
+    internal fun extractCronTimezone(cron: String): String {
+        val first = cron.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        return when {
+            first.startsWith("CRON_TZ=") -> first.removePrefix("CRON_TZ=").trim()
+            first.startsWith("TZ=") -> first.removePrefix("TZ=").trim()
+            else -> ""
+        }
+    }
+
+    internal fun formatRunRelativeTimeLabel(epochMs: Long, nowMs: Long): String {
+        if (epochMs <= 0L) return "recently"
+        val diffSec = max(0L, (nowMs - epochMs) / 1000L)
+        return when {
+            diffSec < 60L -> "just now"
+            diffSec < 3600L -> "${diffSec / 60L}m ago"
+            diffSec < 86_400L -> "${diffSec / 3600L}h ago"
+            else -> "${diffSec / 86_400L}d ago"
         }
     }
 

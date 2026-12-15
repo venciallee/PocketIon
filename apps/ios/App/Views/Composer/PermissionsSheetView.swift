@@ -736,7 +736,7 @@ func dockedBackdropComposerBar(
             Text("ledger-svc")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(AntigravityTheme.textSecondary)
-            Text(language.t("Repo default", "仓库默认"))
+            Text("main")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(AntigravityTheme.textSecondary)
             Spacer()

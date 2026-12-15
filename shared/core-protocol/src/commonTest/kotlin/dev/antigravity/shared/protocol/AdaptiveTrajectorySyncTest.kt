@@ -5925,6 +5925,95 @@ class AdaptiveTrajectorySyncTest {
             assertEquals("This Computer", item.projectSlug)
             assertFalse(item.scheduleSummary.contains("11111111-2222"))
             assertEquals("This Computer · Daily 21:00 · Flash", item.scheduleSummary)
+            assertEquals("Daily 21:00", item.repeatsLabel)
+            assertEquals("9:00 PM", item.timeLabel)
+            assertEquals("UTC", item.timezoneLabel)
+            assertTrue(item.recentRuns.isEmpty(), "Empty GetSidecarEvents must not fabricate fake recentRuns")
+        }
+    }
+
+    @Test
+    fun localSidecarGetSidecarEventsSendsSidecarIdAndPopulatesRealRecentRuns() = runTest {
+        withContext(Dispatchers.Default) {
+            val sidecarsJson = """
+                {
+                  "sidecars": [
+                    {
+                      "sidecarId": "review-bug-01aaa3",
+                      "status": "SIDECAR_STATUS_RUNNING",
+                      "config": {
+                        "builtin": "schedule",
+                        "displayName": "Evening Bug Review",
+                        "args": ["CRON_TZ=Asia/Shanghai 30 20 * * *", "agentapi", "new-conversation", "--", "Review bugs every evening"]
+                      },
+                      "userConfig": {
+                        "enabled": true
+                      }
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val eventsJson = """
+                {
+                  "events": [
+                    {
+                      "timestampMs": "1763620000000",
+                      "error": "Host offline during scheduled trigger"
+                    },
+                    {
+                      "timestampMs": "1763625600000",
+                      "payload": {
+                        "newConversation": {
+                          "conversationId": "cas-review-bug-1",
+                          "prompt": "Review bugs every evening"
+                        }
+                      }
+                    }
+                  ]
+                }
+            """.trimIndent()
+            val lock = Mutex()
+            val recordedSidecarEventBodies = mutableListOf<String>()
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/GetSidecars") ->
+                        respond(sidecarsJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/GetSidecarEvents") -> {
+                        val bodyText = (req.body as? io.ktor.http.content.TextContent)?.text
+                            ?: (req.body as? ByteArrayContent)?.bytes()?.decodeToString()
+                            ?: ""
+                        lock.withLock { recordedSidecarEventBodies += bodyText }
+                        respond(eventsJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    }
+                    else ->
+                        respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = "local-dev",
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.DIRECT_HOST,
+                    endpointUrl = "http://127.0.0.1:42100",
+                    isOnline = true,
+                ),
+                httpClientOverride = HttpClient(engine),
+            )
+
+            val automations = client.listAutomations()
+            val item = assertNotNull(automations.firstOrNull { it.id == "review-bug-01aaa3" })
+            assertTrue(lock.withLock { recordedSidecarEventBodies.any { it.contains("review-bug-01aaa3") } })
+            assertEquals("Daily 20:30", item.repeatsLabel)
+            assertEquals("8:30 PM", item.timeLabel)
+            assertEquals("Asia/Shanghai", item.timezoneLabel)
+            assertEquals("cas-review-bug-1", item.lastRunCascadeId)
+            assertEquals(2, item.recentRuns.size)
+            assertEquals(dev.antigravity.shared.model.AutomationRunStatus.SUCCEEDED, item.recentRuns[0].status)
+            assertEquals("cas-review-bug-1", item.recentRuns[0].cascadeId)
+            assertEquals("Review bugs every evening", item.recentRuns[0].summary)
+            assertEquals(dev.antigravity.shared.model.AutomationRunStatus.FAILED, item.recentRuns[1].status)
+            assertEquals("Host offline during scheduled trigger", item.recentRuns[1].summary)
         }
     }
 

@@ -2059,8 +2059,12 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(decodedRawUuid.projectSlug, "This Computer")
         XCTAssertFalse(decodedRawUuid.scheduleSummary.contains("11111111-2222"))
         XCTAssertTrue(decodedRawUuid.scheduleSummary.hasPrefix("This Computer · "))
+        XCTAssertEqual(decodedRawUuid.repeatsLabel, "Daily at 21:00")
+        XCTAssertEqual(decodedRawUuid.timeLabel, "9:00 PM")
+        XCTAssertEqual(decodedRawUuid.timezoneLabel, "UTC")
+        XCTAssertTrue(decodedRawUuid.recentRuns.isEmpty)
 
-        // 5. `GetSidecarEvents` decoding & `ManageSidecar` payload building
+        // 5. `GetSidecarEvents` decoding, real `recentRuns` mapping & `ManageSidecar` payload building
         let eventObj: [String: JSONValue] = [
             "timestampMs": .string("1763625600000"),
             "payload": .object([
@@ -2074,6 +2078,31 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertEqual(decodedEvent.timestampMs, 1_763_625_600_000)
         XCTAssertEqual(decodedEvent.conversationId, "cas-auto-run-99")
         XCTAssertNil(decodedEvent.error)
+
+        let emptyRuns = AntigravityRPCClient.buildRecentRunRecords(
+            sidecarId: "review-bug-01aaa3",
+            events: [],
+            now: fixedNow
+        )
+        XCTAssertTrue(emptyRuns.isEmpty)
+
+        let failedEvent = SidecarRunEvent(
+            timestampMs: 1_763_620_000_000,
+            error: "Host unreachable",
+            conversationId: nil,
+            prompt: nil
+        )
+        let builtRuns = AntigravityRPCClient.buildRecentRunRecords(
+            sidecarId: "review-bug-01aaa3",
+            events: [failedEvent, decodedEvent],
+            now: fixedNow
+        )
+        XCTAssertEqual(builtRuns.count, 2)
+        XCTAssertEqual(builtRuns[0].status, .succeeded)
+        XCTAssertEqual(builtRuns[0].cascadeId, "cas-auto-run-99")
+        XCTAssertEqual(builtRuns[0].summaryText, "Run dependency audit")
+        XCTAssertEqual(builtRuns[1].status, .failed)
+        XCTAssertEqual(builtRuns[1].summaryText, "Host unreachable")
 
         let manageBody = AntigravityRPCClient.buildManageSidecarConfigBody(
             sidecarId: "nightly-audit-a1",

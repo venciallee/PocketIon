@@ -2299,6 +2299,7 @@ public class AntigravityCoreCoordinator(
             try {
                 preemptNonTargetPreloads(keepCascadeId = cascadeId)
                 var consecutiveStreamFailures = 0
+                var consecutiveFallbackPollFailures = 0
                 var lastPersistedCount = chatStore.state.value.stepsByCascadeId[cascadeId]?.size ?: 0
                 var lastPersistMs = currentTimeMillis()
 
@@ -2657,6 +2658,7 @@ public class AntigravityCoreCoordinator(
                             bypassIdleCache = true,
                             preferTailOnly = true,
                         )
+                        consecutiveFallbackPollFailures = 0
                         if (synced.isNotEmpty()) {
                             _liveChatUpdates.tryEmit(
                                 AgentStateLiveUpdate(
@@ -2673,12 +2675,18 @@ public class AntigravityCoreCoordinator(
                     } catch (e: AntigravityRpcError.Unauthorized) {
                         break
                     } catch (_: Throwable) {
+                        consecutiveFallbackPollFailures += 1
                         if (isRelay && resolvedIsCloud && !client.shouldFallbackCloudToDesktopRelay()) {
-                            // `syncStepsInternal` already exhausted 3x backoff retries and surfaced `stepLoadErrorText`.
-                            break
+                            // Keep retrying with bounded backoff while a turn is actively running so a single
+                            // transient Direct Cloud hiccup never kills the live progress loop permanently.
+                            if (!isConversationActivelyRunning(cascadeId) || consecutiveFallbackPollFailures >= 5) {
+                                break
+                            }
+                            delay(minOf(10_000L, 1_500L * consecutiveFallbackPollFailures))
+                            continue
                         }
                         // Back off cleanly on transient poll errors
-                        delay(1_500L)
+                        delay(minOf(6_000L, 1_500L * consecutiveFallbackPollFailures))
                     }
                 }
             } catch (e: CancellationException) {
@@ -4024,6 +4032,9 @@ public class AntigravityCoreCoordinator(
         orchestrationStore.removeQueuedMessage(id = id)
     }
 
+    private fun optimisticSendWindowMs(isCloud: Boolean): Long =
+        if (isCloud) 150_000L else 90_000L
+
     @Throws(Throwable::class)
     public suspend fun sendMessage(
         cascadeId: String,
@@ -4051,7 +4062,7 @@ public class AntigravityCoreCoordinator(
             notifyUserTaskDispatched()
         }
         val effectiveIsCloud = isCloud || !cloudProjectId.isNullOrBlank()
-        val optimisticWindowMs = if (effectiveIsCloud) 150_000L else 60_000L
+        val optimisticWindowMs = optimisticSendWindowMs(effectiveIsCloud)
         val autoPinEnabled = workspaceStore.state.value.displayOptions.autoPinOnMessage
         val preSendSummary = if (cascadeId.isNotBlank()) {
             conversationSyncStore.state.value.summaries.firstOrNull {
@@ -4166,9 +4177,13 @@ public class AntigravityCoreCoordinator(
                 }
             },
             onInFlightSendReadyForStream = { readyCid ->
-                optimisticSendActiveUntilMsByCascadeId.update { it + (readyCid to (currentTimeMillis() + 60_000L)) }
-                conversationSyncStore.protectSummaryTemporarily(readyCid)
-                startLiveChatStream(readyCid)
+                optimisticSendActiveUntilMsByCascadeId.update { it + (readyCid to (currentTimeMillis() + optimisticWindowMs)) }
+                conversationSyncStore.protectSummaryTemporarily(readyCid, ttlMs = optimisticWindowMs)
+                startLiveChatStream(
+                    cascadeId = readyCid,
+                    isCloud = effectiveIsCloud,
+                    instanceUuidOverride = instanceUuidOverride,
+                )
             },
             clientMessageId = clientMessageId,
             resolveClient = if (shouldAwaitClient) ({ awaitActiveClientIfConnecting() }) else null,
@@ -4352,7 +4367,7 @@ public class AntigravityCoreCoordinator(
     public suspend fun retryLastFailedMessage(cascadeId: String): SendMessageOutcome? {
         val effectiveCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         val failed = chatStore.state.value.lastFailedSendByCascadeId[effectiveCid] ?: return null
-        val retryWindowMs = if (failed.isCloud) 150_000L else 60_000L
+        val retryWindowMs = optimisticSendWindowMs(failed.isCloud)
         if (effectiveCid.isNotBlank()) {
             optimisticSendActiveUntilMsByCascadeId.update { it + (effectiveCid to (currentTimeMillis() + retryWindowMs)) }
             conversationSyncStore.protectSummaryTemporarily(effectiveCid, ttlMs = retryWindowMs)
@@ -4365,9 +4380,13 @@ public class AntigravityCoreCoordinator(
             isDeviceNetworkReachable = isReachable,
             isVerificationMode = isVerificationMode,
             onInFlightSendReadyForStream = { readyCid ->
-                optimisticSendActiveUntilMsByCascadeId.update { it + (readyCid to (currentTimeMillis() + 60_000L)) }
-                conversationSyncStore.protectSummaryTemporarily(readyCid)
-                startLiveChatStream(readyCid)
+                optimisticSendActiveUntilMsByCascadeId.update { it + (readyCid to (currentTimeMillis() + retryWindowMs)) }
+                conversationSyncStore.protectSummaryTemporarily(readyCid, ttlMs = retryWindowMs)
+                startLiveChatStream(
+                    cascadeId = readyCid,
+                    isCloud = failed.isCloud,
+                    instanceUuidOverride = failed.instanceUuidOverride,
+                )
             },
         ) ?: return null
         applySendMessageOutcome(
@@ -4510,9 +4529,10 @@ public class AntigravityCoreCoordinator(
             if (autoPinEnabled) {
                 conversationSyncStore.recordPendingPinOverride(effectiveCid, isPinned = true)
             }
-            conversationSyncStore.protectSummaryTemporarily(effectiveCid)
+            val optimisticWindowMs = optimisticSendWindowMs(isCloud)
+            conversationSyncStore.protectSummaryTemporarily(effectiveCid, ttlMs = optimisticWindowMs)
             if (outcome.dispatchedLive) {
-                optimisticSendActiveUntilMsByCascadeId.update { it + (effectiveCid to (currentTimeMillis() + 60_000L)) }
+                optimisticSendActiveUntilMsByCascadeId.update { it + (effectiveCid to (currentTimeMillis() + optimisticWindowMs)) }
             } else {
                 optimisticSendActiveUntilMsByCascadeId.update { it - effectiveCid - originalCascadeId }
             }
@@ -4610,14 +4630,17 @@ public class AntigravityCoreCoordinator(
                 previousPinned = previousPinned,
             )
         }
-        if (outcome.dispatchedLive &&
+        val shouldEnsurePostSendLiveStream = (outcome.dispatchedLive || !outcome.hostOfflineDetected) &&
             effectiveCid.isNotBlank() &&
-            !isVerificationMode &&
-            (liveChatStreamCascadeId == effectiveCid || liveChatStreamCascadeId == originalCascadeId) &&
-            liveChatStreamJob?.isActive == true
-        ) {
-            // Reset any pre-send / pre-server-restart StreamAgentStateUpdates socket immediately
-            // so the active-turn stream & watchdog listen on a fresh post-send connection.
+            !isOptimisticLocalDraftId(effectiveCid) &&
+            !isVerificationMode
+        val isActiveOrStreamedCascade = liveChatStreamCascadeId == effectiveCid ||
+            liveChatStreamCascadeId == originalCascadeId ||
+            chatStore.state.value.activeCascadeId == effectiveCid
+        if (shouldEnsurePostSendLiveStream && isActiveOrStreamedCascade) {
+            // Start or reset StreamAgentStateUpdates immediately on a fresh post-send connection
+            // (including brand-new conversations and transient 502/503/504 errors where the server
+            // may have accepted the turn before the gateway timed out).
             startLiveChatStreamInternal(
                 cascadeId = effectiveCid,
                 isCloud = isCloud || effectiveCid in knownCloudCascadeIds.value || (existingSummary != null && isSummaryCloud(existingSummary)),
@@ -5379,8 +5402,9 @@ public class AntigravityCoreCoordinator(
                 if (isCloud) {
                     knownCloudCascadeIds.update { it + cid }
                 }
-                conversationSyncStore.protectSummaryTemporarily(cid)
-                optimisticSendActiveUntilMsByCascadeId.update { it + (cid to (currentTimeMillis() + 60_000L)) }
+                val replayWindowMs = optimisticSendWindowMs(isCloud)
+                conversationSyncStore.protectSummaryTemporarily(cid, ttlMs = replayWindowMs)
+                optimisticSendActiveUntilMsByCascadeId.update { it + (cid to (currentTimeMillis() + replayWindowMs)) }
                 val existing = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cid }
                 val shouldPinReplayed = autoPinEnabled || (migratedWasOfflineDraft && existing?.isPinned == true)
                 if (existing != null) {

@@ -414,6 +414,7 @@ public object EsddVerificationFixtures {
                     timestampLabel = "Succeeded · 22h ago",
                     summary = "No vulnerable modules · 2 patch bumps",
                     canRetry = false,
+                    cascadeId = "cas-upgrade-go",
                 ),
                 dev.antigravity.shared.model.AutomationRunRecord(
                     id = "run-2",
@@ -421,6 +422,7 @@ public object EsddVerificationFixtures {
                     timestampLabel = "Needs review · 2d ago",
                     summary = "PR for golang.org/x/net waiting",
                     canRetry = false,
+                    cascadeId = "cas-flaky-settlement",
                 ),
                 dev.antigravity.shared.model.AutomationRunRecord(
                     id = "run-3",
@@ -428,6 +430,7 @@ public object EsddVerificationFixtures {
                     timestampLabel = "Failed · 3d ago",
                     summary = "Google sign-in expired",
                     canRetry = true,
+                    cascadeId = null,
                 ),
             ),
         ),

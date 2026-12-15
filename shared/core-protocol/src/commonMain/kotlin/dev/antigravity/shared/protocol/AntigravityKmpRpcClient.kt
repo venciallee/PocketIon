@@ -4,6 +4,8 @@ import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.AutomationItem
+import dev.antigravity.shared.model.AutomationRunRecord
+import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeModelConfig
@@ -14512,12 +14514,19 @@ public class AntigravityKmpRpcClient(
                     }
                 val authoritative = resolvedId?.let { cachedLocalProjectsByHostAndId["$hostKey|${it.lowercase()}"] }
                 val updated = if (authoritative != null) {
+                    val resolvedBranch = ws.activeBranch.ifBlank { authoritative.activeBranch.ifBlank { "main" } }
+                    val resolvedWorktrees = if (ws.activeBranch.isBlank() && (ws.worktrees.isEmpty() || ws.worktrees == listOf("main"))) {
+                        listOf(resolvedBranch)
+                    } else {
+                        ws.worktrees
+                    }
                     ws.copy(
                         workspaceUri = authoritative.workspaceUri.ifBlank { ws.workspaceUri },
                         displayName = authoritative.name.takeIf {
                             it.isNotBlank() && !AntigravityCloudDetector.isNoProjectSlug(it)
                         } ?: ws.displayName,
-                        activeBranch = ws.activeBranch.ifBlank { authoritative.activeBranch.ifBlank { "main" } },
+                        activeBranch = resolvedBranch,
+                        worktrees = resolvedWorktrees,
                         localProjectId = authoritative.id,
                     )
                 } else if (resolvedId != null && ws.localProjectId.isNullOrBlank()) {
@@ -14972,7 +14981,75 @@ public class AntigravityKmpRpcClient(
             isEnabled = isEnabled,
             isScheduleBuiltin = isSchedule,
             originInstanceUuid = originInstanceUuid,
+            repeatsLabel = scheduleLabel,
+            timeLabel = DirectOnePlatformCodec.extractCronTimeLabel(cronExpr),
+            timezoneLabel = DirectOnePlatformCodec.extractCronTimezone(cronExpr),
+            recentRuns = emptyList(),
         )
+    }
+
+    internal fun parseSidecarRunRecords(
+        sidecarId: String,
+        rawEvents: JsonArray?,
+        nowMs: Long,
+        maxCount: Int = 10,
+    ): List<AutomationRunRecord> {
+        if (rawEvents == null || rawEvents.isEmpty()) return emptyList()
+        data class DecodedEvent(
+            val timestampMs: Long,
+            val error: String?,
+            val conversationId: String?,
+            val prompt: String?,
+        )
+        val decoded = rawEvents.mapNotNull { el ->
+            val evObj = el as? JsonObject ?: return@mapNotNull null
+            val evSidecarId = ((evObj["sidecarId"] ?: evObj["sidecar_id"]) as? JsonPrimitive)
+                ?.contentOrNull?.takeIf { it.isNotBlank() }
+            if (evSidecarId != null && evSidecarId != sidecarId) return@mapNotNull null
+            val tsRaw = evObj["timestampMs"]
+                ?: evObj["timestamp_ms"]
+                ?: evObj["commandInvocationTimestampMs"]
+                ?: evObj["command_invocation_timestamp_ms"]
+            val ts = (tsRaw as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+            val err = ((evObj["error"] ?: evObj["errorMessage"] ?: evObj["error_message"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val payload = evObj["payload"] as? JsonObject
+            val newConv = (payload?.get("newConversation") ?: payload?.get("new_conversation")) as? JsonObject
+            val cid = (
+                newConv?.get("conversationId")
+                    ?: newConv?.get("conversation_id")
+                    ?: evObj["conversationId"]
+                    ?: evObj["conversation_id"]
+                    ?: evObj["cascadeId"]
+                )?.let { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            val prompt = (newConv?.get("prompt") ?: evObj["prompt"])
+                ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            if (ts <= 0L && cid == null && err == null) return@mapNotNull null
+            DecodedEvent(timestampMs = ts, error = err, conversationId = cid, prompt = prompt)
+        }.sortedByDescending { it.timestampMs }
+
+        return decoded.take(maxCount).mapIndexed { index, ev ->
+            val rel = DirectOnePlatformCodec.formatRunRelativeTimeLabel(ev.timestampMs, nowMs)
+            if (ev.error != null) {
+                AutomationRunRecord(
+                    id = "$sidecarId-ev-$index-${ev.timestampMs}",
+                    status = AutomationRunStatus.FAILED,
+                    timestampLabel = "Failed · $rel",
+                    summary = ev.error,
+                    canRetry = true,
+                    cascadeId = ev.conversationId,
+                )
+            } else {
+                AutomationRunRecord(
+                    id = "$sidecarId-ev-$index-${ev.timestampMs}",
+                    status = AutomationRunStatus.SUCCEEDED,
+                    timestampLabel = "Succeeded · $rel",
+                    summary = ev.prompt?.take(80) ?: "Completed",
+                    canRetry = false,
+                    cascadeId = ev.conversationId,
+                )
+            }
+        }
     }
 
     private suspend fun listLegacyAutomations(): List<AutomationItem> {
@@ -15057,38 +15134,64 @@ public class AntigravityKmpRpcClient(
                         (el as? JsonObject)?.let { decodeLocalSidecarItem(it, mergedNames, targetUuid ?: activeOrigin) }
                     }.toMutableList()
                     if (decoded.isNotEmpty()) {
-                        val eventsResp = runCatching {
-                            callUnaryJson(
-                                method = "GetSidecarEvents",
-                                body = JsonObject(emptyMap()),
-                                instanceUuidOverride = targetUuid,
-                                allowCrossHostFailover = false,
-                                perCallTimeoutMs = 5_000L,
-                            )
-                        }.getOrNull()
-                        val events = eventsResp?.get("events") as? JsonArray
-                        if (events != null) {
-                            val latestBySidecar = hashMapOf<String, Pair<String?, String?>>()
-                            for (ev in events) {
-                                val evObj = ev as? JsonObject ?: continue
-                                val sid = ((evObj["sidecarId"] ?: evObj["sidecar_id"]) as? JsonPrimitive)?.contentOrNull
-                                    ?.takeIf { it.isNotBlank() } ?: continue
-                                val cid = ((evObj["conversationId"] ?: evObj["conversation_id"] ?: evObj["cascadeId"]) as? JsonPrimitive)
-                                    ?.contentOrNull?.takeIf { it.isNotBlank() }
-                                val err = ((evObj["error"] ?: evObj["errorMessage"]) as? JsonPrimitive)
-                                    ?.contentOrNull?.takeIf { it.isNotBlank() }
-                                if (!latestBySidecar.containsKey(sid)) {
-                                    latestBySidecar[sid] = cid to err
+                        val nowMs = currentTimeMillis()
+                        val targetIds = decoded.take(20).map { it.id }
+                        val eventsBySidecar = coroutineScope {
+                            targetIds.map { sid ->
+                                async {
+                                    val eventsResp = try {
+                                        callUnaryJson(
+                                            method = "GetSidecarEvents",
+                                            body = buildJsonObject { put("sidecarId", sid) },
+                                            instanceUuidOverride = targetUuid,
+                                            allowCrossHostFailover = false,
+                                            perCallTimeoutMs = 4_500L,
+                                        )
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    val rawEvents = eventsResp?.get("events") as? JsonArray
+                                    val parsed = parseSidecarRunRecords(
+                                        sidecarId = sid,
+                                        rawEvents = rawEvents,
+                                        nowMs = nowMs,
+                                    )
+                                    sid to parsed
                                 }
-                            }
-                            for (i in decoded.indices) {
-                                val ev = latestBySidecar[decoded[i].id] ?: continue
-                                val (cid, err) = ev
-                                decoded[i] = decoded[i].copy(
-                                    lastRunCascadeId = cid ?: decoded[i].lastRunCascadeId,
-                                    lastError = err ?: decoded[i].lastError,
-                                    needsReview = decoded[i].needsReview || err != null,
-                                    lastRunText = if (err != null) "Failed · recently" else decoded[i].lastRunText,
+                            }.awaitAll().toMap()
+                        }
+                        for (i in decoded.indices) {
+                            val current = decoded[i]
+                            val parsedEvents = eventsBySidecar[current.id].orEmpty()
+                            if (parsedEvents.isNotEmpty()) {
+                                val latest = parsedEvents.first()
+                                val latestCid = latest.cascadeId
+                                val latestErr = if (latest.status == AutomationRunStatus.FAILED) {
+                                    latest.summary.takeIf { it.isNotBlank() }
+                                } else {
+                                    null
+                                }
+                                decoded[i] = current.copy(
+                                    lastRunCascadeId = latestCid ?: current.lastRunCascadeId,
+                                    lastError = latestErr ?: current.lastError,
+                                    needsReview = current.needsReview || latestErr != null,
+                                    lastRunText = latest.timestampLabel,
+                                    recentRuns = parsedEvents,
+                                )
+                            } else if (!current.lastError.isNullOrBlank()) {
+                                decoded[i] = current.copy(
+                                    recentRuns = listOf(
+                                        AutomationRunRecord(
+                                            id = "${current.id}-last-error",
+                                            status = AutomationRunStatus.FAILED,
+                                            timestampLabel = "Failed · recently",
+                                            summary = current.lastError.orEmpty(),
+                                            canRetry = true,
+                                            cascadeId = current.lastRunCascadeId,
+                                        )
+                                    )
                                 )
                             }
                         }

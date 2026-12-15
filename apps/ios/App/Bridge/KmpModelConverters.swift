@@ -992,11 +992,28 @@ enum KmpModelConverters {
     static func toSwiftAutomation(_ kmp: AntigravityShared.AutomationItem) -> AntigravityData.AutomationItem {
         let section = AntigravityData.AutomationSectionKind(rawValue: kmp.section.displayTitle) ?? .scheduled
         let runs = kmp.recentRuns.map { run in
-            AntigravityData.AutomationRunRecord(
+            let status = AntigravityData.AutomationRunStatus(rawValue: run.status.displayTitle) ?? .succeeded
+            let rawTimestamp = run.timestampLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedRelativeTime: String = {
+                let parts = rawTimestamp.components(separatedBy: " · ")
+                if parts.count >= 2 {
+                    let prefix = parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if prefix == run.status.displayTitle.lowercased()
+                        || prefix == "succeeded"
+                        || prefix == "needs review"
+                        || prefix == "failed"
+                        || prefix == "running" {
+                        return parts.dropFirst().joined(separator: " · ")
+                    }
+                }
+                return rawTimestamp
+            }()
+            return AntigravityData.AutomationRunRecord(
                 id: run.id,
-                status: AntigravityData.AutomationRunStatus(rawValue: run.status.displayTitle) ?? .succeeded,
-                relativeTimeLabel: run.timestampLabel,
-                summaryText: run.summary
+                status: status,
+                relativeTimeLabel: normalizedRelativeTime,
+                summaryText: run.summary,
+                cascadeId: run.cascadeId
             )
         }
         return AntigravityData.AutomationItem(

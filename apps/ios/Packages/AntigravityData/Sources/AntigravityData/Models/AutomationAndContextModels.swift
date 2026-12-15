@@ -615,6 +615,38 @@ public enum AutomationScheduleCodec: Sendable {
         return (tz, expr)
     }
 
+    /// Extracts an explicit `CRON_TZ=<IANA>` / `TZ=<IANA>` identifier if present, or empty string.
+    public static func extractExplicitTimeZoneIdentifier(from raw: String) -> String {
+        let first = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map(String.init) ?? ""
+        if first.hasPrefix("CRON_TZ=") {
+            return String(first.dropFirst("CRON_TZ=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if first.hasPrefix("TZ=") {
+            return String(first.dropFirst("TZ=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+
+    /// Extracts a concise 12-hour time label (`"9:00 PM"`, `"2:00 AM"`) from a 5-field cron expression
+    /// when both minute and hour are fixed integers, or empty string otherwise.
+    public static func extractTimeLabel(from rawCron: String) -> String {
+        let (_, expr) = splitCronAndTimeZone(rawCron)
+        let fields = expr.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard fields.count >= 5,
+              let min = Int(fields[0]),
+              let hour = Int(fields[1]),
+              (0...23).contains(hour),
+              (0...59).contains(min) else {
+            return ""
+        }
+        let amPm = hour < 12 ? "AM" : "PM"
+        let hour12 = hour == 0 ? 12 : (hour > 12 ? hour - 12 : hour)
+        return String(format: "%d:%02d %@", hour12, min, amPm)
+    }
+
     /// Formats a 5-field cron expression (with optional `CRON_TZ=`) into concise UE06 cadence text
     /// such as `"Daily at 02:00"`, `"Weekdays at 09:00"`, `"Mondays at 09:00"`, or `"Hourly"`.
     public static func humanReadableSchedule(from rawCron: String) -> String {
