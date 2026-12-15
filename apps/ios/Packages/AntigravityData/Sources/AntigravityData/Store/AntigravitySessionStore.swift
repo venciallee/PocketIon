@@ -52,6 +52,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
     case conversationOverview
     case sideQuestion
     case swarmBoard(stepIndex: Int)
+    case activityCenter(initialTab: ConversationActivityTab?, initialTaskId: String?)
     case richArtifactViewer(artifactPath: String)
     case fileDiffPreview(filePath: String, stepIndex: Int?)
     case customizationsSettings
@@ -74,6 +75,8 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
         case .conversationOverview: return "conversation-overview"
         case .sideQuestion: return "side-question"
         case .swarmBoard(let idx): return "swarm-board-\(idx)"
+        case .activityCenter(let tab, let taskId):
+            return "activity-center-\(tab?.rawValue ?? "auto")-\(taskId ?? "list")"
         case .richArtifactViewer(let path): return "rich-artifact-\(path)"
         case .fileDiffPreview(let path, let stepIndex): return "file-diff-\(path)-\(stepIndex ?? -1)"
         case .customizationsSettings: return "customizations-settings"
@@ -1269,7 +1272,13 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var hasReceivedLocalStreamEvent: Bool = false
     @ObservationIgnored internal var activeStreamSilenceWatchdogSeconds: TimeInterval = ConnectionPowerPolicy.streamActiveSilenceWatchdogSeconds
     @ObservationIgnored internal var idleStreamSilenceProbeSeconds: TimeInterval = ConnectionPowerPolicy.streamIdleSilenceProbeSeconds
+    @ObservationIgnored internal var streamFirstFrameTimeoutSeconds: TimeInterval = ConnectionPowerPolicy.streamFirstFrameTimeoutSeconds
     @ObservationIgnored internal var summaryStreamSilenceRecycleCount: Int = 0
+    @ObservationIgnored internal var summaryStreamFirstFrameTimeoutCount: Int = 0
+    @ObservationIgnored internal var summaryStreamFastRecoveryCount: Int = 0
+    @ObservationIgnored internal var needsActiveChatCatchUpOnNextStreamFrame: Bool = false
+    @ObservationIgnored internal var lastStreamReconnectCatchUpAt: Date = .distantPast
+    @ObservationIgnored internal var streamReconnectCatchUpCount: Int = 0
     internal var hasReceivedCloudStreamEvent: Bool = false
     internal var summaryPollingTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var summaryPollingToken: UInt64 = 0
@@ -1395,10 +1404,66 @@ public final class AntigravitySessionStore {
 
     @ObservationIgnored internal var syncedStepsMarkerByCascadeId: [String: (stepCount: Int, updatedAt: Date)] = [:]
     @ObservationIgnored internal var stepCacheValidatedAtByCascadeId: [String: Date] = [:]
+    /// Watermark updated on cold-start disk cache hydration and foreground resume so even unvisited
+    /// disk-cached conversations cannot bypass SWR revalidation via 0-RTT.
+    @ObservationIgnored internal var cacheRevalidationWatermarkAt: Date? = nil
+    /// Minimum accepted KMP connectGeneration after a live handshake completes, preventing stale
+    /// buffered pre-handshake AsyncStream snapshots from flipping a newly-online host offline.
+    @ObservationIgnored internal var minAcceptedKmpConnectGeneration: Int64 = 0
     internal var stepCacheSoftTtlSeconds: TimeInterval = 120.0
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
     @ObservationIgnored internal var inFlightSwiftOutboxIds: Set<UUID> = []
+    @ObservationIgnored internal var inFlightSendTailByChainKey: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored internal var sendChainAliasByCascadeId: [String: String] = [:]
+    @ObservationIgnored internal var inFlightSendCountByChainKey: [String: Int] = [:]
+
+    internal func resolveSendChainKey(for cascadeId: String) -> String {
+        guard !cascadeId.isEmpty else { return "" }
+        var current = cascadeId
+        var hops = 0
+        while hops < 8, let next = sendChainAliasByCascadeId[current], next != current {
+            current = next
+            hops += 1
+        }
+        return current
+    }
+
+    internal func aliasSendChain(from oldId: String, to newId: String) {
+        guard !oldId.isEmpty, !newId.isEmpty, oldId != newId else { return }
+        let canonical = resolveSendChainKey(for: oldId)
+        guard newId != canonical else { return }
+        if sendChainAliasByCascadeId.count >= 256 {
+            if let evictKey = sendChainAliasByCascadeId.keys.first(where: { key in
+                key != newId && inFlightSendTailByChainKey[sendChainAliasByCascadeId[key] ?? ""] == nil
+            }) {
+                sendChainAliasByCascadeId.removeValue(forKey: evictKey)
+            }
+        }
+        sendChainAliasByCascadeId[newId] = canonical
+    }
+
+    internal func hasInFlightSend(for cascadeId: String) -> Bool {
+        guard !cascadeId.isEmpty else { return false }
+        let key = resolveSendChainKey(for: cascadeId)
+        return (inFlightSendCountByChainKey[key] ?? 0) > 0
+    }
+
+    internal func matchesSendChain(
+        _ candidateCascadeId: String,
+        initialCascadeId: String,
+        targetCascadeId: String,
+        chainKey: String
+    ) -> Bool {
+        guard !candidateCascadeId.isEmpty else { return false }
+        if candidateCascadeId == targetCascadeId || candidateCascadeId == initialCascadeId {
+            return true
+        }
+        if !chainKey.isEmpty && resolveSendChainKey(for: candidateCascadeId) == chainKey {
+            return true
+        }
+        return false
+    }
     @ObservationIgnored internal var kmpDeltaOffsetIgnoredHosts: Set<String> = []
     internal var lastNetworkStatus: NetworkReachabilityStatus? = nil
     internal var isNetworkExpensiveOrConstrained: Bool = false
@@ -1942,6 +2007,17 @@ public final class AntigravitySessionStore {
               !isSwitchingHost else {
             return
         }
+        if snapshot.connectGeneration > 0 && snapshot.connectGeneration < minAcceptedKmpConnectGeneration {
+            return
+        }
+        if snapshot.connectGeneration > 0,
+           snapshot.connectGeneration == minAcceptedKmpConnectGeneration,
+           snapshot.isConnecting,
+           !isConnectingToBackend,
+           isLiveBackendConnected,
+           activeHost.isOnline {
+            return
+        }
         // Progressive handshake feedback: even while `isConnectingToBackend` is still true (waiting
         // on initial workspace/summary sync), immediately apply the real resolved hostname & relay
         // roster as soon as KMP's `ListInstances` completes (~1 RTT) so the top pill never sits on
@@ -2389,7 +2465,10 @@ public final class AntigravitySessionStore {
         }) {
             let withinOptimistic = (self.optimisticActiveUntilByCascadeId[cid].map { $0 > Date() } ?? false)
             var summaryDidMutate = false
-            let nextStepCount = max(self.summaries[sumIdx].stepCount, max(update.totalLength ?? 0, currentSteps.count))
+            let nextStepCount = max(
+                self.summaries[sumIdx].stepCount,
+                max(update.totalLength ?? 0, CascadeStep.coveredStepExtent(in: currentSteps))
+            )
             if nextStepCount != self.summaries[sumIdx].stepCount {
                 self.summaries[sumIdx].stepCount = nextStepCount
                 self.summaries[sumIdx].currentStepIndex = max(1, nextStepCount)
@@ -2485,7 +2564,7 @@ public final class AntigravitySessionStore {
             )
             let synthCloud = self.resolveEffectiveCloudRuntime(for: cid)
             let derivedTitle = CascadeSummaryTitleResolver.deriveTitle(from: currentSteps)
-            let stepCount = max(update.totalLength ?? 0, currentSteps.count)
+            let stepCount = max(update.totalLength ?? 0, CascadeStep.coveredStepExtent(in: currentSteps))
             let fallbackProj = self.selectedProject
             let synth = CascadeSummary(
                 cascadeId: cid,
@@ -2714,6 +2793,7 @@ public final class AntigravitySessionStore {
                         merged.totalSteps = max(1, merged.stepCount)
                         merged.cloudProjectId = incoming.cloudProjectId ?? existing.cloudProjectId
                         merged.localProjectId = merged.isCloud ? nil : (incoming.localProjectId ?? existing.localProjectId)
+                        self.preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
                         if let optimisticExpiry = self.optimisticActiveUntilByCascadeId[preferredCid]
                             ?? self.optimisticActiveUntilByCascadeId[matchedKey],

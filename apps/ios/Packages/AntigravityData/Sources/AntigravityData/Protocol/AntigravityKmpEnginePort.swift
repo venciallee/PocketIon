@@ -150,6 +150,7 @@ public struct KmpConnectionStateSnapshot: Sendable, Equatable {
     public let isCloudRelay: Bool
     public let availableRelayInstances: [RelayInstanceInfo]
     public let lastPingLatencyMs: Int?
+    public let connectGeneration: Int64
 
     public init(
         hasPairedBackend: Bool,
@@ -164,7 +165,8 @@ public struct KmpConnectionStateSnapshot: Sendable, Equatable {
         activeHostIsOnline: Bool = false,
         isCloudRelay: Bool = false,
         availableRelayInstances: [RelayInstanceInfo] = [],
-        lastPingLatencyMs: Int? = nil
+        lastPingLatencyMs: Int? = nil,
+        connectGeneration: Int64 = 0
     ) {
         self.hasPairedBackend = hasPairedBackend
         self.isConnected = isConnected
@@ -179,6 +181,7 @@ public struct KmpConnectionStateSnapshot: Sendable, Equatable {
         self.isCloudRelay = isCloudRelay
         self.availableRelayInstances = availableRelayInstances
         self.lastPingLatencyMs = lastPingLatencyMs
+        self.connectGeneration = connectGeneration
     }
 }
 
@@ -432,6 +435,9 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     /// Real-time stream of KMP `ConnectionState` changes (`isConnected`, `activeHost`, `availableRelayInstances`).
     func connectionStateUpdatesStream() -> AsyncStream<KmpConnectionStateSnapshot>
+
+    /// Monotonic KMP connect generation watermark used to discard stale buffered pre-handshake snapshots.
+    var currentConnectGeneration: Int64 { get }
 
     /// Authoritative liveness of KMP's underlying `JetboxSubscribeToSummaries` push stream.
     var isSummaryStreamHealthy: Bool { get }
@@ -986,6 +992,8 @@ public extension AntigravityKmpEnginePort {
     func connectionStateUpdatesStream() -> AsyncStream<KmpConnectionStateSnapshot> {
         AsyncStream { $0.finish() }
     }
+
+    var currentConnectGeneration: Int64 { 0 }
 
     var isSummaryStreamHealthy: Bool { false }
     var isUsingShortPollingFallback: Bool { false }

@@ -9115,6 +9115,15 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                     if let injectedError {
                         throw URLError(injectedError)
                     }
+                    let startB64 = Data(#"{"cascadeId":"cas-preconnect-swift"}"#.utf8).base64EncodedString()
+                    let startResp = ")]}'\n[\"\(startB64)\",[[\"content-type\",\"application/json\"]]]"
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(startResp.utf8))
                 }
             }
             let http = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!
@@ -9173,20 +9182,53 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         let unaryResets2 = await client.unaryPoolResetCount
         XCTAssertEqual(unaryResets2, 2)
 
-        // 4. Non-idempotent StartCascade MUST NOT retry on DNS error (prevents duplicate Untitled Conversations)
+        // 4. Pre-Connect vs Post-Send write retry stratification:
+        //    - Pre-Connect (.cannotFindHost / .dnsLookupFailed / .cannotConnectToHost): 0 bytes left device -> safe 1-shot retry
+        //    - Post-Send (.networkConnectionLost / .timedOut): server may have created chat -> strictly NEVER retries
+        XCTAssertTrue(AntigravityRPCClient.isPreConnectTransportError(URLError(.cannotFindHost)))
+        XCTAssertTrue(AntigravityRPCClient.isPreConnectTransportError(URLError(.dnsLookupFailed)))
+        XCTAssertTrue(AntigravityRPCClient.isPreConnectTransportError(URLError(.cannotConnectToHost)))
+        XCTAssertFalse(AntigravityRPCClient.isPreConnectTransportError(URLError(.networkConnectionLost)))
+        XCTAssertFalse(AntigravityRPCClient.isPreConnectTransportError(URLError(.timedOut)))
+        XCTAssertFalse(AntigravityRPCClient.isPreConnectTransportError(URLError(.cancelled)))
+
         box.lock.withLock {
             box.startCascadeCalls = 0
             box.nextError = .cannotFindHost
         }
+        let createdId = try await client.startCascade(workspaceUri: "file:///Users/dev/sample-svc")
+        XCTAssertEqual(createdId, "cas-preconnect-swift")
+        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 2, "Pre-connect DNS error on StartCascade safely retries once")
+        let unaryResets3 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets3, 3)
+
+        box.lock.withLock {
+            box.startCascadeCalls = 0
+            box.nextError = .networkConnectionLost
+        }
         do {
             _ = try await client.startCascade(workspaceUri: "file:///Users/dev/sample-svc")
-            XCTFail("Expected URLError(.cannotFindHost) for StartCascade without retry")
+            XCTFail("Expected URLError(.networkConnectionLost) for StartCascade without retry")
         } catch let err as URLError {
-            XCTAssertEqual(err.code, .cannotFindHost)
+            XCTAssertEqual(err.code, .networkConnectionLost)
         }
-        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 1)
-        let unaryResets3 = await client.unaryPoolResetCount
-        XCTAssertEqual(unaryResets3, 2, "StartCascade must never trigger transport pool-reset auto-retry")
+        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 1, "Post-send networkConnectionLost must never auto-retry StartCascade")
+        let unaryResets4 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets4, 3)
+
+        box.lock.withLock {
+            box.startCascadeCalls = 0
+            box.nextError = .timedOut
+        }
+        do {
+            _ = try await client.startCascade(workspaceUri: "file:///Users/dev/sample-svc")
+            XCTFail("Expected URLError(.timedOut) for StartCascade without retry")
+        } catch let err as URLError {
+            XCTAssertEqual(err.code, .timedOut)
+        }
+        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 1, "Post-send timedOut must never auto-retry StartCascade")
+        let unaryResets5 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets5, 3)
     }
 
     func testSingleFlightReadCoalescingAndWeakNetworkMetadataShedding() async throws {
@@ -9379,6 +9421,267 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             contentType: "application/json"
         )
         XCTAssertEqual(box.lock.withLock { box.userStatusCalls }, 1)
+    }
+
+    func testRetryAfterEwmaAdaptiveTimeoutPreWarmAndReadMicroCache() async throws {
+        // 1. Policy helpers: Retry-After (delta-seconds + IMF-fixdate) and EWMA adaptive timeout
+        XCTAssertEqual(ConnectionPowerPolicy.parseRetryAfterDelaySeconds("5"), 5.0)
+        XCTAssertEqual(ConnectionPowerPolicy.parseRetryAfterDelaySeconds("0.2"), 1.0)
+        XCTAssertEqual(ConnectionPowerPolicy.parseRetryAfterDelaySeconds("120"), 30.0)
+        XCTAssertNil(ConnectionPowerPolicy.parseRetryAfterDelaySeconds("0"))
+        let baseNow = Date(timeIntervalSince1970: 1_797_326_400)
+        XCTAssertEqual(
+            ConnectionPowerPolicy.parseRetryAfterDelaySeconds("Tue, 15 Dec 2026 09:20:10 GMT", now: baseNow) ?? -1,
+            10.0,
+            accuracy: 0.5
+        )
+        XCTAssertNil(
+            ConnectionPowerPolicy.parseRetryAfterDelaySeconds(
+                "Tue, 15 Dec 2026 09:20:10 GMT",
+                now: baseNow.addingTimeInterval(20)
+            )
+        )
+        XCTAssertEqual(ConnectionPowerPolicy.adaptiveUnaryTimeoutSeconds(ewmaRttSeconds: nil), 12.0)
+        XCTAssertEqual(ConnectionPowerPolicy.adaptiveUnaryTimeoutSeconds(ewmaRttSeconds: 0.25), 8.0)
+        XCTAssertEqual(ConnectionPowerPolicy.adaptiveUnaryTimeoutSeconds(ewmaRttSeconds: 4.0), 16.0)
+        XCTAssertEqual(ConnectionPowerPolicy.adaptiveUnaryTimeoutSeconds(ewmaRttSeconds: 8.0), 20.0)
+
+        let hostUuid = "demo-mac-swift-im-smooth-v1"
+        let validKey = "AI" + "zaSySWIFTIMSMOOTH0000000000000000000"
+        let listPayload = ")]}'\n[[[\"\(hostUuid)\",[\"demo-mac\",\"2.40.0\",1],1,[1740000000,0]]],5]"
+        let wsB64 = Data(#"{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"#.utf8).base64EncodedString()
+        let wsResp = ")]}'\n[\"\(wsB64)\",[[\"content-type\",\"application/json\"]]]"
+        let statusB64 = Data(#"{"userStatus":{"email":"dev@example.test"}}"#.utf8).base64EncodedString()
+        let statusResp = ")]}'\n[\"\(statusB64)\",[[\"content-type\",\"application/json\"]]]"
+        let startB64 = Data(#"{"cascadeId":"cas-new-1"}"#.utf8).base64EncodedString()
+        let startResp = ")]}'\n[\"\(startB64)\",[[\"content-type\",\"application/json\"]]]"
+
+        final class SmoothBox: @unchecked Sendable {
+            let lock = NSLock()
+            var wsCalls: Int = 0
+            var statusCalls: Int = 0
+            var return429Once: Bool = true
+            var preWarmGate: DispatchSemaphore? = nil
+            var preWarmEntered: DispatchSemaphore? = nil
+        }
+        let box = SmoothBox()
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let urlString = url.absoluteString
+            if urlString.contains("/ListInstances") {
+                let (do429, gate, entered) = box.lock.withLock { () -> (Bool, DispatchSemaphore?, DispatchSemaphore?) in
+                    let f = box.return429Once
+                    if f { box.return429Once = false }
+                    return (f, box.preWarmGate, box.preWarmEntered)
+                }
+                if let gate {
+                    entered?.signal()
+                    _ = gate.wait(timeout: .now() + 2.0)
+                }
+                if do429 {
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 429,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Retry-After": "7"]
+                    )!
+                    return (http, Data("Too Many Requests".utf8))
+                }
+                let http = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json+protobuf"]
+                )!
+                return (http, Data(listPayload.utf8))
+            }
+            if urlString.contains("/ProxyCommand") {
+                if urlString.contains("GetWorkspaceInfos") {
+                    box.lock.withLock { box.wsCalls += 1 }
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(wsResp.utf8))
+                }
+                if urlString.contains("GetUserStatus") {
+                    box.lock.withLock { box.statusCalls += 1 }
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(statusResp.utf8))
+                }
+                if urlString.contains("StartCascade") {
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(startResp.utf8))
+                }
+            }
+            let http = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!
+            return (http, Data())
+        }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let mockSession = URLSession(configuration: sessionConfig)
+        let preWarmGate = DispatchSemaphore(value: 0)
+        defer {
+            preWarmGate.signal()
+            HostIsolationMockRelayURLProtocol.storage.setHandler(nil)
+            mockSession.invalidateAndCancel()
+        }
+
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: validKey,
+            urlSession: mockSession
+        )
+
+        // 2. 429 with Retry-After records hint and succeeds on retry
+        let instances = try await client.listRelayInstances()
+        XCTAssertEqual(instances.count, 1)
+        let observedRetryAfter = await client.lastObservedRetryAfterSeconds
+        XCTAssertEqual(observedRetryAfter, 7.0)
+
+        // 3. EWMA RTT drives adaptive timeout, weak-network flag, and fast-recovery flag
+        await client.recordTestEwmaSampleSeconds(0.2)
+        await client.recordTestEwmaSampleSeconds(0.2)
+        let fastAdaptive = await client.adaptiveDefaultProxyTimeoutSeconds()
+        XCTAssertEqual(fastAdaptive, 8.0)
+        let weakFast = await client.isWeakNetworkLink()
+        XCTAssertFalse(weakFast)
+        let fastRec = await client.hasFastHealthyLinkForStreamRecovery()
+        XCTAssertTrue(fastRec)
+
+        for _ in 0..<8 {
+            await client.recordTestEwmaSampleSeconds(4.0)
+        }
+        let weakSlow = await client.isWeakNetworkLink()
+        XCTAssertTrue(weakSlow)
+        let slowAdaptive = await client.adaptiveDefaultProxyTimeoutSeconds()
+        XCTAssertGreaterThanOrEqual(slowAdaptive, 14.0)
+        let fastRecSlow = await client.hasFastHealthyLinkForStreamRecovery()
+        XCTAssertFalse(fastRecSlow)
+
+        for _ in 0..<10 {
+            await client.recordTestEwmaSampleSeconds(0.15)
+        }
+
+        // 4. Post-reset single-channel Pre-Warm gate serializes secondary reads behind warmer
+        // Prime cachedRelayInstances before resetting so follower goes straight to ProxyCommand Pre-Warm gate
+        _ = try await client.getWorkspaceInfos()
+        await client.setPostResetPreWarmEnabledForTesting(true, waitCapSeconds: 2.0)
+        await client.resetTransportConnectionPool(reason: "foreground_resume", force: true, includeStreaming: true)
+        let preWarmEntered = DispatchSemaphore(value: 0)
+        box.lock.withLock {
+            box.preWarmGate = preWarmGate
+            box.preWarmEntered = preWarmEntered
+            box.wsCalls = 0
+        }
+        let warmer = Task { try await client.listRelayInstances() }
+        XCTAssertEqual(preWarmEntered.wait(timeout: .now() + 2.0), .success)
+        let follower = Task { try await client.getWorkspaceInfos() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 0, "Secondary read must wait behind Pre-Warm leader")
+        let waitedCount = await client.preWarmWaitedRequestCount
+        XCTAssertEqual(waitedCount, 1)
+        preWarmGate.signal()
+        let warmList = try await warmer.value
+        let followerWs = try await follower.value
+        XCTAssertEqual(warmList.count, 1)
+        XCTAssertEqual(followerWs.count, 1)
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 1)
+        box.lock.withLock { box.preWarmGate = nil; box.preWarmEntered = nil }
+        await client.setPostResetPreWarmEnabledForTesting(false)
+
+        // 5. Short-TTL Read Micro-Cache serves repeated reads, bypasses bounded probes, and invalidates on writes
+        await client.setReadMicroCacheEnabledForTesting(true)
+        box.lock.withLock { box.wsCalls = 0; box.statusCalls = 0 }
+        _ = try await client.getWorkspaceInfos()
+        _ = try await client.getWorkspaceInfos()
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 1, "Repeated GetWorkspaceInfos within TTL must hit micro-cache")
+        let mcHits1 = await client.readMicroCacheHitCount
+        XCTAssertEqual(mcHits1, 1)
+
+        // Bounded liveness probe (timeoutInterval != nil) MUST bypass micro-cache
+        _ = try await client.getWorkspaceInfos(timeoutInterval: 5.0)
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 2, "Bounded liveness probe must bypass read micro-cache")
+
+        // GetUserStatus micro-cache
+        _ = try await client.callCloudRelayProxyCommand(method: "GetUserStatus", payload: Data("{}".utf8), contentType: "application/json")
+        _ = try await client.callCloudRelayProxyCommand(method: "GetUserStatus", payload: Data("{}".utf8), contentType: "application/json")
+        XCTAssertEqual(box.lock.withLock { box.statusCalls }, 1)
+
+        // Mutating write invalidates micro-cache for target host
+        _ = try await client.callCloudRelayProxyCommand(method: "StartCascade", payload: Data("{}".utf8), contentType: "application/json")
+        _ = try await client.getWorkspaceInfos()
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 3, "Mutating write must invalidate read micro-cache")
+    }
+
+    @MainActor
+    func testStreamReconnectSilentCatchUpGuardsDraftsAndDebouncesActiveChat() {
+        let host = RemoteHostInstance(
+            instanceId: "demo-mac-catchup-v1",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-mac-catchup-v1")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(hosts: [host], activeHost: host, createInitialRPCClient: false)
+        store.isVerificationMode = false
+        store.isNetworkingSuspended = false
+        store.isDeviceNetworkReachable = true
+        store.isLiveBackendConnected = true
+
+        // 1. Unsent local cas-* draft must never trigger remote catch-up
+        store.activeCascadeId = "cas-local-draft-1"
+        store.triggerActiveConversationSilentCatchUpIfNeeded(reason: "stream-reconnect", targetUuid: host.instanceId)
+        XCTAssertEqual(store.streamReconnectCatchUpCount, 0)
+
+        // 2. Active server conversation triggers silent delta catch-up once and debounces immediate repeats
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "srv-active-chat-1",
+                title: "Active Chat",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 4,
+                updatedAt: Date(),
+                isCloud: false,
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname,
+                hasResolvedTitle: true
+            )
+        ]
+        store.activeCascadeId = "srv-active-chat-1"
+        store.triggerActiveConversationSilentCatchUpIfNeeded(reason: "stream-reconnect", targetUuid: host.instanceId)
+        XCTAssertEqual(store.streamReconnectCatchUpCount, 1)
+
+        // Immediate repeat within 3s debounce window is suppressed
+        store.triggerActiveConversationSilentCatchUpIfNeeded(reason: "stream-reconnect", targetUuid: host.instanceId)
+        XCTAssertEqual(store.streamReconnectCatchUpCount, 1)
     }
 }
 

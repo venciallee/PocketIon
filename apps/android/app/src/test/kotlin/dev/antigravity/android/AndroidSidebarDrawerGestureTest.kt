@@ -815,14 +815,57 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sidebar-drawer-list").assertIsDisplayed()
 
-        // 1. At initial top rest position, no sticky overlay should be mounted
+        // 1. At initial top rest position, no sticky overlay should be mounted, and Pinned header
+        // keeps identical top/height across expanded, collapsed, and sticky states.
         assertEquals(0, composeRule.onAllNodesWithTag("sticky-drawer-overlay").fetchSemanticsNodes().size)
+        val expandedPinnedBounds = composeRule.onNodeWithTag("sidebar-section-pinned")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
+        val collapsedPinnedBounds = composeRule.onNodeWithTag("sidebar-section-pinned")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Collapsed Pinned header top must match expanded Pinned header top",
+            kotlin.math.abs((collapsedPinnedBounds.top - expandedPinnedBounds.top).value) <= 1f,
+        )
+        assertTrue(
+            "Collapsed Pinned header height must match expanded Pinned header height",
+            kotlin.math.abs(((collapsedPinnedBounds.bottom - collapsedPinnedBounds.top) - (expandedPinnedBounds.bottom - expandedPinnedBounds.top)).value) <= 1f,
+        )
+        composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
 
-        // 2. Scroll into Pinned conversations -> Tier 1 Pinned sticks alone
+        // 2. Scroll into Pinned conversations -> Tier 1 Pinned sticks alone at the same top & height
         composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(3)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sticky-section-pinned").assertIsDisplayed()
+        val stickyPinnedBounds = composeRule.onNodeWithTag("sticky-section-pinned")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Sticky Pinned header top must match inline Pinned header top",
+            kotlin.math.abs((stickyPinnedBounds.top - expandedPinnedBounds.top).value) <= 1f,
+        )
+        assertTrue(
+            "Sticky Pinned header height must match inline Pinned header height",
+            kotlin.math.abs(((stickyPinnedBounds.bottom - stickyPinnedBounds.top) - (expandedPinnedBounds.bottom - expandedPinnedBounds.top)).value) <= 1f,
+        )
         assertEquals(0, composeRule.onAllNodesWithTag("sticky-project-header-pinned-lib").fetchSemanticsNodes().size)
+
+        // 2b. Collapsing from the sticky Pinned header keeps inline Pinned visible at the top
+        composeRule.onNodeWithTag("sticky-btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("sticky-section-pinned").fetchSemanticsNodes().size)
+        val afterStickyCollapseBounds = composeRule.onNodeWithTag("sidebar-section-pinned")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Collapsing from sticky Pinned must keep inline Pinned anchored at top",
+            kotlin.math.abs((afterStickyCollapseBounds.top - expandedPinnedBounds.top).value) <= 1f,
+        )
+        composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
 
         // 3. Scroll into pinned-lib conversations -> Tier 1 Pinned + Tier 2 pinned-lib stick together
         // Index layout: 0=Pinned header, 1..8=pinned convs, 9=pinned-lib header, 10..17=pinned-lib convs

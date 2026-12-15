@@ -1037,7 +1037,8 @@ extension AntigravitySessionStore {
             }
         }
         let now = Date()
-        let withinOptimistic = (optimisticActiveUntilByCascadeId[activeCascadeId].map { $0 > now } ?? false)
+        let withinOptimistic = ((optimisticActiveUntilByCascadeId[activeCascadeId].map { $0 > now } ?? false)
+            || hasInFlightSend(for: activeCascadeId))
             && !activeSteps.isEmpty
             && !hasQueuedOutbox
             && lastFailedSendByCascadeId[activeCascadeId] == nil
@@ -1468,6 +1469,7 @@ extension AntigravitySessionStore {
                             activeCascadeCount: ws.activeCascadeCount,
                             indexedFiles: ws.indexedFiles,
                             isCloud: false,
+                            localProjectId: ws.localProjectId,
                             originInstanceUuid: targetId,
                             originHostName: (ws.originHostName?.isEmpty == false) ? ws.originHostName : targetName
                         )
@@ -1739,6 +1741,7 @@ extension AntigravitySessionStore {
                         activeBranch: existingProj.activeBranch,
                         worktrees: existingProj.worktrees,
                         isCloud: false,
+                        localProjectId: existingProj.localProjectId,
                         originInstanceUuid: existingProj.originInstanceUuid,
                         originHostName: existingProj.hostName
                     )
@@ -2463,7 +2466,34 @@ extension AntigravitySessionStore {
                     showLatestSyncIndicator: isSyncingLatestSteps
                 )
             } else {
-                syncStepsForCascade(cascadeId, pollUntilIdle: true)
+                let cachedStepsForSelect = stepsByCascadeId[cascadeId] ?? []
+                let isCloudTarget = resolveEffectiveCloudRuntime(for: cascadeId, summary: selectedSummary)
+                let isActivelyConnecting = !isLiveBackendConnected
+                    && (isConnectingToBackend || connectionLifecyclePhase == .connecting)
+                let isConfirmedOfflineLocal = hasPairedBackend
+                    && !isActivelyConnecting
+                    && !isCloudTarget
+                    && !isSummaryHostOnline(selectedSummary)
+                let isAlreadyActiveSummary = selectedSummary.map {
+                    $0.status == .inProgress || $0.status == .pending || $0.status == .waiting || $0.status == .blocked
+                } ?? false
+                let shouldShowStaleRevalidationPill = !isVerificationMode
+                    && isDeviceNetworkReachable
+                    && !isConfirmedOfflineLocal
+                    && !cachedStepsForSelect.isEmpty
+                    && !isAlreadyActiveSummary
+                    && !CascadeStep.hasActiveTrailingStep(in: cachedStepsForSelect)
+                    && !CascadeStep.hasUnansweredLatestUserTurn(in: cachedStepsForSelect)
+                    && !isIdleCachedTrajectoryFresh(
+                        cascadeId: cascadeId,
+                        cachedSteps: cachedStepsForSelect,
+                        summary: selectedSummary
+                    )
+                syncStepsForCascade(
+                    cascadeId,
+                    pollUntilIdle: true,
+                    showLatestSyncIndicator: shouldShowStaleRevalidationPill
+                )
             }
         } else {
             cancelActiveStepSyncAndResetLoading()

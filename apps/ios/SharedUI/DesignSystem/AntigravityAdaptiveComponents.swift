@@ -328,3 +328,116 @@ public struct AntigravityTopNoticeBanner: View {
         .accessibilityIdentifier("banner-compatibility-notice")
     }
 }
+
+// MARK: - PocketIon Unified Icon Standard (iOS 26 Liquid Glass Tinted Capsule)
+
+/// Closed 7-slot semantic tone set for PocketIon's standard `34×28pt` Liquid Glass capsule icon badges.
+/// Follows the 85/8/7 Neutral + Ion Blue + 6-Hue Point-Accent Palette across Obsidian Dark and Ion Porcelain Light.
+public enum AntigravityIconTone: Sendable, Equatable {
+    case emerald
+    case indigo
+    case teal
+    case amber
+    case coral
+    case ionBlue
+    case obsidian
+
+    public var tintColor: Color {
+        switch self {
+        case .emerald: return AntigravityTheme.statusDone
+        case .indigo: return AntigravityTheme.capsuleIndigo
+        case .teal: return AntigravityTheme.capsuleTeal
+        case .amber: return AntigravityTheme.statusWaiting
+        case .coral: return AntigravityTheme.statusError
+        case .ionBlue: return AntigravityTheme.accentPeriwinkle
+        case .obsidian: return AntigravityTheme.inkReading
+        }
+    }
+}
+
+/// PocketIon standard `34×28pt` iOS 26 Liquid Glass Tinted Capsule icon carrier.
+/// Uses a translucent vertical glass tint + crystal rim + top specular highlight with zero offscreen shadow overhead
+/// (extension-safe; compiled into App, Live Activity, and Share targets).
+public struct AntigravityIconBadge<Content: View>: View {
+    public let tone: AntigravityIconTone
+    private let content: Content
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        tone: AntigravityIconTone,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.tone = tone
+        self.content = content()
+    }
+
+    public var body: some View {
+        let isDark = (colorScheme == .dark)
+        let hue = tone.tintColor
+        let topFill: Color = {
+            if tone == .obsidian {
+                return isDark ? Color.white.opacity(0.15) : AntigravityTheme.inkReading.opacity(0.11)
+            }
+            return hue.opacity(isDark ? 0.24 : 0.22)
+        }()
+        let bottomFill: Color = {
+            if tone == .obsidian {
+                return isDark ? Color.white.opacity(0.07) : AntigravityTheme.inkReading.opacity(0.06)
+            }
+            return hue.opacity(isDark ? 0.13 : 0.14)
+        }()
+        let rimColor: Color = {
+            if tone == .obsidian {
+                return isDark ? Color.white.opacity(0.16) : AntigravityTheme.inkReading.opacity(0.12)
+            }
+            return hue.opacity(isDark ? 0.28 : 0.24)
+        }()
+
+        ZStack {
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [topFill, bottomFill],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            Capsule()
+                .strokeBorder(rimColor, lineWidth: 1)
+            Capsule()
+                .inset(by: 0.75)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? 0.20 : 0.72),
+                            Color.white.opacity(0.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+            content
+        }
+        .frame(width: 34, height: 28)
+    }
+}
+
+public extension AntigravityIconBadge where Content == AnyView {
+    /// Standard single-glyph SF Symbol badge inside the `34×28pt` Liquid Glass Tinted Capsule (`15pt` optical safe zone).
+    init(
+        systemName: String,
+        tone: AntigravityIconTone,
+        symbolSize: CGFloat = 15,
+        symbolWeight: Font.Weight = .semibold
+    ) {
+        self.init(tone: tone) {
+            AnyView(
+                Image(systemName: systemName)
+                    .font(.system(size: symbolSize, weight: symbolWeight))
+                    .foregroundStyle(tone.tintColor)
+            )
+        }
+    }
+}

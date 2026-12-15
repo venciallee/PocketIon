@@ -394,9 +394,11 @@ extension AntigravitySessionStore {
             localSummaryStreamTasks[targetKey] = Task.detached(priority: .utility) { [weak self] in
                 final class StreamSilenceState: @unchecked Sendable {
                     private let lock = NSLock()
+                    private let openedAt: Date = Date()
                     private var lastFrameAt: Date = Date()
                     private var receivedFrame: Bool = false
                     private var recycledByWatchdog: Bool = false
+                    private var firstFrameTimedOut: Bool = false
 
                     func markFrameReceived() {
                         lock.withLock {
@@ -417,8 +419,20 @@ extension AntigravitySessionStore {
                         }
                     }
 
-                    func snapshot() -> (receivedFrame: Bool, lastFrameAt: Date, recycledByWatchdog: Bool) {
-                        lock.withLock { (receivedFrame, lastFrameAt, recycledByWatchdog) }
+                    func markFirstFrameTimedOut() {
+                        lock.withLock {
+                            firstFrameTimedOut = true
+                        }
+                    }
+
+                    func snapshot() -> (
+                        openedAt: Date,
+                        receivedFrame: Bool,
+                        lastFrameAt: Date,
+                        recycledByWatchdog: Bool,
+                        firstFrameTimedOut: Bool
+                    ) {
+                        lock.withLock { (openedAt, receivedFrame, lastFrameAt, recycledByWatchdog, firstFrameTimedOut) }
                     }
                 }
 
@@ -458,7 +472,8 @@ extension AntigravitySessionStore {
                                   !Task.isCancelled,
                                   self.summaryStreamGeneration == generation,
                                   self.hostSwitchGeneration == boundHostGen else { return false }
-                            if !self.hasReceivedLocalStreamEvent {
+                            let isFirstLocalFrame = !self.hasReceivedLocalStreamEvent
+                            if isFirstLocalFrame {
                                 self.hasReceivedLocalStreamEvent = true
                             }
                             if self.consecutiveSwiftSummaryStreamErrors != 0 {
@@ -481,6 +496,13 @@ extension AntigravitySessionStore {
                                 originInstanceUuid: targetUuid,
                                 originHostName: targetHostName
                             )
+                            if isFirstLocalFrame && self.needsActiveChatCatchUpOnNextStreamFrame {
+                                self.needsActiveChatCatchUpOnNextStreamFrame = false
+                                self.triggerActiveConversationSilentCatchUpIfNeeded(
+                                    reason: "stream-reconnect",
+                                    targetUuid: targetUuid
+                                )
+                            }
                             return true
                         }
                         if !shouldContinue { break }
@@ -489,7 +511,7 @@ extension AntigravitySessionStore {
 
                 let watchdogTask: Task<Void, Never>? = isRelayChannelForLocalStream ? Task.detached(priority: .utility) { [weak self] in
                     while !Task.isCancelled {
-                        let config = await MainActor.run { () -> (active: Bool, hasRunning: Bool, activeSec: TimeInterval, idleSec: TimeInterval)? in
+                        let config = await MainActor.run { () -> (active: Bool, hasRunning: Bool, activeSec: TimeInterval, idleSec: TimeInterval, firstFrameSec: TimeInterval)? in
                             guard let self,
                                   self.summaryStreamGeneration == generation,
                                   self.hostSwitchGeneration == boundHostGen,
@@ -503,14 +525,16 @@ extension AntigravitySessionStore {
                                 active: true,
                                 hasRunning: running,
                                 activeSec: self.activeStreamSilenceWatchdogSeconds,
-                                idleSec: self.idleStreamSilenceProbeSeconds
+                                idleSec: self.idleStreamSilenceProbeSeconds,
+                                firstFrameSec: self.streamFirstFrameTimeoutSeconds
                             )
                         }
                         guard let cfg = config, cfg.active, cfg.activeSec > 0, cfg.idleSec > 0 else {
                             break
                         }
                         let threshold = cfg.hasRunning ? cfg.activeSec : cfg.idleSec
-                        let checkInterval = max(0.02, min(min(cfg.activeSec, cfg.idleSec), 5.0))
+                        let firstFrameCap = cfg.firstFrameSec > 0 ? cfg.firstFrameSec : 5.0
+                        let checkInterval = max(0.02, min(min(cfg.activeSec, cfg.idleSec), min(firstFrameCap, 5.0)))
                         do {
                             try await Task.sleep(nanoseconds: UInt64(checkInterval * 1_000_000_000))
                         } catch {
@@ -518,8 +542,21 @@ extension AntigravitySessionStore {
                         }
                         if Task.isCancelled { break }
                         let snap = silenceState.snapshot()
-                        guard snap.receivedFrame else { continue }
-                        guard Date().timeIntervalSince(snap.lastFrameAt) >= threshold else { continue }
+                        let now = Date()
+                        if !snap.receivedFrame {
+                            if cfg.firstFrameSec > 0 && now.timeIntervalSince(snap.openedAt) >= cfg.firstFrameSec {
+                                silenceState.markFirstFrameTimedOut()
+                                await client.resetTransportConnectionPool(
+                                    reason: "summary_stream_first_frame_timeout",
+                                    force: false,
+                                    includeStreaming: true
+                                )
+                                readerTask.cancel()
+                                break
+                            }
+                            continue
+                        }
+                        guard now.timeIntervalSince(snap.lastFrameAt) >= threshold else { continue }
                         let stillRunning = await MainActor.run { () -> Bool in
                             guard let self else { return false }
                             return self.summaries.contains { s in
@@ -563,7 +600,17 @@ extension AntigravitySessionStore {
 
                 do {
                     try await readerTask.value
-                    let wasWatchdogRecycled = silenceState.snapshot().recycledByWatchdog
+                    let finalSnap = silenceState.snapshot()
+                    if finalSnap.firstFrameTimedOut {
+                        await MainActor.run {
+                            self?.summaryStreamFirstFrameTimeoutCount += 1
+                        }
+                        throw AntigravityRPCError.httpError(
+                            statusCode: 504,
+                            body: "Summary stream first-frame TTFB timed out"
+                        )
+                    }
+                    let wasWatchdogRecycled = finalSnap.recycledByWatchdog
                     await MainActor.run {
                         if let self, self.summaryStreamGeneration == generation && self.hostSwitchGeneration == boundHostGen {
                             self.localSummaryStreamTasks.removeValue(forKey: targetKey)
@@ -571,6 +618,7 @@ extension AntigravitySessionStore {
                                 self.hasReceivedLocalStreamEvent = false
                             }
                             if wasWatchdogRecycled {
+                                self.needsActiveChatCatchUpOnNextStreamFrame = true
                                 self.summaryStreamSilenceRecycleCount += 1
                                 self.recordConnectionDiagnostic(
                                     code: "stream-silence-recycle",
@@ -588,11 +636,40 @@ extension AntigravitySessionStore {
                             if self.localSummaryStreamTasks.isEmpty {
                                 self.hasReceivedLocalStreamEvent = false
                             }
+                            self.needsActiveChatCatchUpOnNextStreamFrame = true
                             self.summaryStreamSilenceRecycleCount += 1
                             self.recordConnectionDiagnostic(
                                 code: "stream-silence-recycle",
                                 detail: "Recycled silent summary stream via VPN watchdog; reconnecting"
                             )
+                            self.lastStreamReopenAttemptAt = .distantPast
+                            self.ensureSummaryEnvelopeStreamRunning()
+                        }
+                    }
+                } catch is CancellationError where silenceState.snapshot().firstFrameTimedOut {
+                    await MainActor.run {
+                        guard let self,
+                              self.summaryStreamGeneration == generation,
+                              self.hostSwitchGeneration == boundHostGen else { return }
+                        self.needsActiveChatCatchUpOnNextStreamFrame = true
+                        self.summaryStreamFirstFrameTimeoutCount += 1
+                        self.localSummaryStreamTasks.removeValue(forKey: targetKey)
+                        if self.localSummaryStreamTasks.isEmpty {
+                            self.hasReceivedLocalStreamEvent = false
+                        }
+                        self.consecutiveSwiftSummaryStreamErrors += 1
+                        if self.consecutiveSwiftSummaryStreamErrors >= ConnectionPowerPolicy.streamShortPollDegradationThreshold {
+                            if !self.isSwiftSummaryStreamInShortPollingFallback {
+                                self.isSwiftSummaryStreamInShortPollingFallback = true
+                                self.recordConnectionDiagnostic(
+                                    code: "stream-fallback-http-poll",
+                                    detail: "Summary push stream TTFB timed out; using unary HTTP short-polling fallback"
+                                )
+                            }
+                            self.nextSwiftSummaryStreamRetryAt = Date().addingTimeInterval(
+                                ConnectionPowerPolicy.streamShortPollDegradedRetrySeconds
+                            )
+                        } else {
                             self.lastStreamReopenAttemptAt = .distantPast
                             self.ensureSummaryEnvelopeStreamRunning()
                         }
@@ -609,6 +686,7 @@ extension AntigravitySessionStore {
                               self.summaryStreamGeneration == generation,
                               self.hostSwitchGeneration == boundHostGen else { return false }
                         self.localSummaryStreamTasks.removeValue(forKey: targetKey)
+                        self.needsActiveChatCatchUpOnNextStreamFrame = true
                         if self.localSummaryStreamTasks.isEmpty {
                             self.hasReceivedLocalStreamEvent = false
                         }
@@ -1657,7 +1735,22 @@ extension AntigravitySessionStore {
                             || (isRelay && availableRelayInstances.contains { $0.status.isReachable && localSummaryStreamTasks[$0.uuid] == nil })
                     }()
                     let missingCloudStream = (cloudSummaryStreamTask == nil)
-                    let allowStreamReopen = !isSwiftSummaryStreamInShortPollingFallback || Date() >= nextSwiftSummaryStreamRetryAt
+                    var acceleratedStreamRecovery = false
+                    if isSwiftSummaryStreamInShortPollingFallback, let rpc = rpcClient {
+                        acceleratedStreamRecovery = await rpc.hasFastHealthyLinkForStreamRecovery()
+                    }
+                    if acceleratedStreamRecovery {
+                        summaryStreamFastRecoveryCount += 1
+                        nextSwiftSummaryStreamRetryAt = .distantPast
+                        lastStreamReopenAttemptAt = .distantPast
+                        recordConnectionDiagnostic(
+                            code: "stream-fast-recovery-probe",
+                            detail: "Accelerated push stream recovery after consecutive fast unary HTTPS probes"
+                        )
+                    }
+                    let allowStreamReopen = !isSwiftSummaryStreamInShortPollingFallback
+                        || Date() >= nextSwiftSummaryStreamRetryAt
+                        || acceleratedStreamRecovery
                     if allowStreamReopen && (missingLocalStream || missingCloudStream) {
                         ensureSummaryEnvelopeStreamRunning()
                     }
@@ -2005,6 +2098,7 @@ extension AntigravitySessionStore {
                     merged.totalSteps = max(1, merged.stepCount)
                     merged.cloudProjectId = decoded.cloudProjectId ?? existing.cloudProjectId
                     merged.localProjectId = merged.isCloud ? nil : (decoded.localProjectId ?? existing.localProjectId)
+                    preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
                     // Prevent a different peer window's stale IDLE snapshot from clobbering an active run at equal stepCount
                     let sameOrigin = (decoded.originInstanceUuid == nil)
@@ -2342,6 +2436,48 @@ extension AntigravitySessionStore {
         !cascadeId.isEmpty && stepPollingTask != nil && activeStepSyncCascadeId == cascadeId
     }
 
+    /// Runs a silent incremental `stepOffset` catch-up for the currently open conversation
+    /// right after a push stream reconnects (or recovers from watchdog/TTFB/short-poll fallback),
+    /// eliminating missed steps during transient VPN drops without flashing loading spinners.
+    @MainActor
+    internal func triggerActiveConversationSilentCatchUpIfNeeded(
+        reason: String,
+        targetUuid: String?
+    ) {
+        guard !isVerificationMode,
+              !isNetworkingSuspended,
+              isDeviceNetworkReachable,
+              isLiveBackendConnected else {
+            return
+        }
+        let activeId = activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !activeId.isEmpty, !activeId.hasPrefix("cas-") else { return }
+        guard !hasActiveStepSync(for: activeId) else { return }
+        let summary = summaries.first(where: { $0.cascadeId == activeId })
+        if let targetUuid,
+           let originUuid = summary?.originInstanceUuid,
+           !originUuid.isEmpty,
+           originUuid != targetUuid {
+            return
+        }
+        let now = Date()
+        guard now.timeIntervalSince(lastStreamReconnectCatchUpAt) >= 3.0 else { return }
+        lastStreamReconnectCatchUpAt = now
+        streamReconnectCatchUpCount += 1
+        recordConnectionDiagnostic(
+            code: "stream-reconnect-catchup",
+            detail: "Silent delta catch-up for active conversation after \(reason)"
+        )
+        syncStepsForCascade(
+            activeId,
+            pollUntilIdle: false,
+            forceRefresh: false,
+            bypassIdleCache: true,
+            cancelInFlight: false,
+            showLatestSyncIndicator: false
+        )
+    }
+
     /// Runs a single forced step synchronization pass for `cascadeId` and awaits its completion.
     /// Used by pull-to-refresh so the native refresh indicator stays active for the actual sync duration,
     /// then automatically resumes live polling if the conversation is still streaming.
@@ -2386,8 +2522,10 @@ extension AntigravitySessionStore {
                   let lastExistingIdx = canonicalExisting.last?.stepIndex else {
                 return canonicalIncoming
             }
+            let incomingExtent = CascadeStep.coveredStepExtent(in: canonicalIncoming)
+            let effectiveTotalUpperBound = totalLengthHint.map { max($0, incomingExtent) }
             let isSparseOrPartialUpdate = firstIncomingIdx > 0
-                || (!isSnapshotComplete && totalLengthHint != nil && canonicalIncoming.count < (totalLengthHint ?? 0))
+                || (!isSnapshotComplete && effectiveTotalUpperBound != nil && incomingExtent < (effectiveTotalUpperBound ?? 0))
             let hasContiguousPrefix = !isSnapshotComplete || firstIncomingIdx <= lastExistingIdx + 1
             guard isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx && hasContiguousPrefix else {
                 return canonicalIncoming
@@ -2395,11 +2533,10 @@ extension AntigravitySessionStore {
             var byIdx: [Int: CascadeStep] = [:]
             byIdx.reserveCapacity(canonicalExisting.count + canonicalIncoming.count)
             for step in canonicalExisting {
-                if let total = totalLengthHint, total >= 0, step.stepIndex >= total { continue }
+                if let upperBound = effectiveTotalUpperBound, upperBound >= 0, step.stepIndex >= upperBound { continue }
                 byIdx[step.stepIndex] = step
             }
             for step in canonicalIncoming {
-                if let total = totalLengthHint, total >= 0, step.stepIndex >= total { continue }
                 byIdx[step.stepIndex] = step
             }
             return byIdx.values.sorted { $0.stepIndex < $1.stepIndex }
@@ -2513,7 +2650,14 @@ extension AntigravitySessionStore {
             || summary.status == .waiting
             || summary.status == .blocked
         guard !isActiveSummary else { return false }
-        if let validatedAt = stepCacheValidatedAtByCascadeId[cascadeId],
+        guard !hasIncompleteSummarySync else { return false }
+        let validatedAt = stepCacheValidatedAtByCascadeId[cascadeId]
+        if let watermark = cacheRevalidationWatermarkAt {
+            guard let validatedAt, validatedAt >= watermark else {
+                return false
+            }
+        }
+        if let validatedAt,
            stepCacheSoftTtlSeconds > 0,
            Date().timeIntervalSince(validatedAt) >= stepCacheSoftTtlSeconds {
             return false
@@ -2528,6 +2672,7 @@ extension AntigravitySessionStore {
     /// cached transcripts, so the next entry into any cached conversation paints in 0ms while
     /// silently running a lightweight incremental delta check against the server.
     internal func markAllStepCachesStaleForRevalidation() {
+        cacheRevalidationWatermarkAt = Date()
         for cid in syncedStepsMarkerByCascadeId.keys {
             stepCacheValidatedAtByCascadeId[cid] = .distantPast
         }
@@ -3195,7 +3340,7 @@ extension AntigravitySessionStore {
                                         KmpLiveChatUpdate(
                                             cascadeId: cascadeId,
                                             steps: partial,
-                                            totalLength: max(knownCount, partial.count),
+                                            totalLength: max(knownCount, CascadeStep.coveredStepExtent(in: partial)),
                                             isSnapshotComplete: false
                                         )
                                     )
@@ -3208,7 +3353,7 @@ extension AntigravitySessionStore {
                                         KmpLiveChatUpdate(
                                             cascadeId: cascadeId,
                                             steps: [],
-                                            totalLength: totalLength ?? max(knownCount, (self.stepsByCascadeId[cascadeId] ?? []).count),
+                                            totalLength: totalLength ?? max(knownCount, CascadeStep.coveredStepExtent(in: self.stepsByCascadeId[cascadeId] ?? [])),
                                             runStatus: runStatus?.jsonName,
                                             isSnapshotComplete: false
                                         )
@@ -3364,7 +3509,7 @@ extension AntigravitySessionStore {
                         }) {
                             var summaryDidMutate = false
                             let prevStepCount = self.summaries[sumIdx].stepCount
-                            let nextStepCount = max(prevStepCount, effectiveRemoteSteps.count)
+                            let nextStepCount = max(prevStepCount, CascadeStep.coveredStepExtent(in: effectiveRemoteSteps))
                             if nextStepCount != prevStepCount {
                                 self.summaries[sumIdx].stepCount = nextStepCount
                                 self.summaries[sumIdx].currentStepIndex = max(1, nextStepCount)
@@ -3432,6 +3577,7 @@ extension AntigravitySessionStore {
                             stillActive = reconciled.stillActive
                             let derivedTitle = CascadeSummaryTitleResolver.deriveTitle(from: effectiveRemoteSteps)
                             let fallbackProj = self.selectedProject
+                            let effectiveStepExtent = CascadeStep.coveredStepExtent(in: effectiveRemoteSteps)
                             let synth = CascadeSummary(
                                 cascadeId: cascadeId,
                                 title: derivedTitle ?? CascadeSummaryTitleResolver.placeholderTitle,
@@ -3439,14 +3585,14 @@ extension AntigravitySessionStore {
                                 workspaceUri: fallbackProj?.workspaceUri ?? self.selectedWorkspaceUri,
                                 branchName: fallbackProj?.activeBranch ?? "main",
                                 status: reconciled.status,
-                                stepCount: effectiveRemoteSteps.count,
-                                currentStepIndex: max(1, effectiveRemoteSteps.count),
-                                totalSteps: max(1, effectiveRemoteSteps.count),
+                                stepCount: effectiveStepExtent,
+                                currentStepIndex: max(1, effectiveStepExtent),
+                                totalSteps: max(1, effectiveStepExtent),
                                 updatedAt: effectiveRemoteSteps.last(where: { $0.createdAt.timeIntervalSince1970 > 1.0 })?.createdAt ?? Date(),
                                 relativeTimeLabel: "now",
                                 statusSubtitle: AntigravityRPCClient.buildLiveStatusSubtitle(
                                     status: reconciled.status,
-                                    stepCount: effectiveRemoteSteps.count,
+                                    stepCount: effectiveStepExtent,
                                     isUnread: false
                                 ),
                                 isCloud: summaryIsCloud,
@@ -4578,6 +4724,12 @@ extension AntigravitySessionStore {
             preloadAttemptedAtByCascadeId.removeValue(forKey: cascadeId)
             conversationPreloadQueue.removeAll { $0 == cascadeId }
             conversationPreloadQueue.insert(cascadeId, at: 0)
+            return
+        }
+
+        // Pause background silent preloads during weak-network / high-EWMA-RTT VPN congestion
+        // so 100% of tunnel bandwidth stays reserved for active chat and message sends.
+        if let client = rpcClient, await client.isWeakNetworkLink() {
             return
         }
 

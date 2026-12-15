@@ -129,6 +129,16 @@ public struct DrawerStickyIndexMap: Sendable, Equatable {
         }
         return ids
     }
+
+    /// All entry IDs currently present in the flat list plus `listEndSentinelId`.
+    /// Retaining measured content-space frames against this set (instead of only active sticky
+    /// boundaries) preserves stationary header frames across collapse and re-expand cycles where
+    /// SwiftUI `.onGeometryChange` does not re-fire.
+    public var retainedFrameEntryIds: Set<String> {
+        var ids = Set(entryIds)
+        ids.insert(Self.listEndSentinelId)
+        return ids
+    }
 }
 
 /// Resolved 2-tier sticky header presentation state for the sidebar drawer.

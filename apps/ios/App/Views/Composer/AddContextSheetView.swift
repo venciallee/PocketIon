@@ -406,9 +406,9 @@ public struct AddContextSheetView: View {
                                 onPickPhotos()
                             } label: {
                                 HStack(spacing: 10) {
-                                    contextCapsuleIcon(
+                                    AntigravityIconBadge(
                                         systemName: "photo.on.rectangle.angled",
-                                        tint: AntigravityTheme.statusError
+                                        tone: .coral
                                     )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(lang.t("Photos", "相册"))
@@ -437,9 +437,9 @@ public struct AddContextSheetView: View {
                                 onPickDeviceFile()
                             } label: {
                                 HStack(spacing: 10) {
-                                    contextCapsuleIcon(
+                                    AntigravityIconBadge(
                                         systemName: "paperclip",
-                                        tint: AntigravityTheme.capsuleTeal
+                                        tone: .teal
                                     )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(lang.t("Device Files", "本地文件"))
@@ -500,8 +500,8 @@ public struct AddContextSheetView: View {
                     VStack(spacing: 0) {
                         if !isCloudSession {
                             liveMenuActionRow(
-                                icon: "doc.text",
-                                tint: AntigravityTheme.capsuleIndigo,
+                                icon: "doc.text.fill",
+                                tone: .indigo,
                                 title: lang.t("Files", "文件"),
                                 subtitle: lang.t("Browse workspace files", "浏览并选择工作区文件"),
                                 trailingPill: nil,
@@ -519,8 +519,8 @@ public struct AddContextSheetView: View {
                             rowDivider
 
                             liveMenuActionRow(
-                                icon: "folder",
-                                tint: AntigravityTheme.statusWaiting,
+                                icon: "folder.fill",
+                                tone: .amber,
                                 title: lang.t("Folder", "文件夹"),
                                 subtitle: lang.t("Attach a workspace directory", "附加整个工作区目录"),
                                 trailingPill: nil,
@@ -540,7 +540,7 @@ public struct AddContextSheetView: View {
 
                         liveMenuActionRow(
                             icon: "at",
-                            tint: AntigravityTheme.accentPeriwinkle,
+                            tone: .ionBlue,
                             title: lang.t("Mentions", "引用"),
                             subtitle: isCloudSession
                                 ? lang.t("Rules & past conversations", "规则与历史对话")
@@ -565,8 +565,8 @@ public struct AddContextSheetView: View {
                         rowDivider
 
                         liveMenuActionRow(
-                            icon: "slash.circle",
-                            tint: AntigravityTheme.capsuleTeal,
+                            icon: "slash.circle.fill",
+                            tone: .teal,
                             title: lang.t("Actions", "快捷指令"),
                             subtitle: lang.t("Slash commands & skills", "斜杠命令与技能"),
                             trailingPill: nil,
@@ -589,7 +589,7 @@ public struct AddContextSheetView: View {
 
                         liveMenuActionRow(
                             icon: "globe",
-                            tint: AntigravityTheme.statusDone,
+                            tone: .emerald,
                             title: lang.t("Browser", "浏览器"),
                             subtitle: lang.t("Run with /browser workflow agent", "附加 /browser 浏览器代理"),
                             trailingPill: isBrowserAttached ? lang.t("✓ Attached", "✓ 已附加") : "+ /browser",
@@ -610,8 +610,8 @@ public struct AddContextSheetView: View {
                             rowDivider
 
                             liveMenuActionRow(
-                                icon: "externaldrive",
-                                tint: AntigravityTheme.capsuleIndigo,
+                                icon: "externaldrive.fill",
+                                tone: .indigo,
                                 title: lang.t("Drive", "云端硬盘"),
                                 subtitle: lang.t("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
                                 trailingPill: nil,
@@ -650,20 +650,9 @@ public struct AddContextSheetView: View {
             .padding(.leading, 60)
     }
 
-    private func contextCapsuleIcon(systemName: String, tint: Color) -> some View {
-        ZStack {
-            Capsule()
-                .fill(tint.opacity(0.13))
-                .frame(width: 34, height: 28)
-            Image(systemName: systemName)
-                .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(tint)
-        }
-    }
-
     private func liveMenuActionRow(
         icon: String,
-        tint: Color,
+        tone: AntigravityIconTone,
         title: String,
         subtitle: String,
         trailingPill: String?,
@@ -674,7 +663,7 @@ public struct AddContextSheetView: View {
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                contextCapsuleIcon(systemName: icon, tint: tint)
+                AntigravityIconBadge(systemName: icon, tone: tone)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -985,35 +974,35 @@ public struct AddContextSheetView: View {
                         .padding(.bottom, 8)
 
                     if let onPickPhotos {
-                        popoverCategoryRow(icon: "photo.on.rectangle.angled", tint: AntigravityTheme.statusError, title: lang.t("Photos", "相册"), trailingLabel: nil, testId: "ctx-menu-photos") {
+                        popoverCategoryRow(icon: "photo.on.rectangle.angled", tone: .coral, title: lang.t("Photos", "相册"), trailingLabel: nil, testId: "ctx-menu-photos") {
                             onPickPhotos()
                         }
                     }
-                    popoverCategoryRow(icon: "doc.text", tint: AntigravityTheme.capsuleIndigo, title: lang.t("Files", "文件"), trailingLabel: nil, testId: "ctx-menu-files") {
+                    popoverCategoryRow(icon: "doc.text.fill", tone: .indigo, title: lang.t("Files", "文件"), trailingLabel: nil, testId: "ctx-menu-files") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .files
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "folder", tint: AntigravityTheme.statusWaiting, title: lang.t("Folder", "文件夹"), trailingLabel: nil, testId: "ctx-menu-folder") {
+                    popoverCategoryRow(icon: "folder.fill", tone: .amber, title: lang.t("Folder", "文件夹"), trailingLabel: nil, testId: "ctx-menu-folder") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .folder
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "at", tint: AntigravityTheme.accentPeriwinkle, title: lang.t("Mentions", "引用"), trailingLabel: nil, testId: "ctx-menu-mentions") {
+                    popoverCategoryRow(icon: "at", tone: .ionBlue, title: lang.t("Mentions", "引用"), trailingLabel: nil, testId: "ctx-menu-mentions") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .mentions
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "slash.circle", tint: AntigravityTheme.capsuleTeal, title: lang.t("Actions", "快捷指令"), trailingLabel: nil, testId: "ctx-menu-actions") {
+                    popoverCategoryRow(icon: "slash.circle.fill", tone: .teal, title: lang.t("Actions", "快捷指令"), trailingLabel: nil, testId: "ctx-menu-actions") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .actions
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "externaldrive", tint: AntigravityTheme.capsuleIndigo, title: lang.t("Drive", "云端硬盘"), trailingLabel: lang.t("Set up", "去配置"), testId: "ctx-menu-drive") {
+                    popoverCategoryRow(icon: "externaldrive.fill", tone: .indigo, title: lang.t("Drive", "云端硬盘"), trailingLabel: lang.t("Set up", "去配置"), testId: "ctx-menu-drive") {
                         dismissSheet()
                         store.openGlobalCustomizations()
                     }
@@ -1042,7 +1031,7 @@ public struct AddContextSheetView: View {
 
     private func popoverCategoryRow(
         icon: String,
-        tint: Color,
+        tone: AntigravityIconTone,
         title: String,
         trailingLabel: String?,
         testId: String,
@@ -1050,14 +1039,7 @@ public struct AddContextSheetView: View {
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                ZStack {
-                    Capsule()
-                        .fill(tint.opacity(0.13))
-                        .frame(width: 34, height: 28)
-                    Image(systemName: icon)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(tint)
-                }
+                AntigravityIconBadge(systemName: icon, tone: tone)
                 Text(title)
                     .font(.system(size: 16.5, weight: .regular))
                     .foregroundStyle(AntigravityTheme.textPrimary)

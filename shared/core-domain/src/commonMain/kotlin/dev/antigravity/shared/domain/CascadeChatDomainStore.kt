@@ -259,12 +259,94 @@ public class CascadeChatDomainStore(
         val expiresAtEpochMs: Long,
     )
 
+    private data class SendChainState(
+        val tailByKey: Map<String, CompletableDeferred<Unit>> = emptyMap(),
+        val aliasByCascadeId: Map<String, String> = emptyMap(),
+        val activeCountByKey: Map<String, Int> = emptyMap(),
+    )
+
     private val markdownCache = linkedMapOf<String, List<MarkdownBlock>>()
     private val outboxMutex = Mutex()
     private val inFlightOutboxIds = mutableSetOf<String>()
     private val migratedDraftCascadeIds = mutableMapOf<String, String>()
     private val inFlightDraftStartDeferreds = mutableMapOf<String, CompletableDeferred<String?>>()
+    private val sendChainState = MutableStateFlow(SendChainState())
     private val fetchMutex = Mutex()
+
+    private fun resolveSendChainKey(aliases: Map<String, String>, cascadeId: String): String {
+        var current = cascadeId
+        var hops = 0
+        while (hops < 8) {
+            val next = aliases[current] ?: break
+            if (next == current) break
+            current = next
+            hops += 1
+        }
+        return current
+    }
+
+    private fun aliasSendChain(oldId: String, newId: String) {
+        if (oldId.isBlank() || newId.isBlank() || oldId == newId) return
+        sendChainState.update { prev ->
+            val canonicalKey = resolveSendChainKey(prev.aliasByCascadeId, oldId)
+            if (newId == canonicalKey || prev.aliasByCascadeId[newId] == canonicalKey) {
+                prev
+            } else {
+                val nextAliases = LinkedHashMap(prev.aliasByCascadeId).apply {
+                    put(newId, canonicalKey)
+                    while (size > 256) {
+                        val oldest = keys.firstOrNull { it != newId && prev.tailByKey[this[it]] == null }
+                            ?: keys.firstOrNull()
+                            ?: break
+                        remove(oldest)
+                    }
+                }
+                prev.copy(aliasByCascadeId = nextAliases)
+            }
+        }
+    }
+
+    private fun releaseSendChainTurn(chainKey: String, turn: CompletableDeferred<Unit>) {
+        if (chainKey.isNotEmpty()) {
+            sendChainState.update { prev ->
+                val nextCount = ((prev.activeCountByKey[chainKey] ?: 1) - 1).coerceAtLeast(0)
+                val nextCounts = if (nextCount == 0) {
+                    prev.activeCountByKey - chainKey
+                } else {
+                    prev.activeCountByKey + (chainKey to nextCount)
+                }
+                val nextTails = if (prev.tailByKey[chainKey] === turn) {
+                    prev.tailByKey - chainKey
+                } else {
+                    prev.tailByKey
+                }
+                prev.copy(tailByKey = nextTails, activeCountByKey = nextCounts)
+            }
+        }
+        turn.complete(Unit)
+    }
+
+    private fun matchesSendChain(
+        candidateCascadeId: String,
+        initialCascadeId: String,
+        targetCascadeId: String,
+        chainKey: String,
+    ): Boolean {
+        if (candidateCascadeId.isBlank()) return false
+        if (candidateCascadeId == targetCascadeId || candidateCascadeId == initialCascadeId) return true
+        if (chainKey.isNotEmpty()) {
+            val aliases = sendChainState.value.aliasByCascadeId
+            if (resolveSendChainKey(aliases, candidateCascadeId) == chainKey) return true
+        }
+        return false
+    }
+
+    public fun hasInFlightSend(cascadeId: String): Boolean {
+        if (cascadeId.isBlank()) return false
+        val snap = sendChainState.value
+        val key = resolveSendChainKey(snap.aliasByCascadeId, cascadeId)
+        return (snap.activeCountByKey[key] ?: 0) > 0
+    }
     private val inFlightStepFetches = linkedMapOf<String, CompletableDeferred<List<CascadeStep>>>()
     private val draftPersistenceScope = CoroutineScope(
         SupervisorJob() + workDispatcher + CoroutineExceptionHandler { _, _ -> },
@@ -278,6 +360,7 @@ public class CascadeChatDomainStore(
     private var activePeekHydrationJob: Job? = null
     private val syncedMarkersByCascadeId = MutableStateFlow<Map<String, SyncedTrajectoryMarker>>(emptyMap())
     private val failedSendsPendingDiskCleanup = MutableStateFlow<Set<String>>(emptySet())
+    private val cacheRevalidationWatermarkEpochMs = MutableStateFlow(0L)
     private val pendingOptimisticTurnsByCascadeId =
         MutableStateFlow<Map<String, List<PendingOptimisticUserTurn>>>(emptyMap())
     private val confirmedServerStepsByCascadeId =
@@ -1408,12 +1491,13 @@ public class CascadeChatDomainStore(
     }
 
     /**
-     * Marks all in-session trajectory markers stale for Stale-While-Revalidate (SWR) without
-     * discarding cached messages. Called on app foreground resume so the next entry into any
-     * cached conversation paints in 0ms while silently running a lightweight incremental delta
-     * check against the server.
+     * Marks all in-session and disk-cached trajectory entries stale for Stale-While-Revalidate (SWR)
+     * without discarding cached messages. Called on app foreground resume and cold disk hydration so
+     * the next entry into any cached conversation paints in 0ms while running a lightweight incremental
+     * delta / tail check against the live server.
      */
     public fun markAllFreshnessStaleForRevalidation() {
+        cacheRevalidationWatermarkEpochMs.value = currentTimeMillis().coerceAtLeast(1L)
         syncedMarkersByCascadeId.update { prev ->
             if (prev.isEmpty()) {
                 prev
@@ -1824,7 +1908,7 @@ public class CascadeChatDomainStore(
         saveStepsToDisk(cascadeId, persisted)
         if (!hasPendingOptimisticUserTurn(cascadeId)) {
             val nextMarker = SyncedTrajectoryMarker(
-                stepCount = canonical.size,
+                stepCount = CascadeStep.coveredStepExtent(canonical),
                 summaryUpdatedAtEpochMs = summaryUpdatedAtEpochMs,
             )
             syncedMarkersByCascadeId.update { it + (cascadeId to nextMarker) }
@@ -1843,6 +1927,7 @@ public class CascadeChatDomainStore(
         bypassIdleCache: Boolean = false,
         preferTailOnly: Boolean = true,
         showLatestSyncIndicator: Boolean = false,
+        hasIncompleteSummarySync: Boolean = false,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
         onPartialStatus: (suspend (CortexStepStatus?, Int?) -> Unit)? = null,
     ): List<CascadeStep> {
@@ -1921,8 +2006,13 @@ public class CascadeChatDomainStore(
                     summaryUpdatedAtEpochMs > 0L &&
                     marker.summaryUpdatedAtEpochMs >= summaryUpdatedAtEpochMs)
         val hasUnansweredUserTurn = CascadeStep.hasUnansweredLatestUserTurn(existingSteps)
+        val revalidationWatermarkMs = cacheRevalidationWatermarkEpochMs.value
+        val passesRevalidationWatermark = revalidationWatermarkMs <= 0L ||
+            (marker != null && marker.validatedAtEpochMs >= revalidationWatermarkMs)
         if (!forceRefresh &&
             !bypassIdleCache &&
+            !hasIncompleteSummarySync &&
+            passesRevalidationWatermark &&
             existingSteps.isNotEmpty() &&
             !CascadeStep.hasSuspiciousStepOrdering(existingSteps) &&
             hasOriginOrHydratedTail &&
@@ -1973,7 +2063,14 @@ public class CascadeChatDomainStore(
                 !isActiveSummary &&
                 !hasActiveOrPendingSteps(existingSteps) &&
                 !hasPendingOptimistic)
-        if (needsHistoryBackfillIndicator || showLatestSyncIndicator) {
+        val shouldShowStaleRevalidationPill = showLatestSyncIndicator || (
+            existingSteps.isNotEmpty() &&
+                !needsHistoryBackfillIndicator &&
+                !hasPendingOptimistic &&
+                !isActiveSummary &&
+                !hasActiveOrPendingSteps(existingSteps)
+            )
+        if (needsHistoryBackfillIndicator || shouldShowStaleRevalidationPill) {
             _state.update {
                 if (it.activeCascadeId == cascadeId) {
                     val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
@@ -1981,7 +2078,7 @@ public class CascadeChatDomainStore(
                         existingSteps.any { s -> s.isWaitingForUser }
                     it.copy(
                         isLoadingSteps = if (needsHistoryBackfillIndicator) true else it.isLoadingSteps,
-                        isSyncingLatestSteps = if (showLatestSyncIndicator) true else it.isSyncingLatestSteps,
+                        isSyncingLatestSteps = if (shouldShowStaleRevalidationPill) true else it.isSyncingLatestSteps,
                         stepLoadErrorText = if (keepFailedSendError || keepFailedApprovalError) it.stepLoadErrorText else null,
                     )
                 } else {
@@ -2051,6 +2148,7 @@ public class CascadeChatDomainStore(
                     emptyList()
                 }
                 val remoteAdvanced = resolvedFailedByConfirmed ||
+                    CascadeStep.coveredStepExtent(mergedSteps) > CascadeStep.coveredStepExtent(existingSteps) ||
                     mergedSteps.size > existingSteps.size ||
                     (hasPendingOptimistic && !hasPendingOptimisticUserTurn(cascadeId))
                 val shouldClearFailed = remoteAdvanced &&
@@ -2355,6 +2453,8 @@ public class CascadeChatDomainStore(
                 prev + (targetCascadeId to (prev[targetCascadeId].orEmpty() + pendingTurn))
             }
         }
+        val initialCascadeId = targetCascadeId
+        val hasExistingQueuedOutbox = existingSteps.any { it.isQueuedInOutbox }
         val updatedSteps = existingSteps + optimisticStep
         putSteps(targetCascadeId, updatedSteps)
         val sentDraftKey = canonicalDraftKey(targetCascadeId)
@@ -2377,10 +2477,31 @@ public class CascadeChatDomainStore(
                 draftsByCascadeId = updatedDrafts,
                 stepLoadErrorText = if (prev.activeCascadeId == targetCascadeId) null else prev.stepLoadErrorText,
                 lastFailedSendByCascadeId = prev.lastFailedSendByCascadeId - targetCascadeId,
-                retryingOutboxByCascadeId = prev.retryingOutboxByCascadeId - targetCascadeId,
+                retryingOutboxByCascadeId = if (hasExistingQueuedOutbox) {
+                    prev.retryingOutboxByCascadeId
+                } else {
+                    prev.retryingOutboxByCascadeId - targetCascadeId
+                },
             )
         }
-        return withContext(workDispatcher) {
+        // Synchronously enqueue onto this conversation's per-cascade FIFO send chain BEFORE the first
+        // suspension point so a fast text-only follow-up can never overtake an earlier multi-image upload.
+        var previousSendTurn: CompletableDeferred<Unit>? = null
+        var sendChainKey = ""
+        val mySendTurn = CompletableDeferred<Unit>()
+        if (initialCascadeId.isNotEmpty()) {
+            sendChainState.update { prev ->
+                val resolvedKey = resolveSendChainKey(prev.aliasByCascadeId, initialCascadeId)
+                sendChainKey = resolvedKey
+                previousSendTurn = prev.tailByKey[resolvedKey]
+                prev.copy(
+                    tailByKey = prev.tailByKey + (resolvedKey to mySendTurn),
+                    activeCountByKey = prev.activeCountByKey + (resolvedKey to ((prev.activeCountByKey[resolvedKey] ?: 0) + 1)),
+                )
+            }
+        }
+        return try {
+        withContext(workDispatcher) {
             projectionStorage.removeFailedSend(targetCascadeId)
             if (shouldPersistClearedDraft && !isVerificationMode) {
                 persistDraftsImmediately(homeDraft = postSendHome, conversationDrafts = postSendDrafts)
@@ -2404,6 +2525,23 @@ public class CascadeChatDomainStore(
                 return@withContext SendMessageOutcome(targetCascadeId, dispatchedLive = false, queuedInOutbox = false)
             }
 
+            // Wait strictly for any earlier in-flight send on this conversation (including across
+            // optimistic draft -> real server UUID migration) before resolving cascadeId or hitting the wire.
+            previousSendTurn?.await()
+
+            var effectiveIsOptimisticDraft = isOptimisticDraft
+            if (targetCascadeId.isNotEmpty() && isOptimisticLocalDraftId(targetCascadeId)) {
+                val migratedAfterWait = outboxMutex.withLock { migratedDraftCascadeIds[targetCascadeId] }
+                if (!migratedAfterWait.isNullOrEmpty() && migratedAfterWait != targetCascadeId) {
+                    val previousId = targetCascadeId
+                    aliasSendChain(previousId, migratedAfterWait)
+                    migrateLocalSteps(previousId, migratedAfterWait)
+                    targetCascadeId = migratedAfterWait
+                    effectiveIsOptimisticDraft = false
+                    onCascadeIdAllocated?.invoke(previousId, migratedAfterWait)
+                }
+            }
+
             val resolvedClient = client ?: resolveClient?.invoke()
             val effectiveNetworkReachable = isDeviceNetworkReachableProvider?.invoke() ?: isDeviceNetworkReachable
             val attemptingOnlineNow = resolvedClient != null && effectiveNetworkReachable
@@ -2420,7 +2558,7 @@ public class CascadeChatDomainStore(
                 localProjectId = if (isCloud) null else localProjectId,
                 permissionPreset = permissionPreset,
                 instanceUuidOverride = instanceUuidOverride,
-                isOptimisticDraft = isOptimisticDraft || targetCascadeId.isEmpty() ||
+                isOptimisticDraft = effectiveIsOptimisticDraft || targetCascadeId.isEmpty() ||
                     isOptimisticLocalDraftId(targetCascadeId),
                 agentPersona = agentPersona,
                 deliveryStrategy = deliveryStrategy,
@@ -2470,8 +2608,52 @@ public class CascadeChatDomainStore(
                 )
             }
 
+            // Never let a newer message leapfrog an earlier unsent message sitting in the Durable Outbox
+            // for the same conversation (e.g., an earlier multi-image upload awaiting outbox retry).
+            val hasEarlierPendingOutboxForCascade = projectionStorage.loadPendingOutbox().any { pendingEntry ->
+                pendingEntry.kind == OutboxPayloadKind.USER_MESSAGE &&
+                    pendingEntry.id != currentOutboxEntry.id &&
+                    matchesSendChain(pendingEntry.cascadeId, initialCascadeId, targetCascadeId, sendChainKey)
+            }
+            if (hasEarlierPendingOutboxForCascade) {
+                val waitingReason = "Waiting for earlier message to send"
+                currentOutboxEntry = currentOutboxEntry.copy(
+                    lastErrorMessage = waitingReason,
+                    wasDispatchedOnline = false,
+                )
+                markStepQueued(
+                    cascadeId = targetCascadeId,
+                    stepIndex = nextStepIndex,
+                    queued = true,
+                    persistToDisk = !hasMissingHistoricalPrefix,
+                )
+                projectionStorage.enqueueOutbox(currentOutboxEntry)
+                if (!_state.value.retryingOutboxByCascadeId.containsKey(targetCascadeId)) {
+                    updateRetryingOutboxStatus(
+                        OutboxRetryStatus(
+                            cascadeId = targetCascadeId,
+                            stepIndex = nextStepIndex,
+                            attemptCount = 0,
+                            maxAttempts = OutboxRetryPolicy.MAX_AUTO_RETRIES,
+                            nextRetryAtEpochMs = currentOutboxEntry.nextRetryAtEpochMs,
+                            isRetryingNow = false,
+                            lastErrorMessage = waitingReason,
+                        )
+                    )
+                }
+                refreshOutboxCount()
+                return@withContext SendMessageOutcome(
+                    resolvedCascadeId = targetCascadeId,
+                    dispatchedLive = false,
+                    queuedInOutbox = true,
+                    errorMessage = waitingReason,
+                    hostOfflineDetected = false,
+                )
+            }
+
             val initialTargetCascadeId = targetCascadeId
             val initialOutboxEntry = currentOutboxEntry
+            val latestStepsForPersist = _state.value.stepsByCascadeId[initialTargetCascadeId] ?: updatedSteps
             outboxMutex.withLock { inFlightOutboxIds.add(initialOutboxEntry.id) }
 
             coroutineScope {
@@ -2479,7 +2661,7 @@ public class CascadeChatDomainStore(
             // so disk serialization/I/O never delays sending the message over the wire.
             val preSendPersistJob = launch {
                 if (!hasMissingHistoricalPrefix) {
-                    projectionStorage.saveSteps(initialTargetCascadeId, updatedSteps)
+                    projectionStorage.saveSteps(initialTargetCascadeId, latestStepsForPersist)
                 }
                 projectionStorage.enqueueOutbox(initialOutboxEntry)
                 refreshOutboxCount()
@@ -2488,7 +2670,7 @@ public class CascadeChatDomainStore(
             var didAllocateServerCascade = false
             var directCloudAtomicSent = false
             try {
-            if (targetCascadeId.isEmpty() || isOptimisticDraft) {
+            if (targetCascadeId.isEmpty() || effectiveIsOptimisticDraft) {
                 val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && isOptimisticLocalDraftId(it) }
                 var ownedStartDeferred: CompletableDeferred<String?>? = null
                 var reusedMigratedId: String? = null
@@ -2531,6 +2713,7 @@ public class CascadeChatDomainStore(
                     if (createdId != targetCascadeId) {
                         preSendPersistJob.join()
                         val previousId = targetCascadeId
+                        aliasSendChain(previousId, createdId)
                         migrateLocalSteps(previousId, createdId)
                         targetCascadeId = createdId
                         projectionStorage.removeOutbox(currentOutboxEntry.id)
@@ -2587,6 +2770,7 @@ public class CascadeChatDomainStore(
                         if (createdId.isNotEmpty() && createdId != targetCascadeId) {
                             preSendPersistJob.join()
                             val previousId = targetCascadeId
+                            aliasSendChain(previousId, createdId)
                             migrateLocalSteps(previousId, createdId)
                             targetCascadeId = createdId
                             projectionStorage.removeOutbox(currentOutboxEntry.id)
@@ -2695,6 +2879,7 @@ public class CascadeChatDomainStore(
                         if (freshId.isNotEmpty() && freshId != targetCascadeId) {
                             preSendPersistJob.join()
                             val previousId = targetCascadeId
+                            aliasSendChain(previousId, freshId)
                             migrateLocalSteps(previousId, freshId)
                             targetCascadeId = freshId
                             projectionStorage.removeOutbox(currentOutboxEntry.id)
@@ -2777,7 +2962,7 @@ public class CascadeChatDomainStore(
                 val nextRetryMs = currentTimeMillis() + OutboxRetryPolicy.BACKOFF_DELAYS_MS.first()
                 currentOutboxEntry = currentOutboxEntry.copy(
                     cascadeId = targetCascadeId,
-                    isOptimisticDraft = (isOptimisticDraft || isOptimisticLocalDraftId(targetCascadeId)) && !didAllocateServerCascade,
+                    isOptimisticDraft = (effectiveIsOptimisticDraft || isOptimisticLocalDraftId(targetCascadeId)) && !didAllocateServerCascade,
                     nextRetryAtEpochMs = nextRetryMs,
                     lastErrorMessage = formattedError,
                 )
@@ -2819,7 +3004,7 @@ public class CascadeChatDomainStore(
                     localProjectId = if (isCloud) null else localProjectId,
                     permissionPreset = permissionPreset,
                     instanceUuidOverride = instanceUuidOverride,
-                    isOptimisticDraft = (isOptimisticDraft || isOptimisticLocalDraftId(targetCascadeId)) && !didAllocateServerCascade,
+                    isOptimisticDraft = (effectiveIsOptimisticDraft || isOptimisticLocalDraftId(targetCascadeId)) && !didAllocateServerCascade,
                     isModelAlias = isModelAlias,
                     knownStepCount = knownStepCount,
                     deliveryStrategy = deliveryStrategy,
@@ -2851,6 +3036,9 @@ public class CascadeChatDomainStore(
                 }
             }
         }
+        }
+        } finally {
+            releaseSendChainTurn(sendChainKey, mySendTurn)
         }
     }
 
@@ -3194,6 +3382,7 @@ public class CascadeChatDomainStore(
         }
         var replayed = 0
         val migratedIdMap = mutableMapOf<String, String>()
+        val blockedCascadeKeys = mutableSetOf<String>()
         val effectiveDelays = backoffDelaysMs.ifEmpty { OutboxRetryPolicy.BACKOFF_DELAYS_MS }
         val effectiveMaxRetries = maxAutoRetries.coerceAtLeast(1)
 
@@ -3278,8 +3467,27 @@ public class CascadeChatDomainStore(
                 isOptimisticLocalDraftId(targetCascadeId) ||
                 (persistedEntry.isOptimisticDraft && entry.cascadeId !in migratedIdMap)
 
+            val replayChainKey = resolveSendChainKey(
+                sendChainState.value.aliasByCascadeId,
+                targetCascadeId.ifBlank { entry.cascadeId },
+            )
+            val isBlockedByEarlierCascadeEntry = replayChainKey in blockedCascadeKeys ||
+                entry.cascadeId in blockedCascadeKeys ||
+                targetCascadeId in blockedCascadeKeys ||
+                hasInFlightSend(targetCascadeId) ||
+                hasInFlightSend(entry.cascadeId)
+            if (isBlockedByEarlierCascadeEntry) {
+                if (replayChainKey.isNotEmpty()) blockedCascadeKeys.add(replayChainKey)
+                if (entry.cascadeId.isNotEmpty()) blockedCascadeKeys.add(entry.cascadeId)
+                if (targetCascadeId.isNotEmpty()) blockedCascadeKeys.add(targetCascadeId)
+                continue
+            }
+
             val canAttemptNow = client != null && (shouldReplayEntry == null || shouldReplayEntry(entry))
             if (!canAttemptNow) {
+                if (replayChainKey.isNotEmpty()) blockedCascadeKeys.add(replayChainKey)
+                if (entry.cascadeId.isNotEmpty()) blockedCascadeKeys.add(entry.cascadeId)
+                if (targetCascadeId.isNotEmpty()) blockedCascadeKeys.add(targetCascadeId)
                 if (!incrementRetryOnSkippedUnreachable && !promotePersistentFailureToRetry) {
                     continue
                 }
@@ -3365,7 +3573,12 @@ public class CascadeChatDomainStore(
                     true
                 }
             }
-            if (!claimed) continue
+            if (!claimed) {
+                if (replayChainKey.isNotEmpty()) blockedCascadeKeys.add(replayChainKey)
+                if (entry.cascadeId.isNotEmpty()) blockedCascadeKeys.add(entry.cascadeId)
+                if (targetCascadeId.isNotEmpty()) blockedCascadeKeys.add(targetCascadeId)
+                continue
+            }
             if (targetCascadeId != persistedEntry.cascadeId && !isOptimisticLocalDraftId(targetCascadeId)) {
                 persistedEntry = persistedEntry.copy(
                     cascadeId = targetCascadeId,
@@ -3435,6 +3648,7 @@ public class CascadeChatDomainStore(
                         }
                         if (createdId.isNotEmpty() && createdId != targetCascadeId) {
                             val oldId = targetCascadeId
+                            aliasSendChain(oldId, createdId)
                             migrateLocalSteps(oldId, createdId)
                             migratedIdMap[oldId] = createdId
                             targetCascadeId = createdId
@@ -3586,6 +3800,9 @@ public class CascadeChatDomainStore(
                 val stableFailedClientMessageId = entry.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
                     ?: "msg-${entry.createdAtEpochMs}-${entry.id.hashCode().and(0x7fffffff)}"
                 if (shouldKeepQueued) {
+                    if (replayChainKey.isNotEmpty()) blockedCascadeKeys.add(replayChainKey)
+                    if (entry.cascadeId.isNotEmpty()) blockedCascadeKeys.add(entry.cascadeId)
+                    if (targetCascadeId.isNotEmpty()) blockedCascadeKeys.add(targetCascadeId)
                     val nextDelayMs = effectiveDelays.getOrElse(nextAttempt) { effectiveDelays.last() }
                     val nextRetryAt = currentTimeMillis() + nextDelayMs
                     val updatedEntry = persistedEntry.copy(
@@ -3696,20 +3913,24 @@ public class CascadeChatDomainStore(
         val firstIncomingIdx = canonicalIncoming.first().stepIndex
         val firstExistingIdx = canonicalExisting.first().stepIndex
         val lastExistingIdx = canonicalExisting.last().stepIndex
+        val incomingExtent = CascadeStep.coveredStepExtent(canonicalIncoming)
+        val effectiveUpperBound = if (totalLengthHint != null && totalLengthHint >= 0) {
+            maxOf(totalLengthHint, incomingExtent)
+        } else {
+            null
+        }
         val isSparseOrPartialUpdate = firstIncomingIdx > 0 ||
-            (!isSnapshotComplete && totalLengthHint != null && canonicalIncoming.size < totalLengthHint)
+            (!isSnapshotComplete && effectiveUpperBound != null && incomingExtent < effectiveUpperBound)
         val hasContiguousPrefix = !isSnapshotComplete || firstIncomingIdx <= lastExistingIdx + 1
         val baseMerged: List<CascadeStep> = if (isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx && hasContiguousPrefix) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + canonicalIncoming.size)
             for (step in canonicalExisting) {
-                if (totalLengthHint == null || totalLengthHint < 0 || step.stepIndex < totalLengthHint) {
+                if (effectiveUpperBound == null || step.stepIndex < effectiveUpperBound) {
                     byIndex[step.stepIndex] = step
                 }
             }
             for (step in canonicalIncoming) {
-                if (totalLengthHint == null || totalLengthHint < 0 || step.stepIndex < totalLengthHint) {
-                    byIndex[step.stepIndex] = step
-                }
+                byIndex[step.stepIndex] = step
             }
             byIndex.values.sortedBy { it.stepIndex }
         } else {
@@ -3838,6 +4059,7 @@ public class CascadeChatDomainStore(
     }
 
     private suspend fun migrateLocalSteps(oldId: String, newId: String) {
+        aliasSendChain(oldId, newId)
         pendingOptimisticTurnsByCascadeId.update { prev ->
             val migratedTurns = prev[oldId]?.map { turn ->
                 turn.copy(

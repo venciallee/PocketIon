@@ -11445,6 +11445,167 @@ class CoreDomainStoreTest {
         )
         assertEquals(0, liveMerged.first().stepIndex)
         assertEquals(20, liveMerged.last().stepIndex)
+
+        // 4. Buggy/stale totalLengthHint (e.g. tailSteps.size == 48) must NEVER drop latest tail steps [200..247]
+        val existingTail = (190 until 210).map { idx ->
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = idx,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "existing step $idx"),
+            )
+        }
+        val incomingTail = (200 until 248).map { idx ->
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = idx,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "incoming step $idx"),
+            )
+        }
+        val mergedWithStaleHint = store.mergeIncomingWithCachedPrefix(
+            existing = existingTail,
+            incoming = incomingTail,
+            totalLengthHint = incomingTail.size, // 48 < 248: must NOT drop steps >= 48
+            isSnapshotComplete = false,
+        )
+        assertEquals(190, mergedWithStaleHint.first().stepIndex)
+        assertEquals(247, mergedWithStaleHint.last().stepIndex)
+        assertEquals(58, mergedWithStaleHint.size)
+    }
+
+    @Test
+    fun testColdCacheRevalidationWatermarkAndIncompleteSummarySyncBypassZeroRtt() = runTest {
+        withContext(Dispatchers.Default) {
+            val cid = "cas-cold-watermark-reval"
+            var remoteFetchCount = 0
+            val engine = MockEngine { req ->
+                val url = req.url.toString()
+                when {
+                    url.contains("GetCascadeTrajectorySteps") -> {
+                        remoteFetchCount += 1
+                        respond(
+                            content = """{"steps":[
+                                {"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"userResponse":"Hello"}},
+                                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Stale reply"}},
+                                {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_IN_PROGRESS","plannerResponse":{"response":"Fresh live step"}}
+                            ]}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    else -> respond(
+                        content = """{}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = "direct-reval-host",
+                hostname = "demo-mac",
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                endpointUrl = "http://127.0.0.1:18899",
+                isOnline = true,
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                csrfToken = "csrf-reval",
+                httpClientOverride = HttpClient(engine),
+            )
+            val projectionStorage = InMemoryProjectionStorage()
+            val cachedSteps = listOf(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Hello",
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.DONE,
+                    plannerResponse = PlannerResponsePayload(response = "Stale reply"),
+                ),
+            )
+            projectionStorage.saveSteps(cid, cachedSteps)
+
+            val chatStore = CascadeChatDomainStore(
+                projectionStorage = projectionStorage,
+                workDispatcher = Dispatchers.Default,
+            )
+            // Simulate cold launch / resume invalidation BEFORE the unvisited chat is loaded into memory.
+            chatStore.markAllFreshnessStaleForRevalidation()
+
+            val synced = chatStore.syncSteps(
+                client = client,
+                cascadeId = cid,
+                knownStepCount = 2,
+                isCloud = false,
+                summaryStatus = CortexStepStatus.DONE,
+                summaryUpdatedAtEpochMs = 1_700_000_000_000L,
+            )
+            assertTrue(remoteFetchCount >= 1, "Cold-start disk cache must bypass 0-RTT and revalidate against backend")
+            assertEquals(3, synced.size, "Revalidation must pull the newly running 3rd step")
+            assertEquals(CortexStepStatus.IN_PROGRESS, synced.last().status)
+        }
+    }
+
+    @Test
+    fun testConnectGenerationIncrementsMonotonicallyOnConnect() = runTest {
+        withContext(Dispatchers.Default) {
+            val engine = MockEngine { _ ->
+                respond(
+                    content = """{"workspaceInfos":[]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                assertEquals(0L, coordinator.currentConnectGeneration())
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:18898",
+                    csrfToken = "csrf-gen-1",
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                val gen1 = coordinator.currentConnectGeneration()
+                assertTrue(gen1 >= 1L)
+                assertEquals(gen1, coordinator.connectionState.value.connectGeneration)
+
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:18898",
+                    csrfToken = "csrf-gen-2",
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                val gen2 = coordinator.currentConnectGeneration()
+                assertTrue(gen2 > gen1, "Second connect must advance connectGeneration monotonically")
+                assertEquals(gen2, coordinator.connectionState.value.connectGeneration)
+            } finally {
+                coordinator.close()
+            }
+        }
     }
 
     @Test

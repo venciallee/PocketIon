@@ -89,11 +89,42 @@ public enum ConnectionPowerPolicy: Sendable {
     /// only recycles the stream if the probe fails (zero false-positive churn while idle & healthy).
     public static let streamIdleSilenceProbeSeconds: TimeInterval = 90.0
 
+    /// First-frame (TTFB) timeout (seconds) after opening a push stream: prevents VPN proxies that
+    /// blackhole `StreamProxyCommand` before byte 0 from stalling 180s before falling back to HTTPS polling.
+    public static let streamFirstFrameTimeoutSeconds: TimeInterval = 20.0
+
+    /// Consecutive fast core unary successes required to accelerate degraded short-poll recovery back to streaming.
+    public static let streamFastRecoverySuccessThreshold: Int = 2
+
+    /// Maximum unary RTT (seconds) considered fast enough to accelerate degraded stream recovery.
+    public static let streamFastRecoveryMaxRttSeconds: TimeInterval = 2.0
+
     /// Consecutive core Relay transport failures before temporarily shedding non-critical metadata RPCs.
     public static let metadataSheddingFailureThreshold: Int = 2
 
     /// Cooldown duration (seconds) for shedding non-critical metadata RPCs during VPN/network wobble.
     public static let metadataSheddingCooldownSeconds: TimeInterval = 15.0
+
+    /// Maximum wait cap (seconds) for concurrent reads waiting on the post-reset HTTP/2 pre-warm request.
+    public static let postResetPreWarmWaitCapSeconds: TimeInterval = 1.2
+
+    /// EWMA smoothing factor for core RPC round-trip latency tracking.
+    public static let ewmaRttAlpha: Double = 0.25
+
+    /// EWMA RTT threshold (seconds) above which background silent preloads are paused to protect interactive traffic.
+    public static let ewmaWeakNetworkRttSeconds: TimeInterval = 2.5
+
+    /// Lower and upper bounds (seconds) for EWMA-derived adaptive unary RPC timeouts.
+    public static let adaptiveUnaryTimeoutMinSeconds: TimeInterval = 8.0
+    public static let adaptiveUnaryTimeoutMaxSeconds: TimeInterval = 20.0
+
+    /// Clamping bounds (seconds) for server-returned `Retry-After` headers on HTTP 429 / 503.
+    public static let retryAfterMinSeconds: TimeInterval = 1.0
+    public static let retryAfterMaxSeconds: TimeInterval = 30.0
+
+    /// Short-TTL memory micro-cache durations for low-volatility read RPCs.
+    public static let workspaceInfosMicroCacheTtlSeconds: TimeInterval = 20.0
+    public static let lowVolatilityMetadataMicroCacheTtlSeconds: TimeInterval = 60.0
 
     /// Interval between lightweight reachability heartbeats while online in the foreground.
     /// Deliberately stays well above cellular RRC tail-time (~12s) on Cloud Relay so the 5G modem can sleep.
@@ -280,6 +311,55 @@ public enum ConnectionPowerPolicy: Sendable {
             return isChinese ? "即将自动重连…" : "Retrying now…"
         }
         return isChinese ? "\(clamped) 秒后自动重连" : "Auto-retrying in \(clamped)s"
+    }
+
+    /// Updates an EWMA RTT estimate (seconds) from a fresh core RPC latency sample.
+    public static func updateEwmaRttSeconds(
+        previousEwmaSeconds: TimeInterval?,
+        sampleRttSeconds: TimeInterval
+    ) -> TimeInterval {
+        let clamped = min(max(sampleRttSeconds, 0.01), 30.0)
+        guard let prev = previousEwmaSeconds, prev > 0 else {
+            return clamped
+        }
+        return (ewmaRttAlpha * clamped) + ((1.0 - ewmaRttAlpha) * prev)
+    }
+
+    /// Computes an adaptive unary RPC timeout from observed EWMA RTT (`clamp(ewma * 4, 8s, 20s)`).
+    public static func adaptiveUnaryTimeoutSeconds(
+        ewmaRttSeconds: TimeInterval?,
+        defaultTimeoutSeconds: TimeInterval = 12.0
+    ) -> TimeInterval {
+        guard let ewma = ewmaRttSeconds, ewma > 0 else {
+            return defaultTimeoutSeconds
+        }
+        return min(max(ewma * 4.0, adaptiveUnaryTimeoutMinSeconds), adaptiveUnaryTimeoutMaxSeconds)
+    }
+
+    /// Parses an HTTP `Retry-After` header (delta-seconds or RFC 7231 IMF-fixdate)
+    /// into a clamped delay in `[1.0, 30.0]` seconds.
+    public static func parseRetryAfterDelaySeconds(
+        _ rawHeaderValue: String?,
+        now: Date = Date()
+    ) -> TimeInterval? {
+        guard let trimmed = rawHeaderValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if let deltaSec = Double(trimmed) {
+            guard deltaSec > 0 else { return nil }
+            return min(max(deltaSec, retryAfterMinSeconds), retryAfterMaxSeconds)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let targetDate = formatter.date(from: trimmed) else {
+            return nil
+        }
+        let delta = targetDate.timeIntervalSince(now)
+        guard delta > 0 else { return nil }
+        return min(max(delta, retryAfterMinSeconds), retryAfterMaxSeconds)
     }
 }
 

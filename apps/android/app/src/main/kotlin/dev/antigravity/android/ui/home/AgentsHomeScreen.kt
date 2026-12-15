@@ -14,9 +14,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -113,6 +115,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
@@ -1374,8 +1377,8 @@ fun AgentsHomeScreen(
                             }
                         }
 
-                        // Bottom New Conversation Composer Card (`and-new.png`)
-                        Surface(
+                        // Unboxed Home Project/Branch Capsules + Single Machined Obsidian Composer
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp)
@@ -1386,62 +1389,64 @@ fun AgentsHomeScreen(
                                     }
                                 }
                                 .testTag("home-composer-card"),
-                            shape = RoundedCornerShape(24.dp),
-                            color = colors.surfaceCard,
-                            border = BorderStroke(1.dp, colors.cardBorder),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        // Top project + branch row
+                        // Top project + branch lightweight capsules (no outer box-in-box wrapper)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                .padding(horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Box(modifier = Modifier.weight(1f, fill = false)) {
                                 val isNoProjectActive = isExplicitNoProjectSelected ||
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { projectMenuExpanded = true }
-                                        .padding(vertical = 2.dp)
-                                        .testTag("home-project-picker"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Surface(
+                                    onClick = { projectMenuExpanded = true },
+                                    shape = CircleShape,
+                                    color = if (colors.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.04f),
+                                    border = BorderStroke(0.75.dp, colors.cardBorder),
+                                    modifier = Modifier.testTag("home-project-picker"),
                                 ) {
-                                    Icon(
-                                        imageVector = when {
-                                            selectedProject == null -> Icons.Rounded.FolderOff
-                                            isSelectedProjectCloud -> Icons.Rounded.Cloud
-                                            else -> Icons.Rounded.Folder
-                                        },
-                                        contentDescription = when {
-                                            selectedProject == null -> tr("No Project", "无项目")
-                                            isSelectedProjectCloud -> tr("Cloud project", "云端项目")
-                                            else -> tr("Local project", "本地项目")
-                                        },
-                                        tint = if (selectedProject != null && isSelectedProjectCloud) colors.accentPeriwinkle else colors.inkSecondary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = selectedProjectName,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                        color = colors.inkLabel,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = when {
+                                                selectedProject == null -> Icons.Rounded.FolderOff
+                                                isSelectedProjectCloud -> Icons.Rounded.Cloud
+                                                else -> Icons.Rounded.Folder
+                                            },
+                                            contentDescription = when {
+                                                selectedProject == null -> tr("No Project", "无项目")
+                                                isSelectedProjectCloud -> tr("Cloud project", "云端项目")
+                                                else -> tr("Local project", "本地项目")
+                                            },
+                                            tint = if (selectedProject != null && isSelectedProjectCloud) colors.accentPeriwinkle else colors.inkSecondary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = selectedProjectName,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = colors.inkLabel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
                                 }
 
                                 DropdownMenu(
@@ -1685,33 +1690,40 @@ fun AgentsHomeScreen(
                                         ProjectWorkspace.NEW_WORKTREE_OPTION -> tr("New worktree", "新建工作树")
                                         else -> effectiveBranchOption
                                     }
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { branchMenuExpanded = true }
-                                            .padding(vertical = 2.dp)
-                                            .testTag("home-branch-picker"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    Surface(
+                                        onClick = { branchMenuExpanded = true },
+                                        shape = CircleShape,
+                                        color = if (colors.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.04f),
+                                        border = BorderStroke(0.75.dp, colors.cardBorder),
+                                        modifier = Modifier.testTag("home-branch-picker"),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AccountTree,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = localizedBranchLabel,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                            color = colors.inkLabel,
-                                            maxLines = 1,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(16.dp),
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AccountTree,
+                                                contentDescription = null,
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = localizedBranchLabel,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                                color = colors.inkSecondary,
+                                                maxLines = 1,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
                                     }
 
                                     DropdownMenu(
@@ -1755,39 +1767,50 @@ fun AgentsHomeScreen(
                             }
                         }
 
-                        // Inner text input + bottom toolbar container (aligned with iOS ChatComposerView)
+                        // Single Machined Obsidian Home Composer Card
                         val homeInputFocusRequester = remember { FocusRequester() }
+                        var isHomeInputFocused by remember { mutableStateOf(false) }
                         var homeEditHandoffHighlight by remember { mutableStateOf(false) }
-                        val homeCardBorderColor by animateColorAsState(
-                            targetValue = if (voiceController.isVoiceSessionUiActive) {
-                                colors.accentPeriwinkle.copy(alpha = 0.28f)
-                            } else {
-                                colors.cardBorder
-                            },
-                            animationSpec = tween(durationMillis = 280),
-                            label = "home-composer-border",
+                        val isHomeRimElevated = isHomeInputFocused || voiceController.isVoiceSessionUiActive
+                        val homeRimTop by animateColorAsState(
+                            targetValue = if (isHomeRimElevated) colors.specularRimFocusTop else colors.specularRimTop,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "home-rim-top",
+                        )
+                        val homeRimBottom by animateColorAsState(
+                            targetValue = if (isHomeRimElevated) colors.specularRimFocusBottom else colors.specularRimBottom,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "home-rim-bottom",
                         )
                         val homeEditHighlightBg by animateColorAsState(
                             targetValue = if (homeEditHandoffHighlight) {
-                                colors.accentPeriwinkle.copy(alpha = 0.14f)
+                                colors.inkReading.copy(alpha = 0.12f)
                             } else {
                                 Color.Transparent
                             },
                             animationSpec = tween(durationMillis = if (homeEditHandoffHighlight) 160 else 320),
                             label = "home-voice-edit-handoff",
                         )
-                        Surface(
+                        val homeComposerShape = RoundedCornerShape(22.dp)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
-                            shape = RoundedCornerShape(20.dp),
-                            color = colors.surfaceElevated.copy(alpha = if (colors.isDark) 0.65f else 0.55f),
-                            border = BorderStroke(1.dp, homeCardBorderColor),
+                                .clip(homeComposerShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(colors.composerSurfaceTop, colors.composerSurfaceBottom),
+                                    ),
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    brush = Brush.verticalGradient(listOf(homeRimTop, homeRimBottom)),
+                                    shape = homeComposerShape,
+                                ),
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    .padding(horizontal = 13.dp, vertical = 11.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (workspaceState.attachedComposerChips.isNotEmpty()) {
@@ -1848,8 +1871,8 @@ fun AgentsHomeScreen(
                                 }
 
                                 val placeholderCopy = tr(
-                                    "Ask anything, @ to mention, / for actions",
-                                    "随便问点什么，输入 @ 引用，/ 调用指令",
+                                    "Ask anything…",
+                                    "输入任何问题…",
                                 )
 
                                 voiceController.errorMessage?.let { voiceErr ->
@@ -1882,11 +1905,12 @@ fun AgentsHomeScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 42.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(homeEditHighlightBg)
                                         .padding(horizontal = 2.dp, vertical = 2.dp)
+                                        .defaultMinSize(minHeight = 28.dp)
                                         .focusRequester(homeInputFocusRequester)
+                                        .onFocusChanged { isHomeInputFocused = it.isFocused }
                                         .testTag("home-composer-input"),
                                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                                         fontSize = 16.sp,
@@ -1894,7 +1918,7 @@ fun AgentsHomeScreen(
                                         color = colors.inkReading,
                                     ),
                                     visualTransformation = homeSlashVisual,
-                                    cursorBrush = SolidColor(colors.accentPeriwinkle),
+                                    cursorBrush = SolidColor(colors.inkReading),
                                     decorationBox = { inner ->
                                         if (draftText.isEmpty()) {
                                             Text(
@@ -1945,14 +1969,14 @@ fun AgentsHomeScreen(
                                     micIconSizeDp = 20f,
                                     primarySendTestTag = "btn-home-send",
                                     idleSendBackground = if (canSendHome) {
-                                        colors.accentPeriwinkle
+                                        colors.monochromeCtaBackground
                                     } else {
-                                        colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.22f else 0.16f)
+                                        if (colors.isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.05f)
                                     },
                                     idleSendForeground = if (canSendHome) {
-                                        colors.inkOnPrimaryCta
+                                        colors.monochromeCtaForeground
                                     } else {
-                                        colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.80f else 0.85f)
+                                        colors.inkMuted
                                     },
                                     sendContentDescription = tr("Send", "发送"),
                                     onAddContext = {
@@ -2006,13 +2030,17 @@ fun AgentsHomeScreen(
                                         ) {
                                             Row(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (colors.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.04f),
+                                                    )
+                                                    .border(0.75.dp, colors.cardBorder, CircleShape)
                                                     .clickable(enabled = !voiceController.isVoiceSessionUiActive) {
                                                         keyboardController?.hide()
                                                         focusManager.clearFocus()
                                                         onOpenModelPicker()
                                                     }
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                                                     .testTag("btn-model-picker"),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2094,7 +2122,6 @@ fun AgentsHomeScreen(
                                 )
                             }
                         }
-                    }
                     }
                     }
 
@@ -3182,29 +3209,37 @@ fun AgentsSidebarDrawerContent(
             .navigationBarsPadding()
             .padding(top = 18.dp),
     ) {
-        // Primary tonal CTA pill: + New Conversation
-        Surface(
-            onClick = { onNewConversation("") },
+        // Primary capsule CTA: + New Conversation
+        val newConvShape = CircleShape
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .defaultMinSize(minHeight = 52.dp)
+                .defaultMinSize(minHeight = 46.dp)
+                .clip(newConvShape)
+                .background(
+                    Brush.verticalGradient(listOf(colors.composerSurfaceTop, colors.composerSurfaceBottom)),
+                )
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.verticalGradient(listOf(colors.specularRimTop, colors.specularRimBottom)),
+                    shape = newConvShape,
+                )
+                .clickable { onNewConversation("") }
                 .testTag("btn-new-conversation"),
-            shape = RoundedCornerShape(16.dp),
-            color = colors.surfaceActiveTab,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
-                    tint = colors.pillActiveForeground,
-                    modifier = Modifier.size(22.dp),
+                    tint = colors.inkReading,
+                    modifier = Modifier.size(20.dp),
                 )
                 Text(
                     text = tr("New Conversation", "新建会话"),
@@ -3212,7 +3247,7 @@ fun AgentsSidebarDrawerContent(
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.Medium,
                     ),
-                    color = colors.pillActiveForeground,
+                    color = colors.inkReading,
                 )
             }
         }
@@ -4624,6 +4659,7 @@ private fun DrawerPinnedSectionHeader(
     onClearStatusFilter: () -> Unit = {},
     isSticky: Boolean,
     coordinator: AntigravityCoreCoordinator,
+    onCollapseFromSticky: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.antigravityColors
@@ -4634,9 +4670,13 @@ private fun DrawerPinnedSectionHeader(
         if (isStatusFiltered) {
             onClearStatusFilter()
         } else {
+            val collapsing = !isCollapsed
             coordinator.workspaceStore.togglePinnedSectionCollapsed(
                 persist = !coordinator.isVerificationMode,
             )
+            if (collapsing && isSticky) {
+                onCollapseFromSticky?.invoke()
+            }
         }
     }
     Row(
@@ -4652,7 +4692,9 @@ private fun DrawerPinnedSectionHeader(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 34.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -4980,6 +5022,7 @@ private fun DrawerStickyHeaderOverlay(
 ) {
     val colors = MaterialTheme.antigravityColors
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
 
     val stickyState by remember(listState, stickyIndexMap) {
         derivedStateOf {
@@ -5090,6 +5133,11 @@ private fun DrawerStickyHeaderOverlay(
                         onClearStatusFilter = onClearStatusFilter,
                         isSticky = true,
                         coordinator = coordinator,
+                        onCollapseFromSticky = {
+                            coroutineScope.launch {
+                                listState.scrollToItem(0)
+                            }
+                        },
                         modifier = Modifier.onSizeChanged { size ->
                             if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] != size.height) {
                                 sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] = size.height

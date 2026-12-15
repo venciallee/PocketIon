@@ -395,6 +395,21 @@ public class OrchestrationAndSideChannelStore(
         }
     }
 
+    public fun migrateCascadeId(oldId: String, newId: String) {
+        if (oldId.isBlank() || newId.isBlank() || oldId == newId) return
+        _state.update { prev ->
+            if (prev.queuedMessages.none { it.cascadeId == oldId }) {
+                prev
+            } else {
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.map { item ->
+                        if (item.cascadeId == oldId) item.copy(cascadeId = newId) else item
+                    },
+                )
+            }
+        }
+    }
+
     public fun clearCapabilityError() {
         _state.update { it.copy(lastCapabilityError = null) }
     }

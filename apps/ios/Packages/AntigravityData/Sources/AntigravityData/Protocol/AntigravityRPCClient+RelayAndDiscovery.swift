@@ -37,6 +37,8 @@ extension AntigravityRPCClient {
         activeAuthUser: String,
         timeoutInterval: TimeInterval?
     ) async throws -> [RelayInstanceInfo] {
+        let isPreWarmLeader = await acquirePostResetPreWarmLeader()
+        defer { releasePostResetPreWarmLeader(isPreWarmLeader) }
         let urlString = "\(SAPISIDHashGenerator.normalizeOrigin(relayOriginURL.absoluteString))\(SAPISIDHashGenerator.apiServicePrefix)/ListInstances"
         guard let url = URL(string: urlString) else {
             throw AntigravityRPCError.invalidEndpoint
@@ -133,9 +135,21 @@ extension AntigravityRPCClient {
                     includeStreaming: false
                 )
             }
+            let retryAfterSec: TimeInterval? = (http.statusCode == 429 || http.statusCode == 503)
+                ? Self.extractRetryAfterDelaySeconds(from: http)
+                : nil
+            if let retryAfterSec {
+                self.recordRateLimitOrOverloadHint(retryAfterSeconds: retryAfterSec)
+            }
             if !hasCustomURLSessionOverride {
-                let backoffNs: UInt64 = transientRetry == 1 ? 350_000_000 : 800_000_000
-                try? await Task.sleep(nanoseconds: backoffNs)
+                let defaultSec: TimeInterval = transientRetry == 1 ? 0.35 : 0.80
+                let sleepSec: TimeInterval = {
+                    if let retryAfterSec {
+                        return remainingHandshakeBudget(min: 0.25, max: retryAfterSec)
+                    }
+                    return defaultSec
+                }()
+                try? await Task.sleep(nanoseconds: UInt64(sleepSec * 1_000_000_000))
             }
             let retryTimeout = remainingHandshakeBudget(min: 1.5, max: min(primaryTimeout, 5.5))
             (data, http) = try await performRequest(apiKey: activeApiKey, attemptTimeout: retryTimeout)
@@ -249,13 +263,17 @@ extension AntigravityRPCClient {
             throw AntigravityRPCError.unauthorized("HTTP \(http.statusCode) [ListInstances u=\(activeAuthUser) key=\(keyLen) ck=\(ck)]: \(text)")
         }
         guard (200..<300).contains(http.statusCode) else {
-            if http.statusCode == 502 || http.statusCode == 503 || http.statusCode == 504 {
+            if http.statusCode == 429 || http.statusCode == 503,
+               let retryAfterSec = Self.extractRetryAfterDelaySeconds(from: http) {
+                self.recordRateLimitOrOverloadHint(retryAfterSeconds: retryAfterSec)
+            }
+            if http.statusCode == 429 || http.statusCode == 502 || http.statusCode == 503 || http.statusCode == 504 {
                 self.recordCoreRelayTransportFailure()
             }
             let text = String(data: data, encoding: .utf8) ?? ""
             throw AntigravityRPCError.httpError(statusCode: http.statusCode, body: text)
         }
-        self.recordCoreRelayTransportSuccess()
+        self.recordCoreRelayTransportSuccess(elapsedSeconds: max(0, Date().timeIntervalSince(listStart)))
         let decodedInstances = try CloudRelayJSPBCodec.decodeListInstancesResponse(
             data,
             responseHeaders: http.allHeaderFields

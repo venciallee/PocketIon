@@ -41,8 +41,20 @@ public object ConnectionPowerPolicy {
     public const val STREAM_SHORT_POLL_DEGRADED_RETRY_MS: Long = 60_000L
     public const val STREAM_ACTIVE_SILENCE_WATCHDOG_MS: Long = 45_000L
     public const val STREAM_IDLE_SILENCE_PROBE_MS: Long = 90_000L
+    public const val STREAM_FIRST_FRAME_TIMEOUT_MS: Long = 20_000L
+    public const val STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD: Int = 2
+    public const val STREAM_FAST_RECOVERY_MAX_RTT_MS: Long = 2_000L
     public const val METADATA_SHEDDING_FAILURE_THRESHOLD: Int = 2
     public const val METADATA_SHEDDING_COOLDOWN_MS: Long = 15_000L
+    public const val POST_RESET_PREWARM_WAIT_CAP_MS: Long = 1_200L
+    public const val EWMA_RTT_ALPHA: Double = 0.25
+    public const val EWMA_WEAK_NETWORK_RTT_MS: Long = 2_500L
+    public const val ADAPTIVE_UNARY_TIMEOUT_MIN_MS: Long = 8_000L
+    public const val ADAPTIVE_UNARY_TIMEOUT_MAX_MS: Long = 20_000L
+    public const val RETRY_AFTER_MIN_MS: Long = 1_000L
+    public const val RETRY_AFTER_MAX_MS: Long = 30_000L
+    public const val WORKSPACE_INFOS_MICRO_CACHE_TTL_MS: Long = 20_000L
+    public const val LOW_VOLATILITY_METADATA_MICRO_CACHE_TTL_MS: Long = 60_000L
 
     public fun onlineHeartbeatIntervalSeconds(
         channel: RemoteConnectionChannel,
@@ -208,5 +220,83 @@ public object ConnectionPowerPolicy {
         } else {
             if (isChinese) "${clamped} 秒后自动重连" else "Auto-retrying in ${clamped}s"
         }
+    }
+
+    /**
+     * Updates an EWMA RTT estimate (milliseconds) from a fresh core RPC latency sample.
+     */
+    public fun updateEwmaRttMs(previousEwmaMs: Double?, sampleRttMs: Long): Double {
+        val clamped = sampleRttMs.coerceIn(10L, 30_000L).toDouble()
+        return if (previousEwmaMs == null || previousEwmaMs <= 0.0) {
+            clamped
+        } else {
+            (EWMA_RTT_ALPHA * clamped) + ((1.0 - EWMA_RTT_ALPHA) * previousEwmaMs)
+        }
+    }
+
+    /**
+     * Computes an adaptive unary RPC timeout from observed EWMA RTT (`clamp(ewma * 4, 8s, 20s)`).
+     */
+    public fun adaptiveUnaryTimeoutMs(
+        ewmaRttMs: Double?,
+        defaultTimeoutMs: Long = 12_000L,
+    ): Long {
+        if (ewmaRttMs == null || ewmaRttMs <= 0.0) return defaultTimeoutMs
+        return (ewmaRttMs * 4.0).toLong().coerceIn(ADAPTIVE_UNARY_TIMEOUT_MIN_MS, ADAPTIVE_UNARY_TIMEOUT_MAX_MS)
+    }
+
+    /**
+     * Parses an HTTP `Retry-After` header (delta-seconds or RFC 7231 IMF-fixdate)
+     * into a clamped delay in `[1_000L, 30_000L]` ms.
+     */
+    public fun parseRetryAfterDelayMs(
+        rawHeaderValue: String?,
+        nowEpochMs: Long = currentTimeMillis(),
+    ): Long? {
+        val trimmed = rawHeaderValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        trimmed.toDoubleOrNull()?.let { seconds ->
+            if (seconds <= 0.0) return null
+            return (seconds * 1_000.0).toLong().coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_MAX_MS)
+        }
+        val targetEpochMs = parseHttpDateEpochMs(trimmed) ?: return null
+        val deltaMs = targetEpochMs - nowEpochMs
+        if (deltaMs <= 0L) return null
+        return deltaMs.coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_MAX_MS)
+    }
+
+    private val httpMonthMap: Map<String, Int> = mapOf(
+        "jan" to 1, "feb" to 2, "mar" to 3, "apr" to 4,
+        "may" to 5, "jun" to 6, "jul" to 7, "aug" to 8,
+        "sep" to 9, "oct" to 10, "nov" to 11, "dec" to 12,
+    )
+
+    private fun parseHttpDateEpochMs(raw: String): Long? {
+        val cleaned = raw.substringAfter(",", raw).trim()
+        val parts = cleaned.split(Regex("\\s+"))
+        if (parts.size < 4) return null
+        val day = parts[0].toIntOrNull() ?: return null
+        val month = httpMonthMap[parts[1].lowercase()] ?: return null
+        val year = parts[2].toIntOrNull() ?: return null
+        val timeParts = parts[3].split(":")
+        if (timeParts.size != 3) return null
+        val hour = timeParts[0].toIntOrNull() ?: return null
+        val minute = timeParts[1].toIntOrNull() ?: return null
+        val second = timeParts[2].toIntOrNull() ?: return null
+        if (year < 1970 || day !in 1..31 || hour !in 0..23 || minute !in 0..59 || second !in 0..59) {
+            return null
+        }
+        val days = daysSinceUnixEpoch(year, month, day)
+        val totalSeconds = days * 86_400L + hour * 3_600L + minute * 60L + second
+        return totalSeconds * 1_000L
+    }
+
+    private fun daysSinceUnixEpoch(year: Int, month: Int, day: Int): Long {
+        val y = year.toLong() - if (month <= 2) 1L else 0L
+        val era = (if (y >= 0L) y else y - 399L) / 400L
+        val yoe = y - era * 400L
+        val m = month.toLong()
+        val doy = (153L * (m + if (m > 2L) -3L else 9L) + 2L) / 5L + day.toLong() - 1L
+        val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
+        return era * 146_097L + doe - 719_468L
     }
 }

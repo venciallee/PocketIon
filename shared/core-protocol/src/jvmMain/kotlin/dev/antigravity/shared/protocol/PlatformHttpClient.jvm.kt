@@ -7,10 +7,13 @@ import okhttp3.CookieJar
 import okhttp3.Dispatcher
 import okhttp3.Dns
 import okio.ByteString.Companion.toByteString
+import java.net.ConnectException
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NoRouteToHostException
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.nio.channels.UnresolvedAddressException
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -25,6 +28,23 @@ import javax.net.ssl.X509TrustManager
 public actual fun currentTimeMillis(): Long = System.currentTimeMillis()
 
 public actual fun platformTransportEngineName(): String = "KMP-OkHttp"
+
+public actual fun isPreConnectTransportError(error: Throwable): Boolean {
+    var cursor: Throwable? = error
+    var depth = 0
+    while (cursor != null && depth < 6) {
+        if (cursor is UnknownHostException ||
+            cursor is ConnectException ||
+            cursor is NoRouteToHostException ||
+            cursor is UnresolvedAddressException
+        ) {
+            return true
+        }
+        cursor = cursor.cause
+        depth += 1
+    }
+    return false
+}
 
 internal actual fun logProtocolDiagnostic(message: String) {
     println("[CloudRelay] $message")

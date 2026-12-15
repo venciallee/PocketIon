@@ -1127,22 +1127,155 @@ public class AntigravityKmpRpcClient(
     @kotlin.concurrent.Volatile
     internal var shedMetadataRpcCount: Int = 0
         private set
+    private var ewmaRttMs: Double? = null
+    private var consecutiveFastCoreSuccesses: Int = 0
+    @kotlin.concurrent.Volatile
+    internal var lastObservedRetryAfterMs: Long? = null
+        private set
+    internal var enablePostResetPreWarm: Boolean = !hasCustomHttpClientOverride
+    internal var postResetPreWarmWaitCapMs: Long = ConnectionPowerPolicy.POST_RESET_PREWARM_WAIT_CAP_MS
+    private var needsPostResetPreWarm: Boolean = false
+    private var activePreWarmGate: CompletableDeferred<Unit>? = null
+    @kotlin.concurrent.Volatile
+    internal var preWarmWaitedRequestCount: Int = 0
+        private set
 
-    private suspend fun recordCoreRelayTransportSuccess() {
+    private data class ReadMicroCacheEntry(
+        val response: Pair<DecodedProxyCommandResponse, String>,
+        val storedAtMs: Long,
+        val targetUuid: String,
+    )
+
+    internal var enableReadMicroCache: Boolean = !hasCustomHttpClientOverride
+    private val readMicroCache = linkedMapOf<String, ReadMicroCacheEntry>()
+    @kotlin.concurrent.Volatile
+    internal var readMicroCacheHitCount: Int = 0
+        private set
+
+    private fun microCacheTtlMsForMethod(method: String): Long? = when (method) {
+        "GetWorkspaceInfos" -> ConnectionPowerPolicy.WORKSPACE_INFOS_MICRO_CACHE_TTL_MS
+        "GetPermissionSettings", "GetUserStatus" -> ConnectionPowerPolicy.LOW_VOLATILITY_METADATA_MICRO_CACHE_TTL_MS
+        else -> null
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun invalidateReadMicroCache(targetUuid: String? = null) {
+        stateMutex.withLock {
+            if (targetUuid == null) {
+                readMicroCache.clear()
+            } else {
+                val iter = readMicroCache.entries.iterator()
+                while (iter.hasNext()) {
+                    if (iter.next().value.targetUuid == targetUuid) {
+                        iter.remove()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun recordCoreRelayTransportSuccess(elapsedMs: Long? = null) {
         stateMutex.withLock {
             consecutiveCoreRelayTransportFailures = 0
             metadataSheddingUntilMs = 0L
+            if (elapsedMs != null && elapsedMs >= 0L) {
+                ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(ewmaRttMs, elapsedMs)
+                if (elapsedMs < ConnectionPowerPolicy.STREAM_FAST_RECOVERY_MAX_RTT_MS) {
+                    consecutiveFastCoreSuccesses += 1
+                } else {
+                    consecutiveFastCoreSuccesses = 0
+                }
+            }
         }
     }
 
     private suspend fun recordCoreRelayTransportFailure() {
         val nowMs = currentTimeMillis()
         stateMutex.withLock {
+            consecutiveFastCoreSuccesses = 0
             consecutiveCoreRelayTransportFailures += 1
             if (consecutiveCoreRelayTransportFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
                 metadataSheddingUntilMs = max(metadataSheddingUntilMs, nowMs + metadataSheddingCooldownMs)
             }
         }
+    }
+
+    private suspend fun recordRateLimitOrOverloadHint(retryAfterMs: Long) {
+        val nowMs = currentTimeMillis()
+        lastObservedRetryAfterMs = retryAfterMs
+        stateMutex.withLock {
+            consecutiveFastCoreSuccesses = 0
+            val cooldown = max(retryAfterMs, metadataSheddingCooldownMs)
+            metadataSheddingUntilMs = max(metadataSheddingUntilMs, nowMs + cooldown)
+        }
+    }
+
+    internal suspend fun currentEwmaRttMs(): Long? = stateMutex.withLock {
+        ewmaRttMs?.toLong()
+    }
+
+    internal suspend fun adaptiveDefaultProxyTimeoutMs(): Long = stateMutex.withLock {
+        ConnectionPowerPolicy.adaptiveUnaryTimeoutMs(ewmaRttMs, defaultTimeoutMs = 12_000L)
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun isWeakNetworkLink(): Boolean = stateMutex.withLock {
+        val nowMs = currentTimeMillis()
+        if (nowMs < metadataSheddingUntilMs) return@withLock true
+        val ewma = ewmaRttMs ?: return@withLock false
+        ewma >= ConnectionPowerPolicy.EWMA_WEAK_NETWORK_RTT_MS.toDouble()
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun hasFastHealthyLinkForStreamRecovery(): Boolean = stateMutex.withLock {
+        val nowMs = currentTimeMillis()
+        nowMs >= metadataSheddingUntilMs &&
+            consecutiveFastCoreSuccesses >= ConnectionPowerPolicy.STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun recordTestEwmaSampleMs(sampleMs: Long) {
+        recordCoreRelayTransportSuccess(elapsedMs = sampleMs)
+    }
+
+    private suspend fun acquirePostResetPreWarmLeader(): CompletableDeferred<Unit>? {
+        if (!enablePostResetPreWarm) return null
+        var gateToWait: CompletableDeferred<Unit>? = null
+        var createdLeaderGate: CompletableDeferred<Unit>? = null
+        stateMutex.withLock {
+            val existing = activePreWarmGate
+            if (existing != null) {
+                preWarmWaitedRequestCount += 1
+                gateToWait = existing
+            } else if (needsPostResetPreWarm) {
+                needsPostResetPreWarm = false
+                val gate = CompletableDeferred<Unit>()
+                activePreWarmGate = gate
+                createdLeaderGate = gate
+            }
+        }
+        if (gateToWait != null) {
+            withSafeTimeoutOrNull(postResetPreWarmWaitCapMs.coerceAtLeast(10L)) {
+                gateToWait!!.await()
+            }
+            return null
+        }
+        return createdLeaderGate
+    }
+
+    private suspend fun releasePostResetPreWarmLeader(gate: CompletableDeferred<Unit>?) {
+        if (gate == null) return
+        stateMutex.withLock {
+            if (activePreWarmGate === gate) {
+                activePreWarmGate = null
+            }
+        }
+        gate.complete(Unit)
+    }
+
+    private fun extractRetryAfterDelayMs(headers: Map<String, String>): Long? {
+        val raw = headers.entries.firstOrNull { it.key.equals("Retry-After", ignoreCase = true) }?.value
+        return ConnectionPowerPolicy.parseRetryAfterDelayMs(raw)
     }
 
     internal suspend fun isMetadataSheddingActive(): Boolean = stateMutex.withLock {
@@ -1176,7 +1309,14 @@ public class AntigravityKmpRpcClient(
             if (includeStreaming) {
                 streamingPoolResetCount += 1
                 consecutiveCoreRelayTransportFailures = 0
+                consecutiveFastCoreSuccesses = 0
                 metadataSheddingUntilMs = 0L
+                readMicroCache.clear()
+                if (enablePostResetPreWarm) {
+                    needsPostResetPreWarm = true
+                }
+                activePreWarmGate?.complete(Unit)
+                activePreWarmGate = null
             }
             didReset = true
             if (!ownsHttpClients) {
@@ -2011,6 +2151,18 @@ public class AntigravityKmpRpcClient(
         activeAuthUser: String,
         timeoutMs: Long,
     ): List<RelayInstanceInfo> {
+        val preWarmLeaderGate = acquirePostResetPreWarmLeader()
+        try {
+            return performListRelayInstancesWithPreWarm(activeAuthUser = activeAuthUser, timeoutMs = timeoutMs)
+        } finally {
+            releasePostResetPreWarmLeader(preWarmLeaderGate)
+        }
+    }
+
+    private suspend fun performListRelayInstancesWithPreWarm(
+        activeAuthUser: String,
+        timeoutMs: Long,
+    ): List<RelayInstanceInfo> {
         val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ListInstances"
         val listStartMs = currentTimeMillis()
 
@@ -2144,8 +2296,22 @@ public class AntigravityKmpRpcClient(
                     includeStreaming = false,
                 )
             }
+            val retryAfterMs = if (statusCode == 429 || statusCode == 503) {
+                extractRetryAfterDelayMs(respHeaders)
+            } else {
+                null
+            }
+            if (retryAfterMs != null) {
+                recordRateLimitOrOverloadHint(retryAfterMs)
+            }
             if (transportRetryDelayMs > 0L) {
-                val backoffMs = if (transientRetry == 1) 350L else 800L
+                val defaultBackoffMs = if (transientRetry == 1) 350L else 800L
+                val backoffMs = if (retryAfterMs != null) {
+                    val budgetCap = remainingHandshakeBudgetMs(minMs = 250L, maxMs = retryAfterMs)
+                    minOf(retryAfterMs, budgetCap)
+                } else {
+                    defaultBackoffMs
+                }
                 delay(backoffMs)
             }
             val retryTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = minOf(timeoutMs, 5_500L))
@@ -2267,12 +2433,15 @@ public class AntigravityKmpRpcClient(
             )
         }
         if (statusCode !in 200..299) {
-            if (statusCode in setOf(502, 503, 504)) {
+            if (statusCode == 429 || statusCode == 503) {
+                extractRetryAfterDelayMs(respHeaders)?.let { recordRateLimitOrOverloadHint(it) }
+            }
+            if (statusCode in setOf(429, 502, 503, 504)) {
                 recordCoreRelayTransportFailure()
             }
             throw AntigravityRpcError.HttpError(statusCode, unwrapErrorBodyText(rawBytes, respHeaders))
         }
-        recordCoreRelayTransportSuccess()
+        recordCoreRelayTransportSuccess(elapsedMs = (currentTimeMillis() - listStartMs).coerceAtLeast(0L))
         if (!activeApiKey.isNullOrEmpty()) {
             stateMutex.withLock { currentRelayApiKey = activeApiKey }
             if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
@@ -3679,6 +3848,39 @@ public class AntigravityKmpRpcClient(
                 ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
         }
 
+        val isMutatingWrite = method !in IDEMPOTENT_READ_ONLY_PROXY_METHODS &&
+            method !in NON_CRITICAL_METADATA_RPC_METHODS
+        if (isMutatingWrite) {
+            invalidateReadMicroCache(targetUuid = initialTargetUuid)
+        }
+
+        val microCacheTtlMs = if (enableReadMicroCache && !ignoreCachedOfflineStatus && perCallTimeoutMs == null) {
+            microCacheTtlMsForMethod(method)
+        } else {
+            null
+        }
+        val microCacheKey = if (microCacheTtlMs != null) {
+            "mc|$method|$initialTargetUuid|$contentType|${payload.decodeToString()}"
+        } else {
+            null
+        }
+        if (microCacheKey != null && microCacheTtlMs != null) {
+            val nowMs = currentTimeMillis()
+            val cached = stateMutex.withLock {
+                val entry = readMicroCache[microCacheKey]
+                if (entry != null && (nowMs - entry.storedAtMs) in 0L..microCacheTtlMs) {
+                    entry.response
+                } else {
+                    if (entry != null) readMicroCache.remove(microCacheKey)
+                    null
+                }
+            }
+            if (cached != null) {
+                readMicroCacheHitCount += 1
+                return cached
+            }
+        }
+
         if (method in SINGLE_FLIGHT_COALESCED_PROXY_METHODS) {
             val coalescingKey = "proxy|$method|$initialTargetUuid|$contentType|$ignoreCachedOfflineStatus|${payload.decodeToString()}"
             var waiter: CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>? = null
@@ -3755,8 +3957,43 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long?,
         ignoreCachedOfflineStatus: Boolean,
     ): Pair<DecodedProxyCommandResponse, String> {
+        val preWarmLeaderGate = acquirePostResetPreWarmLeader()
         val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ProxyCommand?\$unique=$method"
-        val effectiveTimeoutMs = perCallTimeoutMs ?: 12_000L
+        val effectiveTimeoutMs = perCallTimeoutMs ?: adaptiveDefaultProxyTimeoutMs()
+        val callStartMs = currentTimeMillis()
+
+        try {
+            return executeCloudRelayProxyCommandWithTargetBody(
+                url = url,
+                effectiveTimeoutMs = effectiveTimeoutMs,
+                callStartMs = callStartMs,
+                method = method,
+                payload = payload,
+                contentType = contentType,
+                initialTargetUuid = initialTargetUuid,
+                instanceUuidOverride = instanceUuidOverride,
+                allowCrossHostFailover = allowCrossHostFailover,
+                perCallTimeoutMs = perCallTimeoutMs,
+                ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+            )
+        } finally {
+            releasePostResetPreWarmLeader(preWarmLeaderGate)
+        }
+    }
+
+    private suspend fun executeCloudRelayProxyCommandWithTargetBody(
+        url: String,
+        effectiveTimeoutMs: Long,
+        callStartMs: Long,
+        method: String,
+        payload: ByteArray,
+        contentType: String,
+        initialTargetUuid: String,
+        instanceUuidOverride: String?,
+        allowCrossHostFailover: Boolean,
+        perCallTimeoutMs: Long?,
+        ignoreCachedOfflineStatus: Boolean,
+    ): Pair<DecodedProxyCommandResponse, String> {
 
         suspend fun sendOnce(targetUuid: String, authUserOverride: String? = null): Pair<DecodedProxyCommandResponse, String> {
             val activeAuth = authUserOverride ?: currentAuthUser()
@@ -3823,9 +4060,14 @@ public class AntigravityKmpRpcClient(
             } catch (e: AntigravityRpcError) {
                 throw e
             } catch (e: Throwable) {
-                if (method in IDEMPOTENT_READ_ONLY_PROXY_METHODS) {
+                val isPreConnect = isPreConnectTransportError(e)
+                if (method in IDEMPOTENT_READ_ONLY_PROXY_METHODS || isPreConnect) {
                     resetTransportConnectionPool(
-                        reason = "proxy_transport_retry_$method",
+                        reason = if (isPreConnect && method !in IDEMPOTENT_READ_ONLY_PROXY_METHODS) {
+                            "proxy_preconnect_write_retry_$method"
+                        } else {
+                            "proxy_transport_retry_$method"
+                        },
                         force = true,
                         includeStreaming = false,
                     )
@@ -3838,9 +4080,9 @@ public class AntigravityKmpRpcClient(
             var code = response.status.value
             var respHeaders = response.flattenHeaders()
 
-            // Retry transient 500/502/503 once for idempotent read-only ProxyCommand calls so brief
+            // Retry transient 429/500/502/503 once for idempotent read-only ProxyCommand calls so brief
             // edge/backend blips right after login don't surface spurious sync failures.
-            if (code in setOf(500, 502, 503) &&
+            if (code in setOf(429, 500, 502, 503) &&
                 method in IDEMPOTENT_READ_ONLY_PROXY_METHODS &&
                 hasHandshakeBudgetAtLeast(2_500L)
             ) {
@@ -3851,7 +4093,22 @@ public class AntigravityKmpRpcClient(
                         includeStreaming = false,
                     )
                 }
-                if (transportRetryDelayMs > 0L) delay(350L)
+                val retryAfterMs = if (code == 429 || code == 503) {
+                    extractRetryAfterDelayMs(respHeaders)
+                } else {
+                    null
+                }
+                if (retryAfterMs != null) {
+                    recordRateLimitOrOverloadHint(retryAfterMs)
+                }
+                if (transportRetryDelayMs > 0L) {
+                    val backoffMs = if (retryAfterMs != null) {
+                        minOf(retryAfterMs, remainingHandshakeBudgetMs(minMs = 250L, maxMs = retryAfterMs))
+                    } else {
+                        350L
+                    }
+                    delay(backoffMs)
+                }
                 val retry = postWithKey(activeApiKey, timeoutMs = minOf(effectiveTimeoutMs, 6_000L))
                 response = retry.first
                 rawBytes = retry.second
@@ -3934,13 +4191,32 @@ public class AntigravityKmpRpcClient(
                     )
                 )
             }
-            if (code !in 200..299) throw AntigravityRpcError.HttpError(code, unwrapErrorBodyText(rawBytes, respHeaders))
+            if (code !in 200..299) {
+                if (code == 429 || code == 503) {
+                    extractRetryAfterDelayMs(respHeaders)?.let { recordRateLimitOrOverloadHint(it) }
+                }
+                throw AntigravityRpcError.HttpError(code, unwrapErrorBodyText(rawBytes, respHeaders))
+            }
             val decoded = CloudRelayJspbCodec.decodeProxyCommandResponse(rawBytes, respHeaders)
             markRelayInstanceVerified(targetUuid)
             if (method !in NON_CRITICAL_METADATA_RPC_METHODS) {
-                recordCoreRelayTransportSuccess()
+                recordCoreRelayTransportSuccess(elapsedMs = (currentTimeMillis() - callStartMs).coerceAtLeast(0L))
             }
-            return decoded to targetUuid
+            val resultPair = decoded to targetUuid
+            if (enableReadMicroCache && !ignoreCachedOfflineStatus && perCallTimeoutMs == null && microCacheTtlMsForMethod(method) != null) {
+                val cacheKey = "mc|$method|$targetUuid|$contentType|${payload.decodeToString()}"
+                stateMutex.withLock {
+                    if (readMicroCache.size >= 32 && cacheKey !in readMicroCache) {
+                        readMicroCache.keys.firstOrNull()?.let { readMicroCache.remove(it) }
+                    }
+                    readMicroCache[cacheKey] = ReadMicroCacheEntry(
+                        response = resultPair,
+                        storedAtMs = currentTimeMillis(),
+                        targetUuid = targetUuid,
+                    )
+                }
+            }
+            return resultPair
         }
 
         return try {
@@ -6780,8 +7056,20 @@ public class AntigravityKmpRpcClient(
                 return DirectOnePlatformUnaryResult.NotFound("http-400$msgTag")
             }
             lastResult = DirectOnePlatformUnaryResult.Unavailable("http-$statusCode$msgTag")
+            val directRetryAfterMs = if (statusCode == 429 || statusCode == 503) {
+                ConnectionPowerPolicy.parseRetryAfterDelayMs(response.headers["Retry-After"])
+            } else {
+                null
+            }
+            if (directRetryAfterMs != null) {
+                recordRateLimitOrOverloadHint(directRetryAfterMs)
+            }
             if (isRetryableDirectOnePlatformStatusCode(statusCode) && attempt < effectiveMaxRetries) {
-                delayDirectCloudRetryBackoff(attempt + 1)
+                if (directRetryAfterMs != null && !hasCustomHttpClientOverride) {
+                    delay(directRetryAfterMs)
+                } else {
+                    delayDirectCloudRetryBackoff(attempt + 1)
+                }
                 continue
             }
             return lastResult
@@ -8309,6 +8597,7 @@ public class AntigravityKmpRpcClient(
                     targetUuid = primaryTarget,
                     allowNonCriticalRepair = allowNonCriticalRepair,
                     existingStepsCount = existingSteps.size,
+                    existingFirstStep = existingSteps.firstOrNull()?.takeIf { it.stepIndex == 0 },
                     isBackgroundPreload = isBackgroundPreload,
                     isPeerProbe = false,
                     preferTailOnly = preferTailOnly,
@@ -8373,6 +8662,7 @@ public class AntigravityKmpRpcClient(
                                 targetUuid = peer.uuid,
                                 allowNonCriticalRepair = allowNonCriticalRepair,
                                 existingStepsCount = existingSteps.size,
+                                existingFirstStep = existingSteps.firstOrNull()?.takeIf { it.stepIndex == 0 },
                                 isBackgroundPreload = isBackgroundPreload,
                                 isPeerProbe = true,
                                 preferTailOnly = preferTailOnly,
@@ -8414,6 +8704,7 @@ public class AntigravityKmpRpcClient(
                                         targetUuid = peer.uuid,
                                         allowNonCriticalRepair = allowNonCriticalRepair,
                                         existingStepsCount = existingSteps.size,
+                                        existingFirstStep = existingSteps.firstOrNull()?.takeIf { it.stepIndex == 0 },
                                         isBackgroundPreload = isBackgroundPreload,
                                         isPeerProbe = true,
                                         preferTailOnly = preferTailOnly,
@@ -8555,6 +8846,7 @@ public class AntigravityKmpRpcClient(
         targetUuid: String?,
         allowNonCriticalRepair: Boolean = true,
         existingStepsCount: Int = 0,
+        existingFirstStep: CascadeStep? = null,
         isBackgroundPreload: Boolean = false,
         isPeerProbe: Boolean = false,
         preferTailOnly: Boolean = false,
@@ -8720,11 +9012,18 @@ public class AntigravityKmpRpcClient(
                         repairUnknownSteps = false,
                     )
                     if (tailSteps.isNotEmpty()) {
-                        val serverIgnoredOffset = tailOffset > 0 && (
-                            tailSteps.size >= knownStepCount ||
-                                tailSteps.size > tailWindow + 4 ||
-                                (tailSteps.first().type == CortexStepType.USER_INPUT && tailSteps.size > tailWindow)
-                            )
+                        // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
+                        // is stale and Desktop grew past knownStepCount, tailSteps.size legitimately exceeds
+                        // tailWindow. Only conclude the server ignored stepOffset when step[0] actually
+                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering >= knownStepCount.
+                        val serverIgnoredOffset = tailOffset > 0 && when {
+                            existingFirstStep != null ->
+                                tailSteps.size >= maxOf(existingStepsCount, tailOffset + 1) &&
+                                    isStepAnchorMatch(existingFirstStep, tailSteps.first())
+                            else ->
+                                (tailSteps.first().type == CortexStepType.USER_INPUT && tailSteps.size > tailWindow) ||
+                                    (tailSteps.size == knownStepCount && tailSteps.size > tailWindow + 4)
+                        }
                         if (serverIgnoredOffset) {
                             stateMutex.withLock {
                                 stepOffsetIgnoredHosts.add(hostKey)
@@ -9372,11 +9671,12 @@ public class AntigravityKmpRpcClient(
             throw AntigravityRpcError.HttpError(501, "StreamAgentStateUpdates is not supported on this host")
         }
 
-        val hasContiguousInitialSteps = initialSteps.size >= 60 &&
-            initialSteps.firstOrNull()?.stepIndex == 0 &&
-            initialSteps.lastOrNull()?.stepIndex == initialSteps.size - 1
+        val hasContiguousInitialSteps = initialSteps.size >= 40 &&
+            CascadeStep.hasContiguousStepRange(initialSteps) &&
+            (initialSteps.lastOrNull()?.stepIndex ?: -1) >= 59
         val liveTailStartIndex = if (hasContiguousInitialSteps) {
-            val defaultTailStart = max(0, initialSteps.size - 16)
+            val highestStepIndex = initialSteps.last().stepIndex
+            val defaultTailStart = max(0, highestStepIndex - 15)
             val earliestNonTerminal = CascadeStep.earliestNonTerminalStepIndex(initialSteps)
             when {
                 earliestNonTerminal == 0 -> null
@@ -14883,7 +15183,8 @@ public class AntigravityKmpRpcClient(
         }
     }
 
-    private suspend fun enrichLocalSummariesFromCache(
+    @Throws(Throwable::class)
+    public suspend fun enrichLocalSummariesFromCache(
         summaries: List<CascadeSummary>,
         defaultInstanceUuid: String? = null,
     ): List<CascadeSummary> {

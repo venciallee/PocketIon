@@ -11,7 +11,9 @@ public object PocketIonAppMetadata {
     public const val GITHUB_REPO: String = "PocketIon"
     public const val GITHUB_REPO_URL: String = "https://github.com/venciallee/PocketIon"
     public const val GITHUB_RELEASES_URL: String = "https://github.com/venciallee/PocketIon/releases"
-    public const val PRIVACY_POLICY_URL: String = "https://github.com/venciallee/PocketIon/blob/main/PRIVACY.md"
+    public const val PRIVACY_POLICY_URL: String = "https://pocketion.com/privacy"
+    public const val SUPPORT_URL: String = "https://pocketion.com/support"
+    public const val FEEDBACK_URL: String = "https://github.com/venciallee/PocketIon/issues"
     public const val IOS_BUNDLE_ID: String = "com.thousandtimes.pocketion"
     public const val ANDROID_APPLICATION_ID: String = "com.thousandtimes.pocketion"
     public const val GOOGLE_PLAY_STORE_URL: String =

@@ -1,6 +1,8 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.MessageDeliveryStrategy
@@ -15,6 +17,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
@@ -580,6 +583,338 @@ class DuplicateSendPreventionTest {
             assertEquals("srv-minted-2", outB.resolvedCascadeId)
             assertEquals(2, startCalls, "Concurrent sends on the same draft must call StartCascade only once")
             assertEquals(listOf("srv-minted-2", "srv-minted-2"), sentToCascadeIds)
+        }
+    }
+
+    @Test
+    fun slowImageUploadSerializesAheadOfFastTextFollowUpOnSameCascadeIncludingDraftMigration() = runTest {
+        withContext(Dispatchers.Default) {
+            val apiKey = "AI" + "zaSyDEDUPEVERIFY000000000000000000000"
+            val uuid = "a1b2c3d4-0001-4000-8000-000000000001-v2"
+            val recordLock = Mutex()
+            var startCalls = 0
+            val deliveredMessages = mutableListOf<Pair<String, String>>()
+            val firstImageUploadEntered = CompletableDeferred<Unit>()
+            val releaseFirstImageUpload = CompletableDeferred<Unit>()
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val unique = req.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$uuid",["demo-mac-main","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && unique == "StartCascade" -> {
+                        val minted = recordLock.withLock {
+                            startCalls += 1
+                            "srv-fifo-$startCalls"
+                        }
+                        respond(
+                            content = okProxyCommandResponse("""{"cascadeId":"$minted"}"""),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        val inner = extractInnerProxyJson(req.body.toByteArray())
+                        val cid = (inner["cascadeId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val firstItemText = ((inner["items"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                            ?.get("text")
+                            ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                        val text = firstItemText
+                            ?: (inner["userResponse"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val hasMedia = (inner["media"] as? JsonArray)?.isNotEmpty() == true
+                        if (hasMedia) {
+                            firstImageUploadEntered.complete(Unit)
+                            releaseFirstImageUpload.await()
+                        }
+                        recordLock.withLock {
+                            deliveredMessages.add(cid to text)
+                        }
+                        respond(
+                            content = okProxyCommandResponse(),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond(
+                        content = okProxyCommandResponse(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                }
+            }
+
+            val host = RemoteHostInstance(
+                instanceId = uuid,
+                hostname = "demo-mac-main",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$uuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=demo_sapisid; SID=demo_sid",
+                relayApiKey = apiKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            val storage = InMemoryProjectionStorage()
+            val chatStore = CascadeChatDomainStore(storage)
+            val draftCid = "cas-f1f00001"
+            val photoChip = ComposerAttachmentChip(
+                id = "photo-1",
+                kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                label = "photo-1.jpg",
+                targetUri = "attachment://photo/1/photo-1.jpg",
+                mimeType = "image/jpeg",
+                inlinePayload = "dGVzdA==",
+            )
+
+            // 1. Send message 1 WITH image on a brand-new draft: StartCascade completes immediately
+            //    (allocating srv-fifo-1), then SendUserCascadeMessage blocks simulating slow image upload.
+            val imageSend = async {
+                chatStore.sendMessage(
+                    client = client,
+                    cascadeId = draftCid,
+                    message = "first message with image",
+                    attachments = listOf(photoChip),
+                    isDeviceNetworkReachable = true,
+                    isOptimisticDraft = true,
+                )
+            }
+            firstImageUploadEntered.await()
+            assertTrue(chatStore.hasInFlightSend(draftCid))
+            assertTrue(chatStore.hasInFlightSend("srv-fifo-1"))
+
+            // 2. While message 1 is still uploading images, send message 2 WITHOUT images using
+            //    the already-migrated server UUID AND message 3 WITHOUT images using the draft ID.
+            val textSendOnMigratedId = async(start = CoroutineStart.UNDISPATCHED) {
+                chatStore.sendMessage(
+                    client = client,
+                    cascadeId = "srv-fifo-1",
+                    message = "second text-only message",
+                    attachments = emptyList(),
+                    isDeviceNetworkReachable = true,
+                    isOptimisticDraft = false,
+                )
+            }
+            val textSendOnDraftId = async(start = CoroutineStart.UNDISPATCHED) {
+                chatStore.sendMessage(
+                    client = client,
+                    cascadeId = draftCid,
+                    message = "third text-only message",
+                    attachments = emptyList(),
+                    isDeviceNetworkReachable = true,
+                    isOptimisticDraft = true,
+                )
+            }
+
+            // Neither follow-up may overtake the in-flight image upload before its gate releases.
+            assertTrue(recordLock.withLock { deliveredMessages.isEmpty() })
+
+            releaseFirstImageUpload.complete(Unit)
+            val out1 = imageSend.await()
+            val out2 = textSendOnMigratedId.await()
+            val out3 = textSendOnDraftId.await()
+
+            assertTrue(out1.dispatchedLive)
+            assertTrue(out2.dispatchedLive)
+            assertTrue(out3.dispatchedLive)
+            assertEquals("srv-fifo-1", out1.resolvedCascadeId)
+            assertEquals("srv-fifo-1", out2.resolvedCascadeId)
+            assertEquals("srv-fifo-1", out3.resolvedCascadeId)
+            assertEquals(1, startCalls, "Only message 1 should call StartCascade")
+            assertEquals(
+                listOf(
+                    "srv-fifo-1" to "first message with image",
+                    "srv-fifo-1" to "second text-only message",
+                    "srv-fifo-1" to "third text-only message",
+                ),
+                recordLock.withLock { deliveredMessages.toList() },
+                "Text-only follow-ups must wait strictly behind an earlier in-flight image upload",
+            )
+            assertFalse(chatStore.hasInFlightSend(draftCid))
+            assertFalse(chatStore.hasInFlightSend("srv-fifo-1"))
+        }
+    }
+
+    @Test
+    fun textFollowUpNeverLeapfrogsEarlierOutboxImageMessageAndQueuedFlushWaits() = runTest {
+        withContext(Dispatchers.Default) {
+            val apiKey = "AI" + "zaSyDEDUPEVERIFY000000000000000000000"
+            val uuid = "a1b2c3d4-0001-4000-8000-000000000001-v2"
+            val recordLock = Mutex()
+            var imageUploadFailuresRemaining = 2
+            val deliveredMessages = mutableListOf<String>()
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val unique = req.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$uuid",["demo-mac-main","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        val inner = extractInnerProxyJson(req.body.toByteArray())
+                        val firstItemText = ((inner["items"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                            ?.get("text")
+                            ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                        val text = firstItemText
+                            ?: (inner["userResponse"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val hasMedia = (inner["media"] as? JsonArray)?.isNotEmpty() == true
+                        val failThis = recordLock.withLock {
+                            if (hasMedia && imageUploadFailuresRemaining > 0) {
+                                imageUploadFailuresRemaining -= 1
+                                true
+                            } else {
+                                deliveredMessages.add(text)
+                                false
+                            }
+                        }
+                        if (failThis) {
+                            respond(
+                                content = "Service Unavailable",
+                                status = HttpStatusCode.ServiceUnavailable,
+                                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                        } else {
+                            respond(
+                                content = okProxyCommandResponse(),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond(
+                        content = okProxyCommandResponse(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                }
+            }
+
+            val host = RemoteHostInstance(
+                instanceId = uuid,
+                hostname = "demo-mac-main",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$uuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=demo_sapisid; SID=demo_sid",
+                relayApiKey = apiKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            val storage = InMemoryProjectionStorage()
+            val chatStore = CascadeChatDomainStore(storage)
+            val cid = "srv-outbox-fifo-1"
+            val photoChip = ComposerAttachmentChip(
+                id = "photo-2",
+                kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+                label = "photo-2.jpg",
+                targetUri = "attachment://photo/2/photo-2.jpg",
+                mimeType = "image/jpeg",
+                inlinePayload = "dGVzdA==",
+            )
+
+            // 1. Message 1 (with image) fails transiently (503) and queues in Durable Outbox.
+            val out1 = chatStore.sendMessage(
+                client = client,
+                cascadeId = cid,
+                message = "first outbox image message",
+                attachments = listOf(photoChip),
+                isDeviceNetworkReachable = true,
+                isOptimisticDraft = false,
+            )
+            assertFalse(out1.dispatchedLive)
+            assertTrue(out1.queuedInOutbox)
+            assertEquals(1, storage.loadPendingOutbox().size)
+
+            // 2. Message 2 (text-only) sent on the SAME cascade must queue BEHIND message 1 instead of leapfrogging.
+            val out2 = chatStore.sendMessage(
+                client = client,
+                cascadeId = cid,
+                message = "second text message behind outbox",
+                attachments = emptyList(),
+                isDeviceNetworkReachable = true,
+                isOptimisticDraft = false,
+            )
+            assertFalse(out2.dispatchedLive)
+            assertTrue(out2.queuedInOutbox)
+            assertEquals(2, storage.loadPendingOutbox().size)
+            assertTrue(recordLock.withLock { deliveredMessages.isEmpty() })
+
+            // 3. First replay pass: message 1 fails transiently again (503); replay MUST NOT leapfrog message 2!
+            val replay1 = chatStore.replayPendingOutbox(client = client)
+            assertEquals(0, replay1)
+            assertTrue(
+                recordLock.withLock { deliveredMessages.isEmpty() },
+                "Outbox replay must not deliver message 2 while earlier message 1 on the same cascade is still retrying",
+            )
+            assertEquals(2, storage.loadPendingOutbox().size)
+
+            // 4. Second replay pass: message 1 succeeds -> message 2 succeeds right after in strict FIFO order.
+            val replay2 = chatStore.replayPendingOutbox(client = client)
+            assertEquals(2, replay2)
+            assertEquals(
+                listOf("first outbox image message", "second text message behind outbox"),
+                recordLock.withLock { deliveredMessages.toList() },
+            )
+            assertTrue(storage.loadPendingOutbox().isEmpty())
+
+            // 5. Coordinator queued follow-up flush must NOT fire while an earlier step is queued in outbox,
+            //    and OrchestrationAndSideChannelStore.migrateCascadeId rewrites draft-keyed queued items cleanly.
+            val coordinator = AntigravityCoreCoordinator(
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+            )
+            coordinator.isVerificationMode = false
+            try {
+                val draftCid = "cascade-new-fifo-1"
+                coordinator.orchestrationStore.enqueueFollowUp(
+                    text = "queued follow-up after draft",
+                    cascadeId = draftCid,
+                )
+                coordinator.orchestrationStore.migrateCascadeId(draftCid, "srv-migrated-99")
+                assertEquals(
+                    listOf("queued follow-up after draft"),
+                    coordinator.orchestrationStore.queuedMessagesFor("srv-migrated-99").map { it.text },
+                )
+
+                val queuedStep = CascadeStep(
+                    cascadeId = "srv-migrated-99",
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "earlier image message in outbox",
+                    isQueuedInOutbox = true,
+                )
+                coordinator.conversationSyncStore.seedFixtureData(
+                    workspaces = emptyList(),
+                    projects = emptyList(),
+                    summaries = listOf(
+                        CascadeSummary(
+                            cascadeId = "srv-migrated-99",
+                            title = "Queued Outbox Chat",
+                            workspaceUri = "file:///Users/dev/sample-repo",
+                            status = CortexStepStatus.PENDING,
+                            stepCount = 1,
+                        )
+                    ),
+                )
+                coordinator.chatStore.setActiveCascade("srv-migrated-99", markLoadingIfEmpty = false)
+                coordinator.chatStore.applyLiveSteps("srv-migrated-99", listOf(queuedStep))
+
+                val flushed = coordinator.flushNextQueuedMessageIfIdle(cascadeId = "srv-migrated-99")
+                assertNull(flushed, "Queued follow-up must not flush ahead of an outbox-queued message")
+                assertEquals(1, coordinator.orchestrationStore.queuedMessagesFor("srv-migrated-99").size)
+            } finally {
+                coordinator.close()
+            }
         }
     }
 }

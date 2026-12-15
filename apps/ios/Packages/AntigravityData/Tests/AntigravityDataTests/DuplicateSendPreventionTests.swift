@@ -66,15 +66,37 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
     private(set) var sendCalls: [(cascadeId: String, message: String, clientMessageId: String?)] = []
     private var forcedRemoteSteps: [CascadeStep]
     private var scriptedOutcomes: [KmpSendMessageResult]
+    private var gateFirstSendMessage: String? = nil
+    private var firstSendEnteredContinuation: CheckedContinuation<Void, Never>? = nil
+    private var firstSendDidEnter: Bool = false
+    private var firstSendReleaseContinuation: CheckedContinuation<Void, Never>? = nil
+    private var firstSendDidRelease: Bool = false
 
     init(
         forcedRemoteSteps: [CascadeStep] = [],
         scriptedOutcomes: [KmpSendMessageResult] = [],
-        supportsNativeDurableOutbox: Bool = false
+        supportsNativeDurableOutbox: Bool = false,
+        gateSendContaining: String? = nil
     ) {
         self.forcedRemoteSteps = forcedRemoteSteps
         self.scriptedOutcomes = scriptedOutcomes
         self.supportsNativeDurableOutbox = supportsNativeDurableOutbox
+        self.gateFirstSendMessage = gateSendContaining
+    }
+
+    func waitForGatedSendEntry() async {
+        if firstSendDidEnter { return }
+        await withCheckedContinuation { cont in
+            firstSendEnteredContinuation = cont
+        }
+    }
+
+    func releaseGatedSend() {
+        firstSendDidRelease = true
+        if let cont = firstSendReleaseContinuation {
+            firstSendReleaseContinuation = nil
+            cont.resume()
+        }
     }
 
     func setForcedRemoteSteps(_ steps: [CascadeStep]) {
@@ -211,6 +233,19 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
         clientMessageId: String?
     ) async throws -> KmpSendMessageResult {
         sendCalls.append((cascadeId, message, clientMessageId))
+        if let gateToken = gateFirstSendMessage, message.contains(gateToken) {
+            gateFirstSendMessage = nil
+            firstSendDidEnter = true
+            if let enteredCont = firstSendEnteredContinuation {
+                firstSendEnteredContinuation = nil
+                enteredCont.resume()
+            }
+            if !firstSendDidRelease {
+                await withCheckedContinuation { cont in
+                    firstSendReleaseContinuation = cont
+                }
+            }
+        }
         if !scriptedOutcomes.isEmpty {
             return scriptedOutcomes.removeFirst()
         }
@@ -374,9 +409,12 @@ final class DuplicateSendPreventionTests: XCTestCase {
             hostName: "demo-mac"
         )
         XCTAssertTrue(connected)
-        for _ in 0..<50 where store.isReplayingOutbox {
+        await Task.yield()
+        for _ in 0..<100 where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+        store.outboxAutoReplayTask?.cancel()
+        store.outboxAutoReplayTask = nil
 
         store.activeCascadeId = "demo-live-cid"
         store.activeRoute = .cascadeChat("demo-live-cid")
@@ -457,9 +495,12 @@ final class DuplicateSendPreventionTests: XCTestCase {
             hostName: "demo-mac"
         )
         XCTAssertTrue(connected)
-        for _ in 0..<50 where store.isReplayingOutbox {
+        await Task.yield()
+        for _ in 0..<100 where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+        store.outboxAutoReplayTask?.cancel()
+        store.outboxAutoReplayTask = nil
 
         await store.replayPendingOutbox()
         let callsAfterConfirmedSkip = await engine.sendCalls
@@ -595,9 +636,12 @@ final class DuplicateSendPreventionTests: XCTestCase {
             hostName: "demo-mac"
         )
         XCTAssertTrue(connected)
-        for _ in 0..<50 where store.isReplayingOutbox {
+        await Task.yield()
+        for _ in 0..<100 where store.isReplayingOutbox {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
+        store.outboxAutoReplayTask?.cancel()
+        store.outboxAutoReplayTask = nil
 
         // (a) Offline send must delegate to KMP without duplicating into Swift outbox_queue.json
         store.isDeviceNetworkReachable = false
@@ -645,5 +689,266 @@ final class DuplicateSendPreventionTests: XCTestCase {
         await store.replayPendingOutbox()
         let callsAfterSecondReplay = await engine.sendCalls
         XCTAssertEqual(callsAfterSecondReplay.count, 2)
+    }
+
+    @MainActor
+    func testSlowImageSendSerializesAheadOfTextFollowUpAndBlocksPrematureQueuedFlush() async throws {
+        // Verifies:
+        // 1. Sending a slow image message on an optimistic draft (`cas-*`) followed immediately by a fast
+        //    text-only message on the same conversation strictly preserves FIFO send order and reuses the
+        //    migrated server UUID for message 2.
+        // 2. While message 1 is still in flight (or retrying in outbox / failed), `flushNextQueuedMessageIfIdle()`
+        //    never flushes a queued follow-up ahead of it.
+        let engine = DedupeTestKmpEngineDouble(
+            scriptedOutcomes: [
+                KmpSendMessageResult(
+                    resolvedCascadeId: "srv-ios-fifo-1",
+                    dispatchedLive: true,
+                    queuedInOutbox: false
+                ),
+                KmpSendMessageResult(
+                    resolvedCascadeId: "srv-ios-fifo-1",
+                    dispatchedLive: true,
+                    queuedInOutbox: false
+                )
+            ],
+            supportsNativeDurableOutbox: true,
+            gateSendContaining: "first with images"
+        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("fifo-send-order-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+
+        let draftCid = "cas-f1f00001"
+        store.summaries.insert(
+            CascadeSummary(
+                cascadeId: draftCid,
+                title: "New Chat",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                branchName: "main",
+                status: .done,
+                stepCount: 0,
+                currentStepIndex: 0,
+                totalSteps: 0,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                statusSubtitle: "Idle",
+                isPinned: false,
+                isArchived: false,
+                isUnread: false,
+                modelLabel: "Gemini",
+                lastMessagePreview: nil
+            ),
+            at: 0
+        )
+        store.stepsByCascadeId[draftCid] = []
+        store.activeCascadeId = draftCid
+        store.activeRoute = .cascadeChat(draftCid)
+
+        let imageChip = ComposerAttachmentChip(
+            id: "img-1",
+            kind: .imageScreenshot,
+            label: "photo-1.jpg",
+            targetUri: "attachment://photo/1/photo-1.jpg",
+            mimeType: "image/jpeg",
+            byteSize: 4096,
+            inlineBase64Data: "dGVzdA=="
+        )
+        store.composerDraftText = "first with images"
+        store.composerAttachments = [imageChip]
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+
+        await engine.waitForGatedSendEntry()
+        XCTAssertTrue(store.hasInFlightSend(for: draftCid))
+
+        // Queued follow-up must NOT flush prematurely while message 1 is still uploading.
+        store.enqueueFollowUpMessage("queued while uploading")
+        store.flushNextQueuedMessageIfIdle()
+        XCTAssertEqual(store.queuedMessages.count, 1)
+        store.queuedMessages.removeAll()
+
+        // Even an explicit immediate follow-up (`bypassStreamingQueue: true`) must wait strictly behind message 1.
+        store.composerDraftText = "second without images"
+        store.composerAttachments = []
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true, deliveryStrategyOverride: .nextInvocation))
+
+        // Yield to MainActor / executor; message 2 must NOT have entered engine.sendMessage yet.
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let callsBeforeRelease = await engine.sendCalls
+        XCTAssertEqual(
+            callsBeforeRelease.map(\.message),
+            ["first with images"],
+            "Fast text-only follow-up must not overtake an earlier in-flight image upload"
+        )
+
+        await engine.releaseGatedSend()
+        for _ in 0..<100 {
+            let calls = await engine.sendCalls
+            if calls.count >= 2 && !store.hasInFlightSend(for: "srv-ios-fifo-1") {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        let finalCalls = await engine.sendCalls
+        XCTAssertEqual(finalCalls.map(\.message), ["first with images", "second without images"])
+        XCTAssertEqual(finalCalls[0].cascadeId, draftCid)
+        XCTAssertEqual(
+            finalCalls[1].cascadeId,
+            "srv-ios-fifo-1",
+            "Message 2 must adopt the server UUID migrated by Message 1"
+        )
+
+        // When an earlier message is retrying in outbox, flushNextQueuedMessageIfIdle must stay blocked
+        // even if summary status flips to .pending and isCascadeStreaming becomes false.
+        store.activeCascadeId = "srv-ios-fifo-1"
+        store.optimisticActiveUntilByCascadeId.removeValue(forKey: "srv-ios-fifo-1")
+        if let idx = store.summaries.firstIndex(where: { $0.cascadeId == "srv-ios-fifo-1" }) {
+            store.summaries[idx].status = .pending
+        }
+        store.markStepQueuedInOutbox(cascadeId: "srv-ios-fifo-1", stepIndex: 0)
+        store.retryingOutboxByCascadeId["srv-ios-fifo-1"] = KmpOutboxRetryInfo(
+            cascadeId: "srv-ios-fifo-1",
+            stepIndex: 0,
+            attemptCount: 1,
+            maxAttempts: 4,
+            nextRetryAt: Date().addingTimeInterval(5),
+            isRetryingNow: false,
+            lastErrorMessage: "Temporary 503"
+        )
+        store.enqueueFollowUpMessage("queued behind outbox retry")
+        XCTAssertFalse(store.isCascadeStreaming)
+        store.flushNextQueuedMessageIfIdle()
+        XCTAssertEqual(
+            store.queuedMessages.map(\.text),
+            ["queued behind outbox retry"],
+            "Queued follow-up must not leapfrog an outbox-retrying earlier message"
+        )
+    }
+
+    @MainActor
+    func testSwiftOutboxReplayPreservesSameCascadeHeadOfLineOrder() async throws {
+        // Pure-Swift outbox replay: if entry 1 (with image) on cascade C fails transiently (503),
+        // entry 2 (without image) on the SAME cascade C must NOT be replayed ahead of entry 1;
+        // once host recovers, both replay strictly in FIFO order [entry 1, entry 2].
+        let engine = DedupeTestKmpEngineDouble(
+            scriptedOutcomes: [
+                // Pass 1: entry 1 fails with transient 503 (queuedInOutbox = true with non-native outbox)
+                KmpSendMessageResult(
+                    resolvedCascadeId: "srv-swift-outbox-1",
+                    dispatchedLive: false,
+                    queuedInOutbox: true,
+                    errorMessage: "Service Unavailable"
+                ),
+                // Pass 2: entry 1 succeeds, then entry 2 succeeds
+                KmpSendMessageResult(
+                    resolvedCascadeId: "srv-swift-outbox-1",
+                    dispatchedLive: true,
+                    queuedInOutbox: false
+                ),
+                KmpSendMessageResult(
+                    resolvedCascadeId: "srv-swift-outbox-1",
+                    dispatchedLive: true,
+                    queuedInOutbox: false
+                )
+            ],
+            supportsNativeDurableOutbox: false
+        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("swift-outbox-hol-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        store.outboxBackoffDelaysSecondsForTesting = [0.01, 0.01, 0.01]
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+        await Task.yield()
+        for _ in 0..<100 where store.isReplayingOutbox {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        store.outboxAutoReplayTask?.cancel()
+        store.outboxAutoReplayTask = nil
+
+        let entry1 = OutboxEntry(
+            cascadeId: "srv-swift-outbox-1",
+            kind: .userMessage,
+            messageText: "first image outbox entry",
+            attachments: [
+                ComposerAttachmentChip(
+                    id: "img-hol-1",
+                    kind: .imageScreenshot,
+                    label: "photo.jpg",
+                    targetUri: "attachment://photo/hol/photo.jpg",
+                    mimeType: "image/jpeg",
+                    byteSize: 2048,
+                    inlineBase64Data: "dGVzdA=="
+                )
+            ],
+            workspaceUri: "file:///Users/dev/sample-svc",
+            isCloud: false,
+            isOptimisticDraft: false,
+            clientMessageId: "msg-hol-1",
+            wasDispatchedOnline: false
+        )
+        let entry2 = OutboxEntry(
+            cascadeId: "srv-swift-outbox-1",
+            kind: .userMessage,
+            messageText: "second text outbox entry",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            isCloud: false,
+            isOptimisticDraft: false,
+            clientMessageId: "msg-hol-2",
+            wasDispatchedOnline: false
+        )
+        await projection.enqueueOutbox(entry1)
+        await projection.enqueueOutbox(entry2)
+
+        // Pass 1: entry 1 fails transiently -> entry 2 MUST be skipped so it never leapfrogs entry 1.
+        await store.replayPendingOutbox()
+        let callsAfterPass1 = await engine.sendCalls
+        XCTAssertEqual(
+            callsAfterPass1.map(\.message),
+            ["first image outbox entry"],
+            "Pass 1 must stop same-cascade replay when entry 1 stays queued after transient failure"
+        )
+        let remainingAfterPass1 = await projection.loadPendingOutbox()
+        XCTAssertEqual(remainingAfterPass1.count, 2)
+
+        // Pass 2: entry 1 succeeds, then entry 2 succeeds in exact FIFO order.
+        await store.replayPendingOutbox()
+        let callsAfterPass2 = await engine.sendCalls
+        XCTAssertEqual(
+            callsAfterPass2.map(\.message),
+            ["first image outbox entry", "first image outbox entry", "second text outbox entry"]
+        )
+        let remainingAfterPass2 = await projection.loadPendingOutbox()
+        XCTAssertTrue(remainingAfterPass2.isEmpty)
     }
 }

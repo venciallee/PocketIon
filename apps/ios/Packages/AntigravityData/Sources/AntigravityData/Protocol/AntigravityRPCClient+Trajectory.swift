@@ -1079,8 +1079,18 @@ extension AntigravityRPCClient {
                 return .notFound("http-400\(msgTag)")
             }
             lastResult = .unavailable("http-\(http.statusCode)\(msgTag)")
+            let directRetryAfterSec: TimeInterval? = (http.statusCode == 429 || http.statusCode == 503)
+                ? Self.extractRetryAfterDelaySeconds(from: http)
+                : nil
+            if let directRetryAfterSec {
+                self.recordRateLimitOrOverloadHint(retryAfterSeconds: directRetryAfterSec)
+            }
             if Self.isRetryableDirectOnePlatformStatusCode(http.statusCode) && attempt < effectiveMaxRetries {
-                try await delayDirectCloudRetryBackoff(retryAttempt: attempt + 1)
+                if let directRetryAfterSec, !hasCustomURLSessionOverride {
+                    try await Task.sleep(nanoseconds: UInt64(directRetryAfterSec * 1_000_000_000))
+                } else {
+                    try await delayDirectCloudRetryBackoff(retryAttempt: attempt + 1)
+                }
                 continue
             }
             return lastResult
@@ -2646,6 +2656,7 @@ extension AntigravityRPCClient {
                     targetUuid: primaryTarget,
                     allowNonCriticalRepair: allowNonCriticalRepair,
                     existingStepsCount: existingSteps.count,
+                    existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                     isBackgroundPreload: isBackgroundPreload,
                     isPeerProbe: false,
                     preferTailOnly: preferTailOnly,
@@ -2765,6 +2776,7 @@ extension AntigravityRPCClient {
                                 targetUuid: peer.uuid,
                                 allowNonCriticalRepair: allowNonCriticalRepair,
                                 existingStepsCount: existingSteps.count,
+                                existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                                 isBackgroundPreload: isBackgroundPreload,
                                 isPeerProbe: true,
                                 preferTailOnly: preferTailOnly,
@@ -2805,6 +2817,7 @@ extension AntigravityRPCClient {
                                         targetUuid: peerUuid,
                                         allowNonCriticalRepair: allowNonCriticalRepair,
                                         existingStepsCount: existingSteps.count,
+                                        existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                                         isBackgroundPreload: isBackgroundPreload,
                                         isPeerProbe: true,
                                         preferTailOnly: preferTailOnly,
@@ -2933,6 +2946,7 @@ extension AntigravityRPCClient {
         targetUuid: String?,
         allowNonCriticalRepair: Bool,
         existingStepsCount: Int = 0,
+        existingFirstStep: CascadeStep? = nil,
         isBackgroundPreload: Bool = false,
         isPeerProbe: Bool = false,
         preferTailOnly: Bool = false,
@@ -3076,11 +3090,19 @@ extension AntigravityRPCClient {
                         repairUnknownSteps: false
                     )
                     if !tailSteps.isEmpty {
-                        let serverIgnoredOffset = tailOffset > 0 && (
-                            tailSteps.count >= knownStepCount
-                                || tailSteps.count > tailWindow + 4
-                                || (tailSteps.first?.type == .userInput && tailSteps.count > tailWindow)
-                        )
+                        // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
+                        // is stale and Desktop grew past knownStepCount, tailSteps.count legitimately exceeds
+                        // tailWindow. Only conclude the server ignored stepOffset when step[0] actually
+                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering >= knownStepCount.
+                        let serverIgnoredOffset: Bool = {
+                            guard tailOffset > 0 else { return false }
+                            if let existingFirstStep, let firstTail = tailSteps.first {
+                                return tailSteps.count >= max(existingStepsCount, tailOffset + 1)
+                                    && Self.isStepAnchorMatch(cached: existingFirstStep, remote: firstTail)
+                            }
+                            return (tailSteps.first?.type == .userInput && tailSteps.count > tailWindow)
+                                || (tailSteps.count == knownStepCount && tailSteps.count > tailWindow + 4)
+                        }()
                         if serverIgnoredOffset {
                             stepOffsetIgnoredHosts.insert(hostKey)
                             wokenInstanceCascadeKeys.insert(wakeKey)

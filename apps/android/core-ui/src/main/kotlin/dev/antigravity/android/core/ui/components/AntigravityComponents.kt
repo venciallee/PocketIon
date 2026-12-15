@@ -1,5 +1,6 @@
 package dev.antigravity.android.core.ui.components
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -10,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -2023,7 +2025,7 @@ fun AntigravityFloatingLoadingPill(
 }
 
 /**
- * Leading periwinkle running-arc indicator matching iOS `AntigravityRunningArcIndicatorView`.
+ * Precision monochrome variable-length silver arc indicator matching iOS `AntigravityRunningArcIndicatorView`.
  */
 @Composable
 fun AntigravityRunningArcIndicator(
@@ -2032,25 +2034,41 @@ fun AntigravityRunningArcIndicator(
     size: Dp = 14.dp,
 ) {
     val colors = LocalAntigravityColors.current
-    val startAngle = if (animated) {
+    val startAngle: Float
+    val sweepAngle: Float
+    if (animated) {
         val transition = rememberInfiniteTransition(label = "antigravity-running-arc")
         val animatedAngle by transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1333, easing = LinearEasing),
+                animation = tween(durationMillis = 1350, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "antigravity-running-arc-angle",
         )
-        animatedAngle - 85f
+        val animatedSweep by transition.animateFloat(
+            initialValue = 50f,
+            targetValue = 222f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 675,
+                    easing = CubicBezierEasing(0.45f, 0.05f, 0.55f, 0.95f),
+                ),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "antigravity-running-arc-sweep",
+        )
+        startAngle = animatedAngle - 85f
+        sweepAngle = animatedSweep
     } else {
-        -85f
+        startAngle = -85f
+        sweepAngle = 122f
     }
 
     Canvas(modifier = modifier.size(size)) {
-        val trackStrokePx = (size.value * (1.8f / 14f)).coerceAtLeast(1.4f).dp.toPx()
-        val arcStrokePx = (size.value * (2.0f / 14f)).coerceAtLeast(1.6f).dp.toPx()
+        val trackStrokePx = (size.value * (1.45f / 14f)).coerceAtLeast(1.3f).dp.toPx()
+        val arcStrokePx = (size.value * (1.55f / 14f)).coerceAtLeast(1.45f).dp.toPx()
         val inset = arcStrokePx / 2f
         drawCircle(
             color = colors.ringTrack,
@@ -2058,9 +2076,9 @@ fun AntigravityRunningArcIndicator(
             style = Stroke(width = trackStrokePx),
         )
         drawArc(
-            color = colors.statusRunning,
+            color = colors.inkReading.copy(alpha = 0.92f),
             startAngle = startAngle,
-            sweepAngle = 115f,
+            sweepAngle = sweepAngle,
             useCenter = false,
             topLeft = Offset(inset, inset),
             size = Size(this.size.width - arcStrokePx, this.size.height - arcStrokePx),
@@ -2070,7 +2088,7 @@ fun AntigravityRunningArcIndicator(
 }
 
 /**
- * Minimal leading-aligned shimmering `Working…` indicator paired with the periwinkle running arc,
+ * Minimal leading-aligned shimmering `Working…` indicator paired with the monochrome silver running arc,
  * shared by standalone chat progress rows and live evidence group headers.
  */
 @Composable
@@ -2082,8 +2100,8 @@ fun AntigravityWorkingIndicator(
     fontSize: TextUnit = 13.5.sp,
 ) {
     val colors = LocalAntigravityColors.current
-    val baseColor = if (colors.isDark) Color(0xFF7E8392) else Color(0xFF7A808F)
-    val highlightColor = if (colors.isDark) Color(0xFFF2F4FA) else Color(0xFF141824)
+    val baseColor = if (colors.isDark) Color(0xFF8B8D93) else Color(0xFF6E727C)
+    val highlightColor = if (colors.isDark) Color(0xFFF4F5F6) else Color(0xFF0B0E17)
 
     Row(
         modifier = modifier,
@@ -2261,6 +2279,107 @@ fun AntigravityTopNoticeBanner(
                 )
             }
         }
+    }
+}
+
+/**
+ * Closed 7-slot semantic tone set for PocketIon's standard `34×28dp` Liquid Glass Tinted Capsule icon badges.
+ * Mirrors iOS `AntigravityIconTone` under the 85/8/7 Neutral + Ion Blue + 6-Hue Point-Accent Palette.
+ */
+enum class AntigravityIconTone {
+    EMERALD,
+    INDIGO,
+    TEAL,
+    AMBER,
+    CORAL,
+    ION_BLUE,
+    OBSIDIAN,
+    ;
+
+    fun tintColor(colors: AntigravityExtendedColors): Color = when (this) {
+        EMERALD -> colors.statusDone
+        INDIGO -> colors.capsuleIndigo
+        TEAL -> colors.capsuleTeal
+        AMBER -> colors.statusWaiting
+        CORAL -> colors.statusError
+        ION_BLUE -> colors.accentPeriwinkle
+        OBSIDIAN -> colors.inkReading
+    }
+}
+
+/**
+ * PocketIon standard `34×28dp` Liquid Glass Tinted Capsule icon carrier (custom glyph content overload).
+ * Renders a vertical translucent semantic tint, crystal hairline rim, and subtle top specular highlight
+ * with zero offscreen shadow overhead.
+ */
+@Composable
+fun AntigravityIconBadge(
+    tone: AntigravityIconTone,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = LocalAntigravityColors.current
+    val isDark = colors.isDark
+    val hue = tone.tintColor(colors)
+    val capsuleShape = RoundedCornerShape(100.dp)
+
+    val topFill = if (tone == AntigravityIconTone.OBSIDIAN) {
+        if (isDark) Color.White.copy(alpha = 0.15f) else colors.inkReading.copy(alpha = 0.11f)
+    } else {
+        hue.copy(alpha = if (isDark) 0.24f else 0.22f)
+    }
+    val bottomFill = if (tone == AntigravityIconTone.OBSIDIAN) {
+        if (isDark) Color.White.copy(alpha = 0.07f) else colors.inkReading.copy(alpha = 0.06f)
+    } else {
+        hue.copy(alpha = if (isDark) 0.13f else 0.14f)
+    }
+    val rimColor = if (tone == AntigravityIconTone.OBSIDIAN) {
+        if (isDark) Color.White.copy(alpha = 0.16f) else colors.inkReading.copy(alpha = 0.12f)
+    } else {
+        hue.copy(alpha = if (isDark) 0.28f else 0.24f)
+    }
+    val specularBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isDark) 0.20f else 0.72f),
+            Color.Transparent,
+        ),
+    )
+
+    Box(
+        modifier = modifier
+            .size(width = 34.dp, height = 28.dp)
+            .clip(capsuleShape)
+            .background(Brush.verticalGradient(listOf(topFill, bottomFill)))
+            .border(width = 1.dp, color = rimColor, shape = capsuleShape)
+            .padding(0.75.dp)
+            .border(width = 0.75.dp, brush = specularBrush, shape = capsuleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+/**
+ * Standard single-glyph Material Rounded badge inside the `34×28dp` Liquid Glass Tinted Capsule (`16dp` optical safe zone).
+ */
+@Composable
+fun AntigravityIconBadge(
+    icon: ImageVector,
+    tone: AntigravityIconTone,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 16.dp,
+) {
+    val colors = LocalAntigravityColors.current
+    AntigravityIconBadge(
+        tone = tone,
+        modifier = modifier,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tone.tintColor(colors),
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 

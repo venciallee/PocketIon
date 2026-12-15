@@ -1104,7 +1104,7 @@ public struct StepInlineApprovalCardView: View {
                             if isSubmitting {
                                 ProgressView()
                                     .controlSize(.mini)
-                                    .tint(.white)
+                                    .tint(AntigravityTheme.monochromeCTAForeground)
                                 Text(lang.t("Submitting...", "提交中…"))
                                     .font(.system(size: 13.5, weight: .semibold))
                             } else {
@@ -1115,11 +1115,11 @@ public struct StepInlineApprovalCardView: View {
                                     .opacity(0.84)
                             }
                         }
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
                         .padding(.horizontal, 16)
                         .frame(minHeight: 38)
                         .background(
-                            AntigravityTheme.accentCobaltCTA.opacity(isSubmitting ? 0.78 : 1.0),
+                            AntigravityTheme.monochromeCTABackground.opacity(isSubmitting ? 0.78 : 1.0),
                             in: Capsule()
                         )
                     }
@@ -1428,10 +1428,9 @@ internal struct InlineGenericInteractionCardView: View {
                 } label: {
                     Text(lang.t("Review & Answer", "查看并回答"))
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(AntigravityTheme.accentCobaltCTA)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
                 }
                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97))
             } else {
@@ -1450,8 +1449,11 @@ internal struct InlineGenericInteractionCardView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(AntigravityTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(AntigravityTheme.surfaceBadge, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
+                            )
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
 
@@ -1460,10 +1462,9 @@ internal struct InlineGenericInteractionCardView: View {
                     } label: {
                         Text(lang.t("Allow Once", "仅允许一次"))
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(AntigravityTheme.accentCobaltCTA)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
                 }

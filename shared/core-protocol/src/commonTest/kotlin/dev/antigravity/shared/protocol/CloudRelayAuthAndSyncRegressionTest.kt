@@ -3721,4 +3721,194 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testRetryAfterEwmaAdaptiveTimeoutPreWarmAndReadMicroCache() = runTest {
+        withContext(Dispatchers.Default) {
+            // 1. Pure policy helpers: Retry-After (delta-seconds + IMF-fixdate) and EWMA adaptive timeouts
+            assertEquals(5_000L, ConnectionPowerPolicy.parseRetryAfterDelayMs("5"))
+            assertEquals(1_000L, ConnectionPowerPolicy.parseRetryAfterDelayMs("0.2"))
+            assertEquals(30_000L, ConnectionPowerPolicy.parseRetryAfterDelayMs("120"))
+            assertNull(ConnectionPowerPolicy.parseRetryAfterDelayMs("0"))
+            // Tue, 15 Dec 2026 09:20:10 GMT = 1797326410000L; 10s ahead of 1797326400000L
+            assertEquals(
+                10_000L,
+                ConnectionPowerPolicy.parseRetryAfterDelayMs(
+                    rawHeaderValue = "Tue, 15 Dec 2026 09:20:10 GMT",
+                    nowEpochMs = 1_797_326_400_000L,
+                ),
+            )
+            assertNull(
+                ConnectionPowerPolicy.parseRetryAfterDelayMs(
+                    rawHeaderValue = "Tue, 15 Dec 2026 09:20:10 GMT",
+                    nowEpochMs = 1_797_326_420_000L,
+                ),
+            )
+            assertEquals(12_000L, ConnectionPowerPolicy.adaptiveUnaryTimeoutMs(null))
+            assertEquals(8_000L, ConnectionPowerPolicy.adaptiveUnaryTimeoutMs(250.0))
+            assertEquals(16_000L, ConnectionPowerPolicy.adaptiveUnaryTimeoutMs(4_000.0))
+            assertEquals(20_000L, ConnectionPowerPolicy.adaptiveUnaryTimeoutMs(8_000.0))
+
+            val hostUuid = "demo-mac-im-smooth-v1"
+            val validKey = "AI" + "zaSyIMSMOOTHTEST00000000000000000000"
+            val listPayload = """[[["$hostUuid",["demo-mac","2.40.0",true],1,[1740000000,0]]],5]"""
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val statusResp = """["${ByteString.of(*"""{"userStatus":{"email":"dev@example.test"}}""".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val startResp = """["${ByteString.of(*"""{"cascadeId":"cas-new-1"}""".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+
+            val stateMutex = Mutex()
+            var listCalls = 0
+            var wsCalls = 0
+            var statusCalls = 0
+            var return429Once = true
+            var preWarmGate: CompletableDeferred<Unit>? = null
+            var preWarmEntered = CompletableDeferred<Unit>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val (do429, gate, entered) = stateMutex.withLock {
+                            listCalls += 1
+                            val f = return429Once
+                            if (f) return429Once = false
+                            Triple(f, preWarmGate, preWarmEntered)
+                        }
+                        if (gate != null) {
+                            entered.complete(Unit)
+                            gate.await()
+                        }
+                        if (do429) {
+                            respond(
+                                content = "Too Many Requests",
+                                status = HttpStatusCode.TooManyRequests,
+                                headers = headersOf("Retry-After", "7"),
+                            )
+                        } else {
+                            respond(
+                                content = listPayload,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val unique = request.url.parameters["\$unique"].orEmpty()
+                        when (unique) {
+                            "GetWorkspaceInfos" -> {
+                                stateMutex.withLock { wsCalls += 1 }
+                                respond(
+                                    content = wsResp,
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "GetUserStatus" -> {
+                                stateMutex.withLock { statusCalls += 1 }
+                                respond(
+                                    content = statusResp,
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "StartCascade" -> respond(
+                                content = startResp,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            else -> respond("", HttpStatusCode.NotFound)
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            client.transportRetryDelayMs = 0L
+
+            // 2. 429 with Retry-After records server hint & activates metadata shedding, then recovers on retry
+            val instances = client.listRelayInstances()
+            assertEquals(1, instances.size)
+            assertEquals(7_000L, client.lastObservedRetryAfterMs)
+
+            // 3. EWMA RTT drives adaptive timeout, weak-network flag, and fast-recovery flag
+            client.recordTestEwmaSampleMs(200L)
+            client.recordTestEwmaSampleMs(200L)
+            assertEquals(8_000L, client.adaptiveDefaultProxyTimeoutMs())
+            assertFalse(client.isWeakNetworkLink())
+            assertTrue(client.hasFastHealthyLinkForStreamRecovery())
+
+            repeat(8) { client.recordTestEwmaSampleMs(4_000L) }
+            assertTrue(client.isWeakNetworkLink(), "Sustained 4s EWMA RTT must flag weak network to pause background preloads")
+            assertTrue(client.adaptiveDefaultProxyTimeoutMs() >= 14_000L)
+            assertFalse(client.hasFastHealthyLinkForStreamRecovery())
+
+            // Reset EWMA back to fast healthy state
+            repeat(10) { client.recordTestEwmaSampleMs(150L) }
+            assertFalse(client.isWeakNetworkLink())
+
+            // 4. Post-reset single-channel Pre-Warm gate serializes secondary reads behind first warming request
+            // Prime cachedRelayInstances before resetting so follower goes straight to ProxyCommand Pre-Warm gate
+            assertEquals(1, client.getWorkspaceInfos().size)
+            client.enablePostResetPreWarm = true
+            client.postResetPreWarmWaitCapMs = 2_000L
+            client.resetTransportConnectionPool(reason = "foreground_resume", force = true, includeStreaming = true)
+            val gate = CompletableDeferred<Unit>()
+            stateMutex.withLock {
+                preWarmGate = gate
+                preWarmEntered = CompletableDeferred()
+                wsCalls = 0
+            }
+            val warmer = async { client.listRelayInstances() }
+            stateMutex.withLock { preWarmEntered }.await()
+            val follower = async { client.getWorkspaceInfos() }
+            delay(50L)
+            assertEquals(0, stateMutex.withLock { wsCalls }, "Secondary read must wait for post-reset Pre-Warm leader")
+            assertEquals(1, client.preWarmWaitedRequestCount)
+            gate.complete(Unit)
+            assertEquals(1, warmer.await().size)
+            assertEquals(1, follower.await().size)
+            assertEquals(1, stateMutex.withLock { wsCalls })
+            stateMutex.withLock { preWarmGate = null }
+            client.enablePostResetPreWarm = false
+
+            // 5. Short-TTL Read Micro-Cache serves repeated reads, bypasses bounded liveness probes, and invalidates on writes
+            client.enableReadMicroCache = true
+            stateMutex.withLock { wsCalls = 0; statusCalls = 0 }
+            assertEquals(1, client.getWorkspaceInfos().size)
+            assertEquals(1, client.getWorkspaceInfos().size)
+            assertEquals(1, stateMutex.withLock { wsCalls }, "Repeated GetWorkspaceInfos within TTL must hit micro-cache")
+            assertEquals(1, client.readMicroCacheHitCount)
+
+            // Bounded liveness probe (perCallTimeoutMs != null) MUST always hit network
+            assertEquals(1, client.getWorkspaceInfos(perCallTimeoutMs = 5_000L).size)
+            assertEquals(2, stateMutex.withLock { wsCalls }, "Bounded liveness probe must bypass read micro-cache")
+
+            // GetUserStatus micro-cache
+            assertTrue(client.callUnaryJson("GetUserStatus").containsKey("userStatus"))
+            assertTrue(client.callUnaryJson("GetUserStatus").containsKey("userStatus"))
+            assertEquals(1, stateMutex.withLock { statusCalls }, "Repeated GetUserStatus within TTL must hit micro-cache")
+
+            // Mutating write immediately invalidates read micro-cache for target host
+            client.callUnaryJson("StartCascade")
+            assertEquals(1, client.getWorkspaceInfos().size)
+            assertEquals(3, stateMutex.withLock { wsCalls }, "Mutating write must invalidate read micro-cache")
+
+            client.close()
+        }
+    }
 }

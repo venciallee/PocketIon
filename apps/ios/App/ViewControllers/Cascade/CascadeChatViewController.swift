@@ -2123,13 +2123,20 @@ public struct CascadeChatViewController: View {
                         store.presentedSheet = .conversationOverview
                     } label: {
                         Label(
-                            lang.t("Conversation Overview", "对话概览"),
-                            systemImage: "sidebar.right"
+                            lang.t("Artifacts", "产物"),
+                            systemImage: "square.stack.3d.up"
                         )
                     }
                     .accessibilityIdentifier("toolbar-chat-overview")
                 }
                 .antigravityDuoToolbarVisibilityPriority(.automatic)
+
+                if activePendingDraft == nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        ChatHeaderActivityToolbarButton(store: store)
+                    }
+                    .antigravityDuoToolbarVisibilityPriority(.automatic)
+                }
 
                 if activePendingDraft == nil && !store.activeCascadeId.isEmpty {
                     #if ANTIGRAVITY_IOS27_SDK && os(iOS)
@@ -3160,32 +3167,40 @@ public struct CascadeChatViewController: View {
                     .accessibilityIdentifier("chat-diff-pill")
                 }
 
-                // `•••` Overflow Menu (aligned with Antigravity Browser titlebar-more-actions + Overview)
-                Menu {
-                    Button {
-                        // Defer sheet presentation past UIKit's UIMenu collapse animation on iOS 26
-                        // so presenting the modal never races with menu dismissal.
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(140))
-                            store.presentedSheet = .conversationOverview
-                        }
-                    } label: {
-                        Label(lang.t("Conversation Overview", "对话概览"), systemImage: "sidebar.right")
-                    }
-                    .accessibilityIdentifier("chat-menu-overview")
+                AntigravityGlassEffectGroup(spacing: 6) {
+                    HStack(spacing: 4) {
+                        ChatHeaderArtifactsButton(store: store, lang: lang)
 
-                    if hasPersistedConversation {
-                        Divider()
-                        chatOverflowMenuActions
+                        if activePendingDraft == nil || hasPersistedConversation {
+                            // Top-Right Liquid Glass Capsule unifying Activity Ring + concise `•••` Overflow Menu
+                            ChatHeaderActivityMenuCluster(
+                                store: store,
+                                hasPersistedConversation: hasPersistedConversation,
+                                showActivityRing: activePendingDraft == nil,
+                                menuContent: {
+                                    if activePendingDraft == nil {
+                                        Button {
+                                            Task { @MainActor in
+                                                try? await Task.sleep(for: .milliseconds(140))
+                                                store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+                                            }
+                                        } label: {
+                                            Label(lang.t("Background Tasks & Swarm", "后台任务与协作"), systemImage: "terminal")
+                                        }
+                                        .accessibilityIdentifier("chat-menu-activity")
+                                    }
+
+                                    if hasPersistedConversation {
+                                        if activePendingDraft == nil {
+                                            Divider()
+                                        }
+                                        chatOverflowMenuActions
+                                    }
+                                }
+                            )
+                        }
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt)
                 }
-                .accessibilityLabel(lang.t("More options", "更多操作"))
-                .accessibilityIdentifier("btn-chat-more")
             }
         }
         .padding(.leading, 12)
@@ -3202,6 +3217,17 @@ public struct CascadeChatViewController: View {
         let targetCascadeId = activePendingDraft == nil ? store.activeCascadeId : ""
         let isPinned = store.activeSummary?.isPinned ?? false
         let isArchived = store.activeSummary?.isArchived ?? false
+
+        Button {
+            AntigravityHaptics.selection()
+            guard !targetCascadeId.isEmpty else { return }
+            Task {
+                await store.refreshStepsForCascade(targetCascadeId)
+            }
+        } label: {
+            Label(lang.t("Sync Latest Messages", "同步最新消息"), systemImage: "arrow.clockwise")
+        }
+        .accessibilityIdentifier("chat-menu-sync-latest")
 
         Button {
             renameDraftTitle = navTitle
@@ -3233,13 +3259,15 @@ public struct CascadeChatViewController: View {
         }
         .accessibilityIdentifier("chat-menu-archive")
 
+        Divider()
+
         Button {
             #if canImport(UIKit)
             UIPasteboard.general.string = targetCascadeId
             #endif
             AntigravityHaptics.selection()
         } label: {
-            Label(lang.t("Copy Conversation ID", "复制会话 ID"), systemImage: "doc.on.doc")
+            Label(lang.t("Copy ID", "复制 ID"), systemImage: "doc.on.doc")
         }
         .accessibilityIdentifier("chat-menu-copy-id")
     }
@@ -5163,3 +5191,58 @@ private struct ChatScrollViewPullToRefreshBridge: View {
     }
 }
 #endif
+
+/// Isolated leaf button for the Chat top-right `Artifacts` entry so changes to
+/// `activeArtifacts` or `conversationOverview` only re-render this 38pt control.
+private struct ChatHeaderArtifactsButton: View {
+    @Bindable var store: AntigravitySessionStore
+    let lang: AppLanguage
+
+    private var badgeCount: Int {
+        let primaryArtifacts = store.activeArtifacts.filter(\.isUserVisibleArtifact)
+        let artifactsCount = primaryArtifacts.isEmpty
+            ? store.conversationOverview.artifacts.filter(\.isUserVisibleArtifact).count
+            : primaryArtifacts.count
+        let prCount = store.conversationOverview.pullRequests.count
+        return artifactsCount + prCount
+    }
+
+    var body: some View {
+        let count = badgeCount
+        Button {
+            AntigravityHaptics.selection()
+            store.presentedSheet = .conversationOverview
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .frame(width: 38, height: 38)
+                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+
+                if count > 0 {
+                    Text(count > 99 ? "99+" : "\(count)")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
+                        .padding(.horizontal, 4.5)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(AntigravityTheme.accentPeriwinkle, in: Capsule())
+                        .offset(x: 3, y: -3)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(
+                minWidth: AntigravityTheme.minTouchTargetPt,
+                minHeight: AntigravityTheme.minTouchTargetPt
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            count > 0
+                ? lang.t("Artifacts, \(count)", "产物，\(count) 项")
+                : lang.t("Artifacts", "产物")
+        )
+        .accessibilityIdentifier("btn-chat-artifacts")
+    }
+}
