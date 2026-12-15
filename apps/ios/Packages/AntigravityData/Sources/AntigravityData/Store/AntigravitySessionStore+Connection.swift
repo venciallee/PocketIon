@@ -2211,6 +2211,10 @@ extension AntigravitySessionStore {
         guard !isConnectingToBackend else { return }
 
         if rpcClient == nil || (kmpEngine?.hasActiveBackendClient == false) {
+            if activeHost.channel == .cloudRelay && isCloudReauthRequired {
+                isSyncingLatestSteps = false
+                return
+            }
             _ = await restoreSavedBackendSession()
             if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty, !isUnsentLocalNewConversation(cid) {
                 let isEmpty = (stepsByCascadeId[cid] ?? []).isEmpty

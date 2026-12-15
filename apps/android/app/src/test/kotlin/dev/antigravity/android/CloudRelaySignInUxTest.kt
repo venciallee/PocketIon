@@ -174,4 +174,82 @@ class CloudRelaySignInUxTest {
         AndroidHeadlessCookieRenewer.endInteractiveSignIn()
         assertFalse(AndroidHeadlessCookieRenewer.isInteractiveSignInActive())
     }
+
+    @Test
+    fun androidAutoRetryGateRestartsStalledPreVpnLoadAndPreservesCommittedForm() {
+        val gate = CloudRelayAndroidAutoRetryGate()
+        val t0 = 1_700_000_000_000L
+
+        // Initial Wi-Fi snapshot without VPN while provisional load is stalled
+        assertFalse(
+            gate.shouldAutoRetryOnNetworkSignature(
+                isSatisfied = true,
+                signature = "100:true:false:true:false",
+                hasActiveError = false,
+                isLoading = true,
+                isStalledProvisionalLoad = true,
+                didCompleteCapture = false,
+                nowMs = t0,
+            ),
+        )
+
+        // VPN connects while initial load is still hanging (no error banner yet) -> immediate restart
+        gate.recordOnPause()
+        assertTrue(
+            gate.shouldAutoRetryOnNetworkSignature(
+                isSatisfied = true,
+                signature = "101:true:true:true:false",
+                hasActiveError = false,
+                isLoading = true,
+                isStalledProvisionalLoad = true,
+                didCompleteCapture = false,
+                nowMs = t0 + 500L,
+            ),
+        )
+        // Simultaneous ON_RESUME within cooldown is coalesced
+        assertFalse(
+            gate.shouldAutoRetryOnResume(
+                hasActiveError = false,
+                isLoading = true,
+                isStalledProvisionalLoad = true,
+                didCompleteCapture = false,
+                nowMs = t0 + 700L,
+            ),
+        )
+
+        // Returning from a proxy-only VPN app (same network signature) restarts stalled initial load
+        gate.recordOnPause()
+        assertTrue(
+            gate.shouldAutoRetryOnResume(
+                hasActiveError = false,
+                isLoading = true,
+                isStalledProvisionalLoad = true,
+                didCompleteCapture = false,
+                nowMs = t0 + 3_000L,
+            ),
+        )
+
+        // Once a page has committed (e.g. Google login / 2FA form), never auto-reload
+        gate.recordOnPause()
+        assertFalse(
+            gate.shouldAutoRetryOnNetworkSignature(
+                isSatisfied = true,
+                signature = "102:true:true:false:true",
+                hasActiveError = false,
+                isLoading = true,
+                isStalledProvisionalLoad = false,
+                didCompleteCapture = false,
+                nowMs = t0 + 6_000L,
+            ),
+        )
+        assertFalse(
+            gate.shouldAutoRetryOnResume(
+                hasActiveError = false,
+                isLoading = false,
+                isStalledProvisionalLoad = false,
+                didCompleteCapture = false,
+                nowMs = t0 + 6_200L,
+            ),
+        )
+    }
 }

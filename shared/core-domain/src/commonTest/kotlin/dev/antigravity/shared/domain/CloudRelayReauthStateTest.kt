@@ -1,6 +1,7 @@
 package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.InMemorySecretStore
 import dev.antigravity.shared.platform.LiveCookieProvider
@@ -350,6 +351,85 @@ class CloudRelayReauthStateTest {
                 silentRenewalCount,
                 "probeHostReachability must not trigger additional headless renewals while requiresCloudSignIn is true",
             )
+        }
+    }
+
+    @Test
+    fun foregroundResumeAndAutoReconnectDoNotLaunchHeadlessRenewalWhileCloudSignInRequired() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "dddddddd-eeee-ffff-0000-111111111111-v2"
+            val secretStore = InMemorySecretStore()
+            secretStore.saveCredentials(
+                SavedBackendCredentials(
+                    endpointUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    hostname = "demo-mac-studio",
+                    sessionCookie = null,
+                    authUser = "0",
+                    resolvedInstanceUuid = hostUuid,
+                ),
+            )
+            var silentRenewalCount = 0
+            val cookieJar = object : LiveCookieProvider {
+                override suspend fun readCookieHeader(targetOrigin: String): String? = null
+                override suspend fun applySetCookieHeaders(originUrl: String, setCookieHeaders: List<String>) = Unit
+                override suspend fun renewSessionSilently(originUrl: String, reason: String): SilentCookieRenewalResult {
+                    silentRenewalCount += 1
+                    return SilentCookieRenewalResult(
+                        requiresInteractiveSignIn = false,
+                        failureReason = "timeout",
+                    )
+                }
+                override suspend fun clearCookies() = Unit
+            }
+
+            val projectionStorage = InMemoryProjectionStorage()
+            projectionStorage.saveKnownHosts(
+                listOf(
+                    RemoteHostInstance(
+                        instanceId = hostUuid,
+                        hostname = "demo-mac-studio",
+                        channel = RemoteConnectionChannel.CLOUD_RELAY,
+                        endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                        isOnline = false,
+                    ),
+                ),
+            )
+
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = secretStore,
+                networkMonitor = NoopNetworkReachabilityMonitor(),
+                powerStateProvider = StaticPowerStateProvider(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = projectionStorage,
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = true,
+                enablePostConnectHydration = false,
+                liveCookieProvider = cookieJar,
+            )
+            try {
+                // 1. Cold-start restore runs headless renewal once, times out (e.g. before VPN), and marks requiresCloudSignIn=true
+                assertFailsWith<AntigravityRpcError.Unauthorized> {
+                    coordinator.restoreSavedSession(startSummaryStream = false)
+                }
+                assertTrue(coordinator.connectionState.value.hasPairedBackend)
+                assertTrue(coordinator.connectionState.value.requiresCloudSignIn)
+                assertEquals(1, silentRenewalCount)
+
+                // 2. Returning from VPN app (onForeground) and passive network-handoff reconnectNowInternal(false)
+                //    must NOT re-launch a 12s headless renewal while waiting for interactive Google Sign-In.
+                coordinator.onBackground()
+                coordinator.onForeground()
+                val autoReconnected = coordinator.reconnectNowInternal(userInitiated = false)
+                assertFalse(autoReconnected)
+                assertEquals(
+                    1,
+                    silentRenewalCount,
+                    "onForeground and non-user reconnect must not relaunch headless renewal while requiresCloudSignIn is true",
+                )
+            } finally {
+                coordinator.close()
+            }
         }
     }
 }

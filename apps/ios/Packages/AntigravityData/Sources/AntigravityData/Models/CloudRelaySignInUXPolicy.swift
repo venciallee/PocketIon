@@ -224,11 +224,45 @@ public enum CloudRelaySignInUXPolicy {
         )
     }
 
+    /// Builds a deterministic network path signature including interface types, interface names
+    /// (such as VPN `utun*` tunnels), and active gateways so VPN activation or tunnel switches
+    /// reliably produce a distinct signature even when Wi-Fi/cellular stays up underneath.
+    public static func networkPathSignature(
+        isSatisfied: Bool,
+        usesWifi: Bool,
+        usesCellular: Bool,
+        usesWired: Bool,
+        usesOther: Bool,
+        interfaceNames: [String],
+        gatewayDescriptions: [String]
+    ) -> String {
+        var types: [String] = []
+        if usesWifi { types.append("wifi") }
+        if usesCellular { types.append("cellular") }
+        if usesWired { types.append("wired") }
+        if usesOther { types.append("other") }
+        let sortedNames = interfaceNames
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .sorted()
+            .joined(separator: ",")
+        let sortedGateways = gatewayDescriptions
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .sorted()
+            .joined(separator: ",")
+        return "\(isSatisfied):\(types.joined(separator: "+")):\(sortedNames):\(sortedGateways)"
+    }
+
     /// Bounded, loop-free state machine deciding when `CloudRelaySignInSheet` should automatically
-    /// retry a failed page load after network authorization / VPN connection / returning to foreground.
+    /// retry a failed page load (or abort and restart a stalled uncommitted initial provisional load)
+    /// after network authorization / VPN connection / returning to foreground.
     ///
     /// Guarantees:
-    /// - Never reloads an already-loaded sign-in form (`hasActiveError == false`), preserving 2FA entry.
+    /// - Never reloads an already-committed sign-in form (`hasActiveError == false && !isStalledProvisionalLoad`),
+    ///   preserving credential and 2FA entry.
+    /// - Immediately restarts an uncommitted pre-VPN provisional load (`isStalledProvisionalLoad == true`)
+    ///   when VPN connects or the user returns from a VPN app, avoiding a 15-second dead-socket hang.
     /// - Skips the initial `NWPathMonitor` snapshot so an existing broken route does not immediately loop.
     /// - Coalesces simultaneous `NWPathMonitor` + `didBecomeActive` notifications via a 1.5s cooldown.
     /// - Caps consecutive automatic retries per failure at `maxAutoRetriesPerFailure` (reset on manual Retry or success).
@@ -255,6 +289,7 @@ public enum CloudRelaySignInUXPolicy {
             signature: String,
             hasActiveError: Bool,
             isLoading: Bool,
+            isStalledProvisionalLoad: Bool = false,
             didCompleteCapture: Bool,
             isReadyForAutoCapture: Bool,
             now: Date = Date()
@@ -272,6 +307,7 @@ public enum CloudRelaySignInUXPolicy {
             return tryConsumeAutoRetrySlot(
                 hasActiveError: hasActiveError,
                 isLoading: isLoading,
+                isStalledProvisionalLoad: isStalledProvisionalLoad,
                 didCompleteCapture: didCompleteCapture,
                 isReadyForAutoCapture: isReadyForAutoCapture,
                 now: now
@@ -281,6 +317,7 @@ public enum CloudRelaySignInUXPolicy {
         public mutating func shouldAutoRetryOnDidBecomeActive(
             hasActiveError: Bool,
             isLoading: Bool,
+            isStalledProvisionalLoad: Bool = false,
             didCompleteCapture: Bool,
             isReadyForAutoCapture: Bool,
             now: Date = Date()
@@ -293,6 +330,7 @@ public enum CloudRelaySignInUXPolicy {
             return tryConsumeAutoRetrySlot(
                 hasActiveError: hasActiveError,
                 isLoading: isLoading,
+                isStalledProvisionalLoad: isStalledProvisionalLoad,
                 didCompleteCapture: didCompleteCapture,
                 isReadyForAutoCapture: isReadyForAutoCapture,
                 now: now
@@ -302,12 +340,14 @@ public enum CloudRelaySignInUXPolicy {
         private mutating func tryConsumeAutoRetrySlot(
             hasActiveError: Bool,
             isLoading: Bool,
+            isStalledProvisionalLoad: Bool,
             didCompleteCapture: Bool,
             isReadyForAutoCapture: Bool,
             now: Date
         ) -> Bool {
-            guard hasActiveError,
-                  !isLoading,
+            let canRetryFailedLoad = hasActiveError && !isLoading
+            let canRestartStalledLoad = isStalledProvisionalLoad && isLoading
+            guard (canRetryFailedLoad || canRestartStalledLoad),
                   !didCompleteCapture,
                   isReadyForAutoCapture else {
                 return false

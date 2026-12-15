@@ -14,6 +14,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
@@ -134,6 +135,7 @@ fun CloudRelaySignInScreen(
 
     var currentUrl by remember { mutableStateOf(normalizedUrl) }
     var isLoading by remember { mutableStateOf(true) }
+    var hasCommittedPage by remember { mutableStateOf(false) }
     var loadErrorMeta by remember { mutableStateOf<WebViewLoadErrorMeta?>(null) }
     var transientStatusHint by remember { mutableStateOf<String?>(null) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
@@ -191,7 +193,7 @@ fun CloudRelaySignInScreen(
         mainHandler.postDelayed(runnable, NAVIGATION_STALL_TIMEOUT_MS)
     }
 
-    fun triggerReload(resetAutoRetryBudget: Boolean) {
+    fun triggerReload(resetAutoRetryBudget: Boolean, bypassCache: Boolean = true) {
         cancelPendingAutoRetry()
         if (resetAutoRetryBudget) {
             autoRetryGate.resetAfterManualActionOrSuccess()
@@ -206,16 +208,35 @@ fun CloudRelaySignInScreen(
             ?.takeIf { it.isNotBlank() }
             ?: targetHost
         scheduleLoadStallWatchdog(reloadHost)
-        webViewRef?.loadUrl(reloadTarget)
+        // Abort any stalled pre-VPN request before starting a fresh navigation over the new route.
+        runCatching { webViewRef?.stopLoading() }
+        if (bypassCache) {
+            runCatching { webViewRef?.settings?.cacheMode = WebSettings.LOAD_NO_CACHE }
+            webViewRef?.loadUrl(
+                reloadTarget,
+                mapOf(
+                    "Cache-Control" to "no-cache",
+                    "Pragma" to "no-cache",
+                ),
+            )
+        } else {
+            runCatching { webViewRef?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
+            webViewRef?.loadUrl(reloadTarget)
+        }
     }
 
     fun scheduleCoalescedAutoRetry(reason: String) {
         cancelPendingAutoRetry()
         val runnable = Runnable {
             pendingAutoRetryRunnable = null
-            if (!stateHolder.hasCompleted && loadErrorMeta != null && !isLoading) {
-                Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "Auto-retrying WebView load after recovery ($reason)")
-                triggerReload(resetAutoRetryBudget = false)
+            val canRetryFailedLoad = loadErrorMeta != null && !isLoading
+            val canRestartStalledInitialLoad = !hasCommittedPage && isLoading
+            if (!stateHolder.hasCompleted && (canRetryFailedLoad || canRestartStalledInitialLoad)) {
+                Log.i(
+                    CLOUD_RELAY_SIGNIN_LOG_TAG,
+                    "Auto-retrying WebView load after recovery ($reason, stalledProvisional=$canRestartStalledInitialLoad)",
+                )
+                triggerReload(resetAutoRetryBudget = false, bypassCache = true)
             }
         }
         pendingAutoRetryRunnable = runnable
@@ -238,6 +259,7 @@ fun CloudRelaySignInScreen(
                     if (autoRetryGate.shouldAutoRetryOnResume(
                             hasActiveError = loadErrorMeta != null,
                             isLoading = isLoading,
+                            isStalledProvisionalLoad = isLoading && !hasCommittedPage,
                             didCompleteCapture = stateHolder.hasCompleted,
                         )
                     ) {
@@ -263,6 +285,7 @@ fun CloudRelaySignInScreen(
                             signature = sig,
                             hasActiveError = loadErrorMeta != null,
                             isLoading = isLoading,
+                            isStalledProvisionalLoad = isLoading && !hasCommittedPage,
                             didCompleteCapture = stateHolder.hasCompleted,
                         )
                     ) {
@@ -476,6 +499,7 @@ fun CloudRelaySignInScreen(
                             autoRetryGate.resetAfterManualActionOrSuccess()
                             transientStatusHint = lang.t("Clearing Google cookies...", "正在清除 Google Cookie…")
                             loadErrorMeta = null
+                            hasCommittedPage = false
                             isLoading = true
                             CloudRelayCookieBridge.clearGoogleCookies {
                                 mainHandler.post {
@@ -620,13 +644,22 @@ fun CloudRelaySignInScreen(
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
                                 super.onPageCommitVisible(view, url)
                                 cancelLoadStallWatchdog()
+                                runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
+                                if (loadErrorMeta == null) {
+                                    hasCommittedPage = true
+                                    cancelPendingAutoRetry()
+                                }
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 cancelPendingAutoRetry()
                                 cancelLoadStallWatchdog()
-                                autoRetryGate.resetAfterManualActionOrSuccess()
+                                runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
+                                if (loadErrorMeta == null) {
+                                    hasCommittedPage = true
+                                    autoRetryGate.resetAfterManualActionOrSuccess()
+                                }
                                 if (!url.isNullOrBlank()) {
                                     currentUrl = url
                                     stateHolder.updateLatestUrl(url)
@@ -933,6 +966,7 @@ internal class CloudRelayAndroidAutoRetryGate {
         signature: String,
         hasActiveError: Boolean,
         isLoading: Boolean,
+        isStalledProvisionalLoad: Boolean = false,
         didCompleteCapture: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ): Boolean {
@@ -949,6 +983,7 @@ internal class CloudRelayAndroidAutoRetryGate {
         return tryConsumeSlot(
             hasActiveError = hasActiveError,
             isLoading = isLoading,
+            isStalledProvisionalLoad = isStalledProvisionalLoad,
             didCompleteCapture = didCompleteCapture,
             nowMs = nowMs,
         )
@@ -957,6 +992,7 @@ internal class CloudRelayAndroidAutoRetryGate {
     fun shouldAutoRetryOnResume(
         hasActiveError: Boolean,
         isLoading: Boolean,
+        isStalledProvisionalLoad: Boolean = false,
         didCompleteCapture: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ): Boolean {
@@ -966,6 +1002,7 @@ internal class CloudRelayAndroidAutoRetryGate {
         return tryConsumeSlot(
             hasActiveError = hasActiveError,
             isLoading = isLoading,
+            isStalledProvisionalLoad = isStalledProvisionalLoad,
             didCompleteCapture = didCompleteCapture,
             nowMs = nowMs,
         )
@@ -974,10 +1011,13 @@ internal class CloudRelayAndroidAutoRetryGate {
     private fun tryConsumeSlot(
         hasActiveError: Boolean,
         isLoading: Boolean,
+        isStalledProvisionalLoad: Boolean,
         didCompleteCapture: Boolean,
         nowMs: Long,
     ): Boolean {
-        if (!hasActiveError || isLoading || didCompleteCapture) return false
+        val canRetryFailed = hasActiveError && !isLoading
+        val canRestartStalled = isStalledProvisionalLoad && isLoading
+        if ((!canRetryFailed && !canRestartStalled) || didCompleteCapture) return false
         if (consecutiveAutoRetries >= MAX_AUTO_RETRIES_PER_FAILURE) return false
         val last = lastAutoRetryAtMs
         if (last != null && nowMs - last < MIN_AUTO_RETRY_INTERVAL_MS) return false

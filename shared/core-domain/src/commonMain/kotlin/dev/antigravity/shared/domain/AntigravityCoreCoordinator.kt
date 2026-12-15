@@ -1681,6 +1681,12 @@ public class AntigravityCoreCoordinator(
         val conn = connectionStore.state.value
         if (!conn.hasPairedBackend) return@withContext false
         if (!conn.isDeviceNetworkReachable) return@withContext false
+        if (!userInitiated &&
+            conn.requiresCloudSignIn &&
+            (conn.activeHost == null || conn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY)
+        ) {
+            return@withContext false
+        }
 
         connectionStore.resetReconnectAttempt()
         consecutiveSyncFailures = 0
@@ -7178,7 +7184,9 @@ public class AntigravityCoreCoordinator(
             }
 
             if (client == null) {
-                if (conn.isDeviceNetworkReachable) {
+                val awaitingCloudSignIn = conn.requiresCloudSignIn &&
+                    (host == null || host.channel == RemoteConnectionChannel.CLOUD_RELAY)
+                if (conn.isDeviceNetworkReachable && !awaitingCloudSignIn) {
                     try {
                         restoreSavedSession(startSummaryStream = true)
                     } catch (e: CancellationException) {
