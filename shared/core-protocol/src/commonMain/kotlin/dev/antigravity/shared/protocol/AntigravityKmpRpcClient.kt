@@ -2505,6 +2505,11 @@ public class AntigravityKmpRpcClient(
             deadInstanceStrikesByUuid.remove(uuid)
             deadInstanceObservedUpdatedAtMsByUuid.remove(uuid)
             timedOutInstanceUntilMsByUuid.remove(uuid)
+            if (cachedRelayInstances.any { it.uuid == uuid && !it.status.isReachable }) {
+                cachedRelayInstances = cachedRelayInstances.map { inst ->
+                    if (inst.uuid == uuid) inst.copy(status = RelayInstanceStatus.CONNECTED) else inst
+                }
+            }
         }
     }
 
@@ -3747,7 +3752,7 @@ public class AntigravityKmpRpcClient(
             val isTransientRelayTransportError = isTransportTimeout ||
                 e !is AntigravityRpcError ||
                 (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
-            if (isInstanceUnregistered) {
+            if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = true)
             } else if (isTransientRelayTransportError && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtMsByUuid`

@@ -351,6 +351,11 @@ public actor AntigravityRPCClient {
         timedOutInstanceUntilByUuid.removeValue(forKey: clean)
         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: clean)
         lastEndToEndVerifiedAtByUuid[clean] = Date()
+        if cachedRelayInstances.contains(where: { $0.uuid == clean && !$0.status.isReachable }) {
+            cachedRelayInstances = cachedRelayInstances.map { inst in
+                inst.uuid == clean ? inst.withStatus(.connected) : inst
+            }
+        }
     }
 
     internal func isRelayInstanceInDeadCooldown(_ uuid: String, now: Date = Date()) -> Bool {
@@ -2226,7 +2231,7 @@ public actor AntigravityRPCClient {
                 return false
             }()
             let isNonCriticalMetadataRpc = Self.nonCriticalMetadataRpcMethods.contains(method)
-            if isInstanceUnregistered {
+            if isInstanceUnregistered && !ignoreCachedOfflineStatus {
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: true)
             } else if isTransientRelayTransportError && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtByUuid`
