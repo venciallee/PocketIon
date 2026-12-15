@@ -1023,21 +1023,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Tapping a conversation row in Sidebar Drawer MUST navigate to CascadeChatViewController"
         )
         XCTAssertTrue(navTitle.label.contains("Sample Tag Code Review"))
-        let localEnvBadge = app.descendants(matching: .any)["chat-env-badge"].firstMatch
+        let localHostInfoButton = app.buttons["btn-chat-header-host-info"]
         XCTAssertTrue(
-            localEnvBadge.waitForExistence(timeout: 5),
-            "CascadeChatViewController must render leading non-truncatable environment icon badge (chat-env-badge)"
+            localHostInfoButton.waitForExistence(timeout: 5),
+            "CascadeChatViewController must render tappable repo · branch subtitle trigger (btn-chat-header-host-info)"
         )
-        XCTAssertEqual(
-            localEnvBadge.value as? String,
-            "local",
-            "Local conversation header badge must advertise 'local' environment semantics"
+        XCTAssertTrue(
+            localHostInfoButton.label.contains("sample_app_ai") || localHostInfoButton.label.contains("MacBook-Pro-Live"),
+            "Local conversation header subtitle must advertise project/host context (got '\(localHostInfoButton.label)')"
         )
-        XCTAssertGreaterThanOrEqual(localEnvBadge.frame.width, 20.0)
-        XCTAssertLessThanOrEqual(localEnvBadge.frame.width, 36.0)
+        XCTAssertFalse(
+            app.descendants(matching: .any)["chat-env-badge"].exists,
+            "v2 chat header removes standalone chat-env-badge in favor of clean 2-line repo · branch header"
+        )
         XCTAssertFalse(
             app.descendants(matching: .any)["chat-header-cloud-divider"].exists,
-            "Local conversation header must keep the default neutral divider rather than the Cloud Periwinkle divider"
+            "v2 chat header removes legacy chat-header-cloud-divider"
         )
         XCTAssertTrue(
             app.buttons["btn-back-sessions"].waitForExistence(timeout: 5),
@@ -1328,11 +1329,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Multi-line description table row 2 must expand vertically to fit wrapped lines (got \(row2Frame))"
         )
 
-        // 2g. Switch to a Cloud VM conversation -> verify leading chat-env-badge switches to icon-only 'cloud' semantics
+        // 2g. Switch to a Cloud VM conversation -> verify header subtitle reflects Cloud host context
         backToSessionsBtn.tap()
         XCTAssertTrue(
             sidebarButton.waitForExistence(timeout: 6),
-            "Returning from chat before Cloud badge check must show Agents Home with btn-sidebar"
+            "Returning from chat before Cloud header check must show Agents Home with btn-sidebar"
         )
         sidebarButton.tap()
         let cloudRowAfterBack = app.buttons["drawer-conv-cid-arch-research"]
@@ -1345,21 +1346,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
             navTitle.waitForExistence(timeout: 6),
             "Tapping Cloud conversation row must push CascadeChatViewController"
         )
-        let cloudEnvBadge = app.descendants(matching: .any)["chat-env-badge"].firstMatch
+        let cloudHostInfoButton = app.buttons["btn-chat-header-host-info"]
         XCTAssertTrue(
-            cloudEnvBadge.waitForExistence(timeout: 5),
-            "Cloud conversation header must render leading non-truncatable environment icon badge (chat-env-badge)"
+            cloudHostInfoButton.waitForExistence(timeout: 5),
+            "Cloud conversation header must render tappable subtitle trigger (btn-chat-header-host-info)"
         )
-        XCTAssertEqual(
-            cloudEnvBadge.value as? String,
-            "cloud",
-            "Cloud conversation header badge must advertise 'cloud' environment semantics"
-        )
-        XCTAssertGreaterThanOrEqual(cloudEnvBadge.frame.width, 20.0)
-        XCTAssertLessThanOrEqual(cloudEnvBadge.frame.width, 36.0)
         XCTAssertTrue(
-            app.descendants(matching: .any)["chat-header-cloud-divider"].firstMatch.waitForExistence(timeout: 5),
-            "Cloud conversation header must render the subtle 1pt Periwinkle divider (chat-header-cloud-divider)"
+            cloudHostInfoButton.label.localizedCaseInsensitiveContains("cloud"),
+            "Cloud conversation header subtitle must advertise Cloud host context (got '\(cloudHostInfoButton.label)')"
         )
     }
 
@@ -1907,58 +1901,27 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(automationsNav.waitForExistence(timeout: 5))
         automationsNav.tap()
 
-        let createWithPromptButton = app.buttons["btn-empty-agent-automation"]
+        let createWithPromptCard = app.descendants(matching: .any)["btn-automations-create-with-prompt"].firstMatch
         XCTAssertTrue(
-            createWithPromptButton.waitForExistence(timeout: 6),
-            "Automations empty state must render 'Create with Prompt' button"
+            createWithPromptCard.waitForExistence(timeout: 6),
+            "Automations empty state must render inline 'Create with Prompt' card (btn-automations-create-with-prompt)"
         )
+        let promptInput = app.textFields["automation-prompt-input"]
         XCTAssertTrue(
-            createWithPromptButton.label.contains("Create with Prompt"),
-            "Create with Prompt button copy must match PC reference"
+            promptInput.waitForExistence(timeout: 5),
+            "Automations Create with Prompt card must render automation-prompt-input"
         )
         let newAutomationButton = app.buttons["btn-empty-new-automation"]
         XCTAssertTrue(
             newAutomationButton.waitForExistence(timeout: 5),
-            "Automations empty state must render '+ New' button"
+            "Automations empty state must render 'New Automation' primary CTA"
         )
         XCTAssertTrue(
-            newAutomationButton.label.contains("New"),
-            "New automation button copy must match PC reference"
-        )
-        XCTAssertFalse(
-            app.buttons["btn-create-automation-inline"].exists,
-            "Live Automations screen must not render the redundant inline Create bar alongside Create with Prompt and + New"
-        )
-        XCTAssertFalse(
-            app.descendants(matching: .any)["automation-prompt-input"].exists,
-            "Live Automations screen must not render the redundant inline prompt input bar"
+            app.buttons["btn-automations-new"].waitForExistence(timeout: 5),
+            "Automations top bar must render '+' New Automation button"
         )
 
-        let filterMenuButton = app.buttons["btn-automations-filter"]
-        XCTAssertTrue(
-            filterMenuButton.waitForExistence(timeout: 5),
-            "Automations top-right filter menu button must exist"
-        )
-        filterMenuButton.tap()
-        let scheduledMenuItem = app.buttons["Scheduled"]
-        XCTAssertTrue(
-            scheduledMenuItem.waitForExistence(timeout: 3),
-            "Filter menu must display section filter options"
-        )
-        XCTAssertFalse(
-            app.buttons["Refresh Automations"].exists,
-            "Top-right Automations menu must not contain 'Refresh Automations' (pull-to-refresh replaces it)"
-        )
-        XCTAssertFalse(
-            app.staticTexts["Refresh Automations"].exists,
-            "Top-right Automations menu must not display 'Refresh Automations' label"
-        )
-        // Dismiss the filter menu and verify pull-to-refresh reloads automations even in the empty state.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.85)).tap()
-        let menuDismissDeadline = Date().addingTimeInterval(2.0)
-        while scheduledMenuItem.exists && Date() < menuDismissDeadline {
-            Thread.sleep(forTimeInterval: 0.1)
-        }
+        // Verify pull-to-refresh reloads automations even in the empty state.
         let refreshCountBeforePull = server.automationsRefreshRequestCount()
         let pullStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
         let pullEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
@@ -1973,7 +1936,14 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Pull-to-refresh on Automations must reload automations from the host"
         )
 
-        createWithPromptButton.tap()
+        promptInput.tap()
+        promptInput.typeText("Summarize daily commits")
+        let createInlineButton = app.buttons["btn-create-automation-inline"]
+        XCTAssertTrue(
+            createInlineButton.waitForExistence(timeout: 5),
+            "Typing a prompt into automation-prompt-input must reveal btn-create-automation-inline"
+        )
+        createInlineButton.tap()
         let workflowChip = app.buttons["composer-workflow-chip"]
         XCTAssertTrue(
             workflowChip.waitForExistence(timeout: 5),
@@ -1996,7 +1966,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
 
         performEdgeSwipeBack(in: app)
         XCTAssertTrue(
-            createWithPromptButton.waitForExistence(timeout: 5),
+            createWithPromptCard.waitForExistence(timeout: 5),
             "Navigating back from an unsent Create with Prompt draft must return cleanly to Automations"
         )
     }
@@ -2016,19 +1986,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["composer-btn-btw"].firstMatch.exists, "Legacy /btw pill must not appear above input")
         XCTAssertFalse(app.descendants(matching: .any)["composer-btn-attach-file"].firstMatch.exists, "Legacy Attach pill must not appear above input")
 
-        // 2. Verify unified UE v2.1 composer controls: `+`, Model+Effort, `🛡 Default`, `mic`, `→`
+        // 2. Verify unified v2 3-part glass composer (`+`, input pill, `mic`/`↑`) with Model & Permission inside `+`
         let addContextButton = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
         XCTAssertTrue(addContextButton.waitForExistence(timeout: 5))
-        // Tap `+` to verify AddContextSheetView presents & dismisses cleanly without freezing iOS presentation host
+        XCTAssertFalse(app.buttons["composer-pill-model"].exists, "v2 3-part composer keeps Model inside '+' AddContextSheetView")
+        XCTAssertFalse(app.buttons["composer-pill-permissions"].exists, "v2 3-part composer keeps Permission inside '+' AddContextSheetView")
+        // Tap `+` to verify AddContextSheetView presents Model & Permission rows and dismisses cleanly
         addContextButton.tap()
         let closeAddContextButton = app.buttons["btn-close-add-context"].firstMatch
         XCTAssertTrue(
             closeAddContextButton.waitForExistence(timeout: 5),
             "Tapping composer '+' button must present AddContextSheetView responsively without freezing"
         )
+        XCTAssertTrue(app.buttons["ctx-menu-model"].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-model")
+        XCTAssertTrue(app.buttons["ctx-menu-permission"].waitForExistence(timeout: 5), "AddContextSheetView must expose ctx-menu-permission")
         closeAddContextButton.tap()
-        XCTAssertTrue(app.buttons["composer-pill-model"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["composer-pill-permissions"].waitForExistence(timeout: 5))
         let micButton = app.buttons["composer-btn-mic"]
         XCTAssertTrue(micButton.waitForExistence(timeout: 5))
         // Tap composer mic button to exercise real VoiceInputManager (Speech/Mic TCC + AVAudioSession/AVAudioEngine)
@@ -2075,14 +2047,15 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Redundant top-right cloud/local toggle button must not appear in Home composer"
         )
 
-        // Initial cloud project (`venciallee/iOSAntigravity`) must open Remote Permissions without local-only Auto mode
-        let homePermPill = app.buttons["composer-pill-permissions"]
-        XCTAssertTrue(homePermPill.waitForExistence(timeout: 5))
+        // Initial cloud project (`venciallee/iOSAntigravity`) must open Remote Permissions via `+` -> Permission without local-only Auto mode
+        addContextButton.tap()
+        let homePermRow = app.buttons["ctx-menu-permission"]
+        XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
-            waitForAccessibilityValue(homePermPill, equals: "turbo", timeout: 4),
-            "Initial cloud project composer permissions icon must reflect Turbo preset (got '\(String(describing: homePermPill.value))')"
+            homePermRow.label.localizedCaseInsensitiveContains("Turbo"),
+            "Initial cloud project AddContext Permission row must reflect Turbo preset (got '\(homePermRow.label)')"
         )
-        homePermPill.tap()
+        homePermRow.tap()
         XCTAssertTrue(
             app.buttons["permission-row-turbo"].waitForExistence(timeout: 5),
             "Initial cloud project must display Remote Permissions presets"
@@ -2117,12 +2090,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Selecting a named project must restore home-branch-selector"
         )
 
-        XCTAssertTrue(homePermPill.waitForExistence(timeout: 5))
+        addContextButton.tap()
+        XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
-            waitForAccessibilityValue(homePermPill, equals: "default", timeout: 4),
-            "Switching to a local project must update composer permissions icon state to Default (got '\(String(describing: homePermPill.value))')"
+            homePermRow.label.localizedCaseInsensitiveContains("Default"),
+            "Switching to a local project must update AddContext Permission row to Default (got '\(homePermRow.label)')"
         )
-        homePermPill.tap()
+        homePermRow.tap()
         let homeAutoRow = app.buttons["permission-row-auto"]
         XCTAssertTrue(
             homeAutoRow.waitForExistence(timeout: 5),
@@ -2135,23 +2109,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(homePermDone.waitForExistence(timeout: 5))
         homePermDone.tap()
+        addContextButton.tap()
+        XCTAssertTrue(homePermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
-            homePermPill.waitForExistence(timeout: 5),
-            "Composer permissions pill must remain visible after closing local Permissions sheet"
-        )
-        XCTAssertTrue(
-            waitForAccessibilityValue(homePermPill, equals: "auto", timeout: 4),
-            "Selecting Auto in PermissionsSheetView must immediately update composer permissions icon state (got '\(String(describing: homePermPill.value))')"
+            homePermRow.label.localizedCaseInsensitiveContains("Auto"),
+            "Selecting Auto in PermissionsSheetView must immediately update AddContext Permission row (got '\(homePermRow.label)')"
         )
 
-        // 2b. Verify Claude-style native Model bottom sheet & in-sheet Usage sub-page drill-down
-        let modelPill = app.buttons["composer-pill-model"]
-        XCTAssertTrue(modelPill.waitForExistence(timeout: 5))
-        modelPill.tap()
+        // 2b. Verify v2 native Model bottom sheet & in-sheet Usage sub-page drill-down (opened via `+` -> Model)
+        let modelRow = app.buttons["ctx-menu-model"]
+        XCTAssertTrue(modelRow.waitForExistence(timeout: 5))
+        modelRow.tap()
         let modelSheet = app.descendants(matching: .any)["model-picker-sheet"].firstMatch
         XCTAssertTrue(
             modelSheet.waitForExistence(timeout: 5),
-            "Tapping composer-pill-model must open the Claude-style native Model bottom sheet"
+            "Tapping ctx-menu-model inside '+' sheet must open the v2 native Model bottom sheet"
         )
         attachScreenshot(named: "04a1_Live_Model_Sheet_Claude_Style")
 
@@ -2469,14 +2441,17 @@ final class AntigravityInteractiveUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         attachScreenshot(named: "06e_CascadeChat_Light_Mode")
 
-        // 7. Open Permissions sheet from composer permission icon and verify Auto synced from Settings, then switch to Turbo
-        let composerPermPill = app.buttons["composer-pill-permissions"]
-        XCTAssertTrue(composerPermPill.waitForExistence(timeout: 5), "Cascade Chat must render composer-pill-permissions")
+        // 7. Open Permissions sheet from composer '+' -> Permission and verify Auto synced from Settings, then switch to Turbo
+        let chatAddContextBtn = app.descendants(matching: .any)["composer-btn-add-context"].firstMatch
+        XCTAssertTrue(chatAddContextBtn.waitForExistence(timeout: 5), "Cascade Chat must render composer-btn-add-context")
+        chatAddContextBtn.tap()
+        let chatPermRow = app.buttons["ctx-menu-permission"]
+        XCTAssertTrue(chatPermRow.waitForExistence(timeout: 5), "Cascade Chat '+' sheet must render ctx-menu-permission")
         XCTAssertTrue(
-            waitForAccessibilityValue(composerPermPill, equals: "auto", timeout: 4),
-            "Cascade Chat composer permissions icon must reflect Auto synced from Settings (got '\(String(describing: composerPermPill.value))')"
+            chatPermRow.label.localizedCaseInsensitiveContains("Auto"),
+            "Cascade Chat AddContext Permission row must reflect Auto synced from Settings (got '\(chatPermRow.label)')"
         )
-        composerPermPill.tap()
+        chatPermRow.tap()
 
         let chatAutoRow = app.buttons["permission-row-auto"]
         XCTAssertTrue(
@@ -2497,11 +2472,16 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let permissionsDoneButton = app.buttons["btn-permissions-done"]
         XCTAssertTrue(permissionsDoneButton.waitForExistence(timeout: 5))
         permissionsDoneButton.tap()
-        XCTAssertTrue(composerPermPill.waitForExistence(timeout: 5))
+        chatAddContextBtn.tap()
+        XCTAssertTrue(chatPermRow.waitForExistence(timeout: 5))
         XCTAssertTrue(
-            waitForAccessibilityValue(composerPermPill, equals: "turbo", timeout: 4),
-            "Changing permissions to Turbo in Chat must immediately update composer permissions icon state (got '\(String(describing: composerPermPill.value))')"
+            chatPermRow.label.localizedCaseInsensitiveContains("Turbo"),
+            "Changing permissions to Turbo in Chat must immediately update AddContext Permission row (got '\(chatPermRow.label)')"
         )
+        let chatCloseAddContextBtn = app.buttons["btn-close-add-context"].firstMatch
+        if chatCloseAddContextBtn.waitForExistence(timeout: 3) {
+            chatCloseAddContextBtn.tap()
+        }
 
         // 8. Tap Back to return to Home -> open Sidebar -> Settings and restore Default permission & System appearance mode
         let chatBackButton = app.buttons["btn-back-sessions"]
@@ -2605,59 +2585,31 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         sidebarButton.tap()
 
-        // 1. Open Display Options sheet from Sidebar Projects header -> Sort popover MUST start closed
+        // 1. Open Display Options sheet from Sidebar Projects header -> Sort uses inline segmented control (no popover)
         let displayOptionsButton = app.buttons["btn-display-options"]
         XCTAssertTrue(displayOptionsButton.waitForExistence(timeout: 5))
         displayOptionsButton.tap()
 
-        let sortRow = app.buttons["row-sort-conversations"]
+        let sortRow = app.descendants(matching: .any)["row-sort-conversations"].firstMatch
         XCTAssertTrue(
             sortRow.waitForExistence(timeout: 6),
-            "Display Options sheet must present row-sort-conversations"
+            "Display Options sheet must present inline segmented row-sort-conversations"
         )
-        let sortMenu = app.descendants(matching: .any)["sort-popover-menu"].firstMatch
         XCTAssertFalse(
-            sortMenu.exists,
-            "Sort Conversations popover MUST NOT open by default when user opens Display Options"
+            app.descendants(matching: .any)["sort-popover-menu"].firstMatch.exists,
+            "v2 Display Options uses an inline segmented control rather than a floating sort popover"
         )
 
-        // 2. Tap Sort Conversations row -> popover opens
-        sortRow.tap()
-        XCTAssertTrue(
-            sortMenu.waitForExistence(timeout: 4),
-            "Tapping Sort Conversations row must open sort-popover-menu"
-        )
-
-        // 3. Tap outside the popover on the sheet -> popover MUST dismiss while sheet stays open
-        let dismissScrim = app.descendants(matching: .any)["sort-popover-dismiss-scrim"].firstMatch
-        XCTAssertTrue(
-            dismissScrim.waitForExistence(timeout: 3),
-            "Open sort popover must present transparent outside-tap dismiss scrim"
-        )
-        dismissScrim.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.88)).tap()
-        let dismissedAfterOutsideTap = waitUntilElementDisappears(sortMenu, timeout: 4)
-        XCTAssertTrue(
-            dismissedAfterOutsideTap,
-            "Tapping outside sort-popover-menu must dismiss the popover"
-        )
-        XCTAssertTrue(
-            sortRow.exists,
-            "Dismissing sort-popover-menu via outside tap must keep Display Options sheet open"
-        )
-
-        // 4. Re-open Sort Conversations -> select 'Title' -> popover dismisses & row updates to Title
-        sortRow.tap()
-        XCTAssertTrue(sortMenu.waitForExistence(timeout: 4))
+        // 2. Tap 'Title' directly in the inline Sort segmented control -> updates store.displayOptions immediately
         let titleOption = app.buttons["sort-opt-title"]
-        XCTAssertTrue(titleOption.waitForExistence(timeout: 4))
+        XCTAssertTrue(
+            titleOption.waitForExistence(timeout: 4),
+            "Display Options inline Sort control must expose sort-opt-title"
+        )
         titleOption.tap()
         XCTAssertTrue(
-            waitUntilElementDisappears(sortMenu, timeout: 4),
-            "Selecting a sort option must automatically dismiss sort-popover-menu"
-        )
-        XCTAssertTrue(
-            waitForTextContaining("Title", in: app, timeout: 4),
-            "Selecting Title must update Sort Conversations value from store.displayOptions"
+            waitForAppearanceOptionSelected(titleOption, timeout: 4),
+            "Selecting Title must mark sort-opt-title as selected in store.displayOptions"
         )
 
         // 5. Verify Mark All as Read uses live unread count (not hardcoded 3 unread) and drops to 0 unread
@@ -3209,9 +3161,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(settingsNav.waitForExistence(timeout: 5), "Sidebar must expose Settings nav")
         settingsNav.tap()
 
+        let hostsRow = app.buttons["row-settings-hosts"].firstMatch
+        XCTAssertTrue(hostsRow.waitForExistence(timeout: 6), "Settings must expose Hosts & Connection entry (row-settings-hosts)")
+        hostsRow.tap()
+
         let disconnectButton = app.buttons["btn-disconnect-host"]
         scrollUntilHittable(disconnectButton, in: app, maxSwipes: 8)
-        XCTAssertTrue(disconnectButton.waitForExistence(timeout: 6), "Settings must expose Sign Out & Disconnect Host")
+        XCTAssertTrue(disconnectButton.waitForExistence(timeout: 6), "Hosts & Connection subpage must expose Sign Out & Disconnect")
         disconnectButton.tap()
 
         let getStartedButton = app.buttons["btn-welcome-get-started"]

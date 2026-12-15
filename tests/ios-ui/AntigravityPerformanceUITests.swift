@@ -117,22 +117,21 @@ final class AntigravityPerformanceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["btn-sidebar"].waitForExistence(timeout: 8.0))
 
         measure(metrics: makePerfMetrics(), options: makeMeasureOptions()) {
-            let modelPill = app.buttons["composer-pill-model"]
-            if modelPill.waitForExistence(timeout: 3.0) {
-                modelPill.tap()
-                let doneButton = app.buttons["sheet-done-btn"]
-                if doneButton.waitForExistence(timeout: 3.0) {
-                    doneButton.tap()
-                } else {
-                    app.swipeDown()
-                }
-            }
-
             let addContextButton = app.buttons["composer-btn-add-context"]
             if addContextButton.waitForExistence(timeout: 3.0) {
                 addContextButton.tap()
-                RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-                app.swipeDown()
+                let modelRow = app.buttons["ctx-menu-model"]
+                if modelRow.waitForExistence(timeout: 3.0) {
+                    modelRow.tap()
+                    let doneButton = app.buttons["btn-model-done"]
+                    if doneButton.waitForExistence(timeout: 3.0) {
+                        doneButton.tap()
+                    } else {
+                        app.swipeDown()
+                    }
+                } else {
+                    app.swipeDown()
+                }
             }
 
             let searchButton = app.buttons["btn-global-search"]
