@@ -1793,7 +1793,16 @@ fun AgentsHomeScreen(
                                     width = 1.dp,
                                     brush = Brush.verticalGradient(listOf(homeRimTop, homeRimBottom)),
                                     shape = homeComposerShape,
-                                ),
+                                )
+                                .pointerInput(voiceController.isVoiceSessionUiActive) {
+                                    detectTapGestures {
+                                        if (!voiceController.isVoiceSessionUiActive) {
+                                            runCatching { homeInputFocusRequester.requestFocus() }
+                                            keyboardController?.show()
+                                        }
+                                    }
+                                }
+                                .testTag("home-composer-shell"),
                         ) {
                             Column(
                                 modifier = Modifier
@@ -1896,7 +1905,7 @@ fun AgentsHomeScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(homeEditHighlightBg)
                                         .padding(horizontal = 2.dp, vertical = 2.dp)
-                                        .defaultMinSize(minHeight = 28.dp)
+                                        .defaultMinSize(minHeight = 42.dp)
                                         .focusRequester(homeInputFocusRequester)
                                         .onFocusChanged { isHomeInputFocused = it.isFocused }
                                         .testTag("home-composer-input"),
@@ -1908,20 +1917,30 @@ fun AgentsHomeScreen(
                                     visualTransformation = homeSlashVisual,
                                     cursorBrush = SolidColor(colors.inkReading),
                                     decorationBox = { inner ->
-                                        if (draftText.isEmpty()) {
-                                            Text(
-                                                text = when {
-                                                    voiceController.isStarting ->
-                                                        tr("Starting microphone…", "正在启动麦克风…")
-                                                    voiceController.isRecording || voiceController.isFinishingForSend ->
-                                                        tr("Listening…", "正在聆听…")
-                                                    else -> placeholderCopy
-                                                },
-                                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                                                color = colors.inkMuted,
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 42.dp),
+                                            contentAlignment = Alignment.TopStart,
+                                        ) {
+                                            if (draftText.isEmpty()) {
+                                                Text(
+                                                    text = when {
+                                                        voiceController.isStarting ->
+                                                            tr("Starting microphone…", "正在启动麦克风…")
+                                                        voiceController.isRecording || voiceController.isFinishingForSend ->
+                                                            tr("Listening…", "正在聆听…")
+                                                        else -> placeholderCopy
+                                                    },
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = 16.sp,
+                                                        lineHeight = 22.sp,
+                                                    ),
+                                                    color = colors.inkMuted,
+                                                )
+                                            }
+                                            inner()
                                         }
-                                        inner()
                                     },
                                 )
 

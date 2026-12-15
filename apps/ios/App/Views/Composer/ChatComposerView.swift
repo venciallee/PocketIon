@@ -510,7 +510,7 @@ public struct ChatComposerView: View {
                         collapsedLeadingButton
                     }
 
-                    ZStack(alignment: .leading) {
+                    ZStack(alignment: expanded ? .topLeading : .leading) {
                         TextField(
                             resolvedPlaceholder,
                             text: Binding(
@@ -521,7 +521,7 @@ public struct ChatComposerView: View {
                             ),
                             axis: .vertical
                         )
-                        .lineLimit(1...5)
+                        .lineLimit(expanded ? 2...5 : 1...5)
                         .font(.system(size: 16))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .focused($isInputFocused)
@@ -542,11 +542,12 @@ public struct ChatComposerView: View {
                         .onSubmit {
                             submitMessage()
                         }
-                        .padding(.horizontal, expanded ? 4 : 2)
-                        .padding(.vertical, expanded ? 3 : 2)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, expanded ? 4 : 8)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(AntigravityTheme.inkReading.opacity(voiceEditHandoffHighlight ? 0.12 : 0.0))
+                                .allowsHitTesting(false)
                         )
                         .opacity(isCollapsedVoiceOnly ? 0.0 : 1.0)
                         .allowsHitTesting(!isCollapsedVoiceOnly)
@@ -566,13 +567,13 @@ public struct ChatComposerView: View {
                             .accessibilityIdentifier("composer-voice-waveform")
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, minHeight: expanded ? 42 : 40, alignment: expanded ? .topLeading : .leading)
 
                     if !expanded {
                         collapsedTrailingControls
                     }
                 }
-                .frame(minHeight: expanded ? 28 : 38)
+                .frame(minHeight: expanded ? 42 : 40)
 
                 // Unified Persistent Shared-Anchor Bottom Toolbar (only shown when expanded)
                 if expanded {
@@ -580,17 +581,25 @@ public struct ChatComposerView: View {
                 }
             }
             .padding(.horizontal, expanded ? 12 : 7)
-            .padding(.top, expanded ? 11 : 6)
-            .padding(.bottom, expanded ? 8 : 6)
-            .background(
-                shellShape.fill(
-                    LinearGradient(
-                        colors: [AntigravityTheme.composerSurfaceTop, AntigravityTheme.composerSurfaceBottom],
-                        startPoint: .top,
-                        endPoint: .bottom
+            .padding(.top, expanded ? 10 : 5)
+            .padding(.bottom, expanded ? 8 : 5)
+            .background {
+                shellShape
+                    .fill(
+                        LinearGradient(
+                            colors: [AntigravityTheme.composerSurfaceTop, AntigravityTheme.composerSurfaceBottom],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
-            )
+                    .contentShape(shellShape)
+                    .allowsHitTesting(!isCollapsedVoiceOnly && !isInputFocused)
+                    .onTapGesture {
+                        guard !isCollapsedVoiceOnly, !isInputFocused else { return }
+                        isInputFocused = true
+                    }
+                    .accessibilityHidden(true)
+            }
             .overlay(
                 shellShape.strokeBorder(
                     LinearGradient(
@@ -602,6 +611,7 @@ public struct ChatComposerView: View {
                     ),
                     lineWidth: 1
                 )
+                .allowsHitTesting(false)
             )
             .clipShape(shellShape)
             .animation(
