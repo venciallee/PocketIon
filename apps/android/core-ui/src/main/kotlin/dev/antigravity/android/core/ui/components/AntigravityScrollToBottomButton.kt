@@ -1,7 +1,6 @@
 package dev.antigravity.android.core.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -12,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,13 +29,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 
 /**
@@ -203,9 +204,9 @@ fun rememberIsScrollStateContentOccludedBelow(
 }
 
 /**
- * Reusable Codex-inspired circular floating scroll-to-bottom button (`↓`).
- * Uses translucent frosted Material 3 surface elevation with a crisp hairline rim matching
- * iOS [AntigravityScrollToBottomButton].
+ * Reusable circular floating scroll-to-bottom button (`↓`) consuming PocketIon v2 tokens.
+ * Uses tonal elevated surface + crystal hairline rim with spring press feedback and zero
+ * offscreen RenderEffect blur on Android 10–11.
  */
 @Composable
 fun AntigravityScrollToBottomButton(
@@ -213,34 +214,37 @@ fun AntigravityScrollToBottomButton(
     modifier: Modifier = Modifier,
     contentDescription: String = tr("Scroll to bottom", "滚动到底部"),
     icon: ImageVector = Icons.Rounded.ArrowDownward,
-    diameter: Dp = 40.dp,
+    diameter: Dp = LocalPocketIonStyle.current.metrics.composerActionSlotSize,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val glass = style.glass
+    val metrics = style.metrics
+    val interactionSource = remember { MutableInteractionSource() }
+
     val containerColor = if (colors.isDark) {
-        colors.surfacePopover.copy(alpha = 0.92f)
+        colors.surfacePopover.copy(alpha = 0.94f)
     } else {
-        colors.surfaceCard.copy(alpha = 0.95f)
-    }
-    val borderColor = if (colors.isDark) {
-        Color.White.copy(alpha = 0.14f)
-    } else {
-        Color.Black.copy(alpha = 0.10f)
+        colors.surfaceCard.copy(alpha = 0.96f)
     }
 
     Surface(
         onClick = onClick,
-        modifier = modifier.size(diameter),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .size(diameter)
+            .antigravityTactilePress(interactionSource = interactionSource),
         shape = CircleShape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (colors.isDark) 8.dp else 6.dp,
+        border = BorderStroke(metrics.dividerThickness, glass.controlBorder),
+        shadowElevation = if (style.profile.supportsSurfaceBlur) style.spacing.s6 else style.spacing.s4,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = colors.inkReading,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(style.iconSizes.toolbar),
             )
         }
     }
@@ -255,21 +259,43 @@ fun AntigravityScrollToBottomOverlay(
     visible: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    bottomPadding: Dp = 12.dp,
+    bottomPadding: Dp = LocalPocketIonStyle.current.spacing.s12,
     animated: Boolean = true,
     contentDescription: String = tr("Scroll to bottom", "滚动到底部"),
     testTag: String = "btn-scroll-to-bottom",
 ) {
+    val style = LocalPocketIonStyle.current
+    val reducedMotion = style.reducedMotion
     if (animated) {
+        val enter = if (reducedMotion) {
+            fadeIn(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = true))
+        } else {
+            fadeIn(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = false)) +
+                scaleIn(
+                    initialScale = AntigravityMotion.Sheet.POPOVER_INITIAL_SCALE,
+                    animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = false),
+                ) +
+                slideInVertically(
+                    animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = false),
+                ) { it / 3 }
+        }
+        val exit = if (reducedMotion) {
+            fadeOut(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = true))
+        } else {
+            fadeOut(animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = false)) +
+                scaleOut(
+                    targetScale = AntigravityMotion.Sheet.POPOVER_INITIAL_SCALE,
+                    animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = false),
+                ) +
+                slideOutVertically(
+                    animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = false),
+                ) { it / 3 }
+        }
         AnimatedVisibility(
             visible = visible,
             modifier = modifier.padding(bottom = bottomPadding),
-            enter = fadeIn(animationSpec = tween(durationMillis = 180)) +
-                scaleIn(initialScale = 0.84f, animationSpec = tween(durationMillis = 200)) +
-                slideInVertically(animationSpec = tween(durationMillis = 200)) { it / 3 },
-            exit = fadeOut(animationSpec = tween(durationMillis = 150)) +
-                scaleOut(targetScale = 0.84f, animationSpec = tween(durationMillis = 160)) +
-                slideOutVertically(animationSpec = tween(durationMillis = 160)) { it / 3 },
+            enter = enter,
+            exit = exit,
         ) {
             AntigravityScrollToBottomButton(
                 onClick = onClick,
