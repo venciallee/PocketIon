@@ -258,6 +258,10 @@ class CoreProtocolParityTest {
         assertFalse(TlsEngineConfig().isStreaming)
         assertEquals(8_000L, TlsEngineConfig().connectTimeoutMs)
         assertTrue(TlsEngineConfig(isStreaming = true).isStreaming)
+        assertEquals(45_000L, ConnectionPowerPolicy.STREAM_ACTIVE_SILENCE_WATCHDOG_MS)
+        assertEquals(90_000L, ConnectionPowerPolicy.STREAM_IDLE_SILENCE_PROBE_MS)
+        assertEquals(2, ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD)
+        assertEquals(15_000L, ConnectionPowerPolicy.METADATA_SHEDDING_COOLDOWN_MS)
         assertEquals(
             1,
             ConnectionPowerPolicy.offlineFailureThreshold(

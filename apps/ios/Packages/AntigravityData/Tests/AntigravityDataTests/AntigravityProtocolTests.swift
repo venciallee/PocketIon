@@ -9169,5 +9169,197 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         let unaryResets3 = await client.unaryPoolResetCount
         XCTAssertEqual(unaryResets3, 2, "StartCascade must never trigger transport pool-reset auto-retry")
     }
+
+    func testSingleFlightReadCoalescingAndWeakNetworkMetadataShedding() async throws {
+        XCTAssertEqual(ConnectionPowerPolicy.streamActiveSilenceWatchdogSeconds, 45.0)
+        XCTAssertEqual(ConnectionPowerPolicy.streamIdleSilenceProbeSeconds, 90.0)
+        XCTAssertEqual(ConnectionPowerPolicy.metadataSheddingFailureThreshold, 2)
+        XCTAssertEqual(ConnectionPowerPolicy.metadataSheddingCooldownSeconds, 15.0)
+
+        let hostUuid = "demo-mac-swift-singleflight-shed-v1"
+        let validKey = "AI" + "zaSySWIFTSINGLEFLIGHT000000000000000"
+        let listPayload = ")]}'\n[[[\"\(hostUuid)\",[\"demo-mac\",\"2.40.0\",1],1,[1740000000,0]]],5]"
+        let wsB64 = Data(#"{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"#.utf8).base64EncodedString()
+        let wsResp = ")]}'\n[\"\(wsB64)\",[[\"content-type\",\"application/json\"]]]"
+        let statusB64 = Data(#"{"userStatus":{"email":"dev@example.test"}}"#.utf8).base64EncodedString()
+        let statusResp = ")]}'\n[\"\(statusB64)\",[[\"content-type\",\"application/json\"]]]"
+
+        final class ShedCoalesceBox: @unchecked Sendable {
+            let lock = NSLock()
+            var listCalls: Int = 0
+            var wsCalls: Int = 0
+            var userStatusCalls: Int = 0
+            var failListWith504: Bool = false
+            var listSemaphore: DispatchSemaphore? = nil
+            var wsSemaphore: DispatchSemaphore? = nil
+        }
+        let box = ShedCoalesceBox()
+        let listGate = DispatchSemaphore(value: 0)
+        let listEntered = DispatchSemaphore(value: 0)
+        let wsGate = DispatchSemaphore(value: 0)
+        let wsEntered = DispatchSemaphore(value: 0)
+        box.lock.withLock {
+            box.listSemaphore = listGate
+            box.wsSemaphore = wsGate
+        }
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let urlString = url.absoluteString
+            if urlString.contains("/ListInstances") {
+                let (shouldFail, sem) = box.lock.withLock { () -> (Bool, DispatchSemaphore?) in
+                    box.listCalls += 1
+                    return (box.failListWith504, box.listSemaphore)
+                }
+                if let sem {
+                    listEntered.signal()
+                    _ = sem.wait(timeout: .now() + 2.0)
+                }
+                if shouldFail {
+                    let http = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: [:])!
+                    return (http, Data("Gateway Timeout".utf8))
+                }
+                let http = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json+protobuf"]
+                )!
+                return (http, Data(listPayload.utf8))
+            }
+            if urlString.contains("/ProxyCommand") {
+                if urlString.contains("GetWorkspaceInfos") {
+                    let sem = box.lock.withLock { () -> DispatchSemaphore? in
+                        box.wsCalls += 1
+                        return box.wsSemaphore
+                    }
+                    if let sem {
+                        wsEntered.signal()
+                        _ = sem.wait(timeout: .now() + 2.0)
+                    }
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(wsResp.utf8))
+                }
+                if urlString.contains("GetUserStatus") {
+                    box.lock.withLock { box.userStatusCalls += 1 }
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(statusResp.utf8))
+                }
+            }
+            let http = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!
+            return (http, Data())
+        }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let mockSession = URLSession(configuration: sessionConfig)
+        defer {
+            listGate.signal()
+            wsGate.signal()
+            HostIsolationMockRelayURLProtocol.storage.setHandler(nil)
+            mockSession.invalidateAndCancel()
+        }
+
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: validKey,
+            urlSession: mockSession
+        )
+
+        // 1. Concurrent listRelayInstances calls coalesce into 1 HTTP request
+        let listTask1 = Task { try await client.listRelayInstances() }
+        XCTAssertEqual(listEntered.wait(timeout: .now() + 2.0), .success)
+        let listTask2 = Task { try await client.listRelayInstances() }
+        let listTask3 = Task { try await client.listRelayInstances() }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        listGate.signal()
+        let lists = try await [listTask1.value, listTask2.value, listTask3.value]
+        XCTAssertTrue(lists.allSatisfy { $0.count == 1 && $0.first?.uuid == hostUuid })
+        XCTAssertEqual(box.lock.withLock { box.listCalls }, 1, "3 concurrent listRelayInstances must coalesce into 1 request")
+        let coalescedHits1 = await client.coalescedReadHitCount
+        XCTAssertGreaterThanOrEqual(coalescedHits1, 2)
+
+        // 2. Concurrent GetWorkspaceInfos calls coalesce into 1 HTTP request
+        box.lock.withLock { box.listSemaphore = nil }
+        let wsTask1 = Task { try await client.getWorkspaceInfos() }
+        XCTAssertEqual(wsEntered.wait(timeout: .now() + 2.0), .success)
+        let wsTask2 = Task { try await client.getWorkspaceInfos() }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        wsGate.signal()
+        let ws1 = try await wsTask1.value
+        let ws2 = try await wsTask2.value
+        XCTAssertEqual(ws1.count, 1)
+        XCTAssertEqual(ws2.count, 1)
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 1, "Concurrent GetWorkspaceInfos must coalesce into 1 request")
+
+        // 3. 2 consecutive core 504 failures activate weak-network metadata shedding gate
+        box.lock.withLock {
+            box.wsSemaphore = nil
+            box.failListWith504 = true
+        }
+        do {
+            _ = try await client.listRelayInstances()
+            XCTFail("Expected 504 on first failing listRelayInstances")
+        } catch {}
+        let sheddingAfter1 = await client.isMetadataSheddingActive()
+        XCTAssertFalse(sheddingAfter1, "Single transient failure must not activate shedding")
+
+        do {
+            _ = try await client.listRelayInstances()
+            XCTFail("Expected 504 on second failing listRelayInstances")
+        } catch {}
+        let sheddingAfter2 = await client.isMetadataSheddingActive()
+        XCTAssertTrue(sheddingAfter2, "2 consecutive core transport failures must activate shedding")
+
+        // 4. Non-critical metadata RPC is shed locally (0 HTTP requests)
+        do {
+            _ = try await client.callCloudRelayProxyCommand(
+                method: "GetUserStatus",
+                payload: Data("{}".utf8),
+                contentType: "application/json"
+            )
+            XCTFail("Expected shed 503 error for GetUserStatus")
+        } catch let AntigravityRPCError.httpError(code, _) {
+            XCTAssertEqual(code, 503)
+        }
+        XCTAssertEqual(box.lock.withLock { box.userStatusCalls }, 0, "Shed metadata RPC must not hit network")
+        let shedCount = await client.shedMetadataRpcCount
+        XCTAssertEqual(shedCount, 1)
+
+        // 5. Core RPC is NOT shed and immediately closes the shedding gate on 200 success
+        box.lock.withLock { box.failListWith504 = false }
+        let recoveredWs = try await client.getWorkspaceInfos()
+        XCTAssertEqual(recoveredWs.count, 1)
+        let sheddingAfterRecovery = await client.isMetadataSheddingActive()
+        XCTAssertFalse(sheddingAfterRecovery, "Core RPC 200 success must close shedding gate immediately")
+
+        // 6. Metadata RPC now succeeds normally over the network
+        _ = try await client.callCloudRelayProxyCommand(
+            method: "GetUserStatus",
+            payload: Data("{}".utf8),
+            contentType: "application/json"
+        )
+        XCTAssertEqual(box.lock.withLock { box.userStatusCalls }, 1)
+    }
 }
 

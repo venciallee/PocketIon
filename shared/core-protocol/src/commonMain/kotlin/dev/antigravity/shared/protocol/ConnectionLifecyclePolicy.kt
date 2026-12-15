@@ -39,6 +39,10 @@ public object ConnectionPowerPolicy {
     public const val SOFT_OFFLINE_RECHECK_DELAY_MS: Long = 2_500L
     public const val STREAM_SHORT_POLL_DEGRADATION_THRESHOLD: Int = 3
     public const val STREAM_SHORT_POLL_DEGRADED_RETRY_MS: Long = 60_000L
+    public const val STREAM_ACTIVE_SILENCE_WATCHDOG_MS: Long = 45_000L
+    public const val STREAM_IDLE_SILENCE_PROBE_MS: Long = 90_000L
+    public const val METADATA_SHEDDING_FAILURE_THRESHOLD: Int = 2
+    public const val METADATA_SHEDDING_COOLDOWN_MS: Long = 15_000L
 
     public fun onlineHeartbeatIntervalSeconds(
         channel: RemoteConnectionChannel,

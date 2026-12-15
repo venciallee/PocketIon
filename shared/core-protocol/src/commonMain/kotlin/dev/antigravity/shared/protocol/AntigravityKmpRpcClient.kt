@@ -250,6 +250,10 @@ public class AntigravityKmpRpcClient(
             "GetAllCascadeTrajectories",
             "GetWorkingDirectories",
         )
+        internal val SINGLE_FLIGHT_COALESCED_PROXY_METHODS: Set<String> = setOf(
+            "GetWorkspaceInfos",
+            "GetAllCascadeTrajectories",
+        )
         internal val NON_CRITICAL_METADATA_RPC_METHODS: Set<String> = setOf(
             "GetUserStatus",
             "RetrieveUserQuotaSummary",
@@ -1114,6 +1118,39 @@ public class AntigravityKmpRpcClient(
     @kotlin.concurrent.Volatile
     public var streamingPoolResetCount: Int = 0
         private set
+    private val inFlightListRelayInstances = mutableMapOf<String, CompletableDeferred<List<RelayInstanceInfo>>>()
+    private val inFlightCoalescedProxyCalls =
+        mutableMapOf<String, CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>>()
+    private var consecutiveCoreRelayTransportFailures: Int = 0
+    private var metadataSheddingUntilMs: Long = 0L
+    internal var metadataSheddingCooldownMs: Long = ConnectionPowerPolicy.METADATA_SHEDDING_COOLDOWN_MS
+    @kotlin.concurrent.Volatile
+    internal var coalescedReadHitCount: Int = 0
+        private set
+    @kotlin.concurrent.Volatile
+    internal var shedMetadataRpcCount: Int = 0
+        private set
+
+    private suspend fun recordCoreRelayTransportSuccess() {
+        stateMutex.withLock {
+            consecutiveCoreRelayTransportFailures = 0
+            metadataSheddingUntilMs = 0L
+        }
+    }
+
+    private suspend fun recordCoreRelayTransportFailure() {
+        val nowMs = currentTimeMillis()
+        stateMutex.withLock {
+            consecutiveCoreRelayTransportFailures += 1
+            if (consecutiveCoreRelayTransportFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
+                metadataSheddingUntilMs = max(metadataSheddingUntilMs, nowMs + metadataSheddingCooldownMs)
+            }
+        }
+    }
+
+    internal suspend fun isMetadataSheddingActive(): Boolean = stateMutex.withLock {
+        currentTimeMillis() < metadataSheddingUntilMs
+    }
 
     /**
      * Evicts idle / half-open HTTP/2 keep-alive connections after mobile background suspension,
@@ -1141,6 +1178,8 @@ public class AntigravityKmpRpcClient(
             unaryPoolResetCount += 1
             if (includeStreaming) {
                 streamingPoolResetCount += 1
+                consecutiveCoreRelayTransportFailures = 0
+                metadataSheddingUntilMs = 0L
             }
             didReset = true
             if (!ownsHttpClients) {
@@ -1924,6 +1963,57 @@ public class AntigravityKmpRpcClient(
         timeoutMs: Long = 8_500L,
     ): List<RelayInstanceInfo> {
         val activeAuthUser = authUserOverride ?: stateMutex.withLock { currentAuthUser }
+        val coalescingKey = "list|$activeAuthUser"
+        var waiter: CompletableDeferred<List<RelayInstanceInfo>>? = null
+        var owned: CompletableDeferred<List<RelayInstanceInfo>>? = null
+        stateMutex.withLock {
+            val existing = inFlightListRelayInstances[coalescingKey]
+            if (existing != null) {
+                coalescedReadHitCount += 1
+                waiter = existing
+            } else {
+                val created = CompletableDeferred<List<RelayInstanceInfo>>()
+                inFlightListRelayInstances[coalescingKey] = created
+                owned = created
+            }
+        }
+        waiter?.let { return it.await() }
+        val deferred = owned!!
+        return try {
+            val result = performListRelayInstancesUncoalesced(
+                activeAuthUser = activeAuthUser,
+                timeoutMs = timeoutMs,
+            )
+            stateMutex.withLock {
+                if (inFlightListRelayInstances[coalescingKey] === deferred) {
+                    inFlightListRelayInstances.remove(coalescingKey)
+                }
+            }
+            deferred.complete(result)
+            result
+        } catch (ce: CancellationException) {
+            stateMutex.withLock {
+                if (inFlightListRelayInstances[coalescingKey] === deferred) {
+                    inFlightListRelayInstances.remove(coalescingKey)
+                }
+            }
+            deferred.cancel(ce)
+            throw ce
+        } catch (err: Throwable) {
+            stateMutex.withLock {
+                if (inFlightListRelayInstances[coalescingKey] === deferred) {
+                    inFlightListRelayInstances.remove(coalescingKey)
+                }
+            }
+            deferred.completeExceptionally(err)
+            throw err
+        }
+    }
+
+    private suspend fun performListRelayInstancesUncoalesced(
+        activeAuthUser: String,
+        timeoutMs: Long,
+    ): List<RelayInstanceInfo> {
         val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ListInstances"
         val listStartMs = currentTimeMillis()
 
@@ -2001,10 +2091,14 @@ public class AntigravityKmpRpcClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: AntigravityRpcError) {
+            if (isTransportTimeoutError(e) || (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))) {
+                recordCoreRelayTransportFailure()
+            }
             throw e
         } catch (e: Throwable) {
             if (!hasHandshakeBudgetAtLeast(2_500L)) {
                 recordHandshakeTrace("list(u=$activeAuthUser):err_noBudget(${e::class.simpleName})")
+                recordCoreRelayTransportFailure()
                 throw e
             }
             val retryTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = timeoutMs)
@@ -2020,9 +2114,15 @@ public class AntigravityKmpRpcClient(
             } catch (retryErr: CancellationException) {
                 throw retryErr
             } catch (retryErr: AntigravityRpcError) {
+                if (isTransportTimeoutError(retryErr) ||
+                    (retryErr is AntigravityRpcError.HttpError && retryErr.statusCode in setOf(502, 503, 504))
+                ) {
+                    recordCoreRelayTransportFailure()
+                }
                 throw retryErr
             } catch (retryErr: Throwable) {
                 recordHandshakeTrace("list(u=$activeAuthUser):err(${retryErr::class.simpleName})")
+                recordCoreRelayTransportFailure()
                 throw retryErr
             }
         }
@@ -2170,8 +2270,12 @@ public class AntigravityKmpRpcClient(
             )
         }
         if (statusCode !in 200..299) {
+            if (statusCode in setOf(502, 503, 504)) {
+                recordCoreRelayTransportFailure()
+            }
             throw AntigravityRpcError.HttpError(statusCode, unwrapErrorBodyText(rawBytes, respHeaders))
         }
+        recordCoreRelayTransportSuccess()
         if (!activeApiKey.isNullOrEmpty()) {
             stateMutex.withLock { currentRelayApiKey = activeApiKey }
             if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
@@ -3551,6 +3655,13 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         ignoreCachedOfflineStatus: Boolean = false,
     ): Pair<DecodedProxyCommandResponse, String> {
+        if (method in NON_CRITICAL_METADATA_RPC_METHODS && isMetadataSheddingActive()) {
+            shedMetadataRpcCount += 1
+            throw AntigravityRpcError.HttpError(
+                503,
+                "Deferred non-critical metadata RPC ($method) during weak-network recovery",
+            )
+        }
         val needsResolve = !ignoreCachedOfflineStatus && stateMutex.withLock { instanceUuidOverride == null && resolvedInstanceUuidState == null }
         if (needsResolve) {
             resolveCloudRelayInstance(allowCrossHostFallback = allowCrossHostFailover)
@@ -3571,6 +3682,82 @@ public class AntigravityKmpRpcClient(
                 ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
         }
 
+        if (method in SINGLE_FLIGHT_COALESCED_PROXY_METHODS) {
+            val coalescingKey = "proxy|$method|$initialTargetUuid|$contentType|$ignoreCachedOfflineStatus|${payload.decodeToString()}"
+            var waiter: CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>? = null
+            var owned: CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>? = null
+            stateMutex.withLock {
+                val existing = inFlightCoalescedProxyCalls[coalescingKey]
+                if (existing != null) {
+                    coalescedReadHitCount += 1
+                    waiter = existing
+                } else {
+                    val created = CompletableDeferred<Pair<DecodedProxyCommandResponse, String>>()
+                    inFlightCoalescedProxyCalls[coalescingKey] = created
+                    owned = created
+                }
+            }
+            waiter?.let { return it.await() }
+            val deferred = owned!!
+            return try {
+                val result = executeCloudRelayProxyCommandWithTargetUncoalesced(
+                    method = method,
+                    payload = payload,
+                    contentType = contentType,
+                    initialTargetUuid = initialTargetUuid,
+                    instanceUuidOverride = instanceUuidOverride,
+                    allowCrossHostFailover = allowCrossHostFailover,
+                    perCallTimeoutMs = perCallTimeoutMs,
+                    ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+                )
+                stateMutex.withLock {
+                    if (inFlightCoalescedProxyCalls[coalescingKey] === deferred) {
+                        inFlightCoalescedProxyCalls.remove(coalescingKey)
+                    }
+                }
+                deferred.complete(result)
+                result
+            } catch (ce: CancellationException) {
+                stateMutex.withLock {
+                    if (inFlightCoalescedProxyCalls[coalescingKey] === deferred) {
+                        inFlightCoalescedProxyCalls.remove(coalescingKey)
+                    }
+                }
+                deferred.cancel(ce)
+                throw ce
+            } catch (err: Throwable) {
+                stateMutex.withLock {
+                    if (inFlightCoalescedProxyCalls[coalescingKey] === deferred) {
+                        inFlightCoalescedProxyCalls.remove(coalescingKey)
+                    }
+                }
+                deferred.completeExceptionally(err)
+                throw err
+            }
+        }
+
+        return executeCloudRelayProxyCommandWithTargetUncoalesced(
+            method = method,
+            payload = payload,
+            contentType = contentType,
+            initialTargetUuid = initialTargetUuid,
+            instanceUuidOverride = instanceUuidOverride,
+            allowCrossHostFailover = allowCrossHostFailover,
+            perCallTimeoutMs = perCallTimeoutMs,
+            ignoreCachedOfflineStatus = ignoreCachedOfflineStatus,
+        )
+    }
+
+    private suspend fun executeCloudRelayProxyCommandWithTargetUncoalesced(
+        method: String,
+        payload: ByteArray,
+        contentType: String,
+        initialTargetUuid: String,
+        instanceUuidOverride: String?,
+        allowCrossHostFailover: Boolean,
+        perCallTimeoutMs: Long?,
+        ignoreCachedOfflineStatus: Boolean,
+    ): Pair<DecodedProxyCommandResponse, String> {
         val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ProxyCommand?\$unique=$method"
         val effectiveTimeoutMs = perCallTimeoutMs ?: 12_000L
 
@@ -3753,6 +3940,9 @@ public class AntigravityKmpRpcClient(
             if (code !in 200..299) throw AntigravityRpcError.HttpError(code, unwrapErrorBodyText(rawBytes, respHeaders))
             val decoded = CloudRelayJspbCodec.decodeProxyCommandResponse(rawBytes, respHeaders)
             markRelayInstanceVerified(targetUuid)
+            if (method !in NON_CRITICAL_METADATA_RPC_METHODS) {
+                recordCoreRelayTransportSuccess()
+            }
             return decoded to targetUuid
         }
 
@@ -3817,6 +4007,9 @@ public class AntigravityKmpRpcClient(
             val isTransientRelayTransportError = isTransportTimeout ||
                 e !is AntigravityRpcError ||
                 (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
+            if (isTransientRelayTransportError && !isNonCriticalMetadataRpc) {
+                recordCoreRelayTransportFailure()
+            }
             if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = true)
             } else if (isTransientRelayTransportError && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc) {

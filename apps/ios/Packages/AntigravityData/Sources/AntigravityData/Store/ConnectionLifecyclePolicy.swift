@@ -81,6 +81,20 @@ public enum ConnectionPowerPolicy: Sendable {
     /// Probe retry interval while running in degraded HTTP short-polling fallback mode.
     public static let streamShortPollDegradedRetrySeconds: TimeInterval = 60.0
 
+    /// Silence watchdog ceiling (seconds) when a host has an actively running conversation on Cloud Relay:
+    /// recycles half-open VPN/iOS streaming sockets instead of stalling up to 180s without HTTP/2 PING.
+    public static let streamActiveSilenceWatchdogSeconds: TimeInterval = 45.0
+
+    /// Silence probe interval (seconds) when a host is idle: runs a single lightweight unary probe and
+    /// only recycles the stream if the probe fails (zero false-positive churn while idle & healthy).
+    public static let streamIdleSilenceProbeSeconds: TimeInterval = 90.0
+
+    /// Consecutive core Relay transport failures before temporarily shedding non-critical metadata RPCs.
+    public static let metadataSheddingFailureThreshold: Int = 2
+
+    /// Cooldown duration (seconds) for shedding non-critical metadata RPCs during VPN/network wobble.
+    public static let metadataSheddingCooldownSeconds: TimeInterval = 15.0
+
     /// Interval between lightweight reachability heartbeats while online in the foreground.
     /// Deliberately stays well above cellular RRC tail-time (~12s) on Cloud Relay so the 5G modem can sleep.
     public static func onlineHeartbeatInterval(

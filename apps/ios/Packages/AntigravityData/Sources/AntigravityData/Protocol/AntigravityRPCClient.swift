@@ -695,6 +695,55 @@ public actor AntigravityRPCClient {
     public private(set) var transportPoolResetCount: Int = 0
     public private(set) var unaryPoolResetCount: Int = 0
     public private(set) var streamingPoolResetCount: Int = 0
+    internal static let singleFlightCoalescedProxyMethods: Set<String> = [
+        "GetWorkspaceInfos",
+        "GetAllCascadeTrajectories",
+    ]
+    internal var inFlightListRelayInstancesTasks: [String: (id: UUID, task: Task<[RelayInstanceInfo], Error>)] = [:]
+    internal var inFlightCoalescedProxyTasks: [String: (id: UUID, task: Task<(payload: Data, headers: [String: String], targetUuid: String), Error>)] = [:]
+    internal var consecutiveCoreRelayTransportFailures: Int = 0
+    internal var metadataSheddingUntil: Date? = nil
+    internal var metadataSheddingCooldownSeconds: TimeInterval = ConnectionPowerPolicy.metadataSheddingCooldownSeconds
+    internal var coalescedReadHitCount: Int = 0
+    internal var shedMetadataRpcCount: Int = 0
+
+    internal func recordCoreRelayTransportSuccess() {
+        consecutiveCoreRelayTransportFailures = 0
+        metadataSheddingUntil = nil
+    }
+
+    internal func recordCoreRelayTransportFailure(now: Date = Date()) {
+        consecutiveCoreRelayTransportFailures += 1
+        if consecutiveCoreRelayTransportFailures >= ConnectionPowerPolicy.metadataSheddingFailureThreshold {
+            let nextUntil = now.addingTimeInterval(metadataSheddingCooldownSeconds)
+            if let existing = metadataSheddingUntil {
+                metadataSheddingUntil = max(existing, nextUntil)
+            } else {
+                metadataSheddingUntil = nextUntil
+            }
+        }
+    }
+
+    internal func isMetadataSheddingActive(now: Date = Date()) -> Bool {
+        guard let until = metadataSheddingUntil else { return false }
+        return now < until
+    }
+
+    internal func setMetadataSheddingCooldownForTesting(_ seconds: TimeInterval) {
+        metadataSheddingCooldownSeconds = seconds
+    }
+
+    internal func clearInFlightListRelayInstancesTask(key: String, id: UUID) {
+        if inFlightListRelayInstancesTasks[key]?.id == id {
+            inFlightListRelayInstancesTasks.removeValue(forKey: key)
+        }
+    }
+
+    internal func clearInFlightCoalescedProxyTask(key: String, id: UUID) {
+        if inFlightCoalescedProxyTasks[key]?.id == id {
+            inFlightCoalescedProxyTasks.removeValue(forKey: key)
+        }
+    }
     internal let handshakeDiagBox: HandshakeDiagnosticBox
 
     internal final class HandshakeDiagnosticBox: @unchecked Sendable {
@@ -1037,6 +1086,8 @@ public actor AntigravityRPCClient {
         unaryPoolResetCount += 1
         if includeStreaming {
             streamingPoolResetCount += 1
+            consecutiveCoreRelayTransportFailures = 0
+            metadataSheddingUntil = nil
         }
         Self.logStepSyncDiagnostic(
             "Transport pool reset reason=\(reason) includeStreaming=\(includeStreaming) custom=\(hasCustomURLSessionOverride) count=\(transportPoolResetCount)"
@@ -1994,6 +2045,13 @@ public actor AntigravityRPCClient {
         timeoutInterval: TimeInterval? = nil,
         ignoreCachedOfflineStatus: Bool = false
     ) async throws -> (payload: Data, headers: [String: String], targetUuid: String) {
+        if Self.nonCriticalMetadataRpcMethods.contains(method) && isMetadataSheddingActive() {
+            shedMetadataRpcCount += 1
+            throw AntigravityRPCError.httpError(
+                statusCode: 503,
+                body: "Deferred non-critical metadata RPC (\(method)) during weak-network recovery"
+            )
+        }
         if !ignoreCachedOfflineStatus && instanceUuidOverride == nil && resolvedInstanceUuid == nil {
             _ = try await resolveCloudRelayInstance(
                 preferredIdentifier: targetInstanceIdentifier,
@@ -2023,6 +2081,58 @@ public actor AntigravityRPCClient {
             )
         }
 
+        if Self.singleFlightCoalescedProxyMethods.contains(method) {
+            let coalescingKey = "proxy|\(method)|\(initialTargetUuid)|\(contentType)|\(ignoreCachedOfflineStatus)|\(payload.base64EncodedString())"
+            if let existing = inFlightCoalescedProxyTasks[coalescingKey] {
+                coalescedReadHitCount += 1
+                return try await existing.task.value
+            }
+            let taskId = UUID()
+            let sharedTask = Task<(payload: Data, headers: [String: String], targetUuid: String), Error> {
+                do {
+                    let result = try await self.executeCloudRelayProxyCommandWithTargetUncoalesced(
+                        method: method,
+                        payload: payload,
+                        contentType: contentType,
+                        initialTargetUuid: initialTargetUuid,
+                        instanceUuidOverride: instanceUuidOverride,
+                        allowCrossHostFailover: allowCrossHostFailover,
+                        timeoutInterval: timeoutInterval,
+                        ignoreCachedOfflineStatus: ignoreCachedOfflineStatus
+                    )
+                    self.clearInFlightCoalescedProxyTask(key: coalescingKey, id: taskId)
+                    return result
+                } catch {
+                    self.clearInFlightCoalescedProxyTask(key: coalescingKey, id: taskId)
+                    throw error
+                }
+            }
+            inFlightCoalescedProxyTasks[coalescingKey] = (id: taskId, task: sharedTask)
+            return try await sharedTask.value
+        }
+
+        return try await executeCloudRelayProxyCommandWithTargetUncoalesced(
+            method: method,
+            payload: payload,
+            contentType: contentType,
+            initialTargetUuid: initialTargetUuid,
+            instanceUuidOverride: instanceUuidOverride,
+            allowCrossHostFailover: allowCrossHostFailover,
+            timeoutInterval: timeoutInterval,
+            ignoreCachedOfflineStatus: ignoreCachedOfflineStatus
+        )
+    }
+
+    private func executeCloudRelayProxyCommandWithTargetUncoalesced(
+        method: String,
+        payload: Data,
+        contentType: String,
+        initialTargetUuid: String,
+        instanceUuidOverride: String?,
+        allowCrossHostFailover: Bool,
+        timeoutInterval: TimeInterval?,
+        ignoreCachedOfflineStatus: Bool
+    ) async throws -> (payload: Data, headers: [String: String], targetUuid: String) {
         let originStr = SAPISIDHashGenerator.normalizeOrigin(relayOriginURL.absoluteString)
         guard var comps = URLComponents(string: "\(originStr)\(SAPISIDHashGenerator.apiServicePrefix)/ProxyCommand") else {
             throw AntigravityRPCError.invalidEndpoint
@@ -2157,6 +2267,9 @@ public actor AntigravityRPCClient {
                 responseHeaders: http.allHeaderFields
             )
             self.clearRelayInstanceHealthCooldown(targetUuid)
+            if !Self.nonCriticalMetadataRpcMethods.contains(method) {
+                self.recordCoreRelayTransportSuccess()
+            }
             return (decoded.payload, decoded.headers, targetUuid)
         }
 
@@ -2246,6 +2359,9 @@ public actor AntigravityRPCClient {
                 return false
             }()
             let isNonCriticalMetadataRpc = Self.nonCriticalMetadataRpcMethods.contains(method)
+            if isTransientRelayTransportError && !isNonCriticalMetadataRpc {
+                self.recordCoreRelayTransportFailure()
+            }
             if isInstanceUnregistered && !ignoreCachedOfflineStatus {
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: true)
             } else if isTransientRelayTransportError && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc {
