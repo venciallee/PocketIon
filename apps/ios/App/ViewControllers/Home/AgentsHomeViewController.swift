@@ -1972,7 +1972,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 
-    private static func countStatuses(in rows: [DrawerConversationRow]) -> SidebarTaskStatusCounts {
+    nonisolated private static func countStatuses(in rows: [DrawerConversationRow]) -> SidebarTaskStatusCounts {
         var running = 0
         var waiting = 0
         var unreadDone = 0
@@ -3230,6 +3230,11 @@ public struct AgentsSidebarDrawerPanelView: View {
             .onChange(of: drawerScrollResetKey) { _, _ in
                 stickyTracker.reset()
             }
+            .onChange(of: effectiveStatusFilter) { _, newFilter in
+                if newFilter == nil && activeStatusFilter != nil {
+                    activeStatusFilter = nil
+                }
+            }
             .onChange(of: flatLayout.stickyIndexMap, initial: true) { _, indexMap in
                 stickyTracker.updateIndexMap(indexMap)
             }
@@ -3457,11 +3462,6 @@ public struct AgentsSidebarDrawerPanelView: View {
         .onChange(of: searchQuery) { _, newValue in
             stickyTracker.reset()
             if !newValue.isEmpty {
-                activeStatusFilter = nil
-            }
-        }
-        .onChange(of: effectiveStatusFilter) { _, newFilter in
-            if newFilter == nil && activeStatusFilter != nil {
                 activeStatusFilter = nil
             }
         }

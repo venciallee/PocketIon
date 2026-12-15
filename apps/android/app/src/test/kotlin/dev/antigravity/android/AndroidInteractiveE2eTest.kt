@@ -1701,8 +1701,9 @@ class AndroidInteractiveE2eTest {
         assertTrue(coordinator.workspaceStore.isPinnedSectionCollapsed())
         assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-release-checklist").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(hasAnyChild(hasText("2")))
 
         // Tap chevron toggle again -> restores both pinned conversation and pinned project
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
