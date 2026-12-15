@@ -608,7 +608,8 @@ public struct AntigravityRootContainerView: View {
                 .sheet(item: $store.presentedSheet) { modal in
                     switch modal {
                     case .conversationOverview:
-                        ConversationOverviewSheetView(store: store)
+                        ConversationOverviewSheetView(store: store, isPresentedAsNativeSheet: true)
+                            .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
                     case .sideQuestion:
                         SideQuestionSheetView(store: store)
                     case .swarmBoard(let stepIndex):

@@ -103,6 +103,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
@@ -1731,24 +1732,24 @@ fun CascadeChatScreen(
                     }
                 }
 
-                if (activePendingDraft == null) {
+                if (activePendingDraft == null && (totalAdditions > 0 || totalDeletions > 0 || coordinator.isVerificationMode)) {
                     Surface(
                         onClick = onOpenDiffReview,
                         modifier = Modifier.testTag("chat-diff-pill"),
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.canvasObsidian,
+                        shape = RoundedCornerShape(100.dp),
+                        color = colors.surfacePill,
                         border = BorderStroke(1.dp, colors.cardBorder),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "+$totalAdditions",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = colors.statusDone,
                             )
@@ -1756,7 +1757,7 @@ fun CascadeChatScreen(
                                 text = "-$totalDeletions",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = colors.statusError,
                             )
@@ -1768,60 +1769,55 @@ fun CascadeChatScreen(
                 val isPinned = activeSummary?.isPinned == true
                 val isArchived = activeSummary?.isArchived == true
 
-                Box {
-                    IconButton(
-                        onClick = { isHeaderMoreMenuExpanded = true },
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = AntigravityDesignTokens.MinTouchTarget,
-                                minHeight = AntigravityDesignTokens.MinTouchTarget,
-                            )
-                            .testTag("btn-chat-more"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = tr("More options", "更多操作"),
-                            tint = colors.inkReading,
-                        )
-                    }
+                ChatHeaderArtifactsButton(
+                    coordinator = coordinator,
+                    onClick = {
+                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenOverview()
+                    },
+                )
 
-                    DropdownMenu(
-                        expanded = isHeaderMoreMenuExpanded,
-                        onDismissRequest = { isHeaderMoreMenuExpanded = false },
-                        containerColor = colors.surfacePopover,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.testTag("chat-more-menu"),
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = tr("Conversation Overview", "对话概览"),
-                                    color = colors.inkReading,
+                if (hasPersistedConversation) {
+                    Box {
+                        IconButton(
+                            onClick = { isHeaderMoreMenuExpanded = true },
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = AntigravityDesignTokens.MinTouchTarget,
+                                    minHeight = AntigravityDesignTokens.MinTouchTarget,
                                 )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = null,
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            },
-                            onClick = {
-                                isHeaderMoreMenuExpanded = false
-                                onOpenOverview()
-                            },
-                            modifier = Modifier.testTag("chat-menu-overview"),
-                        )
+                                .testTag("btn-chat-more"),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.surfacePill,
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = tr("More options", "更多操作"),
+                                        tint = colors.inkReading,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
 
-                        if (hasPersistedConversation) {
-                            HorizontalDivider(color = colors.subtleDivider)
-
+                        DropdownMenu(
+                            expanded = isHeaderMoreMenuExpanded,
+                            onDismissRequest = { isHeaderMoreMenuExpanded = false },
+                            containerColor = colors.surfacePopover,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.testTag("chat-more-menu"),
+                        ) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = tr("Rename", "重命名"),
                                         color = colors.inkReading,
+                                        maxLines = 1,
                                     )
                                 },
                                 leadingIcon = {
@@ -1845,6 +1841,7 @@ fun CascadeChatScreen(
                                     Text(
                                         text = if (isPinned) tr("Unpin", "取消置顶") else tr("Pin", "置顶"),
                                         color = colors.inkReading,
+                                        maxLines = 1,
                                     )
                                 },
                                 leadingIcon = {
@@ -1868,6 +1865,7 @@ fun CascadeChatScreen(
                                     Text(
                                         text = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档"),
                                         color = colors.inkReading,
+                                        maxLines = 1,
                                     )
                                 },
                                 leadingIcon = {
@@ -1886,11 +1884,14 @@ fun CascadeChatScreen(
                                 modifier = Modifier.testTag("chat-menu-archive"),
                             )
 
+                            HorizontalDivider(color = colors.subtleDivider)
+
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = tr("Copy Conversation ID", "复制会话 ID"),
+                                        text = tr("Copy ID", "复制 ID"),
                                         color = colors.inkReading,
+                                        maxLines = 1,
                                     )
                                 },
                                 leadingIcon = {
@@ -9794,4 +9795,80 @@ private fun formatForwardStepTitle(rawName: String?): String {
         .joinToString(" ") { word ->
             word.lowercase().replaceFirstChar { it.uppercase() }
         }
+}
+
+@Composable
+private fun ChatHeaderArtifactsButton(
+    coordinator: AntigravityCoreCoordinator,
+    onClick: () -> Unit,
+) {
+    val colors = LocalAntigravityColors.current
+    val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
+    val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
+    val badgeCount = remember(reviewState.artifacts, orchState.overview.artifacts, orchState.overview.linkedPullRequests) {
+        val primaryArtifacts = reviewState.artifacts.filter { it.isUserVisibleArtifact }
+        val artifactsCount = if (primaryArtifacts.isNotEmpty()) {
+            primaryArtifacts.size
+        } else {
+            orchState.overview.artifacts.count { it.isUserVisibleArtifact }
+        }
+        artifactsCount + orchState.overview.linkedPullRequests.size
+    }
+
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .defaultMinSize(
+                minWidth = AntigravityDesignTokens.MinTouchTarget,
+                minHeight = AntigravityDesignTokens.MinTouchTarget,
+            )
+            .testTag("btn-chat-artifacts"),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Surface(
+                shape = CircleShape,
+                color = colors.surfacePill,
+                border = BorderStroke(1.dp, colors.cardBorder),
+                modifier = Modifier.size(38.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Layers,
+                        contentDescription = if (badgeCount > 0) {
+                            tr("Artifacts, $badgeCount", "产物，$badgeCount 项")
+                        } else {
+                            tr("Artifacts", "产物")
+                        },
+                        tint = colors.inkReading,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            if (badgeCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(100.dp),
+                    color = colors.accentPeriwinkle,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 3.dp, y = (-3).dp)
+                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
+                        Text(
+                            text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = colors.inkOnPrimaryCta,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

@@ -682,16 +682,21 @@ class AndroidInteractiveE2eTest {
             )
         }
 
+        // Dedicated top-bar Artifacts button + concise single-line overflow menu
+        composeRule.onNodeWithTag("btn-chat-artifacts").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-chat-more").performClick()
         composeRule.onNodeWithTag("chat-more-menu").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-menu-overview").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-overview").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("chat-menu-rename").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-pin").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-archive").assertIsDisplayed()
         composeRule.onNodeWithTag("chat-menu-copy-id").assertIsDisplayed()
+        composeRule.onNodeWithText("Copy ID").assertIsDisplayed()
 
-        // Removed redundant legacy items must never reappear in the simplified chat header menu
+        // Removed legacy / verbose items must never reappear in the simplified chat header menu
         listOf(
+            "Conversation Overview",
+            "Copy Conversation ID",
             "Start Voice Mode",
             "Open Implementation Plan",
             "Review Turn Changes",
@@ -706,8 +711,19 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        composeRule.onNodeWithTag("chat-menu-overview").performClick()
+        // Dismiss menu cleanly, then open Artifacts sheet directly from header button
+        composeRule.onNodeWithTag("chat-menu-copy-id").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-chat-artifacts").performClick()
         composeRule.onNodeWithTag("sheet-conversation-overview").assertIsDisplayed()
+        composeRule.onNodeWithText("Artifacts").assertIsDisplayed()
+        composeRule.onNodeWithTag("artifacts-filter-strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("artifacts-filter-changes").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-overview-open-diff-review").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-close-overview").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("sheet-conversation-overview").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -9709,13 +9725,13 @@ class AndroidInteractiveE2eTest {
             coordinator.syncState.value.summaries.first { it.cascadeId == targetId }.isArchived,
         )
 
-        // 4. Copy Conversation ID dismisses cleanly
+        // 4. Copy ID dismisses cleanly
         composeRule.onNodeWithTag("btn-chat-more").performClick()
         composeRule.onNodeWithTag("chat-menu-copy-id").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("chat-more-menu").fetchSemanticsNodes().size)
 
-        // 5. Pending draft conversation keeps Overview but hides persisted-session mutations
+        // 5. Pending draft conversation keeps Artifacts button in header and hides persisted-session overflow menu
         coordinator.chatStore.setPendingDraftConversation(
             draft = dev.antigravity.shared.model.PendingDraftConversation(
                 projectId = "ledger-svc",
@@ -9728,12 +9744,8 @@ class AndroidInteractiveE2eTest {
             draftText = "",
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn-chat-more").performClick()
-        composeRule.onNodeWithTag("chat-menu-overview").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-rename").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-pin").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-archive").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("chat-menu-copy-id").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn-chat-artifacts").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("btn-chat-more").fetchSemanticsNodes().size)
     }
 
     @Test
