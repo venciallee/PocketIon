@@ -1169,7 +1169,7 @@ public struct StepInlineApprovalCardView: View {
             PocketIonApprovalActionPair(
                 denyTitle: lang.t("Deny", "拒绝"),
                 allowTitle: lang.t("Allow", "允许"),
-                allowSystemImage: info.isCommandApproval ? "faceid" : nil,
+                allowSystemImage: info.isCommandApproval ? "checkmark" : nil,
                 isSubmitting: isSubmitting,
                 denyWidth: PocketIonMetrics.Button.approvalDenyWidth,
                 buttonSize: isDocked ? .large : .compact,
@@ -1738,7 +1738,7 @@ private struct ApprovalCommandDetailSheet: View {
                     PocketIonApprovalActionPair(
                         denyTitle: lang.t("Deny", "拒绝"),
                         allowTitle: lang.t("Allow", "允许"),
-                        allowSystemImage: isCommandApproval ? "faceid" : nil,
+                        allowSystemImage: isCommandApproval ? "checkmark" : nil,
                         isSubmitting: isSubmitting,
                         denyWidth: 110,
                         buttonSize: .regular,
