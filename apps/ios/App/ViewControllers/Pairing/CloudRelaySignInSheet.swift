@@ -1097,7 +1097,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     private func makeNavigationRequest(for url: URL, bypassCache: Bool = false) -> URLRequest {
         var request = URLRequest(
             url: url,
-            cachePolicy: bypassCache ? .reloadIgnoringLocalCachePolicy : .useProtocolCachePolicy,
+            cachePolicy: bypassCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
             timeoutInterval: CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds
         )
         if bypassCache {
