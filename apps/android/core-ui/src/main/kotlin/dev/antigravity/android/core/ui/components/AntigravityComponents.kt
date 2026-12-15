@@ -35,7 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
@@ -1194,51 +1193,7 @@ private fun CodeBlockCard(
 
 @Composable
 private fun MermaidPreviewCard(source: String) {
-    val colors = LocalAntigravityColors.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceCodeBlock,
-        border = BorderStroke(1.dp, colors.cardBorder),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surfaceSelectionTint.copy(alpha = 0.7f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AccountTree,
-                    contentDescription = tr("Mermaid Diagram", "Mermaid 图表"),
-                    tint = colors.accentPeriwinkle,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = tr("Mermaid Diagram", "Mermaid 图表"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.inkLabel,
-                )
-            }
-            HorizontalDivider(color = colors.subtleDivider)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(12.dp),
-            ) {
-                Text(
-                    text = source.trim(),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = colors.inkSecondary,
-                )
-            }
-        }
-    }
+    MermaidDiagramCard(source = source)
 }
 
 @Composable
