@@ -9886,5 +9886,243 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             "Swift Cloud Relay preferTailOnly open must skip blocking non-critical JSON repair probes"
         )
     }
+
+    func testSwiftCloudRelayTailTimeoutShrinksToCompact16SkipsDoomedPath2JsonAndGrowingUserInputDoesNotPoisonOffset() async throws {
+        let instanceUuid = "a1b2c3d4-0001-4000-8000-00000000009d-v2"
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var requestedOffsets: [Int] = []
+            var jsonFallbackCalls = 0
+            var failAllProtoWith504 = false
+            var fail48TailWith504 = true
+            var growingUserInputMode = false
+
+            func configure(failAll: Bool, fail48: Bool, growUser: Bool, resetOffsets: Bool = true) {
+                lock.lock()
+                if resetOffsets { requestedOffsets.removeAll() }
+                failAllProtoWith504 = failAll
+                fail48TailWith504 = fail48
+                growingUserInputMode = growUser
+                lock.unlock()
+            }
+
+            func recordOffset(_ offset: Int) -> (failAll: Bool, fail48: Bool, growUser: Bool) {
+                lock.lock()
+                defer { lock.unlock() }
+                requestedOffsets.append(offset)
+                return (failAllProtoWith504, fail48TailWith504, growingUserInputMode)
+            }
+
+            func recordJsonFallback() {
+                lock.lock()
+                jsonFallbackCalls += 1
+                lock.unlock()
+            }
+
+            func snapshot() -> (offsets: [Int], jsonFallbacks: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (requestedOffsets, jsonFallbackCalls)
+            }
+        }
+        let recorder = Recorder()
+
+        @Sendable func encodeVarint(_ value: UInt64) -> [UInt8] {
+            var v = value
+            var out: [UInt8] = []
+            while v >= 0x80 {
+                out.append(UInt8((v & 0x7F) | 0x80))
+                v >>= 7
+            }
+            out.append(UInt8(v))
+            return out
+        }
+
+        @Sendable func encodeVarintField(_ field: UInt64, _ value: UInt64) -> [UInt8] {
+            encodeVarint((field << 3) | 0) + encodeVarint(value)
+        }
+
+        @Sendable func encodeLd(_ field: UInt64, _ payload: [UInt8]) -> [UInt8] {
+            encodeVarint((field << 3) | 2) + encodeVarint(UInt64(payload.count)) + payload
+        }
+
+        @Sendable func decodeOffset(from data: Data) -> Int {
+            let bytes = [UInt8](data)
+            var idx = 0
+            func readVarint() -> UInt64? {
+                var result: UInt64 = 0
+                var shift: UInt64 = 0
+                while idx < bytes.count {
+                    let b = bytes[idx]
+                    idx += 1
+                    result |= UInt64(b & 0x7F) << shift
+                    if (b & 0x80) == 0 { return result }
+                    shift += 7
+                }
+                return nil
+            }
+            while idx < bytes.count {
+                guard let tag = readVarint() else { break }
+                let fn = tag >> 3
+                let wt = tag & 0x7
+                switch wt {
+                case 0:
+                    guard let v = readVarint() else { break }
+                    if fn == 2 { return Int(v) }
+                case 2:
+                    guard let len = readVarint() else { break }
+                    idx += Int(len)
+                case 5: idx += 4
+                case 1: idx += 8
+                default: return 0
+                }
+            }
+            return 0
+        }
+
+        @Sendable func buildRangeProto(offset: Int, total: Int, firstAsUserInput: Bool = false) -> Data {
+            var out: [UInt8] = []
+            for i in offset..<total {
+                let stepBytes: [UInt8]
+                if firstAsUserInput && i == offset {
+                    stepBytes = encodeVarintField(1, 14)
+                        + encodeVarintField(4, 3)
+                        + encodeLd(19, encodeLd(1, Array("Prompt #\(i)".utf8)))
+                } else {
+                    stepBytes = encodeVarintField(1, 15)
+                        + encodeVarintField(4, 3)
+                        + encodeLd(20, encodeLd(1, Array("Reply #\(i)".utf8)))
+                }
+                out.append(contentsOf: encodeLd(1, stepBytes))
+            }
+            return Data(out)
+        }
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let path = url.path
+            let makeResp: (Int, String, String) -> (HTTPURLResponse, Data) = { code, contentType, body in
+                let resp = HTTPURLResponse(
+                    url: url,
+                    statusCode: code,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": contentType]
+                )!
+                return (resp, Data(body.utf8))
+            }
+            if path.hasSuffix("/ListInstances") {
+                return makeResp(200, "application/json+protobuf", #"[[["\#(instanceUuid)","demo-mac",1,null,null,null,"2.36.0"]]]"#)
+            }
+            if path.hasSuffix("/ProxyCommand") {
+                let body = HostIsolationMockRelayURLProtocol.readBody(from: request)
+                let arr = (try? JSONSerialization.jsonObject(with: body)) as? [Any]
+                let rpcPath = (arr?.count ?? 0) > 1 ? (arr?[1] as? String ?? "") : ""
+                let b64 = (arr?.count ?? 0) > 2 ? (arr?[2] as? String ?? "") : ""
+                let rawReq = Data(base64Encoded: b64) ?? Data()
+                let headersDesc = (arr?.count ?? 0) > 3 ? String(describing: arr?[3] ?? "") : ""
+
+                if rpcPath.hasSuffix("/GetCascadeTrajectory") {
+                    recorder.recordJsonFallback()
+                    let okB64 = Data("{}".utf8).base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+                }
+                if rpcPath.hasSuffix("/GetCascadeTrajectorySteps") {
+                    if headersDesc.contains("application/json") {
+                        recorder.recordJsonFallback()
+                        let okB64 = Data(#"{"steps":[]}"#.utf8).base64EncodedString()
+                        return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+                    }
+                    let offset = decodeOffset(from: rawReq)
+                    let flags = recorder.recordOffset(offset)
+                    if flags.failAll || (flags.fail48 && offset == 1652) {
+                        return makeResp(504, "application/json+protobuf", #"[4,"deadline_exceeded: timed out"]"#)
+                    }
+                    let total = flags.growUser ? 1760 : 1700
+                    let protoB64 = buildRangeProto(offset: offset, total: total, firstAsUserInput: flags.growUser).base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(protoB64)",[["content-type","application/proto"]]]"#)
+                }
+            }
+            let okB64 = Data("{}".utf8).base64EncodedString()
+            return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+        }
+        defer { HostIsolationMockRelayURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: instanceUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(instanceUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: instanceUuid,
+            relayApiKey: "AI" + "zaSySWIFTCOMPACT0000000000000000000",
+            urlSession: session
+        )
+        _ = try await client.listRelayInstances()
+
+        // 1. 48-step tail (1652) times out -> immediately shrinks to 16-step tail (1684)
+        let compactSteps = try await client.fetchAllTrajectorySteps(
+            cascadeId: "cas-swift-giant-1700",
+            knownStepCount: 1700,
+            isCloud: false,
+            instanceUuidOverride: instanceUuid,
+            preferTailOnly: true
+        )
+        let stats1 = recorder.snapshot()
+        XCTAssertEqual(compactSteps.count, 16)
+        XCTAssertEqual(compactSteps.first?.stepIndex, 1684)
+        XCTAssertEqual(compactSteps.last?.stepIndex, 1699)
+        XCTAssertEqual(stats1.offsets, [1652, 1684])
+        XCTAssertEqual(stats1.jsonFallbacks, 0)
+
+        // 2. Growing chat (1700 -> 1760) where tailOffset 1652 lands on USER_INPUT must NOT poison stepOffsetIgnoredHosts
+        recorder.configure(failAll: false, fail48: false, growUser: true)
+        let grownSteps = try await client.fetchAllTrajectorySteps(
+            cascadeId: "cas-swift-giant-growing",
+            knownStepCount: 1700,
+            isCloud: false,
+            instanceUuidOverride: instanceUuid,
+            preferTailOnly: true
+        )
+        XCTAssertEqual(grownSteps.count, 108)
+        XCTAssertEqual(grownSteps.first?.stepIndex, 1652)
+        XCTAssertEqual(grownSteps.last?.stepIndex, 1759)
+
+        recorder.configure(failAll: false, fail48: false, growUser: false)
+        let followUpSteps = try await client.fetchAllTrajectorySteps(
+            cascadeId: "cas-swift-giant-followup",
+            knownStepCount: 1700,
+            isCloud: false,
+            instanceUuidOverride: instanceUuid,
+            preferTailOnly: true
+        )
+        XCTAssertEqual(followUpSteps.count, 48)
+        XCTAssertEqual(followUpSteps.first?.stepIndex, 1652)
+        XCTAssertEqual(recorder.snapshot().offsets, [1652])
+
+        // 3. When both 48-step and 16-step Binary Protobuf tails time out, must skip doomed Path 2 JSON
+        recorder.configure(failAll: true, fail48: true, growUser: false)
+        do {
+            _ = try await client.fetchAllTrajectorySteps(
+                cascadeId: "cas-swift-giant-timeout",
+                knownStepCount: 1700,
+                isCloud: false,
+                instanceUuidOverride: instanceUuid,
+                isBackgroundPreload: true,
+                preferTailOnly: true
+            )
+            XCTFail("Expected timeout error when both 48-step and 16-step Binary Protobuf tails time out")
+        } catch {
+            // Expected timeout
+        }
+        XCTAssertEqual(recorder.snapshot().jsonFallbacks, 0, "Must never fall through to 3x-larger Path 2 JSON after Binary Protobuf timed out")
+    }
 }
 

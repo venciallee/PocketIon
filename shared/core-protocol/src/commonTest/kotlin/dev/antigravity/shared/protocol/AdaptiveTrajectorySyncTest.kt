@@ -7625,4 +7625,225 @@ class AdaptiveTrajectorySyncTest {
             )
         }
     }
+
+    @Test
+    fun testCloudRelayTailTimeoutShrinksToCompact16SkipsDoomedPath2JsonAndGrowingUserInputDoesNotPoisonOffset() = runTest {
+        withContext(Dispatchers.Default) {
+            val instanceUuid = "a1b2c3d4-0001-4000-8000-00000000009c-v2"
+            val mutex = Mutex()
+            val requestedOffsets = mutableListOf<Int>()
+            var jsonFallbackCalls = 0
+            var failAllProtoWith504 = false
+            var fail48TailWith504 = true
+            var growingUserInputMode = false
+
+            fun decodeStepOffsetFromProto(bytes: ByteArray): Int {
+                val cursor = intArrayOf(0)
+                while (cursor[0] < bytes.size) {
+                    val tag = ProtobufStepCodec.readVarint(bytes, cursor) ?: break
+                    val fn = (tag shr 3).toInt()
+                    val wt = (tag and 0x7UL).toInt()
+                    when (wt) {
+                        0 -> {
+                            val v = ProtobufStepCodec.readVarint(bytes, cursor) ?: break
+                            if (fn == 2) return v.toInt()
+                        }
+                        2 -> {
+                            val ln = ProtobufStepCodec.readVarint(bytes, cursor)?.toInt() ?: break
+                            cursor[0] += ln
+                        }
+                        5 -> cursor[0] += 4
+                        1 -> cursor[0] += 8
+                        else -> break
+                    }
+                }
+                return 0
+            }
+
+            fun buildRangeBytes(indices: IntRange, firstAsUserInput: Boolean = false): ByteArray {
+                val out = ArrayList<Byte>()
+                for (i in indices) {
+                    val stepBytes = if (firstAsUserInput && i == indices.first) {
+                        encodeVarintField(1, 14) +
+                            encodeVarintField(4, 3) +
+                            encodeLd(19, encodeLd(1, "Follow-up prompt #$i".encodeToByteArray()))
+                    } else {
+                        encodeVarintField(1, 15) +
+                            encodeVarintField(4, 3) +
+                            encodeLd(20, encodeLd(1, "Assistant step #$i".encodeToByteArray()))
+                    }
+                    out.addAll(encodeLd(1, stepBytes).toList())
+                }
+                return out.toByteArray()
+            }
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        respond(
+                            content = """[[["$instanceUuid","demo-mac",1,null,null,null,"2.36.0"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = Json.parseToJsonElement(bodyText) as kotlinx.serialization.json.JsonArray
+                        val rpcPath = (arr[1] as JsonPrimitive).content
+                        val b64Payload = (arr[2] as JsonPrimitive).content
+                        val rawReq = CloudRelayJspbCodec.decodeBase64Flexible(b64Payload) ?: ByteArray(0)
+                        val headersJson = arr.getOrNull(3)?.toString().orEmpty()
+                        when (rpcPath.substringAfterLast('/')) {
+                            "GetCascadeTrajectory" -> {
+                                mutex.withLock { jsonFallbackCalls += 1 }
+                                respond(
+                                    content = encodeJspbProxyResponse("{}"),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "GetCascadeTrajectorySteps" -> {
+                                if (headersJson.contains("application/json")) {
+                                    mutex.withLock { jsonFallbackCalls += 1 }
+                                    respond(
+                                        content = encodeJspbProxyResponse("""{"steps":[]}"""),
+                                        status = HttpStatusCode.OK,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                } else {
+                                    val offset = decodeStepOffsetFromProto(rawReq)
+                                    val (failAll, fail48, growUser) = mutex.withLock {
+                                        requestedOffsets.add(offset)
+                                        Triple(failAllProtoWith504, fail48TailWith504, growingUserInputMode)
+                                    }
+                                    if (failAll || (fail48 && offset == 1652)) {
+                                        respond(
+                                            content = """[4,"deadline_exceeded: timed out"]""",
+                                            status = HttpStatusCode.GatewayTimeout,
+                                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                        )
+                                    } else if (growUser) {
+                                        // Desktop grew from 1700 -> 1760; step 1652 happens to be USER_INPUT.
+                                        val sliceBytes = buildRangeBytes(offset until 1760, firstAsUserInput = true)
+                                        val b64Resp = sliceBytes.toByteString().base64()
+                                        respond(
+                                            content = """["$b64Resp",[["content-type","application/proto"]]]""",
+                                            status = HttpStatusCode.OK,
+                                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                        )
+                                    } else {
+                                        val sliceBytes = buildRangeBytes(offset until 1700)
+                                        val b64Resp = sliceBytes.toByteString().base64()
+                                        respond(
+                                            content = """["$b64Resp",[["content-type","application/proto"]]]""",
+                                            status = HttpStatusCode.OK,
+                                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                        )
+                                    }
+                                }
+                            }
+                            else -> respond(
+                                content = encodeJspbProxyResponse("{}"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = instanceUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$instanceUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = instanceUuid,
+                relayApiKey = "AI" + "zaSyCOMPACTTAIL000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.listRelayInstances()
+
+            // 1. 48-step tail (offset 1652) times out -> must immediately shrink to 16-step tail (offset 1684)
+            //    and return 16 steps without hitting stepOffset=0 or Path 2 JSON.
+            val compactSteps = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-giant-1700",
+                knownStepCount = 1700,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                preferTailOnly = true,
+            )
+            assertEquals(16, compactSteps.size)
+            assertEquals(1684, compactSteps.first().stepIndex)
+            assertEquals(1699, compactSteps.last().stepIndex)
+            assertEquals(listOf(1652, 1684), mutex.withLock { requestedOffsets.toList() })
+            assertEquals(0, mutex.withLock { jsonFallbackCalls })
+
+            // 2. Growing chat (1700 -> 1760) where tailOffset 1652 lands on USER_INPUT must NOT falsely mark
+            //    stepOffsetIgnoredHosts or re-index steps to 0..107.
+            mutex.withLock {
+                requestedOffsets.clear()
+                fail48TailWith504 = false
+                growingUserInputMode = true
+            }
+            val grownSteps = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-giant-growing-1700",
+                knownStepCount = 1700,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                preferTailOnly = true,
+            )
+            assertEquals(108, grownSteps.size)
+            assertEquals(1652, grownSteps.first().stepIndex, "Must preserve offset 1652 when growing chat lands on USER_INPUT")
+            assertEquals(1759, grownSteps.last().stepIndex)
+
+            // Verify host was NOT poisoned: next chat still starts with tailOffset > 0.
+            mutex.withLock {
+                requestedOffsets.clear()
+                growingUserInputMode = false
+            }
+            val followUpSteps = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-giant-followup-1700",
+                knownStepCount = 1700,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                preferTailOnly = true,
+            )
+            assertEquals(48, followUpSteps.size)
+            assertEquals(1652, followUpSteps.first().stepIndex)
+            assertEquals(listOf(1652), mutex.withLock { requestedOffsets.toList() })
+
+            // 3. When BOTH 48-step and 16-step Binary Protobuf tails time out, must fail fast without
+            //    burning 30-40s on Path 2 JSON (`GetCascadeTrajectorySteps`/`GetCascadeTrajectory`).
+            mutex.withLock {
+                requestedOffsets.clear()
+                jsonFallbackCalls = 0
+                failAllProtoWith504 = true
+            }
+            var timeoutErr: Throwable? = null
+            try {
+                client.fetchAllTrajectorySteps(
+                    cascadeId = "cas-giant-total-timeout",
+                    knownStepCount = 1700,
+                    isCloud = false,
+                    instanceUuidOverride = instanceUuid,
+                    isBackgroundPreload = true,
+                    preferTailOnly = true,
+                )
+            } catch (e: Throwable) {
+                timeoutErr = e
+            }
+            assertNotNull(timeoutErr, "Must propagate timeout error when both 48-step and 16-step tails time out")
+            assertEquals(
+                0,
+                mutex.withLock { jsonFallbackCalls },
+                "Must NOT fall through to 3x-larger Path 2 JSON after Binary Protobuf timed out",
+            )
+        }
+    }
 }

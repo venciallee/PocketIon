@@ -5882,6 +5882,7 @@ public class AntigravityKmpRpcClient(
         allowCrossHostFailover: Boolean = false,
         allowNonCriticalRepair: Boolean = true,
         repairUnknownSteps: Boolean = true,
+        perCallTimeoutMs: Long? = null,
         onDecodedBeforeRepair: (suspend (List<CascadeStep>) -> Unit)? = null,
     ): List<CascadeStep> {
         val reqBytes = ProtobufStepCodec.encodeGetStepsRequest(cascadeId, startIndex, endIndex)
@@ -5892,6 +5893,7 @@ public class AntigravityKmpRpcClient(
                 contentType = "application/proto",
                 instanceUuidOverride = instanceUuidOverride,
                 allowCrossHostFailover = allowCrossHostFailover,
+                perCallTimeoutMs = perCallTimeoutMs,
             )
             val unwrapped = unwrapConnectFramedPayloadIfNeeded(rawBytes)
             extractProxyProtobufError(unwrapped, respHeaders, "GetCascadeTrajectorySteps")?.let { throw it }
@@ -9010,18 +9012,20 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = allowNonCriticalRepair,
                         repairUnknownSteps = false,
+                        perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 9_000L else null,
                     )
                     if (tailSteps.isNotEmpty()) {
                         // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
                         // is stale and Desktop grew past knownStepCount, tailSteps.size legitimately exceeds
                         // tailWindow. Only conclude the server ignored stepOffset when step[0] actually
-                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering >= knownStepCount.
+                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering nearly all of knownStepCount.
+                        val minIgnoredOffsetCount = maxOf(tailWindow + 1, knownStepCount - 16)
                         val serverIgnoredOffset = tailOffset > 0 && when {
                             existingFirstStep != null ->
                                 tailSteps.size >= maxOf(existingStepsCount, tailOffset + 1) &&
                                     isStepAnchorMatch(existingFirstStep, tailSteps.first())
                             else ->
-                                (tailSteps.first().type == CortexStepType.USER_INPUT && tailSteps.size > tailWindow) ||
+                                (tailSteps.first().type == CortexStepType.USER_INPUT && tailSteps.size >= minIgnoredOffsetCount) ||
                                     (tailSteps.size == knownStepCount && tailSteps.size > tailWindow + 4)
                         }
                         if (serverIgnoredOffset) {
@@ -9086,7 +9090,64 @@ public class AntigravityKmpRpcClient(
                         lastError = e
                         tailHitTimeout = true
                     }
-                    // Fall through cleanly to wake / stream / fallback path below.
+                    // Fall through cleanly to compact-tail / wake / stream / fallback path below.
+                }
+            }
+
+            // Adaptive tail shrink on timeout: on media/log-heavy 1000+ step sessions over Cloud Relay,
+            // even 48 steps can exceed several MB and time out. Immediately retry a compact 16-step tail
+            // (~2-3 recent turns) with a tight 8s deadline before falling back to streaming.
+            if (tailHitTimeout &&
+                channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                !isBinaryProtobufStepsUnsupported(targetUuid) &&
+                knownStepCount >= 24 &&
+                tailWindow > 16
+            ) {
+                val compactTailWindow = 16
+                val compactTailOffset = max(0, knownStepCount - compactTailWindow)
+                val compactStartMs = currentTimeMillis()
+                try {
+                    val compactSteps = fetchTrajectoryStepsProtobuf(
+                        cascadeId = cascadeId,
+                        startIndex = compactTailOffset,
+                        endIndex = knownStepCount,
+                        instanceUuidOverride = targetUuid,
+                        allowCrossHostFailover = false,
+                        allowNonCriticalRepair = false,
+                        repairUnknownSteps = false,
+                        perCallTimeoutMs = 8_000L,
+                    )
+                    if (compactSteps.isNotEmpty()) {
+                        tailFastPainted = true
+                        cachedTailSteps = compactSteps
+                        stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
+                        if (!isBackgroundPreload) {
+                            logStepSyncDiag(
+                                "StepSync Path1(compactTailProto) OK cid=$cidTag target=$targetTag steps=${compactSteps.size} offset=$compactTailOffset t=${currentTimeMillis() - compactStartMs}ms"
+                            )
+                        }
+                        onPartialSteps?.invoke(compactSteps)
+                        if (preferTailOnly && compactSteps.any { it.hasRenderableChatContent }) {
+                            val repairedCompact = repairUnrecognizedWireStepsIfNeeded(
+                                steps = compactSteps,
+                                cascadeId = cascadeId,
+                                instanceUuidOverride = targetUuid,
+                                allowCrossHostFailover = false,
+                                allowNonCriticalRepair = false,
+                            )
+                            return SingleInstanceFetchOutcome(repairedCompact)
+                        }
+                    }
+                } catch (e: AntigravityRpcError.Unauthorized) {
+                    throw e
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (isBinaryProtobufUnsupportedError(e)) {
+                        recordBinaryProtobufStepsUnsupported(targetUuid)
+                    } else {
+                        lastError = e
+                    }
                 }
             }
 
@@ -9189,12 +9250,13 @@ public class AntigravityKmpRpcClient(
                                     )
                                 }
                                 if (postWakeTail.isNotEmpty()) {
+                                    val minIgnoredOffsetCount = maxOf(tailWindow + 1, knownStepCount - 16)
                                     val serverIgnoredOffset = postWakeTailOffset > 0 && when {
                                         existingFirstStep != null ->
                                             postWakeTail.size >= maxOf(existingStepsCount, postWakeTailOffset + 1) &&
                                                 isStepAnchorMatch(existingFirstStep, postWakeTail.first())
                                         else ->
-                                            (postWakeTail.first().type == CortexStepType.USER_INPUT && postWakeTail.size > tailWindow) ||
+                                            (postWakeTail.first().type == CortexStepType.USER_INPUT && postWakeTail.size >= minIgnoredOffsetCount) ||
                                                 (postWakeTail.size == knownStepCount && postWakeTail.size > tailWindow + 4)
                                     }
                                     if (serverIgnoredOffset) {
@@ -9385,6 +9447,17 @@ public class AntigravityKmpRpcClient(
                 !isBinaryProtobufStepsUnsupported(targetUuid) &&
                 path1DeadErr != null &&
                 ProtocolCompatibilityEngine.isTrajectoryNotFoundError(path1DeadErr)
+            ) {
+                throw path1DeadErr
+            }
+            // If compact Binary Protobuf (and StreamAgentStateUpdates) already timed out on a proto-capable host,
+            // never fall through to 3x-larger stepOffset=0 Path 2 JSON (`GetCascadeTrajectorySteps`/`GetCascadeTrajectory`),
+            // which only adds 30-40s of guaranteed timeout stalls on giant conversations.
+            if (!isRemoteCloud &&
+                didAttemptProtobuf &&
+                !isBinaryProtobufStepsUnsupported(targetUuid) &&
+                path1DeadErr != null &&
+                isTransportTimeoutError(path1DeadErr)
             ) {
                 throw path1DeadErr
             }

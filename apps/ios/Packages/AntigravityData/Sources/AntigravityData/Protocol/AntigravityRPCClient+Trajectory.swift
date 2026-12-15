@@ -3089,20 +3089,22 @@ extension AntigravityRPCClient {
                         instanceUuidOverride: targetUuid,
                         allowCrossHostFailover: false,
                         allowNonCriticalRepair: allowNonCriticalRepair,
-                        repairUnknownSteps: false
+                        repairUnknownSteps: false,
+                        timeoutInterval: (channel == .cloudRelay) ? 9.0 : nil
                     )
                     if !tailSteps.isEmpty {
                         // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
                         // is stale and Desktop grew past knownStepCount, tailSteps.count legitimately exceeds
                         // tailWindow. Only conclude the server ignored stepOffset when step[0] actually
-                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering >= knownStepCount.
+                        // matches cached step 0 OR starts from a genuine step-0 USER_INPUT covering nearly all of knownStepCount.
+                        let minIgnoredOffsetCount = max(tailWindow + 1, knownStepCount - 16)
                         let serverIgnoredOffset: Bool = {
                             guard tailOffset > 0 else { return false }
                             if let existingFirstStep, let firstTail = tailSteps.first {
                                 return tailSteps.count >= max(existingStepsCount, tailOffset + 1)
                                     && Self.isStepAnchorMatch(cached: existingFirstStep, remote: firstTail)
                             }
-                            return (tailSteps.first?.type == .userInput && tailSteps.count > tailWindow)
+                            return (tailSteps.first?.type == .userInput && tailSteps.count >= minIgnoredOffsetCount)
                                 || (tailSteps.count == knownStepCount && tailSteps.count > tailWindow + 4)
                         }()
                         if serverIgnoredOffset {
@@ -3168,6 +3170,65 @@ extension AntigravityRPCClient {
                     } else if Self.isTransportTimeoutError(error) {
                         lastError = error
                         tailHitTimeout = true
+                    }
+                }
+            }
+
+            // Adaptive tail shrink on timeout: on media/log-heavy 1000+ step sessions over Cloud Relay,
+            // even 48 steps can exceed several MB and time out. Immediately retry a compact 16-step tail
+            // (~2-3 recent turns) with a tight 8s deadline before falling back to streaming.
+            if tailHitTimeout,
+               channel == .cloudRelay,
+               !isBinaryProtobufStepsUnsupported(for: targetUuid),
+               knownStepCount >= 24,
+               tailWindow > 16 {
+                let compactTailWindow = 16
+                let compactTailOffset = max(0, knownStepCount - compactTailWindow)
+                let compactStart = Date()
+                do {
+                    let compactSteps = try await fetchTrajectoryStepsProtobuf(
+                        cascadeId: cascadeId,
+                        startIndex: compactTailOffset,
+                        endIndex: knownStepCount,
+                        instanceUuidOverride: targetUuid,
+                        allowCrossHostFailover: false,
+                        allowNonCriticalRepair: false,
+                        repairUnknownSteps: false,
+                        timeoutInterval: 8.0
+                    )
+                    if !compactSteps.isEmpty {
+                        tailFastPainted = true
+                        cachedTailSteps = compactSteps
+                        wokenInstanceCascadeKeys.insert(wakeKey)
+                        if !isBackgroundPreload {
+                            let compactMs = Int(Date().timeIntervalSince(compactStart) * 1000)
+                            Self.logStepSyncDiagnostic(
+                                "StepSync Path1(compactTailProto) OK cid=\(cidTag) target=\(targetTag) steps=\(compactSteps.count) offset=\(compactTailOffset) t=\(compactMs)ms"
+                            )
+                        }
+                        if let onPartialSteps {
+                            await onPartialSteps(compactSteps)
+                        }
+                        if preferTailOnly && compactSteps.contains(where: \.hasRenderableChatContent) {
+                            let repairedCompact = await repairUnrecognizedWireInteractionsIfNeeded(
+                                compactSteps,
+                                cascadeId: cascadeId,
+                                instanceUuidOverride: targetUuid,
+                                allowCrossHostFailover: false,
+                                allowNonCriticalRepair: false
+                            )
+                            return SingleInstanceFetchOutcome(steps: repairedCompact)
+                        }
+                    }
+                } catch let AntigravityRPCError.unauthorized(msg) {
+                    throw AntigravityRPCError.unauthorized(msg)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    if Self.isBinaryProtobufUnsupportedError(error) {
+                        recordBinaryProtobufStepsUnsupported(for: targetUuid)
+                    } else {
+                        lastError = error
                     }
                 }
             }
@@ -3271,13 +3332,14 @@ extension AntigravityRPCClient {
                                     )
                                 }
                                 if !postWakeTail.isEmpty {
+                                    let minIgnoredOffsetCount = max(tailWindow + 1, knownStepCount - 16)
                                     let serverIgnoredOffset: Bool = {
                                         guard postWakeTailOffset > 0 else { return false }
                                         if let existingFirstStep, let firstTail = postWakeTail.first {
                                             return postWakeTail.count >= max(existingStepsCount, postWakeTailOffset + 1)
                                                 && Self.isStepAnchorMatch(cached: existingFirstStep, remote: firstTail)
                                         }
-                                        return (postWakeTail.first?.type == .userInput && postWakeTail.count > tailWindow)
+                                        return (postWakeTail.first?.type == .userInput && postWakeTail.count >= minIgnoredOffsetCount)
                                             || (postWakeTail.count == knownStepCount && postWakeTail.count > tailWindow + 4)
                                     }()
                                     if serverIgnoredOffset {
@@ -3462,6 +3524,16 @@ extension AntigravityRPCClient {
                let notFoundErr = lastError,
                ProtocolCompatibilityEngine.isTrajectoryNotFoundError(notFoundErr) {
                 throw notFoundErr
+            }
+            // If compact Binary Protobuf (and StreamAgentStateUpdates) already timed out on a proto-capable host,
+            // never fall through to 3x-larger stepOffset=0 Path 2 JSON (`GetCascadeTrajectorySteps`/`GetCascadeTrajectory`),
+            // which only adds 30-40s of guaranteed timeout stalls on giant conversations.
+            if !isRemoteCloud,
+               didAttemptProtobuf,
+               !isBinaryProtobufStepsUnsupported(for: targetUuid),
+               let timeoutErr = lastError,
+               Self.isTransportTimeoutError(timeoutErr) {
+                throw timeoutErr
             }
         }
 
@@ -4913,6 +4985,7 @@ extension AntigravityRPCClient {
         allowCrossHostFailover: Bool = false,
         allowNonCriticalRepair: Bool = true,
         repairUnknownSteps: Bool = true,
+        timeoutInterval: TimeInterval? = nil,
         onDecodedBeforeRepair: (@Sendable ([CascadeStep]) async -> Void)? = nil
     ) async throws -> [CascadeStep] {
         let protoReqBytes = ProtobufStepCodec.encodeGetStepsRequest(
@@ -4926,7 +4999,8 @@ extension AntigravityRPCClient {
                 payload: protoReqBytes,
                 contentType: "application/proto",
                 instanceUuidOverride: instanceUuidOverride,
-                allowCrossHostFailover: allowCrossHostFailover
+                allowCrossHostFailover: allowCrossHostFailover,
+                timeoutInterval: timeoutInterval
             )
             let unwrapped = Self.unwrapConnectFramedPayloadIfNeeded(rawBytes)
             if let proxyErr = Self.extractProxyProtobufError(
