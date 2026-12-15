@@ -85,7 +85,7 @@ public struct AntigravityPullToRefreshOrbView: View {
     }
 
     private var activeStrokeColor: Color {
-        isThresholdReached ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary
+        isThresholdReached ? AntigravityTheme.brandRingStroke : AntigravityTheme.inkSecondary
     }
 
     public var body: some View {
@@ -141,25 +141,16 @@ public struct AntigravityPullToRefreshOrbView: View {
         if isAnimated && !reduceMotion {
             AntigravitySpinningRefreshArcView()
         } else {
-            ZStack {
-                Circle()
-                    .stroke(AntigravityTheme.ringTrack, lineWidth: 2.0)
-                    .frame(width: 18, height: 18)
-
-                Circle()
-                    .trim(from: 0.0, to: 0.68)
-                    .stroke(
-                        AntigravityTheme.accentPeriwinkle,
-                        style: StrokeStyle(lineWidth: 2.1, lineCap: .round)
-                    )
-                    .frame(width: 18, height: 18)
-                    .rotationEffect(.degrees(-90.0))
-            }
+            AntigravityRunningArcIndicatorView(
+                isAnimated: isAnimated,
+                size: 18,
+                tint: AntigravityTheme.brandRingStroke
+            )
         }
     }
 }
 
-/// GPU-driven repeating rotation arc for the pull-to-refresh orb.
+/// GPU-driven repeating brand-ring rotation + breathing arc for the pull-to-refresh orb (Board 154).
 /// Avoids 60Hz `TimelineView` SwiftUI graph & Liquid Glass relayout churn on the Main Thread.
 private struct AntigravitySpinningRefreshArcView: View {
     @State private var isSpinning: Bool = false
@@ -168,29 +159,33 @@ private struct AntigravitySpinningRefreshArcView: View {
         #if canImport(UIKit) && os(iOS)
         CoreAnimationRotatingArcView(
             size: 18,
-            trackColor: AntigravityTheme.ringTrack,
+            trackColor: AntigravityTheme.brandRingTrack,
             trackWidth: 2.0,
-            arcColor: AntigravityTheme.accentPeriwinkle,
-            arcWidth: 2.1,
-            arcFraction: 0.62,
+            arcColor: AntigravityTheme.brandRingStroke,
+            arcWidth: 2.0,
+            arcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction),
             startAngleDegrees: -90.0,
-            duration: 0.95
+            duration: PocketIonMotionSpec.ringRotateDuration,
+            variableSweep: true,
+            breatheDuration: PocketIonMotionSpec.ringArcBreatheDuration,
+            minArcFraction: CGFloat(PocketIonMotionSpec.ringArcMinFraction),
+            maxArcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
         )
         .frame(width: 18, height: 18)
         #else
         ZStack {
             Circle()
-                .stroke(AntigravityTheme.ringTrack, lineWidth: 2.0)
+                .stroke(AntigravityTheme.brandRingTrack, lineWidth: 2.0)
                 .frame(width: 18, height: 18)
 
             Circle()
-                .trim(from: 0.0, to: 0.62)
+                .trim(from: 0.0, to: CGFloat(PocketIonMotionSpec.ringArcMaxFraction))
                 .stroke(
-                    AntigravityTheme.accentPeriwinkle,
-                    style: StrokeStyle(lineWidth: 2.1, lineCap: .round)
+                    AntigravityTheme.brandRingStroke,
+                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
                 )
                 .frame(width: 18, height: 18)
-                .animation(.linear(duration: 0.95).repeatForever(autoreverses: false)) { content in
+                .animation(AntigravityMotion.ringRotate(reduceMotion: false)) { content in
                     content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
                 }
         }
