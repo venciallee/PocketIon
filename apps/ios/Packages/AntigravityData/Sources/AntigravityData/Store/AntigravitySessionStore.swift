@@ -2541,7 +2541,7 @@ public final class AntigravitySessionStore {
             }
             guard isLatest, !Task.isCancelled else { return }
             let canonical = CascadeStep.canonicalizeSteps(steps)
-            guard (canonical.first?.stepIndex ?? 0) == 0 else { return }
+            guard (canonical.first?.stepIndex ?? 0) == 0 || CascadeStep.isHydratedTailSlice(in: canonical) else { return }
             await storeRef.saveProjectedSteps(canonical, for: cascadeId)
             await MainActor.run { [weak self] in
                 guard let self, self.liveStepPersistGenerationByCascadeId[cascadeId] == generation else { return }
@@ -2568,9 +2568,9 @@ public final class AntigravitySessionStore {
 
     private func scheduleDebouncedStepsPersist(_ steps: [CascadeStep], for cascadeId: String, immediate: Bool) {
         guard !isVerificationMode, !steps.isEmpty else { return }
-        // Fast O(1) check on `@MainActor`: never overwrite disk cache with an incomplete tail-only slice;
-        // defer full O(N log N) `canonicalizeSteps` off `@MainActor` right before writing to disk.
-        guard (steps.first?.stepIndex ?? 0) == 0 else { return }
+        // Persist full 0..N histories AND healthy server-hydrated tail slices (`isHydratedTailSlice`)
+        // so long tail-opened conversations paint instantly on cold launch; reject incomplete optimistic-only stubs.
+        guard (steps.first?.stepIndex ?? 0) == 0 || CascadeStep.isHydratedTailSlice(in: steps) else { return }
         liveStepPersistDebounceTasks[cascadeId]?.cancel()
         let now = Date()
         let prevCount = lastPersistedStepCountByCascadeId[cascadeId]

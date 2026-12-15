@@ -9683,5 +9683,208 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         store.triggerActiveConversationSilentCatchUpIfNeeded(reason: "stream-reconnect", targetUuid: host.instanceId)
         XCTAssertEqual(store.streamReconnectCatchUpCount, 1)
     }
+
+    func testSwiftCloudRelayDormantTailWakeStaysTailFirstAndSkipsNonCriticalJsonRepair() async throws {
+        let instanceUuid = "a1b2c3d4-0001-4000-8000-00000000009b-v2"
+        let cid = "cas-swift-dormant-tail-wake"
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var woken = false
+            var loadCalls = 0
+            var requestedOffsets: [Int] = []
+            var jsonRepairCalls = 0
+
+            func markWoken() {
+                lock.lock()
+                loadCalls += 1
+                woken = true
+                lock.unlock()
+            }
+
+            func recordOffset(_ offset: Int) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                requestedOffsets.append(offset)
+                return woken
+            }
+
+            func recordJsonRepair() {
+                lock.lock()
+                jsonRepairCalls += 1
+                lock.unlock()
+            }
+
+            func snapshot() -> (loadCalls: Int, offsets: [Int], jsonRepairs: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (loadCalls, requestedOffsets, jsonRepairCalls)
+            }
+        }
+        let recorder = Recorder()
+
+        @Sendable func encodeVarint(_ value: UInt64) -> [UInt8] {
+            var v = value
+            var out: [UInt8] = []
+            while v >= 0x80 {
+                out.append(UInt8((v & 0x7F) | 0x80))
+                v >>= 7
+            }
+            out.append(UInt8(v))
+            return out
+        }
+
+        @Sendable func encodeVarintField(_ field: UInt64, _ value: UInt64) -> [UInt8] {
+            encodeVarint((field << 3) | 0) + encodeVarint(value)
+        }
+
+        @Sendable func encodeLd(_ field: UInt64, _ payload: [UInt8]) -> [UInt8] {
+            encodeVarint((field << 3) | 2) + encodeVarint(UInt64(payload.count)) + payload
+        }
+
+        @Sendable func decodeOffset(from data: Data) -> Int {
+            let bytes = [UInt8](data)
+            var idx = 0
+            func readVarint() -> UInt64? {
+                var result: UInt64 = 0
+                var shift: UInt64 = 0
+                while idx < bytes.count {
+                    let b = bytes[idx]
+                    idx += 1
+                    result |= UInt64(b & 0x7F) << shift
+                    if (b & 0x80) == 0 { return result }
+                    shift += 7
+                }
+                return nil
+            }
+            while idx < bytes.count {
+                guard let tag = readVarint() else { break }
+                let fn = tag >> 3
+                let wt = tag & 0x7
+                switch wt {
+                case 0:
+                    guard let v = readVarint() else { break }
+                    if fn == 2 { return Int(v) }
+                case 2:
+                    guard let len = readVarint() else { break }
+                    idx += Int(len)
+                case 5: idx += 4
+                case 1: idx += 8
+                default: return 0
+                }
+            }
+            return 0
+        }
+
+        @Sendable func buildTailProto(offset: Int, total: Int) -> Data {
+            var out: [UInt8] = []
+            for i in offset..<total {
+                let stepBytes: [UInt8]
+                if i == total - 2 {
+                    // CODE_ACTION (type 12, status DONE=3) without diff preview
+                    stepBytes = encodeVarintField(1, 12)
+                        + encodeVarintField(4, 3)
+                        + encodeLd(17, encodeLd(1, Array("/Users/dev/demo/App.swift".utf8)))
+                } else {
+                    stepBytes = encodeVarintField(1, 15)
+                        + encodeVarintField(4, 3)
+                        + encodeLd(20, encodeLd(1, Array("Assistant step #\(i)".utf8)))
+                }
+                out.append(contentsOf: encodeLd(1, stepBytes))
+            }
+            return Data(out)
+        }
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let path = url.path
+            let makeResp: (Int, String, String) -> (HTTPURLResponse, Data) = { code, contentType, body in
+                let resp = HTTPURLResponse(
+                    url: url,
+                    statusCode: code,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": contentType]
+                )!
+                return (resp, Data(body.utf8))
+            }
+            if path.hasSuffix("/ListInstances") {
+                return makeResp(200, "application/json+protobuf", #"[[["\#(instanceUuid)","demo-mac",1,null,null,null,"2.36.0"]]]"#)
+            }
+            if path.hasSuffix("/ProxyCommand") {
+                let body = HostIsolationMockRelayURLProtocol.readBody(from: request)
+                let arr = (try? JSONSerialization.jsonObject(with: body)) as? [Any]
+                let rpcPath = (arr?.count ?? 0) > 1 ? (arr?[1] as? String ?? "") : ""
+                let b64 = (arr?.count ?? 0) > 2 ? (arr?[2] as? String ?? "") : ""
+                let rawReq = Data(base64Encoded: b64) ?? Data()
+                let headersDesc = (arr?.count ?? 0) > 3 ? String(describing: arr?[3] ?? "") : ""
+
+                if rpcPath.hasSuffix("/LoadTrajectory") {
+                    recorder.markWoken()
+                    let okB64 = Data("{}".utf8).base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+                }
+                if rpcPath.hasSuffix("/GetCascadeTrajectorySteps") {
+                    if headersDesc.contains("application/json") {
+                        recorder.recordJsonRepair()
+                        let okB64 = Data(#"{"steps":[]}"#.utf8).base64EncodedString()
+                        return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+                    }
+                    let offset = decodeOffset(from: rawReq)
+                    let isWoken = recorder.recordOffset(offset)
+                    if !isWoken {
+                        return makeResp(404, "application/json+protobuf", #"[5,"not_found: trajectory not found"]"#)
+                    }
+                    let protoB64 = buildTailProto(offset: offset, total: 120).base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(protoB64)",[["content-type","application/proto"]]]"#)
+                }
+            }
+            let okB64 = Data("{}".utf8).base64EncodedString()
+            return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+        }
+        defer { HostIsolationMockRelayURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: instanceUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(instanceUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: instanceUuid,
+            relayApiKey: "AI" + "zaSySWIFTDORMANT0000000000000000000",
+            urlSession: session
+        )
+        _ = try await client.listRelayInstances()
+
+        let steps = try await client.fetchAllTrajectorySteps(
+            cascadeId: cid,
+            knownStepCount: 120,
+            isCloud: false,
+            instanceUuidOverride: instanceUuid,
+            preferTailOnly: true
+        )
+        let stats = recorder.snapshot()
+        XCTAssertEqual(steps.count, 48)
+        XCTAssertEqual(steps.first?.stepIndex, 72)
+        XCTAssertEqual(steps.last?.stepIndex, 119)
+        XCTAssertTrue(CascadeStep.isHydratedTailSlice(in: steps))
+        XCTAssertEqual(stats.loadCalls, 1, "Dormant trajectory must wake once via LoadTrajectory")
+        XCTAssertEqual(
+            stats.offsets,
+            [72, 72],
+            "Swift client must skip doomed pre-wake 0..N on tail 404 and stay tail-first (offset 72) post-wake"
+        )
+        XCTAssertEqual(
+            stats.jsonRepairs,
+            0,
+            "Swift Cloud Relay preferTailOnly open must skip blocking non-critical JSON repair probes"
+        )
+    }
 }
 

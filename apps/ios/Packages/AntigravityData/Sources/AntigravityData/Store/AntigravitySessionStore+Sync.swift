@@ -3463,7 +3463,8 @@ extension AntigravitySessionStore {
                                 self.stepsByCascadeId[cascadeId] = effectiveRemoteSteps
                                 self.harvestEmbedResources(from: effectiveRemoteSteps)
                             }
-                            if (effectiveRemoteSteps.first?.stepIndex ?? 0) == 0 {
+                            if (effectiveRemoteSteps.first?.stepIndex ?? 0) == 0
+                                || CascadeStep.isHydratedTailSlice(in: effectiveRemoteSteps) {
                                 stepsToPersist = effectiveRemoteSteps
                             }
                         }
@@ -4669,7 +4670,7 @@ extension AntigravitySessionStore {
         if !existingInMem.isEmpty {
             applyHydratedMetadataIfNeeded(cascadeId: cascadeId, steps: existingInMem, persist: true)
             let updatedNeed = summaries.first(where: { $0.cascadeId == cascadeId })?.needsTitleHydration ?? false
-            if !updatedNeed && (summary.stepCount <= 0 || existingInMem.count >= summary.stepCount) {
+            if !updatedNeed && (summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: existingInMem) >= summary.stepCount) {
                 return
             }
         } else {
@@ -4685,7 +4686,7 @@ extension AntigravitySessionStore {
                 }
                 applyHydratedMetadataIfNeeded(cascadeId: cascadeId, steps: diskCached, persist: true)
                 let updatedNeed = summaries.first(where: { $0.cascadeId == cascadeId })?.needsTitleHydration ?? false
-                if !updatedNeed && (summary.stepCount <= 0 || diskCached.count >= summary.stepCount) {
+                if !updatedNeed && (summary.stepCount <= 0 || CascadeStep.coveredStepExtent(in: diskCached) >= summary.stepCount) {
                     return
                 }
             }

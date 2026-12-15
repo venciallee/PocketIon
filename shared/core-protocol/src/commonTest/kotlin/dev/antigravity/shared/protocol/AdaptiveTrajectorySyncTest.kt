@@ -7460,4 +7460,169 @@ class AdaptiveTrajectorySyncTest {
             assertEquals(listOf(172), mutex.withLock { requestedOffsets.toList() })
         }
     }
+
+    @Test
+    fun testCloudRelayDormantTailWakeStaysTailFirstAndSkipsNonCriticalJsonRepair() = runTest {
+        withContext(Dispatchers.Default) {
+            val instanceUuid = "a1b2c3d4-0001-4000-8000-00000000009a-v2"
+            val cid = "cas-relay-dormant-tail-wake"
+            val mutex = Mutex()
+            val requestedOffsets = mutableListOf<Int>()
+            var woken = false
+            var loadCalls = 0
+            var jsonStepRepairCalls = 0
+
+            fun decodeStepOffsetFromProto(bytes: ByteArray): Int {
+                val cursor = intArrayOf(0)
+                while (cursor[0] < bytes.size) {
+                    val tag = ProtobufStepCodec.readVarint(bytes, cursor) ?: break
+                    val fn = (tag shr 3).toInt()
+                    val wt = (tag and 0x7UL).toInt()
+                    when (wt) {
+                        0 -> {
+                            val v = ProtobufStepCodec.readVarint(bytes, cursor) ?: break
+                            if (fn == 2) return v.toInt()
+                        }
+                        2 -> {
+                            val ln = ProtobufStepCodec.readVarint(bytes, cursor)?.toInt() ?: break
+                            cursor[0] += ln
+                        }
+                        5 -> cursor[0] += 4
+                        1 -> cursor[0] += 8
+                        else -> break
+                    }
+                }
+                return 0
+            }
+
+            fun buildTailWithCodeActionBytes(indices: IntRange): ByteArray {
+                val out = ArrayList<Byte>()
+                for (i in indices) {
+                    val stepBytes = if (i == indices.last - 1) {
+                        // CODE_ACTION (type 12, status DONE=3) without diff preview — non-critical wire repair
+                        // candidate that must NOT stall Cloud Relay preferTailOnly initial opens.
+                        encodeVarintField(1, 12) +
+                            encodeVarintField(4, 3) +
+                            encodeLd(17, encodeLd(1, "/Users/dev/demo/App.kt".encodeToByteArray()))
+                    } else {
+                        encodeVarintField(1, 15) +
+                            encodeVarintField(4, 3) +
+                            encodeLd(20, encodeLd(1, "Assistant step #$i".encodeToByteArray()))
+                    }
+                    out.addAll(encodeLd(1, stepBytes).toList())
+                }
+                return out.toByteArray()
+            }
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        respond(
+                            content = """[[["$instanceUuid","demo-mac",1,null,null,null,"2.36.0"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = Json.parseToJsonElement(bodyText) as kotlinx.serialization.json.JsonArray
+                        val rpcPath = (arr[1] as JsonPrimitive).content
+                        val b64Payload = (arr[2] as JsonPrimitive).content
+                        val rawReq = CloudRelayJspbCodec.decodeBase64Flexible(b64Payload) ?: ByteArray(0)
+                        val headersJson = arr.getOrNull(3)?.toString().orEmpty()
+                        when (rpcPath.substringAfterLast('/')) {
+                            "LoadTrajectory" -> {
+                                mutex.withLock {
+                                    loadCalls += 1
+                                    woken = true
+                                }
+                                respond(
+                                    content = encodeJspbProxyResponse("{}"),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "GetCascadeTrajectorySteps" -> {
+                                if (headersJson.contains("application/json")) {
+                                    mutex.withLock { jsonStepRepairCalls += 1 }
+                                    respond(
+                                        content = encodeJspbProxyResponse("""{"steps":[]}"""),
+                                        status = HttpStatusCode.OK,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                } else {
+                                    val offset = decodeStepOffsetFromProto(rawReq)
+                                    val isWoken = mutex.withLock {
+                                        requestedOffsets.add(offset)
+                                        woken
+                                    }
+                                    if (!isWoken) {
+                                        respond(
+                                            content = """[5,"not_found: trajectory not found"]""",
+                                            status = HttpStatusCode.NotFound,
+                                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                        )
+                                    } else {
+                                        val sliceBytes = buildTailWithCodeActionBytes(offset until 120)
+                                        val b64Resp = sliceBytes.toByteString().base64()
+                                        respond(
+                                            content = """["$b64Resp",[["content-type","application/proto"]]]""",
+                                            status = HttpStatusCode.OK,
+                                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                        )
+                                    }
+                                }
+                            }
+                            else -> respond(
+                                content = encodeJspbProxyResponse("{}"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = instanceUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$instanceUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = instanceUuid,
+                relayApiKey = "AI" + "zaSyDORMANTWAKE000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.listRelayInstances()
+
+            val steps = client.fetchAllTrajectorySteps(
+                cascadeId = cid,
+                knownStepCount = 120,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                preferTailOnly = true,
+            )
+
+            assertEquals(48, steps.size)
+            assertEquals(72, steps.first().stepIndex)
+            assertEquals(119, steps.last().stepIndex)
+            assertTrue(CascadeStep.isHydratedTailSlice(steps))
+            assertEquals(1, mutex.withLock { loadCalls }, "Dormant trajectory must wake once via LoadTrajectory")
+            assertEquals(
+                listOf(72, 72),
+                mutex.withLock { requestedOffsets.toList() },
+                "Post-wake fetch under preferTailOnly must stay tail-first (offset 72) and never download full 0..N",
+            )
+            assertEquals(
+                0,
+                mutex.withLock { jsonStepRepairCalls },
+                "Cloud Relay preferTailOnly open must skip blocking non-critical JSON repair probes",
+            )
+        }
+    }
 }
