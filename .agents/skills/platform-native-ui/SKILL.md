@@ -10,7 +10,7 @@ Use this skill whenever building or refactoring screens, drawers, sheets, dialog
 ## 1. Core Principles
 
 1. **Make Things Simple and Safe (`AGENTS.md` Rule 0)**:
-   - Every product, feature, and interaction design must embody **Simple = Concise (简洁), Easy to Use (易用), Fluid (流畅), Clear (清晰), Easy to Understand (易懂)** alongside **Safe by default** — favor focused flows, clear hierarchy, plain copy, sensible defaults, and responsive, jank-free interactions over visual clutter or unnecessary controls.
+   - Every product, feature, and interaction design must embody **Simple = Concise, Easy to Use, Fluid, Clear, and Easy to Understand** alongside **Safe by default** — favor focused flows, clear hierarchy, plain copy, sensible defaults, and responsive, jank-free interactions over visual clutter or unnecessary controls.
 2. **System-Native First, Never Flat Custom Fakes**:
    - Adopt each OS generation's native material, geometry, gesture physics, and sheet container instead of painting flat opaque rectangles with fixed `easeOut` timers.
    - Respect accessibility invariants everywhere: Reduce Motion / Animator Duration Scale, Reduce Transparency / Contrast, Dynamic Type / Font Scale, and RTL layout direction.
