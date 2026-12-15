@@ -1768,6 +1768,9 @@ extension AntigravitySessionStore {
         pendingOptimisticTurnsByCascadeId.removeAll()
         confirmedServerStepsByCascadeId.removeAll()
         inFlightSwiftOutboxIds.removeAll()
+        inFlightSendTailByChainKey.removeAll()
+        sendChainAliasByCascadeId.removeAll()
+        inFlightSendCountByChainKey.removeAll()
         displayItemsCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()
         selectedProjectIsFallback = false

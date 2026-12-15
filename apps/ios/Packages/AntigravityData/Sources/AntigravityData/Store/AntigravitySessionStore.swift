@@ -1405,6 +1405,56 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
     @ObservationIgnored internal var inFlightSwiftOutboxIds: Set<UUID> = []
+    @ObservationIgnored internal var inFlightSendTailByChainKey: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored internal var sendChainAliasByCascadeId: [String: String] = [:]
+    @ObservationIgnored internal var inFlightSendCountByChainKey: [String: Int] = [:]
+
+    internal func resolveSendChainKey(for cascadeId: String) -> String {
+        guard !cascadeId.isEmpty else { return "" }
+        var current = cascadeId
+        var hops = 0
+        while hops < 8, let next = sendChainAliasByCascadeId[current], next != current {
+            current = next
+            hops += 1
+        }
+        return current
+    }
+
+    internal func aliasSendChain(from oldId: String, to newId: String) {
+        guard !oldId.isEmpty, !newId.isEmpty, oldId != newId else { return }
+        let canonical = resolveSendChainKey(for: oldId)
+        guard newId != canonical else { return }
+        if sendChainAliasByCascadeId.count >= 256 {
+            if let evictKey = sendChainAliasByCascadeId.keys.first(where: { key in
+                key != newId && inFlightSendTailByChainKey[sendChainAliasByCascadeId[key] ?? ""] == nil
+            }) {
+                sendChainAliasByCascadeId.removeValue(forKey: evictKey)
+            }
+        }
+        sendChainAliasByCascadeId[newId] = canonical
+    }
+
+    internal func hasInFlightSend(for cascadeId: String) -> Bool {
+        guard !cascadeId.isEmpty else { return false }
+        let key = resolveSendChainKey(for: cascadeId)
+        return (inFlightSendCountByChainKey[key] ?? 0) > 0
+    }
+
+    internal func matchesSendChain(
+        _ candidateCascadeId: String,
+        initialCascadeId: String,
+        targetCascadeId: String,
+        chainKey: String
+    ) -> Bool {
+        guard !candidateCascadeId.isEmpty else { return false }
+        if candidateCascadeId == targetCascadeId || candidateCascadeId == initialCascadeId {
+            return true
+        }
+        if !chainKey.isEmpty && resolveSendChainKey(for: candidateCascadeId) == chainKey {
+            return true
+        }
+        return false
+    }
     @ObservationIgnored internal var kmpDeltaOffsetIgnoredHosts: Set<String> = []
     internal var lastNetworkStatus: NetworkReachabilityStatus? = nil
     internal var isNetworkExpensiveOrConstrained: Bool = false

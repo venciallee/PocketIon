@@ -4028,7 +4028,8 @@ public class AntigravityCoreCoordinator(
         }
         val nowMs = currentTimeMillis()
         val optimisticUntil = optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L
-        val withinOptimistic = optimisticUntil > nowMs &&
+        val hasInFlightSendNow = chatStore.hasInFlightSend(cascadeId)
+        val withinOptimistic = (optimisticUntil > nowMs || hasInFlightSendNow) &&
             steps.isNotEmpty() &&
             !hasQueuedOutbox &&
             !chatStore.state.value.lastFailedSendByCascadeId.containsKey(cascadeId) &&
@@ -4229,6 +4230,7 @@ public class AntigravityCoreCoordinator(
             onCascadeIdAllocated = { oldId, newId ->
                 if (newId.isNotBlank() && newId != oldId) {
                     conversationSyncStore.replaceCascadeId(oldId, newId)
+                    orchestrationStore.migrateCascadeId(oldId, newId)
                     optimisticSendActiveUntilMsByCascadeId.update { prev ->
                         val carried = prev[oldId] ?: (currentTimeMillis() + optimisticWindowMs)
                         (prev - oldId) + (newId to carried)
@@ -4410,13 +4412,23 @@ public class AntigravityCoreCoordinator(
     ): SendMessageOutcome? {
         val targetCid = cascadeId.ifBlank { chatStore.state.value.activeCascadeId }
         if (targetCid.isBlank() || isCascadeActivelyStreaming(targetCid)) return null
-        if (chatStore.state.value.pendingWaitingStepsFor(targetCid).isNotEmpty()) return null
+        if (chatStore.hasInFlightSend(targetCid)) return null
+        val chatSnap = chatStore.state.value
+        if (chatSnap.pendingWaitingStepsFor(targetCid).isNotEmpty()) return null
+        if (chatSnap.retryingOutboxByCascadeId.containsKey(targetCid) ||
+            chatSnap.lastFailedSendByCascadeId.containsKey(targetCid) ||
+            chatSnap.stepsByCascadeId[targetCid].orEmpty().any { it.isQueuedInOutbox }
+        ) return null
         val connState = connectionStore.state.value
         if (!connState.isDeviceNetworkReachable) return null
         val summary = conversationSyncStore.state.value.summaries.firstOrNull {
             it.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, targetCid)
         }
-        if (summary?.status == CortexStepStatus.WAITING || summary?.status == CortexStepStatus.BLOCKED) return null
+        if (summary?.status == CortexStepStatus.WAITING ||
+            summary?.status == CortexStepStatus.BLOCKED ||
+            summary?.status == CortexStepStatus.PENDING ||
+            summary?.status == CortexStepStatus.ERROR
+        ) return null
         val resolvedCloud = isCloud ?: isSummaryCloudRuntime(targetCid, summary)
         if (!isVerificationMode && connState.hasPairedBackend) {
             val hostOnline = if (resolvedCloud) {
@@ -4587,6 +4599,7 @@ public class AntigravityCoreCoordinator(
     ) {
         if (outcome.resolvedCascadeId.isNotBlank() && outcome.resolvedCascadeId != originalCascadeId) {
             conversationSyncStore.replaceCascadeId(originalCascadeId, outcome.resolvedCascadeId)
+            orchestrationStore.migrateCascadeId(originalCascadeId, outcome.resolvedCascadeId)
             optimisticSendActiveUntilMsByCascadeId.update { prev ->
                 val carried = prev[originalCascadeId]
                 val next = prev - originalCascadeId
@@ -5495,6 +5508,7 @@ public class AntigravityCoreCoordinator(
                     migratedWasOfflineDraft = true
                 }
                 conversationSyncStore.replaceCascadeId(oldId, newId)
+                orchestrationStore.migrateCascadeId(oldId, newId)
                 if (isCloud || oldId in knownCloudCascadeIds.value) {
                     knownCloudCascadeIds.update { (it - oldId) + newId }
                 }

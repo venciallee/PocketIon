@@ -1037,7 +1037,8 @@ extension AntigravitySessionStore {
             }
         }
         let now = Date()
-        let withinOptimistic = (optimisticActiveUntilByCascadeId[activeCascadeId].map { $0 > now } ?? false)
+        let withinOptimistic = ((optimisticActiveUntilByCascadeId[activeCascadeId].map { $0 > now } ?? false)
+            || hasInFlightSend(for: activeCascadeId))
             && !activeSteps.isEmpty
             && !hasQueuedOutbox
             && lastFailedSendByCascadeId[activeCascadeId] == nil

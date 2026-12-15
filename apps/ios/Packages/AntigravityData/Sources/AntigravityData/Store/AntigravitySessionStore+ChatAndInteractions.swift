@@ -528,44 +528,90 @@ extension AntigravitySessionStore {
             baselineMaxStepIndex: baselineMaxStepIndex,
             wasDispatchedOnline: attemptingOnlineNow
         )
-        retryingOutboxByCascadeId.removeValue(forKey: cid)
+        let hasExistingQueuedOutbox = currentSteps.contains(where: \.isQueuedInOutbox)
+        if !hasExistingQueuedOutbox {
+            retryingOutboxByCascadeId.removeValue(forKey: cid)
+        }
 
         let hasMissingHistoricalPrefix = !isBrandNewOptimisticSession
             && knownStepCountBeforeSend > 0
             && (currentSteps.first?.stepIndex ?? 0) > 0
-        Task { [weak self] in
-            // Every branch below persists `currentSteps` for `cid` (concurrently with dispatch on the
-            // live path), so record the checkpoint up front without waiting on disk I/O.
+
+        // Synchronously enqueue onto this conversation's per-cascade FIFO send chain on @MainActor
+        // so a fast text-only follow-up can never overtake an earlier multi-image upload.
+        let sendChainKey = resolveSendChainKey(for: cid)
+        let previousSendTask = sendChainKey.isEmpty ? nil : inFlightSendTailByChainKey[sendChainKey]?.task
+        let sendTaskToken = UUID()
+        if !sendChainKey.isEmpty {
+            inFlightSendCountByChainKey[sendChainKey, default: 0] += 1
+        }
+        let sendTask = Task { [weak self] in
+            defer {
+                if let self, !sendChainKey.isEmpty {
+                    let nextCount = max(0, (self.inFlightSendCountByChainKey[sendChainKey] ?? 1) - 1)
+                    if nextCount == 0 {
+                        self.inFlightSendCountByChainKey.removeValue(forKey: sendChainKey)
+                    } else {
+                        self.inFlightSendCountByChainKey[sendChainKey] = nextCount
+                    }
+                    if self.inFlightSendTailByChainKey[sendChainKey]?.token == sendTaskToken {
+                        self.inFlightSendTailByChainKey.removeValue(forKey: sendChainKey)
+                    }
+                }
+            }
+
+            // Wait strictly for any earlier in-flight send on this conversation (including across
+            // optimistic draft -> real server UUID migration) before persisting outbox or hitting the wire.
+            await previousSendTask?.value
+
+            var targetCascadeId = cid
+            if let self,
+               targetCascadeId.hasPrefix("cas-"),
+               let upgraded = self.migratedCascadeIdByDraftId[targetCascadeId],
+               !upgraded.isEmpty, !upgraded.hasPrefix("cas-") {
+                targetCascadeId = upgraded
+            }
+            let effectiveStepsForPersist = self?.stepsByCascadeId[targetCascadeId] ?? currentSteps
+            var effectiveOutboxEntry = outboxEntry
+            if targetCascadeId != cid {
+                effectiveOutboxEntry.cascadeId = targetCascadeId
+                effectiveOutboxEntry.isOptimisticDraft = targetCascadeId.isEmpty
+                    || (targetCascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(targetCascadeId))
+            }
+
+            // Every branch below persists `effectiveStepsForPersist` for `targetCascadeId` (concurrently with
+            // dispatch on the live path), so record the checkpoint up front without waiting on disk I/O.
             // When history is still loading (`hasMissingHistoricalPrefix`), the optimistic-only list is
             // deliberately not written so it cannot overwrite the disk-cached historical prefix.
             if let self {
-                self.markStepsPersistedToDisk(currentSteps, for: cid)
-                if !isOptimisticCid, let sum = self.summaries.first(where: { $0.cascadeId == cid }) {
+                self.markStepsPersistedToDisk(effectiveStepsForPersist, for: targetCascadeId)
+                if !effectiveOutboxEntry.isOptimisticDraft,
+                   let sum = self.summaries.first(where: { $0.cascadeId == targetCascadeId }) {
                     self.scheduleDebouncedHostProjectionPersist(for: sum)
                 }
             }
 
             guard shouldSendLive, (engineRef != nil || clientRef != nil) else {
-                await storeRef.removeFailedSend(cascadeId: cid)
+                await storeRef.removeFailedSend(cascadeId: targetCascadeId)
                 if !hasMissingHistoricalPrefix {
-                    await storeRef.saveProjectedSteps(currentSteps, for: cid)
+                    await storeRef.saveProjectedSteps(effectiveStepsForPersist, for: targetCascadeId)
                 }
                 return
             }
 
             if let self, !self.isDeviceNetworkReachable, engineRef?.supportsNativeDurableOutbox != true {
-                await storeRef.removeFailedSend(cascadeId: cid)
-                await storeRef.enqueueOutbox(outboxEntry)
-                self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
-                self.markStepQueuedInOutbox(cascadeId: cid, stepIndex: nextIndex)
+                await storeRef.removeFailedSend(cascadeId: targetCascadeId)
+                await storeRef.enqueueOutbox(effectiveOutboxEntry)
+                self.optimisticActiveUntilByCascadeId.removeValue(forKey: targetCascadeId)
+                self.markStepQueuedInOutbox(cascadeId: targetCascadeId, stepIndex: nextIndex)
                 let delays = self.outboxBackoffDelaysSecondsForTesting ?? Self.defaultOutboxBackoffDelaysSeconds
                 let firstRetryAt = Date().addingTimeInterval(delays.first ?? 2.0)
-                var offlineEntry = outboxEntry
+                var offlineEntry = effectiveOutboxEntry
                 offlineEntry.lastErrorMessage = "No internet connection"
                 offlineEntry.nextRetryAt = firstRetryAt
                 await storeRef.updateOutboxEntry(offlineEntry)
-                self.retryingOutboxByCascadeId[cid] = KmpOutboxRetryInfo(
-                    cascadeId: cid,
+                self.retryingOutboxByCascadeId[targetCascadeId] = KmpOutboxRetryInfo(
+                    cascadeId: targetCascadeId,
                     stepIndex: nextIndex,
                     attemptCount: 0,
                     maxAttempts: delays.count,
@@ -575,10 +621,10 @@ extension AntigravitySessionStore {
                 )
                 let swiftOutboxCount = await storeRef.loadPendingOutbox().count
                 self.pendingOutboxCount = max(swiftOutboxCount, self.kmpPendingOutboxCount)
-                if let updated = self.stepsByCascadeId[cid] {
-                    await storeRef.saveProjectedSteps(updated, for: cid)
+                if let updated = self.stepsByCascadeId[targetCascadeId] {
+                    await storeRef.saveProjectedSteps(updated, for: targetCascadeId)
                 }
-                if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == cid }) {
+                if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                     self.summaries[sumIdx].status = .pending
                     self.summaries[sumIdx].statusSubtitle = "Queued · Waiting for network"
                     self.scheduleDebouncedHostProjectionPersist(for: self.summaries[sumIdx])
@@ -592,30 +638,74 @@ extension AntigravitySessionStore {
             // entry into Swift `outbox_queue.json`, which would otherwise race with concurrent
             // `replayPendingOutbox()` triggers and double-dispatch the message.
             let usesSwiftOutboxForInFlightSend = (engineRef == nil)
+            if usesSwiftOutboxForInFlightSend, let self {
+                // Pure-Swift fallback: never let a newer message leapfrog an earlier unsent outbox entry
+                // for the same conversation (e.g., an earlier multi-image upload awaiting outbox retry).
+                let existingPendingSwift = await storeRef.loadPendingOutbox()
+                let hasEarlierSwiftOutbox = existingPendingSwift.contains(where: { entry in
+                    entry.kind == .userMessage
+                        && entry.id != effectiveOutboxEntry.id
+                        && self.matchesSendChain(
+                            entry.cascadeId,
+                            initialCascadeId: cid,
+                            targetCascadeId: targetCascadeId,
+                            chainKey: sendChainKey
+                        )
+                })
+                if hasEarlierSwiftOutbox {
+                    let delays = self.outboxBackoffDelaysSecondsForTesting ?? Self.defaultOutboxBackoffDelaysSeconds
+                    let firstRetryAt = Date().addingTimeInterval(delays.first ?? 2.0)
+                    var queuedBehind = effectiveOutboxEntry
+                    queuedBehind.lastErrorMessage = "Waiting for earlier message to send"
+                    queuedBehind.nextRetryAt = firstRetryAt
+                    queuedBehind.wasDispatchedOnline = false
+                    await storeRef.enqueueOutbox(queuedBehind)
+                    self.optimisticActiveUntilByCascadeId.removeValue(forKey: targetCascadeId)
+                    self.markStepQueuedInOutbox(cascadeId: targetCascadeId, stepIndex: nextIndex)
+                    if self.retryingOutboxByCascadeId[targetCascadeId] == nil {
+                        self.retryingOutboxByCascadeId[targetCascadeId] = KmpOutboxRetryInfo(
+                            cascadeId: targetCascadeId,
+                            stepIndex: nextIndex,
+                            attemptCount: 0,
+                            maxAttempts: delays.count,
+                            nextRetryAt: firstRetryAt,
+                            isRetryingNow: false,
+                            lastErrorMessage: "Waiting for earlier message to send"
+                        )
+                    }
+                    let swiftOutboxCount = await storeRef.loadPendingOutbox().count
+                    self.pendingOutboxCount = max(swiftOutboxCount, self.kmpPendingOutboxCount)
+                    if let updated = self.stepsByCascadeId[targetCascadeId] {
+                        await storeRef.saveProjectedSteps(updated, for: targetCascadeId)
+                    }
+                    if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                        self.summaries[sumIdx].status = .pending
+                        self.summaries[sumIdx].statusSubtitle = "Queued · Retrying…"
+                        self.scheduleDebouncedHostProjectionPersist(for: self.summaries[sumIdx])
+                    }
+                    self.schedulePendingOutboxAutoReplay()
+                    return
+                }
+            }
             if usesSwiftOutboxForInFlightSend {
-                self?.inFlightSwiftOutboxIds.insert(outboxEntry.id)
+                self?.inFlightSwiftOutboxIds.insert(effectiveOutboxEntry.id)
             }
             defer {
                 if usesSwiftOutboxForInFlightSend {
-                    self?.inFlightSwiftOutboxIds.remove(outboxEntry.id)
+                    self?.inFlightSwiftOutboxIds.remove(effectiveOutboxEntry.id)
                 }
             }
             // Persist outbox (pure-Swift path only) + optimistic step concurrently so network dispatch starts with 0ms disk wait.
+            let persistCascadeId = targetCascadeId
+            let persistOutboxEntry = effectiveOutboxEntry
             let preSendPersistTask = Task {
-                await storeRef.removeFailedSend(cascadeId: cid)
+                await storeRef.removeFailedSend(cascadeId: persistCascadeId)
                 if usesSwiftOutboxForInFlightSend {
-                    await storeRef.enqueueOutbox(outboxEntry)
+                    await storeRef.enqueueOutbox(persistOutboxEntry)
                 }
                 if !hasMissingHistoricalPrefix {
-                    await storeRef.saveProjectedSteps(currentSteps, for: cid)
+                    await storeRef.saveProjectedSteps(effectiveStepsForPersist, for: persistCascadeId)
                 }
-            }
-
-            var targetCascadeId = cid
-            if targetCascadeId.hasPrefix("cas-"),
-               let upgraded = self?.migratedCascadeIdByDraftId[targetCascadeId],
-               !upgraded.isEmpty, !upgraded.hasPrefix("cas-") {
-                targetCascadeId = upgraded
             }
 
             var didCallStartCascade = false
@@ -647,12 +737,15 @@ extension AntigravitySessionStore {
                         // Migration deletes the draft's step file; let the concurrent pre-send save land first
                         // so it cannot resurrect an orphan `steps_<draftId>.json` afterwards.
                         await preSendPersistTask.value
-                        self.migrateCascadeSession(from: targetCascadeId, to: resolvedId, fallbackSteps: currentSteps)
+                        self.migrateCascadeSession(from: targetCascadeId, to: resolvedId, fallbackSteps: effectiveStepsForPersist)
                         targetCascadeId = resolvedId
                     }
                     if !outcome.dispatchedLive {
                         await preSendPersistTask.value
-                        if outcome.queuedInOutbox && !(summaryIsCloud && (self?.isDeviceNetworkReachable ?? true)) {
+                        let allowQueuedBehindEarlier = (self?.retryingOutboxByCascadeId[targetCascadeId] != nil)
+                            || (outcome.errorMessage == "Waiting for earlier message to send")
+                        if outcome.queuedInOutbox
+                            && (!(summaryIsCloud && (self?.isDeviceNetworkReachable ?? true)) || allowQueuedBehindEarlier) {
                             // KMP CascadeChatDomainStore already persisted the full DurableOutboxEntry
                             // to disk (`KmpDiskFileBlobStore`); remove the duplicate Swift entry so
                             // reconnect never dispatches the same turn twice.
@@ -1022,7 +1115,7 @@ extension AntigravitySessionStore {
                         && shouldQueueThisFailure
                         && (usesSwiftOutboxForInFlightSend || engineRef?.supportsNativeDurableOutbox != true) {
                         if !usesSwiftOutboxForInFlightSend {
-                            await storeRef.enqueueOutbox(outboxEntry)
+                            await storeRef.enqueueOutbox(effectiveOutboxEntry)
                         }
                         // Keep entry persisted in Durable Outbox so it automatically retries with exponential backoff
                         self.optimisticActiveUntilByCascadeId.removeValue(forKey: targetCascadeId)
@@ -1033,7 +1126,7 @@ extension AntigravitySessionStore {
                         let formattedReason = ProtocolCompatibilityEngine.formatUserFacingSendError(error)
                         let delays = self.outboxBackoffDelaysSecondsForTesting ?? Self.defaultOutboxBackoffDelaysSeconds
                         let nextRetryAt = Date().addingTimeInterval(delays.first ?? 2.0)
-                        var updatedEntry = outboxEntry
+                        var updatedEntry = effectiveOutboxEntry
                         updatedEntry.cascadeId = targetCascadeId
                         updatedEntry.isOptimisticDraft = targetCascadeId.isEmpty || Self.isOptimisticLocalDraftId(targetCascadeId)
                         updatedEntry.lastErrorMessage = formattedReason
@@ -1098,6 +1191,9 @@ extension AntigravitySessionStore {
                     }
                 }
             }
+        }
+        if !sendChainKey.isEmpty {
+            inFlightSendTailByChainKey[sendChainKey] = (token: sendTaskToken, task: sendTask)
         }
         return true
     }
@@ -1284,6 +1380,7 @@ extension AntigravitySessionStore {
 
     internal func migrateCascadeSession(from oldId: String, to newId: String, fallbackSteps: [CascadeStep]? = nil) {
         guard !newId.isEmpty, oldId != newId else { return }
+        aliasSendChain(from: oldId, to: newId)
         if oldId.hasPrefix("cas-") && !newId.hasPrefix("cas-") {
             migratedCascadeIdByDraftId[oldId] = newId
         }
@@ -1635,18 +1732,21 @@ extension AntigravitySessionStore {
             }
         }
 
+        var blockedCascadeKeys: Set<String> = []
         for entry in pending {
-            guard !inFlightSwiftOutboxIds.contains(entry.id) else { continue }
             guard !isNetworkingSuspended else { break }
+            let rawChainKey = resolveSendChainKey(for: entry.cascadeId)
+            if inFlightSwiftOutboxIds.contains(entry.id) {
+                if !rawChainKey.isEmpty { blockedCascadeKeys.insert(rawChainKey) }
+                if !entry.cascadeId.isEmpty { blockedCascadeKeys.insert(entry.cascadeId) }
+                continue
+            }
             guard entry.kind == .userMessage,
                   let messageBody = entry.messageText?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !messageBody.isEmpty else {
                 await projectionStore.removeOutboxEntry(id: entry.id)
                 continue
             }
-
-            inFlightSwiftOutboxIds.insert(entry.id)
-            defer { inFlightSwiftOutboxIds.remove(entry.id) }
 
             var targetCascadeId = entry.cascadeId
             var persistedEntry = entry
@@ -1658,6 +1758,20 @@ extension AntigravitySessionStore {
                 persistedEntry.isOptimisticDraft = false
                 await projectionStore.updateOutboxEntry(persistedEntry)
             }
+            let replayChainKey = resolveSendChainKey(for: targetCascadeId.isEmpty ? entry.cascadeId : targetCascadeId)
+            if (!replayChainKey.isEmpty && blockedCascadeKeys.contains(replayChainKey))
+                || (!entry.cascadeId.isEmpty && blockedCascadeKeys.contains(entry.cascadeId))
+                || (!targetCascadeId.isEmpty && blockedCascadeKeys.contains(targetCascadeId))
+                || hasInFlightSend(for: targetCascadeId)
+                || hasInFlightSend(for: entry.cascadeId) {
+                if !replayChainKey.isEmpty { blockedCascadeKeys.insert(replayChainKey) }
+                if !entry.cascadeId.isEmpty { blockedCascadeKeys.insert(entry.cascadeId) }
+                if !targetCascadeId.isEmpty { blockedCascadeKeys.insert(targetCascadeId) }
+                continue
+            }
+
+            inFlightSwiftOutboxIds.insert(entry.id)
+            defer { inFlightSwiftOutboxIds.remove(entry.id) }
             let currentSummary = summaries.first(where: { $0.cascadeId == targetCascadeId })
             let currentSummaryIsCloud = entry.isCloud ?? currentSummary.map { isSummaryCloudRuntime($0) }
             let currentProj = resolveTargetProject(
@@ -1680,6 +1794,9 @@ extension AntigravitySessionStore {
                 return isLiveBackendConnected && activeHost.isOnline
             }()
             if !targetReachable {
+                if !replayChainKey.isEmpty { blockedCascadeKeys.insert(replayChainKey) }
+                if !entry.cascadeId.isEmpty { blockedCascadeKeys.insert(entry.cascadeId) }
+                if !targetCascadeId.isEmpty { blockedCascadeKeys.insert(targetCascadeId) }
                 if !incrementRetryOnSkippedUnreachable && !promotePersistentFailureToRetry {
                     continue
                 }
@@ -2019,6 +2136,9 @@ extension AntigravitySessionStore {
                     && nextAttempt < maxRetries
                     && shouldQueueThisFailure
                 if shouldKeepQueued {
+                    if !replayChainKey.isEmpty { blockedCascadeKeys.insert(replayChainKey) }
+                    if !entry.cascadeId.isEmpty { blockedCascadeKeys.insert(entry.cascadeId) }
+                    if !targetCascadeId.isEmpty { blockedCascadeKeys.insert(targetCascadeId) }
                     let nextDelay = delays[min(nextAttempt, delays.count - 1)]
                     let nextRetryAt = Date().addingTimeInterval(nextDelay)
                     var updated = persistedEntry
@@ -3413,9 +3533,15 @@ extension AntigravitySessionStore {
     public func flushNextQueuedMessageIfIdle() {
         guard !activeCascadeId.isEmpty,
               !isCascadeStreaming,
+              !hasInFlightSend(for: activeCascadeId),
+              retryingOutboxByCascadeId[activeCascadeId] == nil,
+              lastFailedSendByCascadeId[activeCascadeId] == nil,
+              !activeSteps.contains(where: \.isQueuedInOutbox),
               pendingWaitingSteps(for: activeCascadeId).isEmpty,
               activeSummary?.status != .waiting,
               activeSummary?.status != .blocked,
+              activeSummary?.status != .pending,
+              activeSummary?.status != .error,
               !isNetworkingSuspended,
               isDeviceNetworkReachable,
               (!hasPairedBackend || isSummaryHostOnline(activeSummary)),
