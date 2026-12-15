@@ -1,13 +1,8 @@
 package dev.antigravity.android.core.ui.components
 
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -112,8 +107,9 @@ import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.Image
@@ -142,24 +138,25 @@ fun AntigravityExtendedColors.statusColorFor(status: CortexStepStatus): Color = 
 }
 
 /**
- * Material 3 tonal surface container card with crisp 1dp border matching Antigravity UE cards.
+ * Material 3 tonal surface container card with crisp 1dp border matching PocketIon v2 cards.
  */
 @Composable
 fun AntigravitySurfaceCard(
     modifier: Modifier = Modifier,
     containerColor: Color = LocalAntigravityColors.current.surfaceCard,
     borderColor: Color = LocalAntigravityColors.current.cardBorder,
-    cornerRadius: Dp = AntigravityDesignTokens.CardCornerRadius,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    cornerRadius: Dp = LocalPocketIonStyle.current.profile.cardCornerRadius,
+    contentPadding: PaddingValues = PaddingValues(LocalPocketIonStyle.current.spacing.cardInnerPadding),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val style = LocalPocketIonStyle.current
     val shape = RoundedCornerShape(cornerRadius)
-    val border = BorderStroke(1.dp, borderColor)
+    val border = if (borderColor.alpha > 0f) BorderStroke(style.metrics.dividerThickness, borderColor) else null
     if (onClick != null) {
         Surface(
             onClick = onClick,
-            modifier = modifier.defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget),
+            modifier = modifier.defaultMinSize(minHeight = style.metrics.minTouchTarget),
             shape = shape,
             color = containerColor,
             border = border,
@@ -239,7 +236,7 @@ fun StatusDot(
 }
 
 /**
- * Monospace `+additions -deletions` diff counter badge rendered in locked Emerald & Coral hues.
+ * Monospace `+additions -deletions` diff counter badge rendered in locked v2 Emerald & Coral hues.
  */
 @Composable
 fun DiffCounterBadge(
@@ -249,33 +246,29 @@ fun DiffCounterBadge(
     showBackground: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(
-                horizontal = if (showBackground) 10.dp else 0.dp,
-                vertical = if (showBackground) 5.dp else 0.dp,
+                horizontal = if (showBackground) spacing.s10 else 0.dp,
+                vertical = if (showBackground) spacing.s6 else 0.dp,
             ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {
             Text(
                 text = "+${additions.coerceAtLeast(0)}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                ),
-                color = colors.statusDone,
+                style = style.typography.monoEmphasis,
+                color = colors.diffAdditionText,
                 maxLines = 1,
                 softWrap = false,
             )
             Text(
                 text = "-${deletions.coerceAtLeast(0)}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                ),
-                color = colors.statusError,
+                style = style.typography.monoEmphasis,
+                color = colors.diffDeletionText,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -287,9 +280,9 @@ fun DiffCounterBadge(
         return
     }
 
-    val shape = RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius)
+    val shape = RoundedCornerShape(style.radii.capsule)
     val bg = if (showBackground) colors.surfacePill else Color.Transparent
-    val border = if (showBackground) BorderStroke(1.dp, colors.cardBorder) else null
+    val border = if (showBackground) BorderStroke(style.metrics.dividerThickness, colors.cardBorder) else null
     if (onClick != null) {
         Surface(
             onClick = onClick,
@@ -313,7 +306,8 @@ fun DiffCounterBadge(
 }
 
 /**
- * Segmented progress bar aligned with UE07 Task cards and UE13 Android 16 Live Update segments.
+ * Segmented step progress bar aligned with Board 002, Board 051, Board 154, and Android 16 Live Updates.
+ * Pulses the active running segment (`60% ↔ 100%` over `1600ms` ease-in-out) unless Reduce Motion is active.
  */
 @Composable
 fun SevenSegmentProgressBar(
@@ -321,13 +315,30 @@ fun SevenSegmentProgressBar(
     totalCount: Int,
     hasWaitingStep: Boolean = false,
     modifier: Modifier = Modifier,
-    segmentHeight: Dp = 6.dp,
-    segmentSpacing: Dp = 4.dp,
+    segmentHeight: Dp = LocalPocketIonStyle.current.metrics.progressSegmentHeight,
+    segmentSpacing: Dp = LocalPocketIonStyle.current.metrics.progressSegmentGap,
+    animated: Boolean = true,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val reducedMotion = style.reducedMotion
     val segments = totalCount.coerceIn(1, 12)
     val clampedCompleted = completedCount.coerceIn(0, segments)
     val allComplete = clampedCompleted >= segments && !hasWaitingStep
+    val hasActiveRunningSegment = !allComplete && !hasWaitingStep && clampedCompleted < segments
+
+    val activePulseAlpha = if (hasActiveRunningSegment && animated && !reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "sevenSegmentActivePulse")
+        val value by transition.animateFloat(
+            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
+            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
+            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
+            label = "sevenSegmentActivePulseAlpha",
+        )
+        value
+    } else {
+        0.72f
+    }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -336,17 +347,17 @@ fun SevenSegmentProgressBar(
     ) {
         for (index in 0 until segments) {
             val segmentColor = when {
-                allComplete -> colors.statusDone
-                index < clampedCompleted -> colors.statusRunning
-                index == clampedCompleted && hasWaitingStep -> colors.statusWaiting
-                index == clampedCompleted && clampedCompleted < segments -> colors.statusRunning.copy(alpha = 0.45f)
+                allComplete -> colors.slotEmerald
+                index < clampedCompleted -> colors.slotIonBlue
+                index == clampedCompleted && hasWaitingStep -> colors.slotAmber
+                index == clampedCompleted && clampedCompleted < segments -> colors.slotIonBlue.copy(alpha = activePulseAlpha)
                 else -> colors.ringTrack
             }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(segmentHeight)
-                    .clip(RoundedCornerShape(100.dp))
+                    .clip(RoundedCornerShape(style.radii.full))
                     .background(segmentColor),
             )
         }
@@ -354,7 +365,7 @@ fun SevenSegmentProgressBar(
 }
 
 /**
- * Uppercase tracked section header label (`PINNED`, `PROJECTS`, `SCHEDULED`, `THIS PROJECT`).
+ * Tracked section header label (`PINNED`, `PROJECTS`, `SCHEDULED`, `THIS PROJECT`).
  */
 @Composable
 fun SectionHeaderLabel(
@@ -363,19 +374,16 @@ fun SectionHeaderLabel(
     count: Int? = null,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
     ) {
         Text(
             text = title.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.9.sp,
-            ),
+            style = style.typography.sectionCaption,
             color = colors.inkMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -383,7 +391,7 @@ fun SectionHeaderLabel(
         if (count != null) {
             Text(
                 text = count.toString(),
-                style = MaterialTheme.typography.labelSmall,
+                style = style.typography.monoCompact,
                 color = colors.inkMuted,
                 maxLines = 1,
             )
@@ -552,29 +560,10 @@ fun HostSwitcherPill(
     }
 }
 
-private object MarkdownAstLruCache {
-    private const val MAX_ENTRIES = 256
-    private val lock = Any()
-    private val cache = object : LinkedHashMap<String, List<MarkdownBlock>>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MarkdownBlock>>?): Boolean =
-            size > MAX_ENTRIES
-    }
-
-    fun parseCached(markdown: String): List<MarkdownBlock> {
-        synchronized(lock) {
-            cache[markdown]?.let { return it }
-        }
-        val parsed = AntigravityMarkdownParser.parse(markdown)
-        synchronized(lock) {
-            cache[markdown] = parsed
-        }
-        return parsed
-    }
-}
-
 /**
- * Convenience overload parsing raw Markdown via KMP [AntigravityMarkdownParser] before rendering,
- * backed by a process-wide bounded LRU AST cache so `LazyColumn` recycles and re-entries are O(1).
+ * Convenience overload rendering raw Markdown via the v2 [PocketIonMarkdownContentView]
+ * (flat-header tables, syntax-tinted code cards with MIT file icons, 5 semantic callouts,
+ * LaTeX math, spring `<details>` disclosures, carousels, plugin cards, and superscript footnotes).
  */
 @Composable
 fun MarkdownContentView(
@@ -582,9 +571,8 @@ fun MarkdownContentView(
     modifier: Modifier = Modifier,
     onLinkClick: ((String) -> Unit)? = null,
 ) {
-    val blocks = remember(markdown) { MarkdownAstLruCache.parseCached(markdown) }
-    MarkdownContentView(
-        blocks = blocks,
+    PocketIonMarkdownContentView(
+        markdown = markdown,
         modifier = modifier,
         onLinkClick = onLinkClick,
     )
@@ -1928,37 +1916,48 @@ private fun AnnotatedString.Builder.appendMarkdownInlines(
 }
 
 /**
- * Minimal open-arc rotating spinner matching the official Antigravity mobile history loading pill.
+ * Minimal open-arc rotating spinner matching Board 154 unified brand ring timing.
  */
 @Composable
 fun AntigravityThinSpinner(
     modifier: Modifier = Modifier,
     animated: Boolean = true,
-    size: Dp = 13.5.dp,
-    strokeWidth: Dp = 1.6.dp,
-    tint: Color = LocalAntigravityColors.current.inkSecondary,
+    size: Dp = LocalPocketIonStyle.current.metrics.progressRingInlineSize,
+    strokeWidth: Dp = LocalPocketIonStyle.current.metrics.progressRingStrokeWidth,
+    tint: Color = LocalAntigravityColors.current.brandRingStroke,
 ) {
-    val startAngle = if (animated) {
+    val reducedMotion = LocalPocketIonStyle.current.reducedMotion
+    val allowMotion = animated && !reducedMotion
+    val startAngle = if (allowMotion) {
         val transition = rememberInfiniteTransition(label = "antigravity-thin-spinner")
         val animatedAngle by transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 950, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
+            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
             label = "antigravity-thin-spinner-angle",
         )
         animatedAngle - 90f
     } else {
         -90f
     }
+    val effectiveAlpha = if (animated && reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "antigravity-thin-spinner-pulse")
+        val value by transition.animateFloat(
+            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
+            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
+            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
+            label = "antigravity-thin-spinner-alpha",
+        )
+        value
+    } else {
+        1f
+    }
 
     Canvas(modifier = modifier.size(size)) {
         val strokePx = strokeWidth.toPx()
         val inset = strokePx / 2f
         drawArc(
-            color = tint,
+            color = tint.copy(alpha = tint.alpha * effectiveAlpha),
             startAngle = startAngle,
             sweepAngle = 245f,
             useCenter = false,
@@ -1978,44 +1977,36 @@ fun AntigravityFloatingLoadingPill(
     modifier: Modifier = Modifier,
     animated: Boolean = true,
 ) {
-    val colors = LocalAntigravityColors.current
-    val shape = RoundedCornerShape(14.dp)
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val shape = RoundedCornerShape(style.radii.capsule)
     val containerColor = if (colors.isDark) {
-        colors.surfacePill.copy(alpha = 0.96f)
+        colors.surfacePopover.copy(alpha = 0.96f)
     } else {
         colors.surfaceCard.copy(alpha = 0.97f)
-    }
-    val borderColor = if (colors.isDark) {
-        Color.White.copy(alpha = 0.12f)
-    } else {
-        Color.Black.copy(alpha = 0.10f)
     }
 
     Surface(
         modifier = modifier,
         shape = shape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (colors.isDark) 8.dp else 5.dp,
+        border = BorderStroke(style.metrics.dividerThickness, style.glass.controlBorder),
+        shadowElevation = if (style.profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
-            AntigravityThinSpinner(
+            AntigravityRunningArcIndicator(
                 animated = animated,
-                size = 13.5.dp,
-                strokeWidth = 1.6.dp,
-                tint = colors.inkSecondary,
+                size = style.metrics.progressRingInlineSize,
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = colors.inkLabel.copy(alpha = 0.86f),
+                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                color = colors.inkBody,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -2025,70 +2016,80 @@ fun AntigravityFloatingLoadingPill(
 }
 
 /**
- * Precision monochrome variable-length silver arc indicator matching iOS `AntigravityRunningArcIndicatorView`.
+ * Precision monochrome breathing brand ring indicator matching Board 002 & Board 154 (`1000ms`
+ * linear rotation + `1400ms` ease-in-out arc length breathe `5/60 → 24/60 → 5/60`).
+ * Under Reduce Motion, stops rotating and gently pulses opacity.
  */
 @Composable
 fun AntigravityRunningArcIndicator(
     modifier: Modifier = Modifier,
     animated: Boolean = true,
-    size: Dp = 14.dp,
+    size: Dp = LocalPocketIonStyle.current.metrics.progressRingInlineSize,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val reducedMotion = style.reducedMotion
+    val allowMotion = animated && !reducedMotion
     val startAngle: Float
     val sweepAngle: Float
-    if (animated) {
+    val alphaFactor: Float
+    if (allowMotion) {
         val transition = rememberInfiniteTransition(label = "antigravity-running-arc")
         val animatedAngle by transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1350, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
+            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
             label = "antigravity-running-arc-angle",
         )
-        val animatedSweep by transition.animateFloat(
-            initialValue = 50f,
-            targetValue = 222f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(
-                    durationMillis = 675,
-                    easing = CubicBezierEasing(0.45f, 0.05f, 0.55f, 0.95f),
-                ),
-                repeatMode = RepeatMode.Reverse,
-            ),
+        val arcFraction by transition.animateFloat(
+            initialValue = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION,
+            targetValue = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION,
+            animationSpec = AntigravityMotion.Loading.ringArcBreatheSpec(),
             label = "antigravity-running-arc-sweep",
         )
-        startAngle = animatedAngle - 85f
-        sweepAngle = animatedSweep
+        startAngle = animatedAngle - 90f
+        sweepAngle = (arcFraction * 360f).coerceIn(30f, 220f)
+        alphaFactor = 1f
+    } else if (animated && reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "antigravity-running-arc-reduced")
+        val pulse by transition.animateFloat(
+            initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
+            targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
+            animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
+            label = "antigravity-running-arc-pulse",
+        )
+        startAngle = -90f
+        sweepAngle = 144f
+        alphaFactor = pulse
     } else {
-        startAngle = -85f
-        sweepAngle = 122f
+        startAngle = -90f
+        sweepAngle = 144f
+        alphaFactor = 1f
     }
 
     Canvas(modifier = modifier.size(size)) {
-        val trackStrokePx = (size.value * (1.45f / 14f)).coerceAtLeast(1.3f).dp.toPx()
-        val arcStrokePx = (size.value * (1.55f / 14f)).coerceAtLeast(1.45f).dp.toPx()
-        val inset = arcStrokePx / 2f
+        val strokePx = (size.value * (style.metrics.progressRingStrokeWidth.value / 15f))
+            .coerceAtLeast(1.4f).dp.toPx()
+        val inset = strokePx / 2f
         drawCircle(
-            color = colors.ringTrack,
-            radius = (this.size.minDimension - trackStrokePx) / 2f,
-            style = Stroke(width = trackStrokePx),
+            color = colors.brandRingTrack,
+            radius = (this.size.minDimension - strokePx) / 2f,
+            style = Stroke(width = strokePx),
         )
         drawArc(
-            color = colors.inkReading.copy(alpha = 0.92f),
+            color = colors.brandRingStroke.copy(alpha = alphaFactor),
             startAngle = startAngle,
             sweepAngle = sweepAngle,
             useCenter = false,
             topLeft = Offset(inset, inset),
-            size = Size(this.size.width - arcStrokePx, this.size.height - arcStrokePx),
-            style = Stroke(width = arcStrokePx, cap = StrokeCap.Round),
+            size = Size(this.size.width - strokePx, this.size.height - strokePx),
+            style = Stroke(width = strokePx, cap = StrokeCap.Round),
         )
     }
 }
 
 /**
- * Minimal leading-aligned shimmering `Working…` indicator paired with the monochrome silver running arc,
+ * Minimal leading-aligned shimmering `Working…` indicator paired with the monochrome brand running ring,
  * shared by standalone chat progress rows and live evidence group headers.
  */
 @Composable
@@ -2097,32 +2098,31 @@ fun AntigravityWorkingIndicator(
     modifier: Modifier = Modifier,
     animated: Boolean = true,
     showsLeadingIndicator: Boolean = true,
-    fontSize: TextUnit = 13.5.sp,
+    fontSize: TextUnit = LocalPocketIonStyle.current.typography.secondary.fontSize,
 ) {
-    val colors = LocalAntigravityColors.current
-    val baseColor = if (colors.isDark) Color(0xFF8B8D93) else Color(0xFF6E727C)
-    val highlightColor = if (colors.isDark) Color(0xFFF4F5F6) else Color(0xFF0B0E17)
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val reducedMotion = style.reducedMotion
+    val baseColor = colors.inkSecondary
+    val highlightColor = colors.inkReading
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s6),
     ) {
         if (showsLeadingIndicator) {
             AntigravityRunningArcIndicator(
                 animated = animated,
-                size = 14.dp,
+                size = style.metrics.progressRingInlineSize,
             )
         }
-        if (animated) {
+        if (animated && !reducedMotion) {
             val infiniteTransition = rememberInfiniteTransition(label = "workingShimmer")
             val progress by infiniteTransition.animateFloat(
                 initialValue = -0.35f,
                 targetValue = 1.35f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1500, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
+                animationSpec = AntigravityMotion.Loading.shimmerSpec(),
                 label = "workingShimmerProgress",
             )
             val startX = (progress - 0.35f) * 240f
@@ -2134,9 +2134,8 @@ fun AntigravityWorkingIndicator(
             )
             Text(
                 text = text,
-                style = MaterialTheme.typography.bodySmall.copy(
+                style = style.typography.secondary.copy(
                     fontSize = fontSize,
-                    fontWeight = FontWeight.Normal,
                     brush = shimmerBrush,
                 ),
                 maxLines = 1,
@@ -2145,9 +2144,8 @@ fun AntigravityWorkingIndicator(
         } else {
             Text(
                 text = text,
-                style = MaterialTheme.typography.bodySmall.copy(
+                style = style.typography.secondary.copy(
                     fontSize = fontSize,
-                    fontWeight = FontWeight.Normal,
                 ),
                 color = baseColor,
                 maxLines = 1,
@@ -2177,18 +2175,21 @@ fun AntigravityTopNoticeBanner(
     dismissContentDescription: String = "Dismiss notice",
     onAutoDismiss: (Long) -> Unit = { onDismiss() },
 ) {
-    val colors = LocalAntigravityColors.current
-    val profile = LocalAntigravityDesignProfile.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val profile = style.profile
+    val spacing = style.spacing
+    val reducedMotion = style.reducedMotion
     val density = LocalDensity.current
-    val dismissThresholdPx = remember(density) { with(density) { 24.dp.toPx() } }
-    val maxRubberBandPx = remember(density) { with(density) { 12.dp.toPx() } }
+    val dismissThresholdPx = remember(density, spacing) { with(density) { spacing.s24.toPx() } }
+    val maxRubberBandPx = remember(density, spacing) { with(density) { spacing.s12.toPx() } }
 
     var dragOffsetPx by remember(revision) { mutableFloatStateOf(0f) }
     var isDragging by remember(revision) { mutableStateOf(false) }
 
     val animatedOffsetY by animateFloatAsState(
         targetValue = if (isDragging) dragOffsetPx else 0f,
-        animationSpec = AntigravityMotion.drawerSettleSpring(profile),
+        animationSpec = AntigravityMotion.Springs.defaultSpatial(reducedMotion = reducedMotion),
         label = "topNoticeDragOffsetY",
     )
 
@@ -2232,34 +2233,30 @@ fun AntigravityTopNoticeBanner(
                 )
             }
             .testTag("banner-compatibility-notice"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(style.radii.lg16),
         color = colors.surfaceCard,
-        border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.42f)),
-        shadowElevation = 8.dp,
-        tonalElevation = 3.dp,
+        border = BorderStroke(style.metrics.dividerThickness, colors.slotAmber.copy(alpha = 0.42f)),
+        shadowElevation = if (profile.supportsSurfaceBlur) spacing.s6 else spacing.s4,
+        tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = spacing.s12, vertical = spacing.s10),
             verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Warning,
                 contentDescription = null,
-                tint = colors.statusWaiting,
+                tint = colors.slotAmber,
                 modifier = Modifier
-                    .padding(top = 1.dp)
-                    .size(18.dp),
+                    .padding(top = spacing.s2)
+                    .size(style.iconSizes.row),
             )
             Text(
                 text = message,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    lineHeight = 17.sp,
-                ),
+                style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
                 color = colors.inkReading,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -2268,14 +2265,14 @@ fun AntigravityTopNoticeBanner(
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(style.spacing.s32)
                     .testTag("btn-dismiss-compat-notice"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = dismissContentDescription,
                     tint = colors.inkSecondary,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(style.iconSizes.badge),
                 )
             }
         }
@@ -2283,8 +2280,11 @@ fun AntigravityTopNoticeBanner(
 }
 
 /**
- * Closed 7-slot semantic tone set for PocketIon's standard `34×28dp` Liquid Glass Tinted Capsule icon badges.
- * Mirrors iOS `AntigravityIconTone` under the 85/8/7 Neutral + Ion Blue + 6-Hue Point-Accent Palette.
+ * Closed 7-slot semantic tone set for PocketIon's `34×28dp` Liquid Glass Tinted Capsule icon badges
+ * and Android 16 `40×40dp r12` icon containers (Board 001 + Board 002 + Board 005).
+ *
+ * Preserves v1 enum names ([INDIGO] → [PocketIonAccentSlot.VIOLET], [TEAL] → [PocketIonAccentSlot.CYAN],
+ * [OBSIDIAN] → [PocketIonAccentSlot.NEUTRAL]) while also exposing canonical v2 names ([VIOLET], [CYAN], [NEUTRAL]).
  */
 enum class AntigravityIconTone {
     EMERALD,
@@ -2294,63 +2294,57 @@ enum class AntigravityIconTone {
     CORAL,
     ION_BLUE,
     OBSIDIAN,
+    VIOLET,
+    CYAN,
+    NEUTRAL,
     ;
 
-    fun tintColor(colors: AntigravityExtendedColors): Color = when (this) {
-        EMERALD -> colors.statusDone
-        INDIGO -> colors.capsuleIndigo
-        TEAL -> colors.capsuleTeal
-        AMBER -> colors.statusWaiting
-        CORAL -> colors.statusError
-        ION_BLUE -> colors.accentPeriwinkle
-        OBSIDIAN -> colors.inkReading
+    fun toAccentSlot(): PocketIonAccentSlot = when (this) {
+        EMERALD -> PocketIonAccentSlot.EMERALD
+        ION_BLUE -> PocketIonAccentSlot.ION_BLUE
+        INDIGO, VIOLET -> PocketIonAccentSlot.VIOLET
+        TEAL, CYAN -> PocketIonAccentSlot.CYAN
+        AMBER -> PocketIonAccentSlot.AMBER
+        CORAL -> PocketIonAccentSlot.CORAL
+        OBSIDIAN, NEUTRAL -> PocketIonAccentSlot.NEUTRAL
     }
+
+    fun tintColor(colors: AntigravityExtendedColors): Color = toAccentSlot().textColor(colors)
 }
 
 /**
- * PocketIon standard `34×28dp` Liquid Glass Tinted Capsule icon carrier (custom glyph content overload).
- * Renders a vertical translucent semantic tint, crystal hairline rim, and subtle top specular highlight
- * with zero offscreen shadow overhead.
+ * PocketIon standard `34×28dp` Liquid Glass Tinted Capsule icon carrier (custom glyph content overload)
+ * driven directly by Stage 1 [PocketIonAccentSlot] and [LocalPocketIonStyle] tokens (Board 002).
+ * Renders a vertical translucent semantic tint, 1dp crystal hairline rim, and subtle top specular
+ * highlight with zero offscreen shadow overhead.
  */
 @Composable
 fun AntigravityIconBadge(
-    tone: AntigravityIconTone,
+    slot: PocketIonAccentSlot,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
-    val isDark = colors.isDark
-    val hue = tone.tintColor(colors)
-    val capsuleShape = RoundedCornerShape(100.dp)
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val metrics = style.metrics
+    val capsuleShape = RoundedCornerShape(style.radii.iconCapsule)
 
-    val topFill = if (tone == AntigravityIconTone.OBSIDIAN) {
-        if (isDark) Color.White.copy(alpha = 0.15f) else colors.inkReading.copy(alpha = 0.11f)
-    } else {
-        hue.copy(alpha = if (isDark) 0.24f else 0.22f)
-    }
-    val bottomFill = if (tone == AntigravityIconTone.OBSIDIAN) {
-        if (isDark) Color.White.copy(alpha = 0.07f) else colors.inkReading.copy(alpha = 0.06f)
-    } else {
-        hue.copy(alpha = if (isDark) 0.13f else 0.14f)
-    }
-    val rimColor = if (tone == AntigravityIconTone.OBSIDIAN) {
-        if (isDark) Color.White.copy(alpha = 0.16f) else colors.inkReading.copy(alpha = 0.12f)
-    } else {
-        hue.copy(alpha = if (isDark) 0.28f else 0.24f)
-    }
+    val topFill = slot.capsuleTopFill(colors)
+    val bottomFill = slot.capsuleBottomFill(colors)
+    val rimColor = slot.capsuleBorderColor(colors)
     val specularBrush = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = if (isDark) 0.20f else 0.72f),
+            slot.capsuleSpecularColor(colors),
             Color.Transparent,
         ),
     )
 
     Box(
         modifier = modifier
-            .size(width = 34.dp, height = 28.dp)
+            .size(width = metrics.iconBadgeWidth, height = metrics.iconBadgeHeight)
             .clip(capsuleShape)
             .background(Brush.verticalGradient(listOf(topFill, bottomFill)))
-            .border(width = 1.dp, color = rimColor, shape = capsuleShape)
+            .border(width = metrics.iconBadgeBorderWidth, color = rimColor, shape = capsuleShape)
             .padding(0.75.dp)
             .border(width = 0.75.dp, brush = specularBrush, shape = capsuleShape),
         contentAlignment = Alignment.Center,
@@ -2360,27 +2354,62 @@ fun AntigravityIconBadge(
 }
 
 /**
- * Standard single-glyph Material Rounded badge inside the `34×28dp` Liquid Glass Tinted Capsule (`16dp` optical safe zone).
+ * Standard single-glyph Material Rounded badge inside the `34×28dp` Liquid Glass Tinted Capsule
+ * (`15dp` optical safe zone per `v2-ds-standard`) bound directly to [PocketIonAccentSlot].
+ */
+@Composable
+fun AntigravityIconBadge(
+    icon: ImageVector,
+    slot: PocketIonAccentSlot,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = LocalPocketIonStyle.current.metrics.iconBadgeGlyphSize,
+) {
+    val colors = LocalAntigravityColors.current
+    AntigravityIconBadge(
+        slot = slot,
+        modifier = modifier,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = slot.textColor(colors),
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * Backward-compatible `34×28dp` Liquid Glass Tinted Capsule overload accepting [AntigravityIconTone].
+ */
+@Composable
+fun AntigravityIconBadge(
+    tone: AntigravityIconTone,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    AntigravityIconBadge(
+        slot = tone.toAccentSlot(),
+        modifier = modifier,
+        content = content,
+    )
+}
+
+/**
+ * Backward-compatible single-glyph `34×28dp` Liquid Glass Tinted Capsule overload accepting [AntigravityIconTone].
  */
 @Composable
 fun AntigravityIconBadge(
     icon: ImageVector,
     tone: AntigravityIconTone,
     modifier: Modifier = Modifier,
-    iconSize: Dp = 16.dp,
+    iconSize: Dp = LocalPocketIonStyle.current.metrics.iconBadgeGlyphSize,
 ) {
-    val colors = LocalAntigravityColors.current
     AntigravityIconBadge(
-        tone = tone,
+        icon = icon,
+        slot = tone.toAccentSlot(),
         modifier = modifier,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tone.tintColor(colors),
-            modifier = Modifier.size(iconSize),
-        )
-    }
+        iconSize = iconSize,
+    )
 }
 
 

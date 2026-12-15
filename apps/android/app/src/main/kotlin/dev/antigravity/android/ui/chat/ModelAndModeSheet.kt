@@ -7,14 +7,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +21,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,31 +34,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,11 +60,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -85,13 +77,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetGroupCard
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDividerInset
+import dev.antigravity.android.core.ui.components.PocketIonDoneCheckMorph
+import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
+import dev.antigravity.android.core.ui.components.PocketIonInsetDivider
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
+import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
@@ -104,12 +113,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * UE09_MODEL_AND_MODE (`and-model.png`): Official Antigravity 2.x Model & Thinking Effort
- * Material 3 bottom sheet — zero legacy Planning/Fast toggle.
- * Uses a focused floating-card layout aligned with iOS: standalone Orchestrator feature card,
- * borderless model stack where only the selected model elevates into a floating tonal card with
- * a flat single-layer Thinking Effort strip, expandable `More models`, unavailable/paid-plan
- * section with third-party Google App guidance, and a compact 2-column quota strip (`5h Limit` / `Weekly`).
+ * PocketIon v2 Android Model & Mode Bottom Sheet (`099_Android_Model.html` + `160_动效_模型切换.html`
+ * / `v2-and-model.png`):
+ * - Full-width M3 modal bottom sheet (`shadowElevation = 0.dp`, `28dp` corners, `surfaceSheetContainer`)
+ * - Standalone Orchestrator card with `40×40dp r12` Ion Blue icon box + native M3 Switch
+ * - Floating selected model card with subtitle, animated monochrome check (`160`), and M3 Outlined
+ *   4-segment Thinking Effort control (`Low · Medium · High · Extra High`)
+ * - Unselected primary & extra models in Android 16 M3 Expressive segmented card groups (`2dp` gap)
+ * - Compact 2-column quota tiles (`Weekly quota` + `Resets in`), tapping opens in-sheet `Usage` subpage.
  */
 @Composable
 fun ModelAndModeSheetScreen(
@@ -119,12 +130,17 @@ fun ModelAndModeSheetScreen(
     initialShowUsagePage: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val designProfile = LocalAntigravityDesignProfile.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
+    val designProfile = style.profile
+    val reducedMotion = style.reducedMotion
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
+
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     var showUsagePage by remember(initialShowUsagePage) { mutableStateOf(initialShowUsagePage) }
@@ -158,8 +174,40 @@ fun ModelAndModeSheetScreen(
     val disabledModels = remember(catalogModels) {
         CascadeModelConfig.disabledModels(catalogModels)
     }
+    val orchestratorSelected = settingsState.isEffortLockedForOrchestrator && activeOrchestrator != null
+    var lastIndividualModelId by remember {
+        mutableStateOf(
+            primaryModels.firstOrNull { it.containsModelId(selectedModelId) }?.modelId
+                ?: extraModels.firstOrNull { it.containsModelId(selectedModelId) }?.modelId
+                ?: primaryModels.firstOrNull()?.modelId
+                ?: "",
+        )
+    }
+    LaunchedEffect(selectedModelId, orchestratorSelected) {
+        if (!orchestratorSelected && selectedModelId.isNotBlank()) {
+            lastIndividualModelId = selectedModelId
+        }
+    }
+
     var showMoreModels by remember {
         mutableStateOf(extraModels.any { it.containsModelId(selectedModelId) })
+    }
+
+    val selectedPrimaryModel = remember(primaryModels, selectedModelId, orchestratorSelected) {
+        if (orchestratorSelected) null
+        else primaryModels.firstOrNull { it.containsModelId(selectedModelId) }
+    }
+    val unselectedPrimaryModels = remember(primaryModels, selectedPrimaryModel) {
+        if (selectedPrimaryModel == null) primaryModels
+        else primaryModels.filterNot { it.modelId == selectedPrimaryModel.modelId }
+    }
+    val selectedExtraModel = remember(extraModels, selectedModelId, orchestratorSelected) {
+        if (orchestratorSelected) null
+        else extraModels.firstOrNull { it.containsModelId(selectedModelId) }
+    }
+    val unselectedExtraModels = remember(extraModels, selectedExtraModel) {
+        if (selectedExtraModel == null) extraModels
+        else extraModels.filterNot { it.modelId == selectedExtraModel.modelId }
     }
 
     LaunchedEffect(
@@ -190,6 +238,21 @@ fun ModelAndModeSheetScreen(
         }
     }
 
+    val openUsageSubpage: () -> Unit = {
+        showUsagePage = true
+        if (isLivePairedMode) {
+            coroutineScope.launch {
+                try {
+                    coordinator.refreshModelCatalog()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Best-effort quota refresh.
+                }
+            }
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         AntigravityMaterialSheetContainer(
             onDismiss = onDismiss,
@@ -198,6 +261,8 @@ fun ModelAndModeSheetScreen(
                 .background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
             sheetModifier = Modifier.testTag("model-picker-sheet"),
             enableBackHandler = !showUsagePage,
+            containerColor = colors.surfaceSheetContainer,
+            shadowElevation = 0.dp,
             backdrop = if (showHomeBackdrop) {
                 {
                     AgentsHomeScreen(
@@ -220,526 +285,441 @@ fun ModelAndModeSheetScreen(
                 bodyScrollState.scrollTo(0)
             }
 
-            // Material 3 Header: Model (or `< Model` + `Usage`) + Refresh + FilledTonal Done
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = if (showUsagePage) 10.dp else 24.dp, end = 16.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (showUsagePage) {
-                    TextButton(
-                        onClick = { showUsagePage = false },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("btn-usage-back"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronLeft,
-                            contentDescription = tr("Back to models", "返回模型"),
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text(
-                            text = tr("Model", "模型"),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colorScheme.primary,
-                        )
-                    }
-                    Text(
-                        text = tr("Usage", "用量"),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = colorScheme.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 6.dp),
-                    )
-                } else {
-                    Text(
-                        text = tr("Model", "模型"),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (isLivePairedMode) {
-                    IconButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                try {
-                                    coordinator.refreshModelCatalog(forceRefresh = true)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    // Non-fatal manual refresh failure.
-                                }
-                            }
-                        },
-                        enabled = !settingsState.isRefreshingModels,
-                        modifier = Modifier.testTag("btn-refresh-models"),
-                    ) {
-                        if (settingsState.isRefreshingModels) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colorScheme.primary,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = tr("Refresh models", "刷新模型列表"),
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-                FilledTonalButton(
-                    onClick = onDismiss,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("btn-model-done"),
-                ) {
-                    Text(
-                        text = tr("Done", "完成"),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                }
-            }
-
-            val openUsageSubpage: () -> Unit = {
-                showUsagePage = true
-                if (isLivePairedMode) {
-                    coroutineScope.launch {
-                        try {
-                            coordinator.refreshModelCatalog()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort quota refresh.
-                        }
-                    }
-                }
-            }
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(bodyScrollState)
-                    .padding(bottom = 22.dp),
+                    .padding(start = spacing.s12, end = spacing.s12, bottom = spacing.s24),
+                verticalArrangement = Arrangement.spacedBy(spacing.s14),
             ) {
-                AnimatedContent(
-                    targetState = showUsagePage,
-                    transitionSpec = { AntigravityMotion.routeTransition(designProfile) },
-                    label = "modelSheetSubpageTransition",
-                    modifier = Modifier.fillMaxWidth(),
-                ) { showingUsage ->
-                    if (showingUsage) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 10.dp)
-                                .testTag("model-usage-page"),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            UsagePoolCard(
-                                title = tr("Gemini Models", "Gemini 模型"),
-                                weeklyPercent = quota.geminiWeeklyPercent,
-                                weeklyFraction = quota.geminiWeeklyRemaining.toFloat(),
-                                weeklyResetText = quota.resolvedGeminiWeeklyResetText(lang),
-                                fiveHourPercent = quota.geminiFiveHourPercent,
-                                fiveHourFraction = quota.geminiFiveHourRemaining.toFloat(),
-                                fiveHourResetText = quota.resolvedGeminiFiveHourResetText(lang),
-                                tagPrefix = "usage-gemini",
-                            )
-                            UsagePoolCard(
-                                title = tr("Claude and GPT models", "Claude 与 GPT 模型"),
-                                weeklyPercent = quota.partnerWeeklyPercent,
-                                weeklyFraction = quota.partnerWeeklyRemaining.toFloat(),
-                                weeklyResetText = quota.resolvedPartnerWeeklyResetText(lang),
-                                fiveHourPercent = quota.partnerFiveHourPercent,
-                                fiveHourFraction = quota.partnerFiveHourRemaining.toFloat(),
-                                fiveHourResetText = quota.resolvedPartnerFiveHourResetText(lang),
-                                tagPrefix = "usage-partner",
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = tr(
-                                        "Plan: $resolvedPlanName",
-                                        "套餐：$resolvedPlanName",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colors.inkMuted,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (isLivePairedMode) {
-                                    TextButton(
-                                        onClick = {
-                                            coroutineScope.launch {
-                                                try {
-                                                    coordinator.refreshModelCatalog(forceRefresh = true)
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (_: Throwable) {
-                                                    // Non-fatal refresh failure.
-                                                }
+                // Header (`Model` + optional Refresh + `Done`, or `← Usage` + `Done`)
+                if (showUsagePage) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = style.metrics.minTouchTarget),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+                    ) {
+                        PocketIonTopBarIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = tr("Back to models", "返回模型"),
+                            onClick = { showUsagePage = false },
+                            modifier = Modifier.testTag("btn-usage-back"),
+                        )
+                        Text(
+                            text = tr("Usage", "用量"),
+                            style = style.typography.headlineSmall,
+                            color = colors.inkReading,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        PocketIonTextActionButton(
+                            text = tr("Done", "完成"),
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("btn-model-done"),
+                        )
+                    }
+                } else {
+                    PocketIonSheetHeader(
+                        title = tr("Model", "模型"),
+                        showCloseButton = false,
+                        trailingContent = {
+                            if (isLivePairedMode) {
+                                IconButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            try {
+                                                coordinator.refreshModelCatalog(forceRefresh = true)
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                                // Non-fatal manual refresh failure.
                                             }
-                                        },
-                                        enabled = !settingsState.isRefreshingModels,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        modifier = Modifier.testTag("btn-usage-refresh"),
-                                    ) {
-                                        if (settingsState.isRefreshingModels) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(13.dp),
-                                                strokeWidth = 1.8.dp,
-                                                color = colors.accentPeriwinkle,
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                tint = colors.accentPeriwinkle,
-                                                modifier = Modifier.size(14.dp),
-                                            )
                                         }
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = tr("Refresh", "刷新"),
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
-                                            color = colors.accentPeriwinkle,
+                                    },
+                                    enabled = !settingsState.isRefreshingModels,
+                                    modifier = Modifier
+                                        .size(style.metrics.minTouchTarget)
+                                        .testTag("btn-refresh-models"),
+                                ) {
+                                    if (settingsState.isRefreshingModels) {
+                                        PocketIonBrandRingSpinner(
+                                            size = style.iconSizes.row,
+                                            tint = colors.slotIonBlue,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = tr("Refresh models", "刷新模型列表"),
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.toolbar),
                                         )
                                     }
                                 }
                             }
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            // Live sync status banner when paired but account model list has not synced yet
-                            if (isLivePairedMode && !settingsState.hasLiveModelCatalog) {
-                                Surface(
+                            PocketIonTextActionButton(
+                                text = tr("Done", "完成"),
+                                onClick = onDismiss,
+                                modifier = Modifier.testTag("btn-model-done"),
+                            )
+                        },
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(bodyScrollState),
+                ) {
+                    AnimatedContent(
+                        targetState = showUsagePage,
+                        transitionSpec = { AntigravityMotion.routeTransition(designProfile, reducedMotion) },
+                        label = "modelSheetSubpageTransition",
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { showingUsage ->
+                        if (showingUsage) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = spacing.s4)
+                                    .testTag("model-usage-page"),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                            ) {
+                                UsagePoolCard(
+                                    title = tr("Gemini Models", "Gemini 模型"),
+                                    weeklyPercent = quota.geminiWeeklyPercent,
+                                    weeklyFraction = quota.geminiWeeklyRemaining.toFloat(),
+                                    weeklyResetText = quota.resolvedGeminiWeeklyResetText(lang),
+                                    fiveHourPercent = quota.geminiFiveHourPercent,
+                                    fiveHourFraction = quota.geminiFiveHourRemaining.toFloat(),
+                                    fiveHourResetText = quota.resolvedGeminiFiveHourResetText(lang),
+                                    tagPrefix = "usage-gemini",
+                                )
+                                UsagePoolCard(
+                                    title = tr("Claude and GPT models", "Claude 与 GPT 模型"),
+                                    weeklyPercent = quota.partnerWeeklyPercent,
+                                    weeklyFraction = quota.partnerWeeklyRemaining.toFloat(),
+                                    weeklyResetText = quota.resolvedPartnerWeeklyResetText(lang),
+                                    fiveHourPercent = quota.partnerFiveHourPercent,
+                                    fiveHourFraction = quota.partnerFiveHourRemaining.toFloat(),
+                                    fiveHourResetText = quota.resolvedPartnerFiveHourResetText(lang),
+                                    tagPrefix = "usage-partner",
+                                )
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("model-sync-status-banner"),
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (colors.isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                                        .padding(horizontal = spacing.s4),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        if (settingsState.isRefreshingModels || connectionState.isConnecting) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(15.dp),
-                                                strokeWidth = 2.dp,
-                                                color = colorScheme.primary,
-                                            )
-                                            Text(
-                                                text = tr(
-                                                    "Syncing your account's model list...",
-                                                    "正在同步当前账号的模型列表…",
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                                color = colors.inkSecondary,
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Text(
-                                                text = tr(
-                                                    "Showing default catalog · Connect a host and tap Refresh to sync account models",
-                                                    "当前为默认列表 · 连接在线主机后点击刷新以同步账号模型",
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                                                color = colors.inkSecondary,
-                                            )
-                                        }
+                                    Text(
+                                        text = tr("Plan: $resolvedPlanName", "套餐：$resolvedPlanName"),
+                                        style = style.typography.secondary,
+                                        color = colors.inkMuted,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isLivePairedMode) {
+                                        PocketIonTextActionButton(
+                                            text = tr("Refresh", "刷新"),
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    try {
+                                                        coordinator.refreshModelCatalog(forceRefresh = true)
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (_: Throwable) {
+                                                    }
+                                                }
+                                            },
+                                            enabled = !settingsState.isRefreshingModels,
+                                            tint = colors.slotIonBlueText,
+                                            leadingIcon = Icons.Rounded.Refresh,
+                                            modifier = Modifier.testTag("btn-usage-refresh"),
+                                        )
                                     }
                                 }
                             }
-
-                            // Section 1: Standalone Orchestrator feature card
-                            if (activeOrchestrator != null) {
-                                val orchestratorSelected = settingsState.isEffortLockedForOrchestrator
-                                OrchestratorFeatureCard(
-                                    orchestrator = activeOrchestrator,
-                                    orchestratorModels = orchestratorModels,
-                                    selectedModelId = selectedModelId,
-                                    isSelected = orchestratorSelected,
-                                    onSelectModel = { coordinator.settingsStore.selectModel(it) },
-                                )
-                            }
-
-                            // Section 2: Borderless model stack — only the selected model floats
+                        } else {
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = tr("Models", "模型"),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateContentSize(
+                                        animationSpec = AntigravityMotion.Springs.defaultSpatial(
+                                            reducedMotion = reducedMotion,
+                                        ),
                                     ),
-                                    color = colors.inkMuted,
-                                    modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
-                                )
-
-                                primaryModels.forEach { model ->
-                                    ModelPickerRow(
-                                        model = model,
-                                        isSelected = model.containsModelId(selectedModelId),
-                                        selectedEffort = selectedEffort,
-                                        onSelectModel = { coordinator.settingsStore.selectModel(model.modelId) },
-                                        onSelectEffort = { level -> coordinator.settingsStore.selectThinkingEffort(level) },
-                                    )
-                                }
-
-                                if (extraModels.isNotEmpty()) {
-                                    AnimatedVisibility(
-                                        visible = showMoreModels,
-                                        enter = fadeIn() + expandVertically(),
-                                        exit = fadeOut() + shrinkVertically(),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s14),
+                            ) {
+                                // Live sync banner when paired but live account catalog hasn't arrived yet
+                                if (isLivePairedMode && !settingsState.hasLiveModelCatalog) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("model-sync-status-banner"),
+                                        shape = RoundedCornerShape(radii.segmentedRow),
+                                        color = colors.surfacePopover,
+                                        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+                                        shadowElevation = 0.dp,
                                     ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s10),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                                         ) {
-                                            extraModels.forEach { extra ->
-                                                ModelPickerRow(
-                                                    model = extra,
-                                                    isSelected = extra.containsModelId(selectedModelId),
-                                                    selectedEffort = selectedEffort,
-                                                    onSelectModel = { coordinator.settingsStore.selectModel(extra.modelId) },
-                                                    onSelectEffort = { level -> coordinator.settingsStore.selectThinkingEffort(level) },
+                                            if (settingsState.isRefreshingModels || connectionState.isConnecting) {
+                                                PocketIonBrandRingSpinner(
+                                                    size = style.iconSizes.badge,
+                                                    tint = colors.slotIonBlue,
+                                                )
+                                                Text(
+                                                    text = tr(
+                                                        "Syncing your account's model list...",
+                                                        "正在同步当前账号的模型列表…",
+                                                    ),
+                                                    style = style.typography.secondary,
+                                                    color = colors.inkSecondary,
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = null,
+                                                    tint = colors.inkSecondary,
+                                                    modifier = Modifier.size(style.iconSizes.badge),
+                                                )
+                                                Text(
+                                                    text = tr(
+                                                        "Showing default catalog · Tap Refresh to sync account models",
+                                                        "当前为默认列表 · 点击刷新以同步账号模型",
+                                                    ),
+                                                    style = style.typography.secondary,
+                                                    color = colors.inkSecondary,
                                                 )
                                             }
                                         }
                                     }
+                                }
 
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { showMoreModels = !showMoreModels }
-                                            .defaultMinSize(minHeight = 44.dp)
-                                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                                            .testTag("btn-more-models"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = if (showMoreModels) tr("Fewer models", "收起更多模型") else tr("More models", "更多模型"),
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 14.5.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
-                                            color = colors.inkSecondary,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Icon(
-                                            imageVector = if (showMoreModels) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                            contentDescription = null,
-                                            tint = colors.inkMuted,
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                // 1. Orchestrator standalone card with M3 Switch (`099` / `v2-and-model.png`)
+                                if (activeOrchestrator != null) {
+                                    OrchestratorSwitchCard(
+                                        orchestrator = activeOrchestrator,
+                                        orchestratorModels = orchestratorModels,
+                                        selectedModelId = selectedModelId,
+                                        checked = orchestratorSelected,
+                                        onToggle = { enable ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (enable) {
+                                                coordinator.settingsStore.selectModel(activeOrchestrator.modelId)
+                                            } else {
+                                                val fallbackId = lastIndividualModelId.takeIf { it.isNotBlank() }
+                                                    ?: primaryModels.firstOrNull()?.modelId
+                                                if (!fallbackId.isNullOrBlank()) {
+                                                    coordinator.settingsStore.selectModel(fallbackId)
+                                                }
+                                            }
+                                        },
+                                        onSelectPreset = { presetId ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            coordinator.settingsStore.selectModel(presetId)
+                                        },
+                                    )
+                                }
+
+                                // 2. Floating Selected Model Card + M3 Outlined Effort Segmented Control
+                                val floatingSelectedModel = selectedPrimaryModel ?: selectedExtraModel
+                                if (floatingSelectedModel != null) {
+                                    SelectedModelEffortCard(
+                                        model = floatingSelectedModel,
+                                        selectedEffort = selectedEffort,
+                                        onSelectEffort = { level ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            coordinator.settingsStore.selectThinkingEffort(level)
+                                        },
+                                    )
+                                }
+
+                                // 3. Unselected Primary Models in Android 16 M3 Expressive Segmented Stack
+                                if (unselectedPrimaryModels.isNotEmpty()) {
+                                    PocketIonSegmentedGroup {
+                                        unselectedPrimaryModels.forEachIndexed { index, model ->
+                                            val position = PocketIonSegmentedPosition.forIndex(
+                                                index = index,
+                                                count = unselectedPrimaryModels.size,
+                                            )
+                                            UnselectedModelSegmentedRow(
+                                                model = model,
+                                                position = position,
+                                                onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    coordinator.settingsStore.selectModel(model.modelId)
+                                                },
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            // Disabled / Paid-Plan Models + Third-Party Google App Guidance
-                            if (disabledModels.isNotEmpty()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("disabled-models-section"),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = OfficialGoogleSubscriptionLinks.paidModelsSectionHeader(language = lang),
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = colors.inkMuted,
-                                        modifier = Modifier.padding(horizontal = 6.dp),
-                                    )
-
-                                    Surface(
+                                // 4. Expandable Extra Models (`More models`)
+                                if (extraModels.isNotEmpty()) {
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (colors.isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                     ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            disabledModels.forEachIndexed { idx, lockedModel ->
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clickable { selectedLockedModelForNotice = lockedModel }
-                                                        .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
-                                                        .testTag("model-row-disabled-${lockedModel.modelId}"),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Lock,
-                                                        contentDescription = tr("Unavailable", "不可用"),
-                                                        tint = colors.inkMuted,
-                                                        modifier = Modifier.size(15.dp),
+                                        AnimatedVisibility(
+                                            visible = showMoreModels && unselectedExtraModels.isNotEmpty(),
+                                            enter = AntigravityMotion.Disclosure.expandEnterTransition(
+                                                profile = designProfile,
+                                                reducedMotion = reducedMotion,
+                                            ),
+                                            exit = AntigravityMotion.Disclosure.collapseExitTransition(
+                                                reducedMotion = reducedMotion,
+                                            ),
+                                        ) {
+                                            PocketIonSegmentedGroup {
+                                                unselectedExtraModels.forEachIndexed { index, extra ->
+                                                    val position = PocketIonSegmentedPosition.forIndex(
+                                                        index = index,
+                                                        count = unselectedExtraModels.size,
                                                     )
-                                                    Text(
-                                                        text = lockedModel.canonicalDisplayName,
-                                                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                                                        color = colors.inkSecondary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = Color.Transparent,
-                                                        border = BorderStroke(0.75.dp, colorScheme.outlineVariant),
-                                                    ) {
-                                                        Text(
-                                                            text = lockedModel.resolvedDisabledBadge(lang),
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 10.5.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.inkMuted,
-                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                                        )
-                                                    }
-                                                    IconButton(
-                                                        onClick = { selectedLockedModelForNotice = lockedModel },
-                                                        modifier = Modifier
-                                                            .size(32.dp)
-                                                            .testTag("btn-disabled-model-info-${lockedModel.modelId}"),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Info,
-                                                            contentDescription = tr("Why unavailable", "查看不可用说明"),
-                                                            tint = colors.inkSecondary,
-                                                            modifier = Modifier.size(17.dp),
-                                                        )
-                                                    }
-                                                }
-                                                if (idx < disabledModels.lastIndex) {
-                                                    HorizontalDivider(
-                                                        modifier = Modifier.padding(start = 38.dp),
-                                                        color = colors.subtleDivider,
+                                                    UnselectedModelSegmentedRow(
+                                                        model = extra,
+                                                        position = position,
+                                                        onClick = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            coordinator.settingsStore.selectModel(extra.modelId)
+                                                        },
                                                     )
                                                 }
                                             }
                                         }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(radii.segmentedRow))
+                                                .clickable(role = Role.Button) { showMoreModels = !showMoreModels }
+                                                .defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                                                .padding(horizontal = spacing.s16, vertical = spacing.s10)
+                                                .testTag("btn-more-models"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = if (showMoreModels) {
+                                                    tr("Fewer models", "收起更多模型")
+                                                } else {
+                                                    tr("More models", "更多模型")
+                                                },
+                                                style = style.typography.titleSmall,
+                                                color = colors.inkSecondary,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Icon(
+                                                imageVector = if (showMoreModels) {
+                                                    Icons.Rounded.KeyboardArrowUp
+                                                } else {
+                                                    Icons.Rounded.KeyboardArrowDown
+                                                },
+                                                contentDescription = null,
+                                                tint = colors.inkMuted,
+                                                modifier = Modifier.size(style.iconSizes.row),
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            // Section 3: Compact 2-column Quota strip (`5h Limit` / `Weekly`)
-                            val quotaHeaderLabel = if (isLivePairedMode && !settingsState.accountPlanDisplayName.isNullOrBlank()) {
-                                formatPlanQuotaLabel(
-                                    plan = settingsState.accountPlanDisplayName.orEmpty(),
-                                    lang = lang,
-                                )
-                            } else {
-                                tr("Usage Quota", "用量额度")
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = quotaHeaderLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        ),
-                                        color = colors.inkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Row(
+                                // 5. Unavailable / Paid-Plan Models
+                                if (disabledModels.isNotEmpty()) {
+                                    Column(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = openUsageSubpage)
-                                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                                            .testTag("btn-view-usage"),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            .fillMaxWidth()
+                                            .testTag("disabled-models-section"),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Text(
-                                            text = tr("View Usage", "查看用量"),
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = colorScheme.primary,
+                                            text = OfficialGoogleSubscriptionLinks.paidModelsSectionHeader(language = lang),
+                                            style = style.typography.eyebrow,
+                                            color = colors.inkSecondary,
+                                            modifier = Modifier.padding(horizontal = spacing.s16),
                                         )
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            tint = colorScheme.primary,
-                                            modifier = Modifier.size(15.dp),
-                                        )
+
+                                        PocketIonSegmentedGroup {
+                                            disabledModels.forEachIndexed { idx, lockedModel ->
+                                                val position = PocketIonSegmentedPosition.forIndex(idx, disabledModels.size)
+                                                PocketIonListRow(
+                                                    title = lockedModel.canonicalDisplayName,
+                                                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                    segmentPosition = position,
+                                                    containerColor = colors.surfacePopover,
+                                                    onClick = { selectedLockedModelForNotice = lockedModel },
+                                                    leadingContent = {
+                                                        PocketIonLeadingIconBox(
+                                                            icon = Icons.Rounded.Lock,
+                                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                                            iconTint = colors.inkMuted,
+                                                        )
+                                                    },
+                                                    trailingContent = {
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = Color.Transparent,
+                                                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+                                                        ) {
+                                                            Text(
+                                                                text = lockedModel.resolvedDisabledBadge(lang),
+                                                                style = style.typography.labelSmall,
+                                                                color = colors.inkMuted,
+                                                                modifier = Modifier.padding(
+                                                                    horizontal = spacing.s8,
+                                                                    vertical = spacing.s2,
+                                                                ),
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = { selectedLockedModelForNotice = lockedModel },
+                                                            modifier = Modifier
+                                                                .size(style.metrics.minTouchTarget)
+                                                                .testTag("btn-disabled-model-info-${lockedModel.modelId}"),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.Info,
+                                                                contentDescription = tr("Why unavailable", "查看不可用说明"),
+                                                                tint = colors.inkSecondary,
+                                                                modifier = Modifier.size(style.iconSizes.row),
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.testTag("model-row-disabled-${lockedModel.modelId}"),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
+                                // 6. Compact 2-Column Quota Strip (`Weekly quota` + `Resets in`, `099` / `v2-and-model.png`)
+                                val compactResetValue = remember(quota, lang) {
+                                    extractCompactResetDuration(quota.resolvedGeminiFiveHourResetText(lang))
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                                 ) {
-                                    QuotaCompactTile(
-                                        label = tr("5h Limit", "5 小时额度"),
-                                        percent = quota.geminiFiveHourPercent,
-                                        fraction = quota.geminiFiveHourRemaining.toFloat(),
+                                    QuotaMetricTile(
+                                        icon = Icons.Rounded.Schedule,
+                                        value = "${quota.geminiWeeklyPercent.coerceIn(0, 100)}%",
+                                        label = tr("Weekly quota", "每周额度"),
                                         onClick = openUsageSubpage,
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("btn-view-usage"),
                                     )
-                                    QuotaCompactTile(
-                                        label = tr("Weekly", "每周额度"),
-                                        percent = quota.geminiWeeklyPercent,
-                                        fraction = quota.geminiWeeklyRemaining.toFloat(),
+                                    QuotaMetricTile(
+                                        icon = Icons.Rounded.Bolt,
+                                        value = compactResetValue
+                                            ?: "${quota.geminiFiveHourPercent.coerceIn(0, 100)}%",
+                                        label = if (compactResetValue != null) {
+                                            tr("Resets in", "距离重置")
+                                        } else {
+                                            tr("5h limit", "5 小时额度")
+                                        },
                                         onClick = openUsageSubpage,
                                         modifier = Modifier.weight(1f),
                                     )
@@ -753,53 +733,20 @@ fun ModelAndModeSheetScreen(
 
         val activeLockedModel = selectedLockedModelForNotice
         if (activeLockedModel != null) {
-            AlertDialog(
-                onDismissRequest = { selectedLockedModelForNotice = null },
-                modifier = Modifier.testTag("third-party-subscription-dialog"),
-                containerColor = colorScheme.surfaceContainerHigh,
-                title = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = activeLockedModel.canonicalDisplayName,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = activeLockedModel.resolvedDisabledBadge(lang),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(lang),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.inkReading,
-                        )
-                        Button(
-                            onClick = {
-                                openPlayStoreApp(
-                                    context = context,
-                                    packageName = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PACKAGE,
-                                    fallbackUrl = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PLAY_STORE_URL,
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn-sheet-google-app"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accentPeriwinkle,
-                                contentColor = colors.inkOnPrimaryCta,
-                            ),
-                        ) {
-                            Text(tr("Get Google App on Google Play", "前往下载 Google"))
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
+            PocketIonModalDialog(
+                title = activeLockedModel.canonicalDisplayName,
+                onDismiss = { selectedLockedModelForNotice = null },
+                dialogTestTag = "third-party-subscription-dialog",
+                icon = Icons.Rounded.Lock,
+                iconSlot = PocketIonAccentSlot.NEUTRAL,
+                actions = {
+                    PocketIonTextActionButton(
+                        text = tr("Close", "关闭"),
+                        onClick = { selectedLockedModelForNotice = null },
+                        tint = colors.inkSecondary,
+                    )
+                    PocketIonTextActionButton(
+                        text = tr("Refresh models", "刷新模型"),
                         onClick = {
                             selectedLockedModelForNotice = null
                             coroutineScope.launch {
@@ -808,27 +755,39 @@ fun ModelAndModeSheetScreen(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Throwable) {
-                                    // Non-fatal refresh failure.
                                 }
                             }
                         },
+                        tint = colors.slotIonBlueText,
                         modifier = Modifier.testTag("btn-sheet-refresh-models"),
-                    ) {
-                        Text(
-                            text = tr("Refresh models", "刷新模型"),
-                            color = colors.accentPeriwinkle,
-                        )
-                    }
+                    )
                 },
-                dismissButton = {
-                    TextButton(onClick = { selectedLockedModelForNotice = null }) {
-                        Text(
-                            text = tr("Close", "关闭"),
-                            color = colors.inkSecondary,
+            ) {
+                Text(
+                    text = activeLockedModel.resolvedDisabledBadge(lang),
+                    style = style.typography.eyebrow,
+                    color = colors.inkSecondary,
+                )
+                Text(
+                    text = OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(lang),
+                    style = style.typography.bodyMedium,
+                    color = colors.inkBody,
+                )
+                PocketIonPrimaryButton(
+                    text = tr("Get Google App on Google Play", "前往下载 Google"),
+                    onClick = {
+                        openPlayStoreApp(
+                            context = context,
+                            packageName = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PACKAGE,
+                            fallbackUrl = OfficialGoogleSubscriptionLinks.ANDROID_GOOGLE_APP_PLAY_STORE_URL,
                         )
-                    }
-                },
-            )
+                    },
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn-sheet-google-app"),
+                )
+            }
         }
     }
 }
@@ -851,305 +810,312 @@ private fun openPlayStoreApp(
 }
 
 @Composable
-private fun OrchestratorFeatureCard(
+private fun OrchestratorSwitchCard(
     orchestrator: CascadeModelConfig,
     orchestratorModels: List<CascadeModelConfig>,
     selectedModelId: String,
-    isSelected: Boolean,
-    onSelectModel: (String) -> Unit,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onSelectPreset: (String) -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(18.dp)
-
-    val leadingWash = colorScheme.primary.copy(
-        alpha = when {
-            isSelected && colors.isDark -> 0.17f
-            isSelected -> 0.13f
-            colors.isDark -> 0.11f
-            else -> 0.08f
-        },
-    )
-    val trailingWash = if (colors.isDark) {
-        Color.White.copy(alpha = 0.035f)
-    } else {
-        colorScheme.surfaceContainerLowest.copy(alpha = 0.90f)
-    }
-    val borderColor = colorScheme.primary.copy(
-        alpha = if (isSelected) (if (colors.isDark) 0.42f else 0.36f) else 0.20f,
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Brush.horizontalGradient(listOf(leadingWash, trailingWash)))
-            .border(BorderStroke(1.dp, borderColor), shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                onClick = { onSelectModel(orchestrator.modelId) },
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag("model-row-orchestrator"),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 36.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colorScheme.primary.copy(alpha = if (isSelected) 0.24f else 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = tr("Orchestrator", "编排器"),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = orchestrator.orchestratorSubtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Icon(
-                imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.ChevronRight,
-                contentDescription = if (isSelected) tr("Selected", "已选") else null,
-                tint = if (isSelected) colorScheme.primary else colorScheme.primary.copy(alpha = 0.75f),
-                modifier = Modifier.size(19.dp),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = isSelected && orchestratorModels.size > 1,
-            enter = expandVertically(animationSpec = tween(durationMillis = 180)) +
-                fadeIn(animationSpec = tween(durationMillis = 140)),
-            exit = shrinkVertically(animationSpec = tween(durationMillis = 150)) +
-                fadeOut(animationSpec = tween(durationMillis = 110)),
-        ) {
-            FlatSegmentedPillStrip(
-                items = orchestratorModels.map { preset ->
-                    FlatSegmentItem(
-                        label = preset.shortOrchestratorRoleLabel,
-                        accessibilityLabel = preset.shortOrchestratorRoleLabel,
-                        selected = preset.containsModelId(selectedModelId),
-                        testTag = "orchestrator-chip-${preset.shortOrchestratorRoleLabel.lowercase()}",
-                        onClick = { onSelectModel(preset.modelId) },
-                    )
-                },
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ModelPickerRow(
-    model: CascadeModelConfig,
-    isSelected: Boolean,
-    selectedEffort: ThinkingEffortLevel,
-    onSelectModel: () -> Unit,
-    onSelectEffort: (ThinkingEffortLevel) -> Unit,
-) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val lang = LocalAppLanguage.current
-    val cleanName = model.canonicalDisplayName
-    val supportsEffort = model.supportsEffortAdjustment
-    val useCompactEffortLabels = model.supportedEfforts.size >= 4
-    val nonNewTag = model.badgeTag?.takeIf { it.isNotBlank() && !it.equals("New", ignoreCase = true) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val cardShape = RoundedCornerShape(18.dp)
-
-    val containerColor by animateColorAsState(
-        targetValue = when {
-            !isSelected -> Color.Transparent
-            colors.isDark -> colorScheme.surfaceContainerHigh
-            else -> colorScheme.surfaceContainerLowest
-        },
-        animationSpec = tween(durationMillis = 140),
-        label = "modelRowSurfaceColor",
-    )
-    val borderStroke = if (isSelected) {
-        BorderStroke(
-            width = 1.dp,
-            color = if (colors.isDark) Color.White.copy(alpha = 0.11f) else colorScheme.outlineVariant,
-        )
-    } else {
-        null
-    }
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val reducedMotion = style.reducedMotion
+    val shape = RoundedCornerShape(style.radii.card)
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = cardShape,
-        color = containerColor,
-        border = borderStroke,
-        tonalElevation = if (isSelected) 2.dp else 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("model-row-orchestrator"),
+        shape = shape,
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
         shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(cardShape)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = LocalIndication.current,
-                    onClick = onSelectModel,
-                )
-                .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 14.dp, vertical = if (isSelected) 13.dp else 11.dp)
-                .testTag("model-row-${model.modelId}"),
+                .clickable(role = Role.Switch) { onToggle(!checked) }
+                .padding(horizontal = spacing.s16, vertical = spacing.s14),
+            verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s16),
+            ) {
+                PocketIonLeadingIconBox(
+                    icon = Icons.Rounded.AutoAwesome,
+                    slot = PocketIonAccentSlot.ION_BLUE,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                ) {
+                    Text(
+                        text = tr("Orchestrator", "编排器"),
+                        style = style.typography.titleMedium,
+                        color = colors.inkReading,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = tr("Splits work across agents", "自动在多个智能体间分工"),
+                        style = style.typography.bodyMedium,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = colors.monochromeCtaForeground,
+                        checkedTrackColor = colors.switchActiveTrack,
+                        checkedBorderColor = Color.Transparent,
+                        uncheckedThumbColor = colors.inkMuted,
+                        uncheckedTrackColor = colors.surfaceWell,
+                        uncheckedBorderColor = colors.inkMuted,
+                    ),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = checked && orchestratorModels.size > 1,
+                enter = fadeIn(
+                    animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion),
+                ) + expandVertically(
+                    animationSpec = AntigravityMotion.ModelSwitch.effortGrowSizeSpec(reducedMotion),
+                ),
+                exit = fadeOut(
+                    animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion),
+                ) + shrinkVertically(
+                    animationSpec = AntigravityMotion.ModelSwitch.effortGrowSizeSpec(reducedMotion),
+                ),
+            ) {
+                OutlinedSegmentedRadioRow(
+                    items = orchestratorModels.map { preset ->
+                        OutlinedSegmentOption(
+                            label = preset.shortOrchestratorRoleLabel,
+                            accessibilityLabel = preset.shortOrchestratorRoleLabel,
+                            selected = preset.containsModelId(selectedModelId),
+                            testTag = "orchestrator-chip-${preset.shortOrchestratorRoleLabel.lowercase()}",
+                            onClick = { onSelectPreset(preset.modelId) },
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectedModelEffortCard(
+    model: CascadeModelConfig,
+    selectedEffort: ThinkingEffortLevel,
+    onSelectEffort: (ThinkingEffortLevel) -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val lang = LocalAppLanguage.current
+    val shape = RoundedCornerShape(style.radii.card)
+    val subtitle = model.subtitle.trim().takeIf { it.isNotEmpty() }
+    val nonNewTag = model.badgeTag?.takeIf { it.isNotBlank() && !it.equals("New", ignoreCase = true) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("model-row-${model.modelId}"),
+        shape = shape,
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s16, vertical = spacing.s14),
+            verticalArrangement = Arrangement.spacedBy(spacing.s10),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                    ) {
+                        Text(
+                            text = model.canonicalDisplayName,
+                            style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.inkReading,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (model.isNewBadge && !model.isDisabled) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Transparent,
+                                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+                            ) {
+                                Text(
+                                    text = tr("New", "新"),
+                                    style = style.typography.labelSmall,
+                                    color = colors.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
+                                )
+                            }
+                        } else if (nonNewTag != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.surfaceWell,
+                            ) {
+                                Text(
+                                    text = nonNewTag,
+                                    style = style.typography.labelSmall,
+                                    color = colors.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
+                                )
+                            }
+                        }
+                    }
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = style.typography.secondary,
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                PocketIonDoneCheckMorph(
+                    completed = true,
+                    size = style.iconSizes.composer,
+                    tint = colors.inkReading,
+                )
+            }
+
+            if (model.supportsEffortAdjustment) {
+                OutlinedSegmentedRadioRow(
+                    items = model.supportedEfforts.map { level ->
+                        OutlinedSegmentOption(
+                            label = effortDisplayLabel(level, lang),
+                            accessibilityLabel = effortDisplayLabel(level, lang),
+                            selected = selectedEffort == level,
+                            testTag = "effort-chip-${level.name.lowercase()}",
+                            onClick = { onSelectEffort(level) },
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnselectedModelSegmentedRow(
+    model: CascadeModelConfig,
+    position: PocketIonSegmentedPosition,
+    onClick: () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = pocketIonSegmentedShape(position)
+    val subtitle = model.subtitle.trim().takeIf { it.isNotEmpty() }
+    val nonNewTag = model.badgeTag?.takeIf { it.isNotBlank() && !it.equals("New", ignoreCase = true) }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = shape,
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(
+                minHeight = if (subtitle != null) {
+                    spacing.androidRowTwoLineHeight
+                } else {
+                    spacing.androidRowSingleLineHeight
+                },
+            )
+            .antigravityTactilePress(
+                interactionSource = interactionSource,
+                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
+            )
+            .testTag("model-row-${model.modelId}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s16, vertical = spacing.s12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) colorScheme.primary else colors.inkMuted.copy(alpha = 0.35f),
-                            ),
-                    )
-
                     Text(
-                        text = cleanName,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.5.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        color = if (isSelected) colorScheme.onSurface else colorScheme.onSurface.copy(alpha = 0.86f),
+                        text = model.canonicalDisplayName,
+                        style = style.typography.titleMedium,
+                        color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-
                     if (model.isNewBadge && !model.isDisabled) {
                         Surface(
                             shape = CircleShape,
                             color = Color.Transparent,
-                            border = BorderStroke(0.75.dp, colorScheme.outlineVariant),
+                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                         ) {
                             Text(
                                 text = tr("New", "新"),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
+                                style = style.typography.labelSmall,
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
                             )
                         }
                     } else if (nonNewTag != null) {
                         Surface(
                             shape = CircleShape,
-                            color = colorScheme.surfaceContainerHighest,
+                            color = colors.surfaceWell,
                         ) {
                             Text(
                                 text = nonNewTag,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
+                                style = style.typography.labelSmall,
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(horizontal = spacing.s6, vertical = spacing.s2),
                             )
                         }
                     }
                 }
-
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = tr("Selected", "已选"),
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = isSelected && supportsEffort,
-                enter = expandVertically(animationSpec = tween(durationMillis = 180)) +
-                    fadeIn(animationSpec = tween(durationMillis = 140)),
-                exit = shrinkVertically(animationSpec = tween(durationMillis = 150)) +
-                    fadeOut(animationSpec = tween(durationMillis = 110)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 11.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = tr("Thinking effort", "思考深度"),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkMuted,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = effortDisplayLabel(selectedEffort, lang),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colorScheme.primary,
-                        )
-                    }
-
-                    FlatSegmentedPillStrip(
-                        items = model.supportedEfforts.map { level ->
-                            FlatSegmentItem(
-                                label = effortSegmentLabel(level, lang, compact = useCompactEffortLabels),
-                                accessibilityLabel = effortDisplayLabel(level, lang),
-                                selected = selectedEffort == level,
-                                testTag = "effort-chip-${level.name.lowercase()}",
-                                onClick = { onSelectEffort(level) },
-                            )
-                        },
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = style.typography.bodyMedium,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1157,7 +1123,7 @@ private fun ModelPickerRow(
     }
 }
 
-private data class FlatSegmentItem(
+internal data class OutlinedSegmentOption(
     val label: String,
     val accessibilityLabel: String,
     val selected: Boolean,
@@ -1165,82 +1131,152 @@ private data class FlatSegmentItem(
     val onClick: () -> Unit,
 )
 
+/**
+ * M3 Outlined Segmented Radio Row (`40dp` height, `20dp` pill radius, `1dp` border & internal dividers,
+ * leading `16dp` check on active segment, Board 099 / 101 / 102 / 160).
+ */
 @Composable
-private fun FlatSegmentedPillStrip(
-    items: List<FlatSegmentItem>,
+internal fun OutlinedSegmentedRadioRow(
+    items: List<OutlinedSegmentOption>,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val trackColor = if (colors.isDark) {
-        Color.White.copy(alpha = 0.055f)
-    } else {
-        Color.Black.copy(alpha = 0.05f)
-    }
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val metrics = style.metrics
+    val spacing = style.spacing
+    val reducedMotion = style.reducedMotion
+    val shape = RoundedCornerShape(style.radii.buttonSmall)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(trackColor)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .height(metrics.buttonSmallHeight)
+            .clip(shape)
+            .border(metrics.dividerThickness, colors.cardBorder, shape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items.forEach { item ->
-            val pillColor by animateColorAsState(
+        items.forEachIndexed { index, item ->
+            val segmentBg by animateColorAsState(
                 targetValue = if (item.selected) {
-                    colorScheme.primary.copy(alpha = if (colors.isDark) 0.20f else 0.12f)
+                    colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
                 } else {
                     Color.Transparent
                 },
-                label = "flatSegmentPillColor",
+                animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
+                label = "outlinedSegmentBg",
             )
-            val textColor by animateColorAsState(
+            val segmentFg by animateColorAsState(
                 targetValue = if (item.selected) {
-                    colorScheme.onPrimaryContainer
+                    if (colors.isDark) colors.inkReading else colors.slotIonBlueText
                 } else {
-                    colorScheme.onSurfaceVariant
+                    colors.inkBody
                 },
-                label = "flatSegmentTextColor",
+                animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
+                label = "outlinedSegmentFg",
             )
-            val pillShape = RoundedCornerShape(9.dp)
 
-            Box(
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .width(metrics.dividerThickness)
+                        .height(metrics.buttonSmallHeight)
+                        .background(colors.cardBorder),
+                )
+            }
+
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(34.dp)
-                    .clip(pillShape)
-                    .background(pillColor)
-                    .then(
-                        if (item.selected) {
-                            Modifier.border(
-                                BorderStroke(
-                                    width = 1.dp,
-                                    color = colorScheme.primary.copy(alpha = if (colors.isDark) 0.36f else 0.28f),
-                                ),
-                                pillShape,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
+                    .height(metrics.buttonSmallHeight)
+                    .background(segmentBg)
+                    .clickable(role = Role.RadioButton, onClick = item.onClick)
                     .semantics {
                         selected = item.selected
                         role = Role.RadioButton
                         contentDescription = item.accessibilityLabel
                     }
-                    .clickable(onClick = item.onClick)
+                    .padding(horizontal = spacing.s4)
                     .testTag(item.testTag),
-                contentAlignment = Alignment.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s4, Alignment.CenterHorizontally),
             ) {
+                if (item.selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = segmentFg,
+                        modifier = Modifier.size(style.iconSizes.badge),
+                    )
+                }
                 Text(
                     text = item.label,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 12.5.sp,
+                    style = style.typography.labelLarge.copy(
                         fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
                     ),
-                    color = textColor,
+                    color = segmentFg,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuotaMetricTile(
+    icon: ImageVector,
+    value: String,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(style.radii.card)
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = shape,
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
+            .antigravityTactilePress(
+                interactionSource = interactionSource,
+                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s12, vertical = spacing.s12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+        ) {
+            PocketIonLeadingIconBox(
+                icon = icon,
+                slot = PocketIonAccentSlot.NEUTRAL,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
+            ) {
+                Text(
+                    text = value,
+                    style = style.typography.bodyEmphasis.copy(fontFeatureSettings = "tnum"),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = label,
+                    style = style.typography.secondary,
+                    color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1249,25 +1285,20 @@ private fun FlatSegmentedPillStrip(
     }
 }
 
+private val COMPACT_RESET_DURATION_REGEX = Regex("""(\d+\s*[hdm]|<\s*1\s*m|\d+\s*小时|\d+\s*分钟|\d+\s*天)""", RegexOption.IGNORE_CASE)
+
+private fun extractCompactResetDuration(resetText: String?): String? {
+    val raw = resetText?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val match = COMPACT_RESET_DURATION_REGEX.find(raw)
+    return match?.value?.trim()
+}
+
 private fun effortDisplayLabel(level: ThinkingEffortLevel, lang: AppLanguage): String = when (level) {
     ThinkingEffortLevel.LOW -> lang.t("Low", "低")
     ThinkingEffortLevel.MEDIUM -> lang.t("Medium", "中")
     ThinkingEffortLevel.HIGH -> lang.t("High", "高")
     ThinkingEffortLevel.EXTRA -> lang.t("Extra High", "极高")
-}
-
-private fun effortSegmentLabel(
-    level: ThinkingEffortLevel,
-    lang: AppLanguage,
-    compact: Boolean,
-): String {
-    if (!compact) return effortDisplayLabel(level, lang)
-    return when (level) {
-        ThinkingEffortLevel.LOW -> lang.t("Low", "低")
-        ThinkingEffortLevel.MEDIUM -> lang.t("Med", "中")
-        ThinkingEffortLevel.HIGH -> lang.t("High", "高")
-        ThinkingEffortLevel.EXTRA -> lang.t("Max", "极高")
-    }
 }
 
 internal fun formatPlanQuotaLabel(plan: String, lang: AppLanguage): String {
@@ -1285,84 +1316,6 @@ internal fun formatPlanQuotaLabel(plan: String, lang: AppLanguage): String {
 }
 
 @Composable
-private fun QuotaCompactTile(
-    label: String,
-    percent: Int,
-    fraction: Float,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val clamped = fraction.coerceIn(0f, 1f)
-    val clampedPct = percent.coerceIn(0, 100)
-    val barColor = when {
-        clamped < 0.15f -> colors.statusError
-        clamped < 0.30f -> colors.statusWaiting
-        else -> colorScheme.primary
-    }
-    val tileColor = if (colors.isDark) {
-        colorScheme.surfaceContainer
-    } else {
-        colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
-    }
-    val tileShape = RoundedCornerShape(14.dp)
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = tileShape,
-        color = tileColor,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "$clampedPct%",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                )
-            }
-            LinearProgressIndicator(
-                progress = { clamped },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(CircleShape),
-                color = barColor,
-                trackColor = colorScheme.surfaceContainerHighest,
-                strokeCap = StrokeCap.Round,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
-        }
-    }
-}
-
-@Composable
 private fun UsagePoolCard(
     title: String,
     weeklyPercent: Int,
@@ -1373,38 +1326,42 @@ private fun UsagePoolCard(
     fiveHourResetText: String?,
     tagPrefix: String,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    AntigravityMaterialSheetGroupCard(cornerRadius = 20.dp) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = colorScheme.onSurface,
-                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 12.dp),
-            )
-            HorizontalDivider(color = colorScheme.outlineVariant)
-            UsageLimitMetricRow(
-                label = tr("Weekly limit", "每周额度"),
-                resetText = weeklyResetText,
-                percent = weeklyPercent,
-                fraction = weeklyFraction,
-                testTag = "$tagPrefix-weekly",
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 18.dp),
-                color = colorScheme.outlineVariant,
-            )
-            UsageLimitMetricRow(
-                label = tr("5h limit", "5 小时额度"),
-                resetText = fiveHourResetText,
-                percent = fiveHourPercent,
-                fraction = fiveHourFraction,
-                testTag = "$tagPrefix-5h",
-            )
-        }
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+
+    PocketIonGroupedCard(
+        containerColor = colors.surfacePopover,
+        borderColor = if (colors.isDark) Color.Transparent else colors.cardBorder,
+        cornerRadius = style.radii.card,
+    ) {
+        Text(
+            text = title,
+            style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.inkReading,
+            modifier = Modifier.padding(
+                start = spacing.s16,
+                end = spacing.s16,
+                top = spacing.s16,
+                bottom = spacing.s12,
+            ),
+        )
+        PocketIonInsetDivider(inset = PocketIonDividerInset.FULL)
+        UsageLimitMetricRow(
+            label = tr("Weekly limit", "每周额度"),
+            resetText = weeklyResetText,
+            percent = weeklyPercent,
+            fraction = weeklyFraction,
+            testTag = "$tagPrefix-weekly",
+        )
+        PocketIonInsetDivider(inset = PocketIonDividerInset.TEXT_ONLY)
+        UsageLimitMetricRow(
+            label = tr("5h limit", "5 小时额度"),
+            resetText = fiveHourResetText,
+            percent = fiveHourPercent,
+            fraction = fiveHourFraction,
+            testTag = "$tagPrefix-5h",
+        )
     }
 }
 
@@ -1416,26 +1373,26 @@ private fun UsageLimitMetricRow(
     fraction: Float,
     testTag: String,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val clampedPct = percent.coerceIn(0, 100)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .padding(horizontal = spacing.s16, vertical = spacing.s14)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.s2),
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
+                style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
                 color = colors.inkReading,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1443,7 +1400,7 @@ private fun UsageLimitMetricRow(
             if (!resetText.isNullOrBlank()) {
                 Text(
                     text = resetText,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                    style = style.typography.secondary,
                     color = colors.inkMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1452,12 +1409,11 @@ private fun UsageLimitMetricRow(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
             Text(
                 text = tr("$clampedPct% left", "剩余 $clampedPct%"),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.5.sp,
+                style = style.typography.bodyMedium.copy(
                     fontWeight = FontWeight.Medium,
                     fontFeatureSettings = "tnum",
                 ),
@@ -1465,7 +1421,11 @@ private fun UsageLimitMetricRow(
                 maxLines = 1,
                 softWrap = false,
             )
-            QuotaCircularProgressRing(fraction = fraction, size = 24.dp, strokeWidth = 2.8.dp)
+            QuotaCircularProgressRing(
+                fraction = fraction,
+                size = style.iconSizes.androidBar,
+                strokeWidth = style.metrics.dividerThickness * 2.5f,
+            )
         }
     }
 }
@@ -1477,7 +1437,7 @@ fun QuotaCircularProgressRing(
     size: Dp = 24.dp,
     strokeWidth: Dp = 2.8.dp,
 ) {
-    val colors = LocalAntigravityColors.current
+    val colors = LocalPocketIonStyle.current.colors
     val clamped = fraction.coerceIn(0f, 1f)
     val arcColor = when {
         clamped < 0.15f -> colors.statusError

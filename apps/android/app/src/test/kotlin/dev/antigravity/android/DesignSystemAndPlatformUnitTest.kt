@@ -15,8 +15,14 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.BiometricApprovalPolicy
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
+import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
+import dev.antigravity.android.core.ui.icons.toAccentSlot
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import kotlin.math.pow
 import dev.antigravity.android.ui.chat.formatPlanQuotaLabel
 import dev.antigravity.android.ui.home.hostDeviceMenuGlyphColor
 import dev.antigravity.android.ui.home.hostScopeMenuIconTint
@@ -74,25 +80,39 @@ class DesignSystemAndPlatformUnitTest {
         val lightObsidian = AntigravityDesignTokens.extendedColors(
             darkTheme = false,
         )
-        assertEquals(0xFF090A0D.toInt(), darkObsidian.canvasBackgroundHex)
+        assertEquals(0xFF08090A.toInt(), darkObsidian.canvasBackgroundHex)
         assertEquals(0xFF8EB4FF.toInt(), darkObsidian.accentPeriwinkleHex)
         assertEquals(0xFFF2B866.toInt(), darkObsidian.statusWaitingHex)
         assertEquals(0xFF6FD8A6.toInt(), darkObsidian.statusDoneHex)
         assertEquals(0xFFF07167.toInt(), darkObsidian.statusErrorHex)
+        assertEquals(0xFF808288.toInt(), darkObsidian.inkMuted.toArgb())
 
-        // Light mode maintains high-contrast WCAG AA tokens (Ion Porcelain #F3F5FA + Ion Cobalt #255CE6)
-        assertEquals(0xFFF3F5FA.toInt(), lightObsidian.canvasBackgroundHex)
+        // Light mode maintains high-contrast WCAG AA tokens (Porcelain #F4F5F7 + Ion Blue #255CE6)
+        assertEquals(0xFFF4F5F7.toInt(), lightObsidian.canvasBackgroundHex)
         assertEquals(0xFF255CE6.toInt(), lightObsidian.accentPeriwinkleHex)
-        assertEquals(0xFFB86E00.toInt(), lightObsidian.statusWaitingHex)
+        assertEquals(0xFF8F5600.toInt(), lightObsidian.statusWaitingHex)
+        assertEquals(0xFF157347.toInt(), lightObsidian.statusDoneHex)
+        assertEquals(0xFFC2352C.toInt(), lightObsidian.statusErrorHex)
+        assertEquals(0xFF686B72.toInt(), lightObsidian.inkMuted.toArgb())
         assertEquals(48, AntigravityDesignTokens.MIN_TOUCH_TARGET_DP)
+
+        // v2 7-slot palette replaces Indigo -> Violet and Teal -> Cyan
+        assertEquals(0xFFB794F6.toInt(), darkObsidian.slotViolet.toArgb())
+        assertEquals(0xFFC4A9F8.toInt(), darkObsidian.slotVioletText.toArgb())
+        assertEquals(0xFF7C3AED.toInt(), lightObsidian.slotVioletText.toArgb())
+        assertEquals(0xFF5FD4E8.toInt(), darkObsidian.slotCyan.toArgb())
+        assertEquals(0xFF0E7490.toInt(), lightObsidian.slotCyanText.toArgb())
 
         // Dark mode surface elevation ladder stays strictly monotonic, pure neutral carbon (B-R <= 4),
         // and hairline borders stay subtle.
         assertTrue(darkObsidian.canvasObsidian.red < darkObsidian.surfaceObsidian.red)
         assertTrue(darkObsidian.surfaceObsidian.red < darkObsidian.surfaceCard.red)
-        assertTrue(darkObsidian.surfaceCard.red < darkObsidian.surfaceElevated.red)
-        assertTrue(darkObsidian.surfaceElevated.red < darkObsidian.surfacePopover.red)
+        assertTrue(darkObsidian.surfaceCard.red < darkObsidian.surfaceBubble.red)
+        assertTrue(darkObsidian.surfaceBubble.red < darkObsidian.surfaceElevated.red)
+        assertTrue(darkObsidian.surfaceElevated.red < darkObsidian.surfaceWell.red)
+        assertTrue(darkObsidian.surfaceWell.red < darkObsidian.surfacePopover.red)
         listOf(
+            darkObsidian.canvasObsidian,
             darkObsidian.surfaceObsidian,
             darkObsidian.surfaceCard,
             darkObsidian.composerUserBubble,
@@ -105,10 +125,90 @@ class DesignSystemAndPlatformUnitTest {
         }
         assertEquals(0xFFF4F5F6.toInt(), darkObsidian.monochromeCtaBackground.toArgb())
         assertEquals(0xFF08090A.toInt(), darkObsidian.monochromeCtaForeground.toArgb())
-        assertEquals(0xFF0B0E17.toInt(), lightObsidian.monochromeCtaBackground.toArgb())
+        assertEquals(0xFF0C0D10.toInt(), lightObsidian.monochromeCtaBackground.toArgb())
         assertEquals(0xFFFFFFFF.toInt(), lightObsidian.monochromeCtaForeground.toArgb())
         assertTrue(darkObsidian.cardBorder.alpha <= 0.12f)
         assertTrue(darkObsidian.subtleDivider.alpha <= 0.12f)
+
+        // WCAG AA >= 4.5:1 contrast invariant across all Board 001 text & 7-slot tokens
+        fun relativeLuminance(c: androidx.compose.ui.graphics.Color): Double {
+            fun ch(v: Float): Double = if (v <= 0.03928f) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+            return 0.2126 * ch(c.red) + 0.7152 * ch(c.green) + 0.0722 * ch(c.blue)
+        }
+        fun contrastRatio(fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color): Double {
+            val l1 = relativeLuminance(fg)
+            val l2 = relativeLuminance(bg)
+            return (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
+        }
+        listOf(
+            darkObsidian.inkReading to darkObsidian.canvasObsidian,
+            darkObsidian.inkBody to darkObsidian.surfaceCard,
+            darkObsidian.inkSecondary to darkObsidian.surfaceCard,
+            darkObsidian.inkMuted to darkObsidian.canvasObsidian,
+            darkObsidian.inkMuted to darkObsidian.surfaceCard,
+            lightObsidian.inkReading to lightObsidian.canvasObsidian,
+            lightObsidian.inkBody to lightObsidian.surfaceCard,
+            lightObsidian.inkSecondary to lightObsidian.canvasObsidian,
+            lightObsidian.inkMuted to lightObsidian.canvasObsidian,
+            lightObsidian.inkMuted to lightObsidian.surfaceCard,
+        ).forEach { (fg, bg) ->
+            val ratio = contrastRatio(fg, bg)
+            assertTrue("Expected WCAG AA >= 4.5:1, got $ratio", ratio >= 4.5)
+        }
+        PocketIonAccentSlot.entries.forEach { slot ->
+            val darkRatio = contrastRatio(slot.textColor(darkObsidian), darkObsidian.surfaceCard)
+            val lightRatio = contrastRatio(slot.textColor(lightObsidian), lightObsidian.canvasObsidian)
+            assertTrue("Slot $slot dark text contrast < 4.5:1 ($darkRatio)", darkRatio >= 4.5)
+            assertTrue("Slot $slot light text contrast < 4.5:1 ($lightRatio)", lightRatio >= 4.5)
+        }
+
+        // Board 005 row spacing & alignment arithmetic invariants
+        val spacing = AntigravityDesignTokens.Spacing
+        assertEquals(
+            spacing.androidRowTextStartX,
+            spacing.androidRowLeadingInset + spacing.androidRowLeadSlotWidth + spacing.androidRowLeadToTextGap,
+        )
+        assertEquals(
+            spacing.compactRowDividerInset,
+            spacing.compactRowLeadingInset + spacing.compactRowLeadSlotWidth + spacing.compactRowLeadToTextGap,
+        )
+
+        // Board 004 MIT file helpers & Board 001 Permission Risk Ramp slots
+        assertTrue(AntigravityFileIconHelpers.isGoModuleFile("services/ledger/go.mod"))
+        assertFalse(AntigravityFileIconHelpers.isGoModuleFile("internal/ratelimit.go"))
+        assertTrue(AntigravityFileIconHelpers.isTestFile("middleware/ratelimit_test.go"))
+        assertEquals(PocketIonAccentSlot.EMERALD, AgentPermissionPreset.REQUEST_REVIEW.toAccentSlot())
+        assertEquals(PocketIonAccentSlot.ION_BLUE, AgentPermissionPreset.AUTO.toAccentSlot())
+        assertEquals(PocketIonAccentSlot.AMBER, AgentPermissionPreset.TURBO.toAccentSlot())
+        for (icon in SemanticIcon.entries) {
+            assertNotNull("Missing accent slot mapping for $icon", icon.toAccentSlot())
+        }
+
+        // Boards 153-160 + v2-ds-standard Android M3 Expressive springs resolve cleanly
+        val expressive = AntigravityDesignProfile.forSdkInt(36)
+        val standard = AntigravityDesignProfile.forSdkInt(35)
+        assertEquals(1400f, AntigravityMotion.Springs.FAST_SPATIAL_STIFFNESS)
+        assertEquals(700f, AntigravityMotion.Springs.DEFAULT_SPATIAL_STIFFNESS)
+        assertEquals(300f, AntigravityMotion.Springs.SLOW_SPATIAL_STIFFNESS)
+        assertEquals(3800f, AntigravityMotion.Springs.FAST_EFFECTS_STIFFNESS)
+        assertEquals(1600f, AntigravityMotion.Springs.DEFAULT_EFFECTS_STIFFNESS)
+        assertEquals(800f, AntigravityMotion.Springs.SLOW_EFFECTS_STIFFNESS)
+        assertNotNull(AntigravityMotion.Springs.defaultSpatial<Float>(reducedMotion = false))
+        assertNotNull(AntigravityMotion.Springs.defaultSpatial<Float>(reducedMotion = true))
+        assertEquals(56, AntigravityDesignTokens.Metrics.buttonMediumHeight.value.toInt())
+        assertEquals(40, AntigravityDesignTokens.Metrics.buttonSmallHeight.value.toInt())
+        assertEquals(32, AntigravityDesignTokens.Metrics.filterPillHeight.value.toInt())
+        assertEquals(36, AntigravityDesignTokens.Metrics.toolbarPillHeight.value.toInt())
+        assertEquals(24, AntigravityDesignTokens.IconSizes.androidBar.value.toInt())
+        assertNotNull(AntigravityMotion.Sheet.enterSpec(expressive))
+        assertNotNull(AntigravityMotion.Sheet.enterSpec(standard, reducedMotion = true))
+        assertEquals(300, AntigravityMotion.Loading.SHOW_DELAY_MS)
+        assertEquals(300, AntigravityMotion.Navigation.SHARED_AXIS_DURATION_MS)
+        assertNotNull(AntigravityMotion.LiveUpdate.oneShotChipPulseSpec(reducedMotion = false))
+        assertNotNull(AntigravityMotion.Disclosure.expandEnterTransition(expressive))
+        assertNotNull(AntigravityMotion.Composer.actionSlotTransition(reducedMotion = false))
+        assertEquals(30, AntigravityMotion.Voice.WAVEFORM_FPS)
+        assertNotNull(AntigravityMotion.ModelSwitch.effortThumbSpring(expressive))
 
         // Plan quota footer never duplicates trailing "Quota" / "额度"
         assertEquals(
@@ -377,6 +477,16 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals(
             dev.antigravity.android.core.platform.R.drawable.ic_stat_brand,
             builtApproval.smallIcon?.resId,
+        )
+        // Board 142 Lock Screen privacy: VISIBILITY_PRIVATE + redacted publicVersion (zero command text)
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, builtApproval.visibility)
+        val publicApprovalText = builtApproval.publicVersion?.extras
+            ?.getCharSequence(android.app.Notification.EXTRA_TEXT)
+            ?.toString()
+            .orEmpty()
+        assertFalse(
+            "Lock screen publicVersion must never leak raw command text: $publicApprovalText",
+            publicApprovalText.contains("gh pr merge"),
         )
         val builtDone = AndroidLiveUpdateBuilder.buildStatusAlertNotification(
             context = context,

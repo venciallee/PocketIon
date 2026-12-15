@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -34,6 +33,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -65,6 +65,7 @@ import dev.antigravity.android.core.ui.motion.rememberInteractiveImeScrubber
 import dev.antigravity.android.core.ui.theme.AntigravityDesignProfile
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.automations.AutomationDetailScreen
 import dev.antigravity.android.ui.automations.AutomationEditScreen
@@ -284,6 +285,8 @@ fun AntigravityAppRoot(
         )
     }
     var chatMentionTriggerNonce by remember { mutableStateOf(0) }
+    var homeSearchOpenTriggerNonce by remember { mutableIntStateOf(0) }
+    var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var chatSlashTriggerNonce by remember { mutableStateOf(0) }
     var chatForceSlashPopupNonce by remember { mutableStateOf(0) }
     var previewFileDiffTarget by remember(initialVerifyScene, initialShowcaseScene) { mutableStateOf<Pair<String, Int?>?>(null) }
@@ -717,16 +720,6 @@ fun AntigravityAppRoot(
                 else -> Unit
             }
         }
-        if (destination is AppRoute.RulesAndSkills) {
-            rulesAndSkillsOriginRoute = when (currentRoute) {
-                AppRoute.NewConversationHome,
-                is AppRoute.CascadeChat,
-                AppRoute.StructuredQuestion,
-                -> currentRoute
-
-                else -> AppRoute.NewConversationHome
-            }
-        }
         if (destination == AppRoute.Settings) {
             settingsOriginRoute = when (currentRoute) {
                 AppRoute.NewConversationHome,
@@ -756,6 +749,7 @@ fun AntigravityAppRoot(
         activeChatOverlay = ChatOverlaySheet.NONE
         previewFileDiffTarget = null
         previewArtifactSnapshot = null
+        showRemoteLinkDialog = false
         if (!keepDrawerOpen && (isDrawerOpen || drawerProgress.value > 0.001f)) {
             closeDrawer(immediate = true)
         }
@@ -906,6 +900,7 @@ fun AntigravityAppRoot(
             previewArtifactSnapshot != null,
     ) { backEvents ->
         var startedImeScrub = false
+        val scrubbingDrawer = isDrawerOpen
         try {
             backEvents.collect { backEvent ->
                 val progress = backEvent.progress.coerceIn(0f, 1f)
@@ -915,15 +910,28 @@ fun AntigravityAppRoot(
                 if (startedImeScrub) {
                     interactiveImeScrubber.updateDismissProgress(progress)
                 }
+                if (scrubbingDrawer) {
+                    dragDrawerProgress = (1f - progress).coerceIn(0f, 1f)
+                } else {
+                    predictiveBackProgress = progress
+                }
             }
             if (startedImeScrub) {
                 interactiveImeScrubber.finishInteractiveDismiss(dismiss = true)
             }
+            if (scrubbingDrawer) {
+                dragDrawerProgress = null
+            }
+            predictiveBackProgress = 0f
             navigateBack()
         } catch (e: CancellationException) {
             if (startedImeScrub) {
                 interactiveImeScrubber.finishInteractiveDismiss(dismiss = false)
             }
+            if (scrubbingDrawer) {
+                dragDrawerProgress = null
+            }
+            predictiveBackProgress = 0f
             throw e
         }
     }
@@ -943,6 +951,7 @@ fun AntigravityAppRoot(
         useDynamicColor = appearance.useDynamicColor,
         language = appearance.language,
     ) {
+        val style = LocalPocketIonStyle.current
         val colors = LocalAntigravityColors.current
         val density = LocalDensity.current
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -953,7 +962,7 @@ fun AntigravityAppRoot(
                 .background(colors.canvasObsidian),
         ) {
             val drawerWidthPx = remember(maxWidth, density) {
-                with(density) { (maxWidth * 0.815f).toPx().coerceAtLeast(1f) }
+                with(density) { (maxWidth * 0.84f).toPx().coerceAtLeast(1f) }
             }
             val leadingEdgeBandPx = remember(density) {
                 with(density) { 40.dp.toPx() }
@@ -1073,7 +1082,20 @@ fun AntigravityAppRoot(
             ) {
                 AnimatedContent(
                     targetState = currentRoute,
-                    transitionSpec = { AntigravityMotion.routeTransition(designProfile) },
+                    transitionSpec = { AntigravityMotion.routeTransition(designProfile, style.reducedMotion) },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = if (style.reducedMotion) 0f else predictiveBackProgress.coerceIn(0f, 1f)
+                            if (p > 0.001f) {
+                                val minScale = AntigravityMotion.Navigation.PREDICTIVE_BACK_MIN_SCALE
+                                val s = 1f - (1f - minScale) * p
+                                scaleX = s
+                                scaleY = s
+                                shape = RoundedCornerShape(AntigravityMotion.Navigation.PredictiveBackCornerRadius * p)
+                                clip = true
+                            }
+                        },
                     label = "antigravityRouteTransition",
                 ) { route ->
                     when (route) {
@@ -1105,12 +1127,13 @@ fun AntigravityAppRoot(
                             onExitDemoMode = {
                                 scope.launch {
                                     runCatching { coordinator.exitInteractiveDemoMode() }
+                                    navigateTo(AppRoute.Pairing)
                                     userExplicitlyOpenedPairing = true
-                                    currentRoute = AppRoute.Pairing
                                 }
                             },
                             showNeedsApprovalBanner = !startsWithSidebarOpen,
                             initialSearchOpen = initialShowcaseScene == AndroidShowcaseScene.GLOBAL_SEARCH,
+                            searchOpenTriggerNonce = homeSearchOpenTriggerNonce,
                             sendScope = scope,
                         )
                     }
@@ -1298,6 +1321,12 @@ fun AntigravityAppRoot(
                                                 ),
                                             )
                                         },
+                                        onOpenModelSheet = {
+                                            activeChatOverlay = ChatOverlaySheet.MODEL_AND_MODE
+                                        },
+                                        onOpenPermissionsSheet = {
+                                            activeChatOverlay = ChatOverlaySheet.PERMISSIONS_PRESET
+                                        },
                                     )
                                 }
 
@@ -1416,6 +1445,8 @@ fun AntigravityAppRoot(
                                     ),
                                 )
                             },
+                            onOpenModelSheet = { navigateTo(AppRoute.ModelAndMode) },
+                            onOpenPermissionsSheet = { navigateTo(AppRoute.PermissionsPreset(isRemote = false)) },
                         )
                     }
 
@@ -1496,7 +1527,7 @@ fun AntigravityAppRoot(
                                 scope.launch {
                                     runCatching { coordinator.exitInteractiveDemoMode() }
                                     userExplicitlyOpenedPairing = false
-                                    currentRoute = AppRoute.Pairing
+                                    navigateTo(AppRoute.Pairing)
                                 }
                             },
                             onBack = { navigateBack() },
@@ -1512,9 +1543,10 @@ fun AntigravityAppRoot(
                         val retryTargetUrl = lastCloudRelayTargetUrl
                             ?.takeIf { it.isNotBlank() }
                             ?: connectionState.activeHost?.endpointUrl?.takeIf { it.startsWith("https://") }
-                        val canDirectRetry = !isWelcomeSessionExpired &&
-                            !connectionState.errorText.isNullOrBlank() &&
+                        val canDirectRetry = (!connectionState.errorText.isNullOrBlank() || isWelcomeSessionExpired) &&
                             !retryTargetUrl.isNullOrBlank()
+                        val pairingHostName = connectionState.activeHost?.hostname
+                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
                         WelcomeAndPairingScreen(
                             onScanQr = { showRemoteLinkDialog = true },
                             onCloudRelaySignIn = {
@@ -1573,7 +1605,7 @@ fun AntigravityAppRoot(
                                             } else if (failure is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized || isApiKeyFailure) {
                                                 navigateTo(AppRoute.CloudRelaySignIn(canonicalUrl))
                                             } else if (!coordinator.connectionState.value.hasPairedBackend) {
-                                                currentRoute = AppRoute.Pairing
+                                                navigateTo(AppRoute.Pairing)
                                             }
                                         }
                                     }
@@ -1582,12 +1614,19 @@ fun AntigravityAppRoot(
                                 null
                             },
                             initialShowConnectSheet = initialShowcaseScene == AndroidShowcaseScene.CONNECT_HOST,
+                            hostName = pairingHostName,
                         )
                     }
 
                     is AppRoute.CloudRelaySignIn -> {
+                        val signInHostName = connectionState.activeHost?.hostname
+                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
+                            ?: RemoteHostInstance.parseRemoteControlTarget(route.targetRelayUrl)
+                                ?.instanceId
+                                ?.takeIf { it.isNotBlank() }
                         CloudRelaySignInScreen(
                             targetRelayUrl = route.targetRelayUrl,
+                            hostName = signInHostName,
                             onAuthenticated = { captured ->
                                 val effectiveUrl = RemoteHostInstance.resolveEffectiveRelayTarget(
                                     scannedInput = route.targetRelayUrl,
@@ -1633,7 +1672,7 @@ fun AntigravityAppRoot(
                                             "Android handshake failed: ${result.exceptionOrNull()?.message}",
                                         )
                                         if (!coordinator.connectionState.value.hasPairedBackend) {
-                                            currentRoute = AppRoute.Pairing
+                                            navigateTo(AppRoute.Pairing)
                                         }
                                     }
                                 }
@@ -1642,7 +1681,7 @@ fun AntigravityAppRoot(
                                 if (isPairedOrVerifyMode) {
                                     navigateTo(AppRoute.NewConversationHome)
                                 } else {
-                                    currentRoute = AppRoute.Pairing
+                                    navigateTo(AppRoute.Pairing)
                                 }
                             },
                         )
@@ -1663,7 +1702,6 @@ fun AntigravityAppRoot(
                 }
 
                 if (showDrawerLayer) {
-                    val baseScrimAlpha = if (colors.isDark) 0.62f else 0.36f
                     val scrimInteraction = remember { MutableInteractionSource() }
 
                     Box(
@@ -1672,7 +1710,7 @@ fun AntigravityAppRoot(
                             .graphicsLayer {
                                 alpha = (dragDrawerProgress ?: drawerProgress.value).coerceIn(0f, 1f)
                             }
-                            .background(Color.Black.copy(alpha = baseScrimAlpha))
+                            .background(style.glass.drawerScrimColor)
                             .testTag("sidebar-scrim")
                             .clickable(
                                 enabled = scrimClickable,
@@ -1685,7 +1723,7 @@ fun AntigravityAppRoot(
                     Surface(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(0.815f)
+                            .fillMaxWidth(0.84f)
                             .align(Alignment.CenterStart)
                             .graphicsLayer {
                                 val progress = (dragDrawerProgress ?: drawerProgress.value).coerceIn(0f, 1f)
@@ -1693,9 +1731,13 @@ fun AntigravityAppRoot(
                                 translationX = sign * drawerWidthPx * (1f - progress)
                             }
                             .testTag("sidebar-drawer"),
-                        shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
-                        color = colors.surfaceObsidian,
-                        border = BorderStroke(1.dp, colors.subtleDivider),
+                        shape = RoundedCornerShape(
+                            topEnd = style.radii.xxl28,
+                            bottomEnd = style.radii.xxl28,
+                        ),
+                        color = colors.surfaceElevated,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
                     ) {
                         AgentsSidebarDrawerContent(
                             coordinator = coordinator,
@@ -1761,6 +1803,13 @@ fun AntigravityAppRoot(
                             onOpenSettings = {
                                 closeDrawer(immediate = true)
                                 navigateTo(AppRoute.Settings)
+                            },
+                            onOpenSearch = {
+                                closeDrawer(immediate = true)
+                                if (currentRoute != AppRoute.NewConversationHome) {
+                                    navigateTo(AppRoute.NewConversationHome)
+                                }
+                                homeSearchOpenTriggerNonce += 1
                             },
                             activeHighlightCascadeId = activeChatRouteId
                                 ?: (if (coordinator.isVerificationMode) "cas-rate-limiter" else ""),
@@ -1847,7 +1896,7 @@ fun AntigravityAppRoot(
                                         } else if (result.exceptionOrNull() is dev.antigravity.shared.protocol.AntigravityRpcError.Unauthorized) {
                                             navigateTo(AppRoute.CloudRelaySignIn(relayTarget.canonicalRelayUrlString))
                                         } else if (!coordinator.connectionState.value.hasPairedBackend) {
-                                            currentRoute = AppRoute.Pairing
+                                            navigateTo(AppRoute.Pairing)
                                         }
                                     }
                                 }

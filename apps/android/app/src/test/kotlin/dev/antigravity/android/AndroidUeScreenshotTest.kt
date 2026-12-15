@@ -109,7 +109,7 @@ class AndroidUeScreenshotTest {
         capturePortraitScreen(
             scene = EsddVerifySceneCase.DISPLAY_OPTIONS,
             fileName = "UE02_DISPLAY_OPTIONS",
-            touchTargetTags = listOf("sheet-reset-btn", "btn-mark-all-read"),
+            touchTargetTags = listOf("option-group-by", "option-sort-by", "btn-mark-all-read"),
         )
     }
 
@@ -232,7 +232,7 @@ class AndroidUeScreenshotTest {
         capturePortraitScreen(
             scene = EsddVerifySceneCase.PLAN_REVIEW,
             fileName = "UE11_PLAN_REVIEW",
-            touchTargetTags = listOf("btn-plan-proceed", "btn-plan-send-comments"),
+            touchTargetTags = listOf("btn-back-from-plan", "btn-plan-proceed"),
         )
     }
 

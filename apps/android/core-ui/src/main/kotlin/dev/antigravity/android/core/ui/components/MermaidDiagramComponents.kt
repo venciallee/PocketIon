@@ -14,23 +14,21 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,17 +48,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,27 +71,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.MermaidDiagramMetadata
 import dev.antigravity.shared.markdown.MermaidDocumentBuilder
 import dev.antigravity.shared.markdown.MermaidRenderMode
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -211,6 +211,8 @@ private class MermaidJsBridge(
 private fun MermaidInteractiveWebView(
     source: String,
     isDarkMode: Boolean,
+    canvasColor: Color,
+    transparentBackground: Boolean = false,
     mode: MermaidRenderMode,
     cachedDiagram: CachedAndroidMermaidDiagram?,
     zoomCommand: AndroidMermaidZoomCommand? = null,
@@ -222,13 +224,13 @@ private fun MermaidInteractiveWebView(
     modifier: Modifier = Modifier,
 ) {
     val isInspection = LocalInspectionMode.current
-    val canvasArgb = if (isDarkMode) 0xFF0D0E12.toInt() else 0xFFFBFCFE.toInt()
+    val canvasArgb = if (transparentBackground) android.graphics.Color.TRANSPARENT else canvasColor.toArgb()
     val signature = remember(source, isDarkMode, mode) {
         "$mode|$isDarkMode|${source.length}|${source.hashCode()}"
     }
 
     if (isInspection) {
-        Box(modifier = modifier.background(Color(canvasArgb)))
+        Box(modifier = modifier.background(if (transparentBackground) Color.Transparent else canvasColor))
         return
     }
 
@@ -277,7 +279,6 @@ private fun MermaidInteractiveWebView(
                     allowFileAccessFromFileURLs = false
                     @Suppress("DEPRECATION")
                     allowUniversalAccessFromFileURLs = false
-                    // Disable native WebView zoom controls so the unified crisp-vector pinch + toolbar zoom never double-scales.
                     setSupportZoom(false)
                     builtInZoomControls = false
                     displayZoomControls = false
@@ -292,9 +293,9 @@ private fun MermaidInteractiveWebView(
                             "ready" -> {
                                 val natW = obj.optDouble("naturalWidth", 0.0)
                                 val natH = obj.optDouble("naturalHeight", 0.0)
-                                val containerH = obj.optDouble("containerHeight", 220.0)
+                                val containerH = obj.optDouble("containerHeight", 240.0)
                                     .roundToInt()
-                                    .coerceIn(148, 384)
+                                    .coerceIn(148, 340)
                                 val canScrollX = obj.optBoolean("canScrollX", false)
                                 val atRightEdge = obj.optBoolean("atRightEdge", !canScrollX)
                                 val svg = obj.optString("svg", "")
@@ -366,7 +367,6 @@ private fun MermaidInteractiveWebView(
                         if (url.startsWith(MERMAID_VIRTUAL_ORIGIN) || url == "about:blank" || url.startsWith("data:")) {
                             return null
                         }
-                        // Strict zero-CDN offline sandbox: block any external network request.
                         return WebResourceResponse(
                             "text/plain",
                             "UTF-8",
@@ -413,7 +413,8 @@ private fun MermaidInteractiveWebView(
 }
 
 /**
- * Floating bottom-right fullscreen zoom pill (`⤢ 全屏缩放` -> compact circular `⤢` after 2.8s).
+ * Floating bottom-right fullscreen expand pill (Board 079: `height 34dp`, `px 12dp`, `r17`,
+ * `tonalButtonBackground`, auto-morphs to circular `⤢` after 2.8s).
  */
 @Composable
 private fun MermaidExpandMorphPill(
@@ -422,7 +423,9 @@ private fun MermaidExpandMorphPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     var isExpanded by remember(resetToken) { mutableStateOf(true) }
 
     LaunchedEffect(resetToken) {
@@ -435,29 +438,25 @@ private fun MermaidExpandMorphPill(
         modifier = modifier
             .testTag("mermaid-expand-fullscreen-pill")
             .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = 0.84f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                animationSpec = AntigravityMotion.Springs.defaultSpatial(reducedMotion = style.reducedMotion),
             ),
         shape = CircleShape,
-        color = colors.surfaceSheet.copy(alpha = 0.90f),
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 2.dp,
+        color = colors.tonalButtonBackground,
+        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
         onClick = onClick,
     ) {
         Row(
             modifier = Modifier
-                .height(32.dp)
-                .padding(horizontal = if (isExpanded) 11.dp else 7.dp),
+                .height(34.dp)
+                .padding(horizontal = if (isExpanded) spacing.s12 else spacing.s10),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.OpenInFull,
                 contentDescription = label,
-                tint = colors.accentPeriwinkle,
-                modifier = Modifier.size(14.dp),
+                tint = colors.inkReading,
+                modifier = Modifier.size(style.iconSizes.badge),
             )
             AnimatedVisibility(
                 visible = isExpanded,
@@ -465,14 +464,11 @@ private fun MermaidExpandMorphPill(
                 exit = fadeOut() + shrinkHorizontally(),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.width(spacing.s6))
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp,
-                        ),
-                        color = colors.accentPeriwinkle,
+                        style = style.typography.eyebrow,
+                        color = colors.inkReading,
                         maxLines = 1,
                     )
                 }
@@ -482,19 +478,23 @@ private fun MermaidExpandMorphPill(
 }
 
 /**
- * Option A Mermaid Diagram Card for Android (1:1 parity with iOS `MarkdownMermaidCardView`):
- * - Offline bundled Mermaid.js rendering with subgraph, node auto-wrap & edge-label pills
- * - Readable horizontal panning for wide flowcharts + right-edge soft fade cue
- * - Auto-collapsing floating fullscreen zoom pill (`⤢ 全屏缩放` -> circular `⤢` after 2.8s)
- * - Unified fullscreen interactive zoom/pan canvas
+ * PocketIon v2 Mermaid Diagram Card (Board 079):
+ * - `r16`, `surfaceElevated`, `1dp cardBorder`
+ * - `46dp` header with Ion Blue diagram icon, `"Mermaid · N groups"`, neutral `30dp` `Code` & `Copy` pills
+ * - `surfaceObsidian` canvas with `46dp` right-edge fade mask, bottom-left horizontal scroll thumb,
+ *   and bottom-right `Expand` morphing pill
+ * - Hint footer: `"← Drag inside the card"` | `"Text stays 1:1"`
  */
 @Composable
 internal fun MermaidDiagramCard(
     source: String,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
-    val isDarkMode = isSystemInDarkTheme()
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
+    val isDarkMode = colors.isDark
     val isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -505,7 +505,7 @@ internal fun MermaidDiagramCard(
     var showCode by remember(source) { mutableStateOf(false) }
     var didCopy by remember { mutableStateOf(false) }
     var diagramHeightDp by remember(source, isDarkMode) {
-        mutableIntStateOf(cachedInitial?.containerHeightDp ?: 220)
+        mutableIntStateOf(cachedInitial?.containerHeightDp ?: 240)
     }
     var canScrollHorizontally by remember(source, isDarkMode) {
         mutableStateOf(cachedInitial?.canScrollX ?: false)
@@ -524,83 +524,88 @@ internal fun MermaidDiagramCard(
     }
     var showFullScreen by remember { mutableStateOf(false) }
 
-    val canvasColor = if (isDarkMode) Color(0xFF0D0E12) else Color(0xFFFBFCFE)
+    val canvasColor = colors.surfaceObsidian
     val displayingCode = showCode || !renderError.isNullOrEmpty()
+    val headerSubtitle = remember(metadata, isChinese) {
+        if (metadata.subgraphCount > 0) {
+            if (isChinese) "· ${metadata.subgraphCount} 分组" else "· ${metadata.subgraphCount} groups"
+        } else {
+            "· ${metadata.kind.localizedLabel(isChinese = isChinese)}"
+        }
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("mermaid-diagram-card"),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceCodeBlock,
-        border = BorderStroke(1.dp, colors.cardBorder),
+        shape = RoundedCornerShape(radii.lg16),
+        color = colors.surfaceElevated,
+        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Compact Card Header (no redundant expand icon; floating morph pill owns fullscreen)
+            // 46dp Card Header (Board 079)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceSelectionTint.copy(alpha = 0.7f))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                    .height(46.dp)
+                    .padding(start = spacing.s14, end = spacing.s8),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AccountTree,
                     contentDescription = tr("Mermaid Diagram", "Mermaid 图表"),
-                    tint = colors.accentPeriwinkle,
-                    modifier = Modifier.size(14.dp),
+                    tint = PocketIonAccentSlot.ION_BLUE.textColor(colors),
+                    modifier = Modifier.size(style.iconSizes.row),
                 )
-                Text(
-                    text = "mermaid",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = colors.accentPeriwinkle.copy(alpha = 0.12f),
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                 ) {
                     Text(
-                        text = metadata.compactBadge(isChinese = isChinese),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.5.sp,
-                        ),
-                        color = colors.accentPeriwinkle,
+                        text = "Mermaid",
+                        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.inkReading,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = headerSubtitle,
+                        style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
+                        color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
-
                 if (renderError == null) {
                     Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceElevated,
+                        shape = RoundedCornerShape(radii.attachmentChip),
+                        color = colors.surfaceWell,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .height(style.metrics.attachmentChipHeight)
+                            .clip(RoundedCornerShape(radii.attachmentChip))
                             .clickable { showCode = !showCode },
                     ) {
-                        Text(
-                            text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.inkLabel,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = spacing.s12),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
+                                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.inkReading,
+                            )
+                        }
                     }
                 }
 
                 Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceElevated,
+                    shape = RoundedCornerShape(radii.attachmentChip),
+                    color = colors.surfaceWell,
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .height(style.metrics.attachmentChipHeight)
+                        .clip(RoundedCornerShape(radii.attachmentChip))
                         .clickable {
                             clipboard.setText(AnnotatedString(source))
                             didCopy = true
@@ -611,47 +616,54 @@ internal fun MermaidDiagramCard(
                         },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = spacing.s12),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                     ) {
                         Icon(
                             imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                             contentDescription = tr("Copy", "复制"),
-                            tint = if (didCopy) colors.statusDone else colors.accentPeriwinkle,
-                            modifier = Modifier.size(12.dp),
+                            tint = if (didCopy) PocketIonAccentSlot.EMERALD.textColor(colors) else colors.inkReading,
+                            modifier = Modifier.size(style.iconSizes.inline),
                         )
                         Text(
                             text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (didCopy) colors.statusDone else colors.accentPeriwinkle,
+                            style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (didCopy) PocketIonAccentSlot.EMERALD.textColor(colors) else colors.inkReading,
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = colors.subtleDivider)
+            HorizontalDivider(
+                thickness = style.metrics.dividerThickness,
+                color = colors.subtleDivider,
+            )
 
             if (displayingCode) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceCodeBlock),
+                ) {
                     if (renderError != null) {
                         Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                            modifier = Modifier.padding(start = spacing.s12, end = spacing.s12, top = spacing.s8),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
                                 contentDescription = null,
                                 tint = colors.inkSecondary,
-                                modifier = Modifier.size(13.dp),
+                                modifier = Modifier.size(style.iconSizes.inline),
                             )
                             Text(
                                 text = tr(
                                     "Showing Mermaid source (diagram syntax couldn't be rendered)",
                                     "已回退为源码展示（当前图表语法暂无法渲染）",
                                 ),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = style.typography.bodySmall,
                                 color = colors.inkSecondary,
                             )
                         }
@@ -661,15 +673,12 @@ internal fun MermaidDiagramCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(12.dp),
+                                .padding(spacing.s12),
                         ) {
                             Text(
                                 text = source.trim(),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.5.sp,
-                                ),
-                                color = colors.inkReading,
+                                style = style.typography.mono,
+                                color = colors.inkBody,
                             )
                         }
                     }
@@ -678,12 +687,13 @@ internal fun MermaidDiagramCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(diagramHeightDp.coerceIn(148, 384).dp)
+                        .height(diagramHeightDp.coerceIn(148, 340).dp)
                         .background(canvasColor),
                 ) {
                     MermaidInteractiveWebView(
                         source = source,
                         isDarkMode = isDarkMode,
+                        canvasColor = canvasColor,
                         mode = MermaidRenderMode.INLINE_READABLE_PAN,
                         cachedDiagram = cachedDiagram,
                         onReady = { rendered ->
@@ -713,18 +723,31 @@ internal fun MermaidDiagramCard(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    // Right-edge fade mask signaling more horizontal content
+                    // Right-edge 46dp fade mask signaling horizontal overflow (Board 079)
                     if (canScrollHorizontally && !atRightEdge && !isRendering) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .fillMaxHeight()
-                                .width(34.dp)
+                                .width(46.dp)
                                 .background(
                                     Brush.horizontalGradient(
-                                        colors = listOf(Color.Transparent, canvasColor.copy(alpha = 0.92f)),
+                                        colors = listOf(Color.Transparent, canvasColor),
                                     ),
                                 ),
+                        )
+                    }
+
+                    // Bottom-left subtle horizontal scroll cue thumb (Board 079)
+                    if (canScrollHorizontally && !isRendering) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = spacing.s10, bottom = spacing.s6)
+                                .width(120.dp)
+                                .height(spacing.s4)
+                                .clip(RoundedCornerShape(radii.xs4))
+                                .background(colors.inkReading.copy(alpha = 0.28f)),
                         )
                     }
 
@@ -736,15 +759,11 @@ internal fun MermaidDiagramCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accentPeriwinkle,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
+                            Spacer(modifier = Modifier.width(spacing.s8))
                             Text(
                                 text = tr("Rendering diagram…", "正在渲染流程图…"),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = style.typography.secondary,
                                 color = colors.inkSecondary,
                             )
                         }
@@ -757,7 +776,29 @@ internal fun MermaidDiagramCard(
                             onClick = { showFullScreen = true },
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(end = 10.dp, bottom = 10.dp),
+                                .padding(end = spacing.s10, bottom = spacing.s12),
+                        )
+                    }
+                }
+
+                // Bottom pan-hint footer (Board 079: "← Drag inside the card" | "Text stays 1:1")
+                if (canScrollHorizontally && !isRendering) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.s14, vertical = spacing.s8),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = tr("← Drag inside the card", "← 在卡片内左右拖动"),
+                            style = style.typography.bodySmall,
+                            color = colors.inkSecondary,
+                        )
+                        Text(
+                            text = tr("Text stays 1:1", "文字保持 1:1 清晰"),
+                            style = style.typography.bodySmall,
+                            color = colors.inkSecondary,
                         )
                     }
                 }
@@ -775,6 +816,12 @@ internal fun MermaidDiagramCard(
     }
 }
 
+/**
+ * PocketIon v2 Mermaid Fullscreen Interactive Canvas (Board 080):
+ * - `surfaceCodeBlock` background with subtle `18dp` radial dot grid.
+ * - `64dp` M3 top bar (`×` Close | `"Diagram"` | `"Code"` pill | Copy icon button).
+ * - Floating bottom `48dp` pill (`−` | `125%` mono | `+` | divider | `Fit`).
+ */
 @Composable
 private fun MermaidFullScreenDialog(
     source: String,
@@ -782,9 +829,10 @@ private fun MermaidFullScreenDialog(
     cachedDiagram: CachedAndroidMermaidDiagram?,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
-    val isDarkMode = isSystemInDarkTheme()
-    val isChinese = LocalAppLanguage.current == AppLanguage.ZH_HANS
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val isDarkMode = colors.isDark
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
@@ -796,7 +844,8 @@ private fun MermaidFullScreenDialog(
     var activeCached by remember { mutableStateOf(cachedDiagram) }
     var renderError by remember { mutableStateOf<String?>(null) }
 
-    val canvasColor = if (isDarkMode) Color(0xFF0D0E12) else Color(0xFFFBFCFE)
+    val canvasColor = colors.surfaceCodeBlock
+    val dotColor = colors.inkReading.copy(alpha = if (isDarkMode) 0.07f else 0.08f)
     val zoomPercentText = "${(currentZoom * 100.0).roundToInt()}%"
 
     fun dispatchZoom(action: AndroidMermaidZoomAction) {
@@ -806,10 +855,15 @@ private fun MermaidFullScreenDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("mermaid-fullscreen-dialog"),
             color = canvasColor,
         ) {
             Column(
@@ -818,53 +872,45 @@ private fun MermaidFullScreenDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                // Top Bar
+                // 64dp Top App Bar (Board 080: × | Diagram | Code | Copy)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.surfaceCard)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .height(style.metrics.minTouchTarget + spacing.s16)
+                        .background(canvasColor)
+                        .padding(horizontal = spacing.s4),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                 ) {
+                    PocketIonTopBarIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = tr("Done", "完成"),
+                        onClick = onDismiss,
+                        tint = colors.inkReading,
+                        iconSize = style.iconSizes.androidBar,
+                    )
+
                     Text(
-                        text = "Mermaid ${metadata.kind.localizedLabel(isChinese = isChinese)}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        text = tr("Diagram", "流程图"),
+                        style = style.typography.titleLarge,
                         color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    if (!showCode && renderError == null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surfaceElevated,
-                        ) {
-                            Text(
-                                text = zoomPercentText,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = colors.inkSecondary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
 
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    TextButton(
+                    PocketIonTextActionButton(
+                        text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
                         onClick = { showCode = !showCode },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = if (showCode) tr("Diagram", "图表") else tr("Code", "源码"),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.inkLabel,
-                        )
-                    }
+                        size = PocketIonButtonSize.SMALL_40,
+                        tint = colors.inkReading,
+                    )
 
-                    TextButton(
+                    PocketIonTopBarIconButton(
+                        icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
+                        tint = if (didCopy) PocketIonAccentSlot.EMERALD.textColor(colors) else colors.inkReading,
+                        iconSize = style.iconSizes.composer,
                         onClick = {
                             clipboard.setText(AnnotatedString(source))
                             didCopy = true
@@ -873,28 +919,8 @@ private fun MermaidFullScreenDialog(
                                 didCopy = false
                             }
                         },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (didCopy) colors.statusDone else colors.accentPeriwinkle,
-                        )
-                    }
-
-                    TextButton(
-                        onClick = onDismiss,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = tr("Done", "完成"),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.accentPeriwinkle,
-                        )
-                    }
+                    )
                 }
-
-                HorizontalDivider(color = colors.subtleDivider)
 
                 Box(
                     modifier = Modifier
@@ -902,6 +928,27 @@ private fun MermaidFullScreenDialog(
                         .fillMaxWidth()
                         .background(canvasColor),
                 ) {
+                    // Subtle 18dp canvas dot grid (Board 080)
+                    if (!showCode && renderError == null) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val stepPx = 18.dp.toPx()
+                            val dotRadius = 1.dp.toPx()
+                            var y = stepPx / 2f
+                            while (y < size.height) {
+                                var x = stepPx / 2f
+                                while (x < size.width) {
+                                    drawCircle(
+                                        color = dotColor,
+                                        radius = dotRadius,
+                                        center = Offset(x, y),
+                                    )
+                                    x += stepPx
+                                }
+                                y += stepPx
+                            }
+                        }
+                    }
+
                     if (showCode || renderError != null) {
                         SelectionContainer {
                             Box(
@@ -909,15 +956,12 @@ private fun MermaidFullScreenDialog(
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(16.dp),
+                                    .padding(spacing.s16),
                             ) {
                                 Text(
                                     text = source,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 13.sp,
-                                    ),
-                                    color = colors.inkReading,
+                                    style = style.typography.mono,
+                                    color = colors.inkBody,
                                 )
                             }
                         }
@@ -925,6 +969,8 @@ private fun MermaidFullScreenDialog(
                         MermaidInteractiveWebView(
                             source = source,
                             isDarkMode = isDarkMode,
+                            canvasColor = canvasColor,
+                            transparentBackground = true,
                             mode = MermaidRenderMode.FULLSCREEN_INTERACTIVE,
                             cachedDiagram = activeCached,
                             zoomCommand = zoomCommand,
@@ -940,24 +986,25 @@ private fun MermaidFullScreenDialog(
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        // Floating Material 3 Bottom Zoom Toolbar (`−` | `适配` | `100%` | `+`)
+                        // Floating 48dp Bottom Zoom Pill (Board 080: − | 125% | + | divider | Fit)
                         Surface(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 18.dp),
+                                .padding(bottom = spacing.s24),
                             shape = CircleShape,
-                            color = colors.surfaceSheet.copy(alpha = 0.92f),
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                            shadowElevation = 4.dp,
+                            color = colors.tonalButtonBackground,
+                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                modifier = Modifier
+                                    .height(style.metrics.minTouchTarget)
+                                    .padding(horizontal = spacing.s6),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s2),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(style.metrics.buttonSmallHeight)
                                         .clip(CircleShape)
                                         .clickable { dispatchZoom(AndroidMermaidZoomAction.ZOOM_OUT) },
                                     contentAlignment = Alignment.Center,
@@ -966,45 +1013,30 @@ private fun MermaidFullScreenDialog(
                                         imageVector = Icons.Rounded.Remove,
                                         contentDescription = tr("Zoom Out", "缩小"),
                                         tint = colors.inkReading,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = colors.surfaceElevated,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { dispatchZoom(AndroidMermaidZoomAction.FIT) },
-                                ) {
-                                    Text(
-                                        text = tr("Fit", "适配"),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkReading,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        modifier = Modifier.size(style.iconSizes.row),
                                     )
                                 }
 
                                 Box(
                                     modifier = Modifier
+                                        .widthIn(min = 52.dp)
+                                        .defaultMinSize(minHeight = style.metrics.buttonSmallHeight)
                                         .clip(CircleShape)
                                         .clickable { dispatchZoom(AndroidMermaidZoomAction.RESET_100) }
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        .padding(horizontal = spacing.s6),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "100%",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = colors.accentPeriwinkle,
+                                        text = zoomPercentText,
+                                        style = style.typography.mono,
+                                        color = colors.inkReading,
+                                        textAlign = TextAlign.Center,
                                     )
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(style.metrics.buttonSmallHeight)
                                         .clip(CircleShape)
                                         .clickable { dispatchZoom(AndroidMermaidZoomAction.ZOOM_IN) },
                                     contentAlignment = Alignment.Center,
@@ -1013,7 +1045,30 @@ private fun MermaidFullScreenDialog(
                                         imageVector = Icons.Rounded.Add,
                                         contentDescription = tr("Zoom In", "放大"),
                                         tint = colors.inkReading,
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(style.iconSizes.row),
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = spacing.s4)
+                                        .width(style.metrics.dividerThickness)
+                                        .height(22.dp)
+                                        .background(colors.cardBorder),
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .height(style.metrics.toolbarPillHeight)
+                                        .clip(CircleShape)
+                                        .clickable { dispatchZoom(AndroidMermaidZoomAction.FIT) }
+                                        .padding(horizontal = spacing.s14),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = tr("Fit", "适配"),
+                                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.inkReading,
                                     )
                                 }
                             }

@@ -1,11 +1,9 @@
 package dev.antigravity.android.ui.pairing
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Size
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,10 +18,13 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,16 +32,17 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,22 +52,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +71,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -83,24 +80,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -111,8 +114,19 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.RemoteHostInstance
 import java.util.Locale
@@ -121,12 +135,21 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Native CameraX + ML Kit QR scanner dialog with continuous autofocus, tap-to-focus/expose,
- * pinch-to-zoom, 1x/2x zoom toggle, flashlight toggle, gallery QR decoding, clipboard paste,
- * and manual link fallback — maintaining 1:1 UX parity with iOS `RemoteControlQRScannerSheet`.
+ * PocketIon v2 Android QR Scanner Bottom Sheet (UE Board 016):
+ * - Tall M3 edge-to-edge modal sheet (`Pair via QR Code` + trailing `48dp` Close)
+ * - `330dp r28` CameraX + ML Kit viewfinder with crisp `200dp` 4-corner white brackets,
+ *   animated horizontal scanline (Reduce Motion aware), native tap-to-focus & pinch-to-zoom,
+ *   and bottom floating `40dp` glass Torch (BL) & Choose from Photos (BR) controls
+ * - Left-aligned instruction copy, `72dp r20` Android 16 `"Paste link instead"` action card
+ *   (expanding inline manual URL entry on tap, auto-expanded when camera is unavailable), and
+ *   honest device-only credentials footer
+ * - Gallery QR bitmap loading dispatched off the Main Thread (`Dispatchers.IO`).
  */
 @Composable
 fun RemoteControlQrScannerDialog(
@@ -134,9 +157,14 @@ fun RemoteControlQrScannerDialog(
     onSubmitLink: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
+    val reducedMotion = style.reducedMotion
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val isChinese = LocalAppLanguage.current.isChinese
 
     var linkText by rememberSaveable { mutableStateOf(initialValue) }
@@ -158,13 +186,8 @@ fun RemoteControlQrScannerDialog(
     var cameraUnavailableReason by remember { mutableStateOf<String?>(null) }
     var didRequestCameraPermission by remember { mutableStateOf(false) }
 
-    var currentZoomRatio by remember { mutableFloatStateOf(1f) }
-    var maxZoomRatio by remember { mutableFloatStateOf(2f) }
     var hasFlashUnit by remember { mutableStateOf(false) }
     var isTorchEnabled by remember { mutableStateOf(false) }
-    var requestedZoomRatio by remember { mutableStateOf<Float?>(null) }
-    var requestedZoomNonce by remember { mutableIntStateOf(0) }
-    var requestedRefocusNonce by remember { mutableIntStateOf(0) }
 
     var lastRejectedValue by remember { mutableStateOf<String?>(null) }
     var lastRejectedAtMs by remember { mutableLongStateOf(0L) }
@@ -217,30 +240,42 @@ fun RemoteControlQrScannerDialog(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        decodeQrFromGalleryUri(
-            context = context,
-            uri = uri,
-            onDecoded = { payloads ->
-                val matching = payloads.firstOrNull(::isRecognizedAntigravityQrPayload)
-                val target = matching ?: payloads.firstOrNull()
-                if (target != null) {
-                    handleDetectedQr(target)
-                } else {
-                    scannerErrorMessage = if (isChinese) {
-                        "所选图片中未检测到二维码。"
-                    } else {
-                        "No QR code found in the selected image."
-                    }
-                }
-            },
-            onError = {
+        scope.launch {
+            val inputImage = withContext(Dispatchers.IO) {
+                runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
+            }
+            if (inputImage == null) {
                 scannerErrorMessage = if (isChinese) {
                     "无法读取所选图片中的二维码。"
                 } else {
                     "Could not decode QR code from the selected image."
                 }
-            },
-        )
+                return@launch
+            }
+            decodeQrFromInputImage(
+                inputImage = inputImage,
+                onDecoded = { payloads ->
+                    val matching = payloads.firstOrNull(::isRecognizedAntigravityQrPayload)
+                    val target = matching ?: payloads.firstOrNull()
+                    if (target != null) {
+                        handleDetectedQr(target)
+                    } else {
+                        scannerErrorMessage = if (isChinese) {
+                            "所选图片中未检测到二维码。"
+                        } else {
+                            "No QR code found in the selected image."
+                        }
+                    }
+                },
+                onError = {
+                    scannerErrorMessage = if (isChinese) {
+                        "无法读取所选图片中的二维码。"
+                    } else {
+                        "Could not decode QR code from the selected image."
+                    }
+                },
+            )
+        }
     }
 
     LaunchedEffect(hasCameraFeature, cameraPermissionGranted) {
@@ -251,337 +286,221 @@ fun RemoteControlQrScannerDialog(
     }
 
     val isCameraActive = hasCameraFeature && cameraPermissionGranted && cameraUnavailableReason == null
+    var showManualLinkInput by rememberSaveable(isCameraActive) { mutableStateOf(!isCameraActive) }
 
-    BackHandler(onBack = onDismiss)
+    val instructionCopy = if (isChinese) {
+        buildAnnotatedString {
+            append("在电脑上打开 Antigravity → ")
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkReading)) {
+                append("远程控制")
+            }
+            append("，将相机对准二维码。")
+        }
+    } else {
+        buildAnnotatedString {
+            append("On your computer, open Antigravity → ")
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkReading)) {
+                append("Remote Control")
+            }
+            append(" and point the camera at its QR code.")
+        }
+    }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (colors.isDark) 0.62f else 0.34f))
-                .clickable(onClick = onDismiss),
-        )
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 10.dp)
-                .pointerInput(Unit) { detectTapGestures {} }
-                .testTag("dialog-remote-control-link"),
-            shape = RoundedCornerShape(28.dp),
-            color = colors.surfaceSheet,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            shadowElevation = if (colors.isDark) 16.dp else 12.dp,
-        ) {
-            Column(
+    PocketIonModalSheet(
+        title = tr("Pair via QR Code", "扫码配对"),
+        onDismiss = onDismiss,
+        sheetModifier = Modifier
+            .fillMaxHeight(0.93f)
+            .testTag("dialog-remote-control-link"),
+        showCloseButton = true,
+        contentPadding = PaddingValues(
+            start = spacing.s12,
+            end = spacing.s12,
+            bottom = spacing.s24,
+        ),
+        footer = {
+            Text(
+                text = tr(
+                    "Pairing stores credentials on this device only. You can revoke access from Remote Control.",
+                    "配对凭据仅保存在本机，可随时在电脑端远程控制中撤销。",
+                ),
+                style = style.typography.secondary,
+                color = colors.inkSecondary,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp)
-                    .padding(top = 12.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = spacing.s8),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(spacing.s14),
+        ) {
+            // Board 016: 330dp r28 Viewfinder Card (live CameraX OR clean radial fallback)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (isCameraActive) 330.dp else 210.dp)
+                    .clip(RoundedCornerShape(radii.xxl28))
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(colors.surfacePopover, colors.surfaceCodeBlock),
+                        ),
+                    )
+                    .testTag("qr-camera-viewfinder"),
+                contentAlignment = Alignment.Center,
             ) {
-                // Drag indicator handle
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(colors.sheetHandle),
-                )
+                if (isCameraActive) {
+                    CameraXQrPreviewView(
+                        isTorchEnabled = isTorchEnabled,
+                        onQrDetected = { raw -> handleDetectedQr(raw) },
+                        onCameraUnavailable = { reason ->
+                            cameraUnavailableReason = reason
+                            isTorchEnabled = false
+                            hasFlashUnit = false
+                        },
+                        onCapabilitiesChanged = { _, _, flashAvailable ->
+                            hasFlashUnit = flashAvailable
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
 
-                // Header Row: Circular Close · Concise Title
+                    QrViewfinderReticle(
+                        animated = !reducedMotion,
+                        modifier = Modifier.size(200.dp),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .padding(horizontal = spacing.s20)
+                            .padding(bottom = spacing.s24),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(spacing.s6),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            tint = colors.inkReading,
+                            modifier = Modifier.size(spacing.s32),
+                        )
+                        Text(
+                            text = tr("Camera preview unavailable", "相机预览不可用"),
+                            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.inkReading,
+                        )
+                        Text(
+                            text = cameraUnavailableReason ?: tr(
+                                "Grant camera access to scan directly, pick a QR screenshot from Photos, or paste the link below.",
+                                "授予相机权限即可直接扫码，或从相册选择二维码截图、在下方粘贴链接。",
+                            ),
+                            style = style.typography.bodySmall,
+                            color = colors.inkSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (hasCameraFeature && !cameraPermissionGranted) {
+                            PocketIonTextActionButton(
+                                text = tr("Enable Camera", "启用相机"),
+                                onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                                tint = colors.slotIonBlueText,
+                                modifier = Modifier.testTag("btn-enable-qr-camera"),
+                            )
+                        }
+                    }
+                }
+
+                // Floating Bottom-Left Torch & Bottom-Right Photos Glass Controls (Board 016)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(spacing.s12),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Surface(
-                        onClick = onDismiss,
-                        shape = CircleShape,
-                        color = colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = tr("Cancel", "取消"),
-                                tint = colors.inkReading,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = tr("Scan QR Code", "扫描二维码"),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 16.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = colors.inkReading,
-                    )
-
-                    Spacer(modifier = Modifier.size(38.dp))
-                }
-
-                // Viewfinder Card (Live CameraX with Autofocus OR Clean Fallback)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isCameraActive) 340.dp else 190.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(colors.canvasObsidian)
-                        .border(1.dp, colors.cardBorder, RoundedCornerShape(24.dp))
-                        .testTag("qr-camera-viewfinder"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isCameraActive) {
-                        CameraXQrPreviewView(
-                            isTorchEnabled = isTorchEnabled,
-                            requestedZoomRatio = requestedZoomRatio,
-                            requestedZoomNonce = requestedZoomNonce,
-                            requestedRefocusNonce = requestedRefocusNonce,
-                            onQrDetected = { raw -> handleDetectedQr(raw) },
-                            onCameraUnavailable = { reason ->
-                                cameraUnavailableReason = reason
-                                isTorchEnabled = false
-                                hasFlashUnit = false
-                            },
-                            onCapabilitiesChanged = { zoom, maxZoom, flashAvailable ->
-                                currentZoomRatio = zoom
-                                maxZoomRatio = maxZoom
-                                hasFlashUnit = flashAvailable
-                            },
-                            modifier = Modifier.fillMaxSize(),
+                    if (isCameraActive && hasFlashUnit) {
+                        QrViewfinderGlassButton(
+                            icon = if (isTorchEnabled) Icons.Rounded.FlashlightOn else Icons.Rounded.Bolt,
+                            contentDescription = tr("Toggle flashlight", "开关手电筒"),
+                            active = isTorchEnabled,
+                            onClick = { isTorchEnabled = !isTorchEnabled },
+                            modifier = Modifier.testTag("btn-qr-torch-toggle"),
                         )
-
-                        // Modern 4-Corner Periwinkle Viewfinder Brackets
-                        val reticleColor = colors.accentPeriwinkle.copy(alpha = 0.92f)
-                        Canvas(modifier = Modifier.size(200.dp)) {
-                            val len = 28.dp.toPx()
-                            val r = 16.dp.toPx()
-                            val w = size.width
-                            val h = size.height
-                            val stroke = Stroke(
-                                width = 3.5.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round,
-                            )
-                            val cornersPath = Path().apply {
-                                // Top-left
-                                moveTo(0f, len)
-                                lineTo(0f, r)
-                                arcTo(Rect(0f, 0f, r * 2f, r * 2f), 180f, 90f, false)
-                                lineTo(len, 0f)
-                                // Top-right
-                                moveTo(w - len, 0f)
-                                lineTo(w - r, 0f)
-                                arcTo(Rect(w - r * 2f, 0f, w, r * 2f), 270f, 90f, false)
-                                lineTo(w, len)
-                                // Bottom-right
-                                moveTo(w, h - len)
-                                lineTo(w, h - r)
-                                arcTo(Rect(w - r * 2f, h - r * 2f, w, h), 0f, 90f, false)
-                                lineTo(w - len, h)
-                                // Bottom-left
-                                moveTo(len, h)
-                                lineTo(r, h)
-                                arcTo(Rect(0f, h - r * 2f, r * 2f, h), 90f, 90f, false)
-                                lineTo(0f, h - len)
-                            }
-                            drawPath(path = cornersPath, color = reticleColor, style = stroke)
-                        }
-
-                        // Floating Bottom Controls: Zoom · AF Refocus · Torch
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            if (maxZoomRatio > 1.15f) {
-                                Surface(
-                                    onClick = {
-                                        requestedZoomRatio = nextQuickZoomRatio(currentZoomRatio, maxZoomRatio)
-                                        requestedZoomNonce += 1
-                                    },
-                                    shape = RoundedCornerShape(100.dp),
-                                    color = Color.Black.copy(alpha = 0.58f),
-                                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
-                                    modifier = Modifier.testTag("btn-qr-zoom-toggle"),
-                                ) {
-                                    Text(
-                                        text = formatQrZoomLabel(currentZoomRatio),
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.5.sp,
-                                        ),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    )
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.width(1.dp))
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Surface(
-                                    onClick = { requestedRefocusNonce += 1 },
-                                    shape = RoundedCornerShape(100.dp),
-                                    color = Color.Black.copy(alpha = 0.58f),
-                                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
-                                    modifier = Modifier.testTag("btn-qr-refocus"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CenterFocusStrong,
-                                            contentDescription = tr("Refocus camera", "重新对焦"),
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = tr("AF", "对焦"),
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 12.sp,
-                                            ),
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
-
-                                if (hasFlashUnit) {
-                                    Surface(
-                                        onClick = { isTorchEnabled = !isTorchEnabled },
-                                        shape = CircleShape,
-                                        color = if (isTorchEnabled) colors.accentPeriwinkle else Color.Black.copy(alpha = 0.58f),
-                                        border = if (isTorchEnabled) null else BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .testTag("btn-qr-torch-toggle"),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (isTorchEnabled) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
-                                                contentDescription = tr("Toggle flashlight", "开关手电筒"),
-                                                tint = if (isTorchEnabled) colors.inkOnPrimaryCta else Color.White,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     } else {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.QrCodeScanner,
-                                contentDescription = null,
-                                tint = colors.accentPeriwinkle,
-                                modifier = Modifier.size(40.dp),
-                            )
-                            Text(
-                                text = tr("Camera Preview Unavailable", "相机预览不可用"),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.inkReading,
-                            )
-                            Text(
-                                text = cameraUnavailableReason ?: tr(
-                                    "Grant camera access to scan directly, pick a QR screenshot from Photos, or paste the link below.",
-                                    "授予相机权限即可直接扫码，或从相册选择二维码截图、在下方粘贴链接。",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                            if (hasCameraFeature && !cameraPermissionGranted) {
-                                TextButton(
-                                    onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
-                                    modifier = Modifier.testTag("btn-enable-qr-camera"),
-                                ) {
-                                    Text(tr("Enable Camera", "启用相机"), color = colors.accentPeriwinkle)
-                                }
-                            }
-                        }
+                        Spacer(modifier = Modifier.width(1.dp))
                     }
-                }
 
-                Text(
-                    text = tr(
-                        "Antigravity → Remote Control",
-                        "电脑端 Antigravity → 远程控制",
-                    ),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = colors.inkSecondary,
-                    textAlign = TextAlign.Center,
-                )
-
-                val displayError = scannerErrorMessage
-                if (!displayError.isNullOrBlank()) {
-                    Text(
-                        text = displayError,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = colors.statusWaiting,
-                        textAlign = TextAlign.Center,
+                    QrViewfinderGlassButton(
+                        icon = Icons.Rounded.PhotoLibrary,
+                        contentDescription = tr("Choose from Photos", "从相册选择"),
+                        active = false,
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        modifier = Modifier.testTag("btn-qr-pick-photo"),
                     )
                 }
+            }
 
-                // Pure Capsule CTA: Choose from Photos
-                OutlinedButton(
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
+            // Board 016: Left-aligned instructional copy with bold Remote Control
+            Text(
+                text = instructionCopy,
+                style = style.typography.bodyMedium.copy(
+                    fontSize = 14.5.sp,
+                    lineHeight = 21.sp,
+                ),
+                color = colors.inkBody,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.s4),
+            )
+
+            val displayError = scannerErrorMessage
+            if (!displayError.isNullOrBlank()) {
+                Text(
+                    text = displayError,
+                    style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = colors.slotAmberText,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("btn-qr-pick-photo"),
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = colors.surfaceCard,
-                        contentColor = colors.inkReading,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = tr("Choose from Photos", "从相册选择"),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                }
+                        .padding(horizontal = spacing.s4),
+                )
+            }
 
-                // Fallback Link Input (only when camera isn't live; hidden when camera is active)
-                if (!isCameraActive) {
+            // Board 016 + Board 005: 72dp r20 M3 "Paste link instead" action card
+            PocketIonListRow(
+                title = tr("Paste link instead", "改为粘贴链接"),
+                subtitle = "antigravity.google/r/…",
+                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                segmentPosition = PocketIonSegmentedPosition.SINGLE,
+                containerColor = if (colors.isDark) colors.surfacePopover else colors.surfaceCard,
+                showChevron = !showManualLinkInput,
+                onClick = { showManualLinkInput = !showManualLinkInput },
+                leadingContent = {
+                    PocketIonLeadingIconBox(
+                        icon = Icons.Rounded.Link,
+                        slot = PocketIonAccentSlot.NEUTRAL,
+                    )
+                },
+            )
+
+            // Expandable inline link entry (auto-expanded when camera is unavailable)
+            AnimatedVisibility(
+                visible = showManualLinkInput,
+                enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, reducedMotion),
+                exit = AntigravityMotion.Disclosure.collapseExitTransition(reducedMotion),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.s2),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                ) {
                     OutlinedTextField(
                         value = linkText,
                         onValueChange = { linkText = it },
@@ -591,40 +510,171 @@ fun RemoteControlQrScannerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("input-remote-control-link"),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            color = colors.inkReading,
-                        ),
-                        shape = RoundedCornerShape(16.dp),
+                        textStyle = style.typography.mono.copy(color = colors.inkReading),
+                        shape = RoundedCornerShape(radii.lg16),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = colors.surfaceInput,
                             unfocusedContainerColor = colors.surfaceInput,
-                            focusedBorderColor = colors.accentPeriwinkle,
+                            focusedBorderColor = colors.slotIonBlue,
                             unfocusedBorderColor = colors.cardBorder,
+                            focusedTextColor = colors.inkReading,
+                            unfocusedTextColor = colors.inkReading,
                         ),
                     )
 
-                    Button(
+                    PocketIonPrimaryButton(
+                        text = tr("Connect", "连接"),
                         onClick = { onSubmitLink(linkText.trim()) },
                         enabled = linkText.trim().isNotEmpty(),
+                        size = PocketIonButtonSize.REGULAR_48,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("btn-submit-remote-link"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentPeriwinkle,
-                            contentColor = colors.inkOnPrimaryCta,
-                        ),
-                    ) {
-                        Text(
-                            text = tr("Connect", "连接"),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                    }
+                    )
                 }
             }
         }
+    }
+}
+
+/**
+ * Crisp 4-corner white reticle (`200dp`, `38dp` arms, `4dp` stroke, `r16`) with subtle horizontal
+ * scanline sweep matching Board 016 (static centered line under Reduce Motion).
+ */
+@Composable
+private fun QrViewfinderReticle(
+    animated: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val scanProgress = if (animated) {
+        val transition = rememberInfiniteTransition(label = "qrReticleScanline")
+        val value by transition.animateFloat(
+            initialValue = 0.22f,
+            targetValue = 0.78f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 2200,
+                    easing = AntigravityMotion.EaseInOutEasing,
+                ),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "qrReticleScanlineY",
+        )
+        value
+    } else {
+        0.5f
+    }
+
+    val bracketColor = Color.White.copy(alpha = 0.96f)
+    val glowColor = Color.White.copy(alpha = 0.28f)
+
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val len = 38.dp.toPx()
+        val r = 16.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(
+            width = 4.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+        val cornersPath = Path().apply {
+            // Top-left
+            moveTo(0f, len)
+            lineTo(0f, r)
+            arcTo(Rect(0f, 0f, r * 2f, r * 2f), 180f, 90f, false)
+            lineTo(len, 0f)
+            // Top-right
+            moveTo(w - len, 0f)
+            lineTo(w - r, 0f)
+            arcTo(Rect(w - r * 2f, 0f, w, r * 2f), 270f, 90f, false)
+            lineTo(w, len)
+            // Bottom-right
+            moveTo(w, h - len)
+            lineTo(w, h - r)
+            arcTo(Rect(w - r * 2f, h - r * 2f, w, h), 0f, 90f, false)
+            lineTo(w - len, h)
+            // Bottom-left
+            moveTo(len, h)
+            lineTo(r, h)
+            arcTo(Rect(0f, h - r * 2f, r * 2f, h), 90f, 90f, false)
+            lineTo(0f, h - len)
+        }
+        drawPath(path = cornersPath, color = bracketColor, style = stroke)
+
+        val insetX = 26.dp.toPx()
+        val scanY = h * scanProgress
+        drawLine(
+            color = glowColor,
+            start = Offset(insetX, scanY),
+            end = Offset(w - insetX, scanY),
+            strokeWidth = 6.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = bracketColor,
+            start = Offset(insetX, scanY),
+            end = Offset(w - insetX, scanY),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/**
+ * `40dp` circular floating glass viewfinder button (`48dp` interactive target) for Torch & Photos
+ * matching Board 016.
+ */
+@Composable
+private fun QrViewfinderGlassButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val glass = style.glass
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val backgroundModifier = if (active) {
+        Modifier.background(colors.monochromeCtaBackground, CircleShape)
+    } else {
+        Modifier
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(glass.controlTopFill, glass.controlBottomFill),
+                ),
+                shape = CircleShape,
+            )
+            .border(style.metrics.dividerThickness, glass.controlBorder, CircleShape)
+    }
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(style.metrics.buttonSmallHeight)
+            .clip(CircleShape)
+            .then(backgroundModifier)
+            .antigravityTactilePress(interactionSource = interactionSource)
+            .semantics {
+                this.contentDescription = contentDescription
+                this.role = Role.Button
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (active) colors.monochromeCtaForeground else Color.White,
+            modifier = Modifier.size(style.iconSizes.row),
+        )
     }
 }
 
@@ -632,15 +682,13 @@ fun RemoteControlQrScannerDialog(
 @Composable
 private fun CameraXQrPreviewView(
     isTorchEnabled: Boolean,
-    requestedZoomRatio: Float?,
-    requestedZoomNonce: Int,
-    requestedRefocusNonce: Int,
     onQrDetected: (String) -> Boolean,
     onCameraUnavailable: (String) -> Unit,
     onCapabilitiesChanged: (currentZoom: Float, maxZoom: Float, hasFlashUnit: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
@@ -657,7 +705,6 @@ private fun CameraXQrPreviewView(
     var currentZoomRatio by remember { mutableFloatStateOf(1f) }
     var minZoomRatio by remember { mutableFloatStateOf(1f) }
     var maxZoomRatio by remember { mutableFloatStateOf(2f) }
-    var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var focusRingCenter by remember { mutableStateOf<Offset?>(null) }
     var focusRingPulseNonce by remember { mutableIntStateOf(0) }
     val userManuallyAdjustedZoom = remember { AtomicBoolean(false) }
@@ -836,27 +883,6 @@ private fun CameraXQrPreviewView(
         }
     }
 
-    // Apply programmatic zoom pill taps
-    LaunchedEffect(requestedZoomNonce) {
-        if (requestedZoomNonce > 0) {
-            val target = requestedZoomRatio ?: return@LaunchedEffect
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            applyZoom(target, isUserInitiated = true)
-        }
-    }
-
-    // Apply programmatic AF button taps
-    LaunchedEffect(requestedRefocusNonce) {
-        if (requestedRefocusNonce > 0 && viewSize.width > 0 && viewSize.height > 0) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            triggerFocusAndExposure(
-                x = viewSize.width / 2f,
-                y = viewSize.height / 2f,
-                showRing = true,
-            )
-        }
-    }
-
     // Focus ring scale + fade animation
     val ringScale = remember { Animatable(1.35f) }
     val ringAlpha = remember { Animatable(0f) }
@@ -872,7 +898,6 @@ private fun CameraXQrPreviewView(
 
     Box(
         modifier = modifier
-            .onSizeChanged { viewSize = it }
             .pointerInput(boundCamera) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -918,26 +943,20 @@ private fun CameraXQrPreviewView(
                         alpha = ringAlpha.value
                     }
                     .border(
-                        width = 2.dp,
-                        color = colors.accentPeriwinkle,
-                        shape = RoundedCornerShape(14.dp),
+                        width = style.iconSizes.strokeWidth,
+                        color = colors.slotIonBlue,
+                        shape = RoundedCornerShape(style.radii.iconCapsule),
                     ),
             )
         }
     }
 }
 
-private fun decodeQrFromGalleryUri(
-    context: Context,
-    uri: Uri,
+private fun decodeQrFromInputImage(
+    inputImage: InputImage,
     onDecoded: (List<String>) -> Unit,
     onError: () -> Unit,
 ) {
-    val inputImage = runCatching { InputImage.fromFilePath(context, uri) }.getOrNull()
-    if (inputImage == null) {
-        onError()
-        return
-    }
     val scanner = BarcodeScanning.getClient(
         BarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)

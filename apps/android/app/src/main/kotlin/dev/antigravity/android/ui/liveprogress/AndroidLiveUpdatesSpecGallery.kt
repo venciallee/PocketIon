@@ -1,14 +1,12 @@
 package dev.antigravity.android.ui.liveprogress
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,534 +19,492 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Terminal
-import dev.antigravity.android.core.platform.R as PlatformR
-import dev.antigravity.android.core.ui.components.AntigravityBrandStatusGlyph
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.PocketIonBrandMark
+import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.LiveProgressAgentSummary
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
 
-private val ShadeCanvas = Color(0xFF0A0A0C)
-private val ShadeCard = Color(0xFF1A1B1F)
-private val ShadeAmberCard = Color(0xFF252016)
-private val ShadePillDark = Color(0xFF26272D)
-private val ShadeAmberPillDark = Color(0xFF363026)
-private val ShadeCodeBg = Color(0xFF14120F)
-private val RunningBlue = Color(0xFF8DB8FF)
-private val WaitingAmber = Color(0xFFF2B866)
-private val DoneGreen = Color(0xFF6FD8A6)
-private val ErrorCoral = Color(0xFFF07167)
-private val InkPrimary = Color(0xFFF2F2F5)
-private val InkSecondary = Color(0xFF9C9CA6)
-private val InkDarkButton = Color(0xFF0A0E17)
-private val TrackInactive = Color(0xFF2D2E35)
-
 /**
- * UE13_LIVE_ACTIVITY_SPEC (`and-live-update.png`): Native Android 16 Notification Shade
- * showcasing `NotificationCompat.ProgressStyle` 7-segment Live Update, Amber biometric
- * approval card (`Deny` / `Allow` / `Reply`), Cloud 5-segment progress notification,
- * Completed diff review card, and bottom `Manage` / `Clear all` controls.
+ * Board 142 (`142_Android_16_Live_Updates.html` / `v2-and-live-updates.png`):
+ * Android 16 Lock Screen Live Updates surface showcasing:
+ * - Promoted Status Bar Chip (open-ring mark + amber gap dot + mono step count, 1x pulse)
+ * - Lock Screen clock & date
+ * - Waiting approval Live Update card (public version: zero command text, 7-segment ProgressStyle
+ *   bar with amber current step, neutral tonal Deny + monochrome Fingerprint Allow + Open)
+ * - Running Cloud Live Update card (5-segment ProgressStyle bar)
+ * - Compact completed row (`Done` in emerald + file count + timestamp)
  */
 @Composable
 fun AndroidLiveUpdatesSpecGallery(
     snapshot: LiveProgressSnapshot = defaultLiveProgressSpecSnapshot(),
     modifier: Modifier = Modifier,
 ) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
+    val type = style.typography
+    val reducedMotion = style.reducedMotion
+
+    val chipScale = remember { Animatable(1f) }
+    LaunchedEffect(reducedMotion) {
+        if (!reducedMotion) {
+            chipScale.snapTo(1f)
+            chipScale.animateTo(
+                targetValue = 1f,
+                animationSpec = AntigravityMotion.LiveUpdate.oneShotChipPulseSpec(reducedMotion = false),
+            )
+        }
+    }
+
+    val totalSteps = snapshot.totalSteps.coerceIn(1, 7)
+    val completedSteps = snapshot.currentStepIndex.coerceIn(0, totalSteps)
+    val waitingStepNumber = (completedSteps + 1).coerceAtMost(totalSteps)
+    val hostName = snapshot.hostName.ifBlank { "MacBook Pro" }
+    val primaryTitle = remember(snapshot.cascadeTitle) {
+        val raw = snapshot.cascadeTitle.trim()
+        when {
+            raw.isEmpty() -> "Add rate limiter"
+            raw.length > 22 && raw.startsWith("Add rate limiter", ignoreCase = true) -> "Add rate limiter"
+            else -> raw
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ShadeCanvas)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(colors.surfaceElevated, colors.canvasObsidian),
+                ),
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 20.dp)
             .testTag("android-live-updates-shade"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. Running Android 16 ProgressStyle Card
-        Surface(
+        // 1. Android 16 Promoted Status Bar Chip + Time
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("live-card-running"),
-            shape = RoundedCornerShape(24.dp),
-            color = ShadeCard,
+                .padding(horizontal = spacing.s20, vertical = spacing.s14),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .height(spacing.s28)
+                    .graphicsLayer {
+                        scaleX = chipScale.value
+                        scaleY = chipScale.value
+                    }
+                    .testTag("live-status-chip"),
+                shape = RoundedCornerShape(radii.iconCapsule),
+                color = colors.tonalButtonBackground,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.padding(start = spacing.s6, end = spacing.s10),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF23324D),
-                        modifier = Modifier.size(24.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            AntigravityBrandStatusGlyph(
-                                iconResId = PlatformR.drawable.ic_stat_brand,
-                                tint = RunningBlue,
-                                size = 15.dp,
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Agents · ${snapshot.workspaceName} · now",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                        color = InkSecondary,
-                        modifier = Modifier.weight(1f),
+                    PocketIonBrandMark(
+                        size = style.iconSizes.row,
+                        tint = colors.brandRingStroke,
+                        status = PocketIonBrandMarkStatus.NEEDS_YOU,
+                        dotKnockoutColor = colors.canvasObsidian,
                     )
                     Text(
-                        text = formatElapsedMinSec(snapshot.elapsedSeconds.coerceAtLeast(161)),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.5.sp,
-                        ),
-                        color = RunningBlue,
+                        text = "$completedSteps/$totalSteps",
+                        style = type.monoEmphasis,
+                        color = colors.inkReading,
+                        maxLines = 1,
                     )
                 }
+            }
 
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = snapshot.cascadeTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = InkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "Running go test ./internal/...",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.5.sp,
-                        ),
-                        color = InkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            Text(
+                text = "9:41",
+                style = type.monoEmphasis,
+                color = colors.inkReading,
+                maxLines = 1,
+            )
+        }
 
-                // 7-Segment Android 16 ProgressStyle bar with circular tracker badge
-                Box(
+        // 2. Lock Screen Clock & Date Header
+        Spacer(modifier = Modifier.height(spacing.s16))
+        Text(
+            text = "9:41",
+            style = type.headlineMedium.copy(
+                fontSize = 64.sp,
+                lineHeight = 72.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = (-1.2).sp,
+            ),
+            color = colors.inkReading,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(spacing.s4))
+        Text(
+            text = "Tuesday, 15 December",
+            style = type.bodyMedium,
+            color = colors.inkSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(spacing.s28))
+
+        // 3. Lock Screen Live Update Notification Stack (3 neutral cards, zero raw command text)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s12),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+        ) {
+            // Card 1: Waiting Approval ("Needs you") — Public Lock Screen Version
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("live-card-approval"),
+                shape = RoundedCornerShape(radii.drawer),
+                color = colors.surfaceWell,
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(24.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val completed = snapshot.currentStepIndex.coerceIn(1, 7)
-                        for (i in 0 until 7) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(100.dp))
-                                    .background(if (i < completed) RunningBlue else TrackInactive),
-                            )
-                        }
-                    }
-                    // Tracker circle at segment 4 boundary
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Spacer(modifier = Modifier.weight(0.50f))
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFFEAF1FF),
-                            modifier = Modifier.size(22.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                AntigravityBrandStatusGlyph(
-                                    iconResId = PlatformR.drawable.ic_stat_brand,
-                                    tint = InkDarkButton,
-                                    size = 14.dp,
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.weight(0.42f))
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = ShadePillDark,
-                        modifier = Modifier.testTag("live-action-stop"),
-                    ) {
-                        Text(
-                            text = "Stop",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
-                            color = InkPrimary,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = ShadePillDark,
-                        modifier = Modifier.testTag("live-action-open"),
-                    ) {
-                        Text(
-                            text = "Open",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
-                            color = InkPrimary,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Amber Biometric Approval Card (`Run this command?`)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("live-card-approval"),
-            shape = RoundedCornerShape(24.dp),
-            color = ShadeAmberCard,
-            border = BorderStroke(1.dp, WaitingAmber.copy(alpha = 0.18f)),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = WaitingAmber.copy(alpha = 0.16f),
-                        modifier = Modifier.size(24.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Terminal,
-                                contentDescription = null,
-                                tint = WaitingAmber,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Agents · Needs approval",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                        color = WaitingAmber.copy(alpha = 0.85f),
+                    NotificationHeaderRow(
+                        meta = "PocketIon · $hostName · now",
                     )
-                }
 
-                Text(
-                    text = "Run this command?",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = InkPrimary,
-                )
-
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = ShadeCodeBg,
-                ) {
-                    Text(
-                        text = snapshot.pendingApprovalCommand ?: "vegeta attack -rate=2000/s -duration=30s",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                        ),
-                        color = InkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = ShadeAmberPillDark,
-                        modifier = Modifier.testTag("live-action-deny"),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
                         Text(
-                            text = "Deny",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
-                            color = InkPrimary,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
-                        )
-                    }
-
-                    Button(
-                        onClick = {},
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 42.dp)
-                            .testTag("live-action-allow"),
-                        shape = RoundedCornerShape(100.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = WaitingAmber,
-                            contentColor = InkDarkButton,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                    ) {
-                        Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Allow", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold))
-                    }
-
-                    TextButton(onClick = {}) {
-                        Text(
-                            text = "Reply",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
-                            color = WaitingAmber.copy(alpha = 0.88f),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Compact Cloud VM 5-Segment Card (`Dark mode for settings page`)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("live-card-cloud"),
-            shape = RoundedCornerShape(22.dp),
-            color = ShadeCard,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 15.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color(0xFF23324D),
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Cloud,
-                                contentDescription = null,
-                                tint = RunningBlue,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Dark mode for settings page",
-                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold),
-                            color = InkPrimary,
+                            text = "$primaryTitle · needs you",
+                            style = type.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.inkReading,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Cloud · step 2 of 5",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                            color = InkSecondary,
+                            text = "Run a command? · step $waitingStepNumber of $totalSteps",
+                            style = type.bodyMedium,
+                            color = colors.inkBody,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = "12:04",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = InkSecondary,
-                    )
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    for (i in 0 until 5) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(100.dp))
-                                .background(if (i < 2) RunningBlue else TrackInactive),
+                    LiveUpdateSegmentBar(
+                        totalSegments = totalSteps,
+                        completedSegments = completedSteps,
+                        waitingSegmentIndex = completedSteps.takeIf { it < totalSteps },
+                    )
+
+                    Row(
+                        modifier = Modifier.padding(top = spacing.s2),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                    ) {
+                        PocketIonSecondaryButton(
+                            text = "Deny",
+                            onClick = {},
+                            size = PocketIonButtonSize.SMALL_40,
+                            modifier = Modifier.testTag("live-action-deny"),
+                        )
+                        PocketIonPrimaryButton(
+                            text = "Allow",
+                            onClick = {},
+                            size = PocketIonButtonSize.SMALL_40,
+                            leadingIcon = Icons.Rounded.Fingerprint,
+                            modifier = Modifier.testTag("live-action-allow"),
+                        )
+                        PocketIonTextActionButton(
+                            text = "Open",
+                            onClick = {},
+                            size = PocketIonButtonSize.SMALL_40,
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.testTag("live-action-open"),
                         )
                     }
                 }
             }
-        }
 
-        // 4. Completed Card (`Upgrade to Go 1.25` + `Review`)
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("live-card-done"),
-            shape = RoundedCornerShape(22.dp),
-            color = ShadeCard,
-        ) {
-            Row(
+            // Card 2: Running Cloud Live Update (5-segment ProgressStyle)
+            // Outer wrapper retains `live-card-running` tag for backward test compatibility alongside `live-card-cloud`.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .testTag("live-card-running"),
             ) {
                 Surface(
-                    shape = CircleShape,
-                    color = Color(0xFF183125),
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live-card-cloud"),
+                    shape = RoundedCornerShape(radii.drawer),
+                    color = colors.surfaceWell,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = DoneGreen,
-                            modifier = Modifier.size(16.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                    ) {
+                        NotificationHeaderRow(
+                            meta = "PocketIon · $hostName · 2m",
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
+                            Text(
+                                text = "Dark mode for settings",
+                                style = type.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.inkReading,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Cloud · 2 of 5 done · 1:12",
+                                style = type.bodyMedium,
+                                color = colors.inkBody,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        LiveUpdateSegmentBar(
+                            totalSegments = 5,
+                            completedSegments = 2,
+                            waitingSegmentIndex = null,
                         )
                     }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Upgrade to Go 1.25",
-                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold),
-                        color = InkPrimary,
-                    )
+            }
+
+            // Card 3: Compact Completed Notification Row
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("live-card-done"),
+                shape = RoundedCornerShape(radii.drawer),
+                color = colors.surfaceWell,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.s16, vertical = spacing.s12),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+                ) {
+                    NotificationMiniBrandCircle()
                     Text(
                         text = buildAnnotatedString {
-                            withStyle(SpanStyle(color = InkSecondary)) { append("Done · 6 files ") }
-                            withStyle(SpanStyle(color = DoneGreen, fontFamily = FontFamily.Monospace)) { append("+42 ") }
-                            withStyle(SpanStyle(color = ErrorCoral, fontFamily = FontFamily.Monospace)) { append("-31") }
+                            withStyle(SpanStyle(color = colors.inkReading)) { append("Fix flaky test · ") }
+                            withStyle(SpanStyle(color = colors.statusDone)) { append("Done") }
+                            withStyle(SpanStyle(color = colors.inkReading)) { append(" · 2 files") }
                         },
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
+                        style = type.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                Surface(
-                    shape = RoundedCornerShape(100.dp),
-                    color = ShadePillDark,
-                    modifier = Modifier.testTag("live-action-review"),
-                ) {
                     Text(
-                        text = "Review",
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                        color = InkPrimary,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        text = "12m",
+                        style = type.bodySmall,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
                     )
                 }
             }
         }
 
-        // Bottom Android Notification Shade Footer: Manage | Clear all
-        Row(
+        Spacer(modifier = Modifier.height(spacing.s32))
+
+        // 4. Board 142 Lock Screen Spec Footnotes
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = spacing.s16, vertical = spacing.s16),
+            verticalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {
-            Surface(
-                shape = RoundedCornerShape(100.dp),
-                color = ShadeCard,
-            ) {
-                Text(
-                    text = "Manage",
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp),
-                    color = InkPrimary,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            Surface(
-                shape = RoundedCornerShape(100.dp),
-                color = ShadeCard,
-            ) {
-                Text(
-                    text = "Clear all",
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp),
-                    color = InkPrimary,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                )
-            }
+            LiveSpecFootnote(
+                lead = "Status chip",
+                detail = " — ring + step, amber dot at the gap when it needs you. Pulses once (scale 1 → 1.06 → 1).",
+            )
+            LiveSpecFootnote(
+                lead = "ProgressStyle",
+                detail = " — one segment per plan step; the current step is amber only while it waits for you.",
+            )
+            LiveSpecFootnote(
+                lead = "Lock screen",
+                detail = " shows the public version — no command text; Allow needs unlock (fingerprint / PIN) before it reaches the host.",
+            )
         }
     }
 }
 
-private fun formatElapsedMinSec(seconds: Int): String {
-    val mins = seconds / 60
-    val rem = seconds % 60
-    return "$mins:${rem.toString().padStart(2, '0')}"
+@Composable
+private fun NotificationHeaderRow(meta: String) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
+    ) {
+        NotificationMiniBrandCircle()
+        Text(
+            text = meta,
+            style = style.typography.bodySmall,
+            color = colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowUp,
+            contentDescription = null,
+            tint = colors.inkSecondary,
+            modifier = Modifier.size(style.spacing.s14),
+        )
+    }
+}
+
+@Composable
+private fun NotificationMiniBrandCircle() {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Box(
+        modifier = Modifier
+            .size(style.spacing.s20)
+            .clip(CircleShape)
+            .background(colors.tonalButtonBackground),
+        contentAlignment = Alignment.Center,
+    ) {
+        PocketIonBrandMark(
+            size = style.iconSizes.inline,
+            tint = colors.inkReading,
+            status = PocketIonBrandMarkStatus.NONE,
+        )
+    }
+}
+
+@Composable
+private fun LiveUpdateSegmentBar(
+    totalSegments: Int,
+    completedSegments: Int,
+    waitingSegmentIndex: Int?,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(style.metrics.progressSegmentGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (i in 0 until totalSegments) {
+            val segmentColor = when {
+                i < completedSegments -> colors.statusRunning
+                waitingSegmentIndex != null && i == waitingSegmentIndex -> colors.statusWaiting
+                else -> colors.tonalButtonBackground
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(style.spacing.s6)
+                    .clip(RoundedCornerShape(style.radii.xs4))
+                    .background(segmentColor),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveSpecFootnote(
+    lead: String,
+    detail: String,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.inkReading, fontWeight = FontWeight.SemiBold)) {
+                append(lead)
+            }
+            withStyle(SpanStyle(color = colors.inkSecondary)) {
+                append(detail)
+            }
+        },
+        style = style.typography.bodySmall,
+    )
 }
 
 fun defaultLiveProgressSpecSnapshot(): LiveProgressSnapshot = LiveProgressSnapshot(
     cascadeId = "cas-rate-limiter",
-    cascadeTitle = "Add rate limiter to /transfers",
+    cascadeTitle = "Add rate limiter",
     hostName = "MacBook Pro",
     workspaceName = "ledger-svc",
     branchName = "main",
-    phase = LiveProgressPhase.RUNNING,
+    phase = LiveProgressPhase.WAITING_APPROVAL,
     currentStepIndex = 4,
     totalSteps = 7,
-    activeToolAction = "go test ./internal/...",
+    activeToolAction = "Run a command?",
     pendingApprovalCommand = "vegeta attack -rate=2000/s -duration=30s",
     elapsedSeconds = 161,
     additions = 128,
     deletions = 14,
+    waitingTaskCount = 1,
+    runningTaskCount = 1,
+    completedTaskCount = 1,
     multiAgentItems = listOf(
         LiveProgressAgentSummary(
             id = "cas-rate-limiter",
-            title = "Add rate limiter to /transfers",
-            subtitle = "ledger-svc · MacBook Pro",
-            phase = LiveProgressPhase.RUNNING,
-            trailingLabel = "4/7",
+            title = "Add rate limiter",
+            subtitle = "Needs approval",
+            phase = LiveProgressPhase.WAITING_APPROVAL,
+            trailingLabel = "Review",
         ),
         LiveProgressAgentSummary(
             id = "cas-dark-mode-cloud",
-            title = "Dark mode for settings page",
-            subtitle = "web-console · Cloud",
+            title = "Dark mode for settings",
+            subtitle = "2/5 · Cloud",
             phase = LiveProgressPhase.RUNNING,
             trailingLabel = "2/5",
         ),
         LiveProgressAgentSummary(
-            id = "cas-upgrade-go",
-            title = "Upgrade to Go 1.25",
-            subtitle = "ledger-svc · MacBook Pro",
+            id = "cas-fix-flaky-test",
+            title = "Fix flaky test",
+            subtitle = "Done",
             phase = LiveProgressPhase.COMPLETED,
-            trailingLabel = "+42 -31",
+            trailingLabel = "Done",
         ),
     ),
 )

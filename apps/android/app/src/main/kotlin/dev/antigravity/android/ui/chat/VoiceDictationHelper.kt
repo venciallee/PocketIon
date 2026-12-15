@@ -35,10 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.VoiceDictationDraftSession
 import dev.antigravity.shared.model.VoiceDictationLanguage
@@ -98,6 +97,22 @@ class VoiceDictationController(
     var lastDetectedLocaleTag: String? by mutableStateOf(
         prefs.getString(KEY_LAST_DETECTED_LOCALE, null)?.trim()?.takeIf { it.isNotEmpty() },
     )
+        private set
+
+    /** Pre-dictation draft text already present in the composer when voice capture started. */
+    var preDictationDraftPrefix: String by mutableStateOf("")
+        private set
+
+    /** Confirmed speech transcript recognized so far during the active dictation session. */
+    var confirmedTranscript: String by mutableStateOf("")
+        private set
+
+    /** Live tentative (unfinalized) trailing transcript shown in secondary ink (Board 060). */
+    var tentativeTranscript: String by mutableStateOf("")
+        private set
+
+    /** Monotonic [SystemClock.elapsedRealtime] when the current recording session started (`0:07` timer). */
+    var recordingStartedElapsedMs: Long? by mutableStateOf(null)
         private set
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -208,6 +223,10 @@ class VoiceDictationController(
         errorMessage = null
         lastTranscript = ""
         pendingPrefix = existingDraft
+        preDictationDraftPrefix = existingDraft
+        confirmedTranscript = ""
+        tentativeTranscript = ""
+        recordingStartedElapsedMs = SystemClock.elapsedRealtime()
         activeDraftSessionId = draftSession.beginSession(existingDraft)
         pendingAppLanguage = appLanguage
         pendingContextTextHint = contextTextHint ?: existingDraft.takeIf { it.isNotBlank() }
@@ -280,6 +299,10 @@ class VoiceDictationController(
         isFinalizingKeepDraft = false
         lastTranscript = ""
         pendingPrefix = ""
+        preDictationDraftPrefix = ""
+        confirmedTranscript = ""
+        tentativeTranscript = ""
+        recordingStartedElapsedMs = null
         pendingOnDraftUpdated = null
         pendingSendCallback = null
         runOnMainThread {
@@ -303,6 +326,10 @@ class VoiceDictationController(
         isFinalizingKeepDraft = false
         lastTranscript = ""
         pendingPrefix = ""
+        preDictationDraftPrefix = ""
+        confirmedTranscript = ""
+        tentativeTranscript = ""
+        recordingStartedElapsedMs = null
         pendingOnDraftUpdated = null
         pendingSendCallback = null
         runOnMainThread {
@@ -428,11 +455,18 @@ class VoiceDictationController(
         draftSessionId: Long,
         transcript: String,
         onUpdate: ((String) -> Unit)?,
+        isFinalResult: Boolean = false,
+        explicitUnstableTail: String? = null,
     ): Boolean {
         if (generation != sessionGeneration) return false
         val merged = draftSession.applyTranscript(sessionId = draftSessionId, transcript = transcript)
             ?: return false
         lastTranscript = draftSession.latestTranscript
+        updateConfirmedAndTentativeSplit(
+            latest = lastTranscript,
+            isFinalResult = isFinalResult,
+            explicitUnstableTail = explicitUnstableTail,
+        )
         isApplyingTranscriptUpdate = true
         try {
             onUpdate?.invoke(merged)
@@ -440,6 +474,63 @@ class VoiceDictationController(
             isApplyingTranscriptUpdate = false
         }
         return true
+    }
+
+    private fun updateConfirmedAndTentativeSplit(
+        latest: String,
+        isFinalResult: Boolean,
+        explicitUnstableTail: String?,
+    ) {
+        if (latest.isEmpty()) {
+            confirmedTranscript = ""
+            tentativeTranscript = ""
+            return
+        }
+        if (isFinalResult) {
+            confirmedTranscript = latest
+            tentativeTranscript = ""
+            return
+        }
+        val unstable = explicitUnstableTail?.trim().orEmpty()
+        if (unstable.isNotEmpty() && latest.endsWith(unstable)) {
+            confirmedTranscript = latest.removeSuffix(unstable)
+            tentativeTranscript = unstable
+            return
+        }
+        // Preserve already-confirmed prefix if latest extends it; otherwise hold trailing 1-3 words
+        // as tentative so Board 060 visually distinguishes settled text from live streaming words.
+        val previousConfirmed = confirmedTranscript
+        val boundaryIndex = findTentativeSplitIndex(latest, previousConfirmed)
+        confirmedTranscript = latest.substring(0, boundaryIndex)
+        tentativeTranscript = latest.substring(boundaryIndex)
+    }
+
+    private fun findTentativeSplitIndex(latest: String, previousConfirmed: String): Int {
+        // Space-delimited languages (English, etc.)
+        val spaceIndices = ArrayList<Int>()
+        for (i in latest.indices) {
+            if (latest[i].isWhitespace()) spaceIndices.add(i)
+        }
+        if (spaceIndices.size >= 3) {
+            val splitAtSpace = spaceIndices[spaceIndices.size - 2] + 1
+            val floor = if (previousConfirmed.isNotEmpty() && latest.startsWith(previousConfirmed)) {
+                previousConfirmed.length
+            } else {
+                0
+            }
+            return maxOf(floor, splitAtSpace).coerceIn(0, latest.length)
+        }
+        // CJK / non-space scripts: keep trailing 4 chars tentative once length > 6
+        if (spaceIndices.isEmpty() && latest.length > 6) {
+            val split = (latest.length - 4).coerceAtLeast(0)
+            val floor = if (previousConfirmed.isNotEmpty() && latest.startsWith(previousConfirmed)) {
+                previousConfirmed.length
+            } else {
+                0
+            }
+            return maxOf(floor, split).coerceIn(0, latest.length)
+        }
+        return 0
     }
 
     internal fun pushRmsDbForTest(rmsDb: Float) {
@@ -469,6 +560,10 @@ class VoiceDictationController(
         waveformSamples = VoiceWaveformNormalizer.initialSamples()
         lastTranscript = ""
         pendingPrefix = existingDraft
+        preDictationDraftPrefix = existingDraft
+        confirmedTranscript = ""
+        tentativeTranscript = ""
+        recordingStartedElapsedMs = SystemClock.elapsedRealtime()
         pendingOnDraftUpdated = onDraftUpdated
         pendingSendCallback = null
         isStarting = false
@@ -680,6 +775,9 @@ class VoiceDictationController(
                         if (generation != sessionGeneration) return
                         isStarting = false
                         isRecording = true
+                        if (recordingStartedElapsedMs == null) {
+                            recordingStartedElapsedMs = SystemClock.elapsedRealtime()
+                        }
                     }
 
                     override fun onBeginningOfSpeech() = Unit
@@ -778,6 +876,7 @@ class VoiceDictationController(
                                 draftSessionId = draftSessionId,
                                 transcript = text,
                                 onUpdate = onUpdate,
+                                isFinalResult = true,
                             )
                         }
                         if (isFinishingForSend) {
@@ -790,12 +889,15 @@ class VoiceDictationController(
                     override fun onPartialResults(partialResults: Bundle?) {
                         if (generation != sessionGeneration) return
                         val text = extractBestTranscript(partialResults)
+                        val unstableTail = extractUnstableTail(partialResults)
                         if (!text.isNullOrBlank()) {
                             dispatchTranscriptUpdate(
                                 generation = generation,
                                 draftSessionId = draftSessionId,
                                 transcript = text,
                                 onUpdate = onUpdate,
+                                isFinalResult = false,
+                                explicitUnstableTail = unstableTail,
                             )
                         }
                     }
@@ -844,9 +946,16 @@ class VoiceDictationController(
     }
 
     companion object {
+        private const val EXTRA_UNSTABLE_TEXT = "android.speech.extra.UNSTABLE_TEXT"
+
         internal fun extractBestTranscript(bundle: Bundle?): String? {
             val matches = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             return matches?.firstOrNull { it.isNotBlank() }?.trim()
+        }
+
+        internal fun extractUnstableTail(bundle: Bundle?): String? {
+            val unstable = bundle?.getStringArrayList(EXTRA_UNSTABLE_TEXT)
+            return unstable?.firstOrNull { it.isNotBlank() }?.trim()
         }
 
         internal fun isBenignSpeechError(code: Int): Boolean =
@@ -919,20 +1028,24 @@ internal fun VoiceLanguageDropdownMenu(
     onDismiss: () -> Unit,
     onSelect: (VoiceDictationLanguage) -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val appLanguage = LocalAppLanguage.current
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        containerColor = colors.surfaceCard,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(style.radii.lg16),
+        containerColor = colors.surfacePopover,
     ) {
         VoiceDictationLanguage.entries.forEach { option ->
             DropdownMenuItem(
                 text = {
                     Text(
                         text = option.localizedTitle(appLanguage),
+                        style = style.typography.rowTitle.copy(
+                            fontWeight = if (option == selectedLanguage) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
                         color = colors.inkReading,
-                        fontWeight = if (option == selectedLanguage) FontWeight.SemiBold else FontWeight.Normal,
                     )
                 },
                 trailingIcon = if (option == selectedLanguage) {
@@ -940,8 +1053,8 @@ internal fun VoiceLanguageDropdownMenu(
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = null,
-                            tint = colors.accentPeriwinkle,
-                            modifier = Modifier.size(16.dp),
+                            tint = colors.slotIonBlue,
+                            modifier = Modifier.size(style.iconSizes.inline),
                         )
                     }
                 } else {
