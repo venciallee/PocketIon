@@ -1,6 +1,6 @@
 ---
 name: platform-native-ui
-description: Guide PocketIon UI, interaction, material, and motion development across iOS (iOS 26+ Liquid Glass, iOS 18–25 Standard Materials) and Android (Android 16+ Material 3 Expressive, Android 12–15 Material 3 / Material You, Android 10–11 Material 2) using version-adaptive design tokens, spring physics, and shared primitives.
+description: Guide PocketIon UI, interaction, capsule-first geometry, material, and motion development across iOS (iOS 26+ Liquid Glass, iOS 18–25 Standard Materials) and Android (Android 16+ Material 3 Expressive, Android 12–15 Material 3 / Material You, Android 10–11 Material 2) using version-adaptive design tokens, spring physics, and shared primitives.
 ---
 
 # Platform-Native UI, Materials & Motion Skill
@@ -18,6 +18,11 @@ Use this skill whenever building or refactoring screens, drawers, sheets, dialog
 3. **Reuse Existing Primitives & Extension Safety**:
    - Read `apps/ios/SharedUI/DesignSystem/` and `apps/android/core-ui/` directly before creating UI primitives; business screens must consume semantic surface, sheet, and motion tokens instead of scattering `#available(...)`, `Build.VERSION.SDK_INT`, or raw spring/tween literals. For brand icons and marks, reuse the SSOT primitives in `apps/ios/SharedUI/Brand/` and `apps/android/core-ui/` instead of ad-hoc assets (follow `.agents/skills/brand-identity/SKILL.md`).
    - Because `apps/ios/SharedUI/DesignSystem/` is also compiled into `PocketIonLiveActivity` and `PocketIonShare`, never call `UIApplication.shared` inside `SharedUI/DesignSystem/`. Keep `apps/ios/Packages/AntigravityData` pure Swift 6 with zero UIKit/SwiftUI imports.
+4. **Capsule-First Visual Language (Primary Signature Style)**:
+   - Adopt full-pill capsule geometry (`Capsule()` on iOS / `RoundedCornerShape(100.dp)` on Android) as PocketIon's primary contour across interactive chrome and icon carriers — keeping surfaces calm, cohesive, and immediately recognizable across iOS and Android:
+     - **Row Icon Badges**: Frame leading icons in `34×28pt/dp` semantic-tinted capsules (`12–14%` accent or locked status fill) carrying single-tone SF Symbols / Material Rounded glyphs or the SSOT monochrome brand mark (avoid colorful emoji or bare unframed icons in grouped lists).
+     - **Actions, Pills & Chips**: Use capsule pills for primary/destructive full-width CTAs (`minHeight: 48pt/dp`), floating/top-bar quick actions (e.g., `Scan QR`), host/permission/filter selectors, status & version badges, and composer prompt capsules — always preserving `≥ 44pt` (iOS) / `48dp` (Android) accessible touch targets.
+     - **Grouped List Rhythm**: Pair capsule iconography with solid grouped cards (`18pt/dp` continuous corners), uniform `54pt/dp` rows, inset hairline dividers aligned past the leading icon capsule (`~59pt/dp`), and focused subpages instead of multi-screen inline sprawl.
 
 ## 2. OS Version Design Language Intent
 
