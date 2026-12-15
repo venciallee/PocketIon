@@ -188,36 +188,41 @@ public enum DeviceGroupingHelper {
 /// Quick status filter category for the sidebar status summary bar & collapsed project indicators
 /// (parity with KMP `SidebarQuickStatusFilter`).
 public enum SidebarQuickStatusFilter: String, Sendable, Equatable, Hashable, CaseIterable {
+    case failed
     case running
     case waiting
     case unreadDone
 }
 
-/// Aggregated counts of running, waiting-confirmation, and unread-completed conversations
+/// Aggregated counts of failed-send, running, waiting-confirmation, and unread-completed conversations
 /// for a sidebar project/section or the global sidebar status summary bar.
 public struct SidebarTaskStatusCounts: Sendable, Equatable, Hashable {
     public let runningCount: Int
     public let waitingCount: Int
     public let unreadDoneCount: Int
+    public let failedCount: Int
 
     public static let empty = SidebarTaskStatusCounts()
 
     public init(
         runningCount: Int = 0,
         waitingCount: Int = 0,
-        unreadDoneCount: Int = 0
+        unreadDoneCount: Int = 0,
+        failedCount: Int = 0
     ) {
         self.runningCount = runningCount
         self.waitingCount = waitingCount
         self.unreadDoneCount = unreadDoneCount
+        self.failedCount = failedCount
     }
 
     public var hasAny: Bool {
-        runningCount > 0 || waitingCount > 0 || unreadDoneCount > 0
+        failedCount > 0 || runningCount > 0 || waitingCount > 0 || unreadDoneCount > 0
     }
 
     public func count(for filter: SidebarQuickStatusFilter) -> Int {
         switch filter {
+        case .failed: return failedCount
         case .running: return runningCount
         case .waiting: return waitingCount
         case .unreadDone: return unreadDoneCount
@@ -228,12 +233,13 @@ public struct SidebarTaskStatusCounts: Sendable, Equatable, Hashable {
         SidebarTaskStatusCounts(
             runningCount: lhs.runningCount + rhs.runningCount,
             waitingCount: lhs.waitingCount + rhs.waitingCount,
-            unreadDoneCount: lhs.unreadDoneCount + rhs.unreadDoneCount
+            unreadDoneCount: lhs.unreadDoneCount + rhs.unreadDoneCount,
+            failedCount: lhs.failedCount + rhs.failedCount
         )
     }
 }
 
-/// Shared pure-Swift helper for classifying and counting running, waiting-confirmation,
+/// Shared pure-Swift helper for classifying and counting failed-send, running, waiting-confirmation,
 /// and unread-completed conversations in sidebar headers (parity with KMP `SidebarTaskStatusHelper`).
 public enum SidebarTaskStatusHelper {
     public static func classifyConversation(
@@ -243,7 +249,8 @@ public enum SidebarTaskStatusHelper {
         hasFailedSend: Bool = false,
         isRetryingSend: Bool = false
     ) -> SidebarQuickStatusFilter? {
-        if hasFailedSend || isRetryingSend { return nil }
+        if hasFailedSend { return .failed }
+        if isRetryingSend { return nil }
         if hasPendingInteraction || status == .waiting || status == .blocked {
             return .waiting
         }
@@ -308,6 +315,7 @@ public enum SidebarTaskStatusHelper {
         failedCascadeIds: Set<String> = [],
         retryingCascadeIds: Set<String> = []
     ) -> SidebarTaskStatusCounts {
+        var failed = 0
         var running = 0
         var waiting = 0
         var unreadDone = 0
@@ -319,6 +327,7 @@ public enum SidebarTaskStatusHelper {
                 hasFailedSend: failedCascadeIds.contains(summary.cascadeId),
                 isRetryingSend: retryingCascadeIds.contains(summary.cascadeId)
             ) {
+            case .failed: failed += 1
             case .running: running += 1
             case .waiting: waiting += 1
             case .unreadDone: unreadDone += 1
@@ -328,7 +337,8 @@ public enum SidebarTaskStatusHelper {
         return SidebarTaskStatusCounts(
             runningCount: running,
             waitingCount: waiting,
-            unreadDoneCount: unreadDone
+            unreadDoneCount: unreadDone,
+            failedCount: failed
         )
     }
 

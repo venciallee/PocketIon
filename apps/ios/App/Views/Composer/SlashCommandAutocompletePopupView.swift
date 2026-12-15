@@ -19,7 +19,6 @@ public struct SlashCommandAutocompletePopupView: View {
     public var onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var measuredContentHeight: CGFloat = 0
 
     public init(
         commands: [SlashCommandItem],
@@ -37,33 +36,32 @@ public struct SlashCommandAutocompletePopupView: View {
         self.onDismiss = onDismiss
     }
 
-    private var actionCommands: [SlashCommandItem] {
-        commands.filter { !$0.isSkillSection }
-    }
-
-    private var skillCommands: [SlashCommandItem] {
-        commands.filter { $0.isSkillSection }
-    }
-
-    private var firstCommandId: String? {
-        actionCommands.first?.id ?? skillCommands.first?.id
-    }
-
-    private var estimatedContentHeight: CGFloat {
+    private func estimatedContentHeight(actionCount: Int, skillCount: Int) -> CGFloat {
+        // Vertical ScrollView padding (12pt) + section headers + 52pt per row + 2pt spacing.
         var total: CGFloat = 14
-        if !actionCommands.isEmpty {
+        var itemCount = 0
+        if actionCount > 0 {
             total += 28
-            total += CGFloat(actionCommands.count) * 52
+            total += CGFloat(actionCount) * 52
+            itemCount += 1 + actionCount
         }
-        if !skillCommands.isEmpty {
-            total += !actionCommands.isEmpty ? 34 : 28
-            total += CGFloat(skillCommands.count) * 52
+        if skillCount > 0 {
+            if actionCount > 0 {
+                total += 9
+                itemCount += 1
+            }
+            total += 28
+            total += CGFloat(skillCount) * 52
+            itemCount += 1 + skillCount
+        }
+        if itemCount > 1 {
+            total += CGFloat(itemCount - 1) * PocketIonSpacing.s2
         }
         return max(72, total)
     }
 
-    private var resolvedScrollHeight: CGFloat {
-        let desired = measuredContentHeight > 1 ? measuredContentHeight : estimatedContentHeight
+    private func resolvedScrollHeight(actionCount: Int, skillCount: Int) -> CGFloat {
+        let desired = estimatedContentHeight(actionCount: actionCount, skillCount: skillCount)
         return min(desired, max(72, maxHeight))
     }
 
@@ -81,8 +79,16 @@ public struct SlashCommandAutocompletePopupView: View {
     }
 
     public var body: some View {
+        let actionCommands = commands.filter { !$0.isSkillSection }
+        let skillCommands = commands.filter { $0.isSkillSection }
+        let firstCommandId = actionCommands.first?.id ?? skillCommands.first?.id
+        let scrollHeight = resolvedScrollHeight(
+            actionCount: actionCommands.count,
+            skillCount: skillCommands.count
+        )
+
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+            LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                 if !actionCommands.isEmpty {
                     sectionHeader(
                         language.t("Commands", "快捷指令"),
@@ -108,13 +114,8 @@ public struct SlashCommandAutocompletePopupView: View {
                 }
             }
             .padding(PocketIonSpacing.s6)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
-                    measuredContentHeight = newHeight
-                }
-            }
         }
-        .frame(height: resolvedScrollHeight)
+        .frame(height: scrollHeight)
         .antigravitySoftVerticalScrollEdges()
         .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.menu)
         .accessibilityElement(children: .contain)

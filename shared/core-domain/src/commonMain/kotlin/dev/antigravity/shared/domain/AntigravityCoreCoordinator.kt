@@ -2205,6 +2205,7 @@ public class AntigravityCoreCoordinator(
                     totalLengthHint = maxOf(effectiveKnownCount, CascadeStep.coveredStepExtent(combined)),
                     isSnapshotComplete = serverIgnoredOffset || (combined.firstOrNull()?.stepIndex ?: 0) == 0,
                 )
+                chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                 val merged = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { combined }
                 if ((merged.firstOrNull()?.stepIndex ?: 0) == 0) {
                     chatStore.persistLiveStepsSnapshot(
@@ -2487,6 +2488,7 @@ public class AntigravityCoreCoordinator(
                                                 totalLengthHint = update.totalLength,
                                                 isSnapshotComplete = update.isSnapshotComplete,
                                             )
+                                            chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                                         }
                                         if (update.hasWaitingStepsUpdate) {
                                             chatStore.applySubagentWaitingSteps(
@@ -2582,6 +2584,7 @@ public class AntigravityCoreCoordinator(
                                             }
                                             if (!caughtUp.isNullOrEmpty() && caughtUp != effectiveSteps) {
                                                 chatStore.applyLiveSteps(cascadeId, caughtUp)
+                                                chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                                                 reconcileLiveRunStatusAndOptimisticWindow(
                                                     cascadeId = cascadeId,
                                                     steps = caughtUp,
@@ -2641,6 +2644,7 @@ public class AntigravityCoreCoordinator(
                                                 val resolvedSteps = caughtUp!!
                                                 val derivedRun = derivedTerminalRunStatus(resolvedSteps)
                                                 chatStore.applyLiveSteps(cascadeId, resolvedSteps)
+                                                chatStore.flushResolvedFailedSendDiskCleanup(cascadeId)
                                                 reconcileLiveRunStatusAndOptimisticWindow(
                                                     cascadeId = cascadeId,
                                                     steps = resolvedSteps,
@@ -6454,6 +6458,7 @@ public class AntigravityCoreCoordinator(
         val resolvedUuid = instanceUuidOverride ?: existing?.originInstanceUuid
         conversationSyncStore.deleteConversation(cascadeId)
         chatStore.removeDraftForCascade(cascadeId)
+        chatStore.dismissFailedSend(cascadeId)
         if (isVerificationMode) return
         val client = awaitActiveClientIfConnecting() ?: return
         try {
@@ -6477,6 +6482,9 @@ public class AntigravityCoreCoordinator(
         }
         conversationSyncStore.deleteConversation(cascadeId)
         chatStore.removeDraftForCascade(cascadeId)
+        scope.launch {
+            chatStore.dismissFailedSend(cascadeId)
+        }
         val conn = connectionStore.state.value
         val canDispatch = conn.isConnected || conn.hasPairedBackend || (existing?.isCloud == true && conn.isCloudOnline)
         if (!isVerificationMode && existing != null && canDispatch) {

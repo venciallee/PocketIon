@@ -3116,11 +3116,17 @@ extension AntigravitySessionStore {
             // immediately with zero network RTTs.
             if let self, !forceRefresh, !bypassIdleCache {
                 let cachedNow = self.stepsByCascadeId[cascadeId] ?? []
+                if let failedNow = self.lastFailedSendByCascadeId[cascadeId],
+                   failedNow.stepIndex > 0,
+                   cachedNow.contains(where: { $0.stepIndex > failedNow.stepIndex }) {
+                    self.clearResolvedFailedSend(for: cascadeId)
+                }
                 let currentSummary = self.summaries.first(where: {
                     $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
                 })
                 let withinOptimistic = (self.optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
                 if !withinOptimistic,
+                   self.lastFailedSendByCascadeId[cascadeId] == nil,
                    self.isIdleCachedTrajectoryFresh(
                        cascadeId: cascadeId,
                        cachedSteps: cachedNow,
@@ -3169,6 +3175,13 @@ extension AntigravitySessionStore {
                         incoming: rawPreloadedSteps
                     )
                     self.confirmedServerStepsByCascadeId[cascadeId] = confirmedPreloaded
+                    let existingFailedPreload = self.lastFailedSendByCascadeId[cascadeId]
+                    let resolvedFailedByPreload = existingFailedPreload.map {
+                        Self.isFailedSendResolvedByServerSteps(failed: $0, confirmedServerSteps: confirmedPreloaded)
+                    } ?? false
+                    if resolvedFailedByPreload, let existingFailedPreload {
+                        self.prunePendingOptimisticTurn(forCascadeId: cascadeId, matching: existingFailedPreload)
+                    }
                     let prefixMergedPreload = Self.mergeIncomingStepsPreservingCachedPrefix(
                         existing: confirmedBase,
                         incoming: confirmedPreloaded,
@@ -3195,6 +3208,12 @@ extension AntigravitySessionStore {
                             cachedSteps: preloadedSteps,
                             summary: refreshedSummary
                         )
+                    let advanced = resolvedFailedByPreload
+                        || preloadedSteps.count > prevCount
+                        || (hadPendingOptimistic && !self.hasPendingOptimisticUserTurn(for: cascadeId))
+                    if advanced, self.lastFailedSendByCascadeId[cascadeId] != nil {
+                        self.clearResolvedFailedSend(for: cascadeId)
+                    }
                     if self.activeCascadeId == cascadeId {
                         let preloadStillNeedsReply = !preloadIsFreshIdle
                             && CascadeStep.hasUnansweredLatestUserTurn(in: preloadedSteps)
@@ -3203,10 +3222,7 @@ extension AntigravitySessionStore {
                         if !preloadStillNeedsReply {
                             self.isLoadingSteps = false
                         }
-                        let advanced = preloadedSteps.count > prevCount
-                            || (hadPendingOptimistic && !self.hasPendingOptimisticUserTurn(for: cascadeId))
                         if advanced {
-                            self.lastFailedSendByCascadeId.removeValue(forKey: cascadeId)
                             self.stepLoadErrorText = nil
                         } else if self.lastFailedSendByCascadeId[cascadeId] == nil {
                             self.stepLoadErrorText = nil
@@ -3424,6 +3440,13 @@ extension AntigravitySessionStore {
                             )
                         }
                         self.confirmedServerStepsByCascadeId[cascadeId] = confirmedMerged
+                        let existingFailedRemote = self.lastFailedSendByCascadeId[cascadeId]
+                        let resolvedFailedByRemote = existingFailedRemote.map {
+                            Self.isFailedSendResolvedByServerSteps(failed: $0, confirmedServerSteps: confirmedMerged)
+                        } ?? false
+                        if resolvedFailedByRemote, let existingFailedRemote {
+                            self.prunePendingOptimisticTurn(forCascadeId: cascadeId, matching: existingFailedRemote)
+                        }
                         effectiveRemoteSteps = self.mergeRemoteStepsPreservingOptimisticTurn(
                             cascadeId: cascadeId,
                             remoteSteps: prefixMerged
@@ -3436,11 +3459,16 @@ extension AntigravitySessionStore {
                         } else {
                             stepsChanged = currentCached != effectiveRemoteSteps
                         }
+                        if resolvedFailedByRemote {
+                            self.clearResolvedFailedSend(for: cascadeId)
+                        }
                     }
                     let remoteAdvanced = effectiveRemoteSteps.count > existingStepsSnapshot.count
                         || (hadPendingOptimistic && !self.hasPendingOptimisticUserTurn(for: cascadeId))
                     if remoteAdvanced {
-                        self.lastFailedSendByCascadeId.removeValue(forKey: cascadeId)
+                        if self.lastFailedSendByCascadeId[cascadeId] != nil {
+                            self.clearResolvedFailedSend(for: cascadeId)
+                        }
                         self.stepLoadErrorText = nil
                     } else if self.lastFailedSendByCascadeId[cascadeId] == nil {
                         self.stepLoadErrorText = nil

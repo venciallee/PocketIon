@@ -2167,10 +2167,14 @@ fun CascadeChatScreen(
                     .imePadding(),
             ) {
                 val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
+                val lastUserStepIdxForBanner = chatState.activeSteps.lastOrNull {
+                    it.type == CortexStepType.USER_INPUT
+                }?.stepIndex
                 val hasInlineFailedBubble = activeFailedSend != null && chatState.activeSteps.any { step ->
                     step.type == CortexStepType.USER_INPUT && (
                         step.stepIndex == activeFailedSend.stepIndex ||
-                            (activeFailedSend.message.trim().isNotEmpty() &&
+                            (step.stepIndex == lastUserStepIdxForBanner &&
+                                activeFailedSend.message.trim().isNotEmpty() &&
                                 step.userInput?.trim() == activeFailedSend.message.trim())
                         )
                 }
@@ -2346,7 +2350,24 @@ fun CascadeChatScreen(
                                 )
                             }
                             TextButton(
-                                onClick = { coordinator.chatStore.clearStepLoadError() },
+                                onClick = {
+                                    if (hasFailedSend) {
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            try {
+                                                val removedDraft = coordinator.dismissFailedSend(activeCascadeId)
+                                                if (removedDraft) {
+                                                    onBack()
+                                                }
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                                coordinator.chatStore.clearStepLoadError()
+                                            }
+                                        }
+                                    } else {
+                                        coordinator.chatStore.clearStepLoadError()
+                                    }
+                                },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                 modifier = Modifier.testTag("chat-inline-error-dismiss"),
                             ) {

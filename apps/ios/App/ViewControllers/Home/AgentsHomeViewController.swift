@@ -27,10 +27,9 @@ public struct AgentsHomeViewController: View {
     @State private var activeHomeSheet: HomeModalSheet?
     @State private var pendingOpenConversationId: String? = nil
     @State private var hasTriggeredInitialGlobalSearch: Bool = false
-    @State private var homeDraftText: String
-    @State private var homeCanvasHeight: CGFloat = 480
-    @State private var isHomeMentionPopupDismissed: Bool = false
-    @State private var isHomeSlashPopupForced: Bool = false
+    /// Isolated per-keystroke Home draft & autocomplete state so typing/deleting in the composer
+    /// never invalidates `AgentsHomeViewController.body`, the top bar, or the project selector bar.
+    @State private var draftState: HomeDraftUIState
 
     private enum HomeModalSheet: String, Identifiable {
         case globalSearch
@@ -63,7 +62,7 @@ public struct AgentsHomeViewController: View {
         self.onOpenContextMenuPreview = onOpenContextMenuPreview
         self.onOpenConversation = onOpenConversation
         self.onOpenSettings = onOpenSettings
-        self._homeDraftText = State(initialValue: store.homeDraftText)
+        self._draftState = State(initialValue: HomeDraftUIState(draftText: store.homeDraftText))
     }
 
     private var lang: AppLanguage {
@@ -136,6 +135,19 @@ public struct AgentsHomeViewController: View {
                 : lang.t("Approve a command", "批准命令"))
         let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
         return rel.isEmpty ? action : "\(action) · \(rel)"
+    }
+
+    /// True only when at least one failed-send conversation is actually visible in the drawer
+    /// under the active host scope and archive filter, preventing phantom/orphan red dots.
+    private var hasVisibleFailedSendInActiveScope: Bool {
+        guard !store.lastFailedSendByCascadeId.isEmpty else { return false }
+        let archivedOnly = store.displayOptions.archivedOnly
+        return store.summaries.contains { summary in
+            guard store.lastFailedSendByCascadeId[summary.cascadeId] != nil else { return false }
+            guard !store.isUnsentLocalNewConversation(summary.cascadeId) else { return false }
+            guard archivedOnly ? summary.isArchived : !summary.isArchived else { return false }
+            return !usesLiveStoreData || store.summaryMatchesHostScope(summary)
+        }
     }
 
     private var selectableProjects: [ProjectWorkspace] {
@@ -225,71 +237,29 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    private var activeHomeSlashCommands: [SlashCommandItem] {
-        guard !store.isSlashPopupDismissedManually else { return [] }
-        if isHomeSlashPopupForced {
-            return store.filteredSlashCommands(
-                for: "/",
-                isRemoteOverride: isSelectedProjectCloud,
-                isNewConversation: true
-            )
-        }
-        return store.filteredSlashCommands(
-            for: homeDraftText,
-            isRemoteOverride: isSelectedProjectCloud,
-            isNewConversation: true
-        )
-    }
-
     private func dismissHomeKeyboard() {
         #if canImport(UIKit)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
     }
 
-    private func handleHomeSlashSelection(_ cmd: SlashCommandItem) {
-        isHomeSlashPopupForced = false
-        if cmd.executionKind == .clientAction {
-            homeDraftText = ""
-            dismissHomeKeyboard()
-            _ = store.executeImmediateSlashClientAction(cmd)
-            return
-        }
-        homeDraftText = SlashCommandItem.applySelection(cmd, toDraft: homeDraftText)
-    }
-
-    private var activeHomeMentionWorkspaceUri: String {
-        if isExplicitNoProjectSelected {
-            return ""
-        }
-        if let ws = resolvedSelectedProject?.workspaceUri, !ws.isEmpty {
-            return ws
-        }
-        return store.selectedWorkspaceUri
-    }
-
-    private var activeHomeMentionContext: MentionMatchContext? {
-        guard !isHomeMentionPopupDismissed, activeHomeSlashCommands.isEmpty else { return nil }
-        return MentionAutocompleteEngine.activeMentionContext(in: homeDraftText)
-    }
-
-    private func handleHomeMentionSelection(_ candidate: ContextCandidateItem) {
-        let chip = MentionAutocompleteEngine.toAttachmentChip(
-            candidate: candidate,
-            workspaceUri: activeHomeMentionWorkspaceUri
-        )
-        if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
-            store.composerAttachments.append(chip)
-        }
-        homeDraftText = MentionAutocompleteEngine.applySelection(toDraft: homeDraftText)
-    }
-
     public var body: some View {
-        let slashMatches = activeHomeSlashCommands
-        let mentionContext = activeHomeMentionContext
-        let isAutocompleteOpen = !slashMatches.isEmpty || mentionContext != nil
-        let popupAnimationKey = "\(slashMatches.map(\.id).joined(separator: ","))|\(mentionContext?.query ?? "")"
-        let popupMaxHeight = min(340, max(120, homeCanvasHeight - 24))
+        let selectedProject = resolvedSelectedProject
+        let isCloud = selectedProject.map { $0.runtime == .cloud }
+            ?? (selectedHost == .antigravityCloud || (selectedHost == .allHosts && store.isCloudOnlyConnected))
+        let mentionWorkspaceUri: String = {
+            if isExplicitNoProjectSelected { return "" }
+            if let ws = selectedProject?.workspaceUri, !ws.isEmpty { return ws }
+            return store.selectedWorkspaceUri
+        }()
+        let resolvedProjectSlug: String = {
+            if isExplicitNoProjectSelected {
+                return AntigravityCloudDetector.noProjectDisplayName
+            }
+            return selectedProject?.id
+                ?? (usesLiveStoreData ? AntigravityCloudDetector.noProjectDisplayName : "ledger-svc")
+        }()
+        let isAutocompleteOpen = draftState.isAutocompletePopupVisible
         let pendingApprovals = waitingApprovalConversations
         let runningConversations = runningHomeConversations
         let isCompactManyPending = pendingApprovals.count >= 2
@@ -335,7 +305,7 @@ public struct AgentsHomeViewController: View {
                                 .padding(.top, PocketIonSpacing.s6)
                         } else {
                             verticalBrandHero
-                                .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (homeCanvasHeight - 200) * 0.42))
+                                .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (draftState.canvasHeight - 200) * 0.42))
                                 .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
                         }
 
@@ -359,95 +329,59 @@ public struct AgentsHomeViewController: View {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { newHeight in
-                if newHeight > 1, abs(homeCanvasHeight - newHeight) > 1 {
-                    homeCanvasHeight = newHeight
+                if newHeight > 1, abs(draftState.canvasHeight - newHeight) > 1 {
+                    draftState.canvasHeight = newHeight
                 }
             }
             .overlay(alignment: .bottom) {
-                if !slashMatches.isEmpty {
-                    SlashCommandAutocompletePopupView(
-                        commands: slashMatches,
-                        language: lang,
-                        maxHeight: popupMaxHeight,
-                        onSelect: { cmd in
-                            handleHomeSlashSelection(cmd)
-                        },
-                        onDismiss: {
-                            store.isSlashPopupDismissedManually = true
-                            isHomeSlashPopupForced = false
-                        }
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let mentionContext {
-                    ComposerMentionAutocompleteHostView(
-                        store: store,
-                        mentionContext: mentionContext,
-                        isCloudSession: isSelectedProjectCloud,
-                        workspaceUri: activeHomeMentionWorkspaceUri,
-                        instanceUuidOverride: resolvedSelectedProject?.originInstanceUuid,
-                        activeCascadeIdOverride: "",
-                        language: lang,
-                        maxHeight: popupMaxHeight,
-                        onSelectCandidate: { candidate in
-                            handleHomeMentionSelection(candidate)
-                        },
-                        onSelectGoogleDrive: {
-                            if MentionAutocompleteEngine.hasGoogleDrivePluginEnabled(in: store.customizations.plugins) {
-                                let base = MentionAutocompleteEngine.applySelection(toDraft: homeDraftText)
-                                homeDraftText = MentionAutocompleteEngine.appendMentionTrigger(toDraft: base, token: "@drive:")
-                                isHomeMentionPopupDismissed = false
-                            } else {
-                                isHomeMentionPopupDismissed = true
-                                dismissHomeKeyboard()
-                                store.openGlobalCustomizations()
-                            }
-                        },
-                        onDismiss: {
-                            isHomeMentionPopupDismissed = true
-                        }
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                HomeAutocompleteOverlay(
+                    store: store,
+                    draftState: draftState,
+                    isSelectedProjectCloud: isCloud,
+                    mentionWorkspaceUri: mentionWorkspaceUri,
+                    instanceUuidOverride: selectedProject?.originInstanceUuid,
+                    language: lang,
+                    onDismissKeyboard: dismissHomeKeyboard
+                )
             }
-            .animation(.easeOut(duration: 0.16), value: popupAnimationKey)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            homeComposerContainer
-                .padding(.horizontal, PocketIonSpacing.s14)
-                .padding(.bottom, PocketIonSpacing.s10)
-                .antigravityReadableContentWidth()
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                HomeComposerProjectSelectorBarView(
+                    store: store,
+                    onOpenNewProject: {
+                        if let onOpenNewProject {
+                            onOpenNewProject()
+                        } else {
+                            activeHomeSheet = .newProject
+                        }
+                    }
+                )
+                .padding(.horizontal, PocketIonSpacing.s2)
+
+                HomeComposerDockSection(
+                    store: store,
+                    draftState: draftState,
+                    isSelectedProjectCloud: isCloud,
+                    resolvedProjectSlug: resolvedProjectSlug,
+                    language: lang
+                )
+            }
+            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.bottom, PocketIonSpacing.s10)
+            .antigravityReadableContentWidth()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AntigravityTheme.canvasObsidian)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agents-home-screen")
         .onAppear {
-            if homeDraftText != store.homeDraftText {
-                homeDraftText = store.homeDraftText
-            }
             syncSelectedProjectWithLiveStore()
             if initialShowGlobalSearch && !hasTriggeredInitialGlobalSearch {
                 hasTriggeredInitialGlobalSearch = true
                 DispatchQueue.main.async {
                     activeHomeSheet = .globalSearch
                 }
-            }
-        }
-        .onChange(of: homeDraftText) { _, newValue in
-            if store.homeDraftText != newValue {
-                store.homeDraftText = newValue
-            }
-            store.isSlashPopupDismissedManually = false
-            isHomeMentionPopupDismissed = false
-            isHomeSlashPopupForced = false
-        }
-        .onChange(of: store.homeDraftText) { _, newValue in
-            if homeDraftText != newValue {
-                homeDraftText = newValue
             }
         }
         .onChange(of: store.selectedHostScope) { _, _ in
@@ -589,7 +523,7 @@ public struct AgentsHomeViewController: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if !store.lastFailedSendByCascadeId.isEmpty {
+                    if hasVisibleFailedSendInActiveScope {
                         Circle()
                             .fill(PocketIonAccentSlot.coral.swatchColor)
                             .frame(width: 8, height: 8)
@@ -860,78 +794,7 @@ public struct AgentsHomeViewController: View {
         }
     }
 
-    // MARK: - Docked Project/Branch Selector + Composer (Board 018/019)
-
-    private var homeComposerContainer: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HomeComposerProjectSelectorBarView(
-                store: store,
-                onOpenNewProject: {
-                    if let onOpenNewProject {
-                        onOpenNewProject()
-                    } else {
-                        activeHomeSheet = .newProject
-                    }
-                }
-            )
-            .padding(.horizontal, PocketIonSpacing.s2)
-
-            ChatComposerView(
-                store: store,
-                placeholderOverride: lang.t("Ask anything, @ files, / actions", "输入问题，@ 文件，/ 命令"),
-                isHomeComposer: true,
-                isRemoteSessionOverride: isSelectedProjectCloud,
-                externalDraftText: $homeDraftText,
-                presentsInlineSlashPopup: false,
-                presentsInlineMentionPopup: false,
-                onRequestOpenMentions: { token in
-                    isHomeSlashPopupForced = false
-                    homeDraftText = MentionAutocompleteEngine.appendMentionTrigger(toDraft: homeDraftText, token: token)
-                    isHomeMentionPopupDismissed = false
-                },
-                onRequestOpenActions: {
-                    isHomeMentionPopupDismissed = true
-                    store.isSlashPopupDismissedManually = false
-                    if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: homeDraftText) {
-                        homeDraftText = prepared
-                        isHomeSlashPopupForced = false
-                    } else {
-                        isHomeSlashPopupForced = true
-                    }
-                },
-                onSubmitDraft: { promptText in
-                    homeDraftText = ""
-                    store.homeDraftText = ""
-                    let slug: String = {
-                        if isExplicitNoProjectSelected {
-                            return AntigravityCloudDetector.noProjectDisplayName
-                        }
-                        return resolvedSelectedProject?.id
-                            ?? (usesLiveStoreData ? AntigravityCloudDetector.noProjectDisplayName : "ledger-svc")
-                    }()
-                    let attachments = store.composerAttachments
-                    let workflowPrefix = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let trimmedPrompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let combinedPrompt: String = {
-                        if workflowPrefix.isEmpty { return trimmedPrompt }
-                        if trimmedPrompt.isEmpty { return workflowPrefix }
-                        if trimmedPrompt.lowercased().hasPrefix(workflowPrefix.lowercased()) { return trimmedPrompt }
-                        return "\(workflowPrefix) \(trimmedPrompt)"
-                    }()
-                    store.composerWorkflowCommand = nil
-                    let cleanTitle = String(combinedPrompt.prefix(48))
-                    let fallbackTitle = attachments.first?.label ?? lang.t("New Conversation", "新建对话")
-                    _ = store.createConversationInProject(
-                        slug,
-                        title: cleanTitle.isEmpty ? fallbackTitle : cleanTitle,
-                        initialPrompt: combinedPrompt,
-                        initialAttachments: attachments,
-                        isCloudOverride: isSelectedProjectCloud
-                    )
-                }
-            )
-        }
-    }
+    // MARK: - Isolated Home Composer & Autocomplete Subviews (kept out of root `body`)
 
     private var googleSessionExpiredBanner: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -2153,11 +2016,13 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     nonisolated private static func countStatuses(in rows: [DrawerConversationRow]) -> SidebarTaskStatusCounts {
+        var failed = 0
         var running = 0
         var waiting = 0
         var unreadDone = 0
         for row in rows {
             switch row.statusCategory {
+            case .failed: failed += 1
             case .running: running += 1
             case .waiting: waiting += 1
             case .unreadDone: unreadDone += 1
@@ -2167,7 +2032,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         return SidebarTaskStatusCounts(
             runningCount: running,
             waitingCount: waiting,
-            unreadDoneCount: unreadDone
+            unreadDoneCount: unreadDone,
+            failedCount: failed
         )
     }
 
@@ -3725,6 +3591,24 @@ public struct AgentsSidebarDrawerPanelView: View {
         if counts.hasAny {
             let suffix = idSuffix.isEmpty ? "" : "-\(idSuffix)"
             HStack(spacing: 8) {
+                if counts.failedCount > 0 {
+                    HStack(spacing: 3.5) {
+                        Circle()
+                            .fill(AntigravityTheme.statusError)
+                            .frame(width: 6, height: 6)
+                        Text("\(counts.failedCount)")
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(AntigravityTheme.statusError)
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(
+                        counts.failedCount == 1
+                            ? lang.t("1 failed send", "1 条发送失败")
+                            : lang.t("\(counts.failedCount) failed sends", "\(counts.failedCount) 条发送失败")
+                    )
+                    .accessibilityIdentifier("\(idPrefix)-failed\(suffix)")
+                }
                 if counts.waitingCount > 0 {
                     HStack(spacing: 3.5) {
                         Circle()
@@ -3791,6 +3675,20 @@ public struct AgentsSidebarDrawerPanelView: View {
         activeFilter: SidebarQuickStatusFilter?
     ) -> some View {
         HStack(spacing: 6) {
+            if counts.failedCount > 0 {
+                drawerStatusSummaryChip(
+                    filter: .failed,
+                    count: counts.failedCount,
+                    label: lang.t("Failed", "发送失败"),
+                    tint: AntigravityTheme.statusError,
+                    activeFilter: activeFilter,
+                    accessibilityId: "sidebar-status-filter-failed"
+                ) {
+                    Circle()
+                        .fill(AntigravityTheme.statusError)
+                        .frame(width: 6.5, height: 6.5)
+                }
+            }
             if counts.runningCount > 0 {
                 drawerStatusSummaryChip(
                     filter: .running,
@@ -5708,3 +5606,276 @@ internal enum DeviceStatusMenuIconRenderer {
     }
 }
 #endif
+
+// MARK: - Isolated Home Draft State & Autocomplete Overlay
+
+@MainActor
+@Observable
+private final class HomeDraftUIState {
+    var draftText: String
+    var isMentionPopupDismissed: Bool = false
+    var isSlashPopupForced: Bool = false
+    var isAutocompletePopupVisible: Bool = false
+    var canvasHeight: CGFloat = 480
+
+    init(draftText: String) {
+        self.draftText = draftText
+    }
+}
+
+private struct HomeAutocompleteOverlay: View {
+    @Bindable var store: AntigravitySessionStore
+    let draftState: HomeDraftUIState
+    let isSelectedProjectCloud: Bool
+    let mentionWorkspaceUri: String
+    let instanceUuidOverride: String?
+    let language: AppLanguage
+    let onDismissKeyboard: () -> Void
+
+    private var activeHomeSlashCommands: [SlashCommandItem] {
+        guard !store.isSlashPopupDismissedManually else { return [] }
+        if draftState.isSlashPopupForced {
+            return store.filteredSlashCommands(
+                for: "/",
+                isRemoteOverride: isSelectedProjectCloud,
+                isNewConversation: true
+            )
+        }
+        return store.filteredSlashCommands(
+            for: draftState.draftText,
+            isRemoteOverride: isSelectedProjectCloud,
+            isNewConversation: true
+        )
+    }
+
+    private func activeHomeMentionContext(slashMatchesEmpty: Bool) -> MentionMatchContext? {
+        guard !draftState.isMentionPopupDismissed, slashMatchesEmpty else { return nil }
+        return MentionAutocompleteEngine.activeMentionContext(in: draftState.draftText)
+    }
+
+    private func handleHomeSlashSelection(_ cmd: SlashCommandItem) {
+        if draftState.isSlashPopupForced {
+            draftState.isSlashPopupForced = false
+        }
+        if cmd.executionKind == .clientAction {
+            draftState.draftText = ""
+            if !store.homeDraftText.isEmpty {
+                store.homeDraftText = ""
+            }
+            onDismissKeyboard()
+            _ = store.executeImmediateSlashClientAction(cmd)
+            return
+        }
+        let updated = SlashCommandItem.applySelection(cmd, toDraft: draftState.draftText)
+        draftState.draftText = updated
+        if store.homeDraftText != updated {
+            store.homeDraftText = updated
+        }
+    }
+
+    private func handleHomeMentionSelection(_ candidate: ContextCandidateItem) {
+        let chip = MentionAutocompleteEngine.toAttachmentChip(
+            candidate: candidate,
+            workspaceUri: mentionWorkspaceUri
+        )
+        if !store.composerAttachments.contains(where: { $0.id == chip.id || $0.label == chip.label }) {
+            store.composerAttachments.append(chip)
+        }
+        let updated = MentionAutocompleteEngine.applySelection(toDraft: draftState.draftText)
+        draftState.draftText = updated
+        if store.homeDraftText != updated {
+            store.homeDraftText = updated
+        }
+    }
+
+    var body: some View {
+        let slashMatches = activeHomeSlashCommands
+        let mentionContext = activeHomeMentionContext(slashMatchesEmpty: slashMatches.isEmpty)
+        let isPopupVisible = !slashMatches.isEmpty || mentionContext != nil
+        let popupMaxHeight = min(340, max(120, draftState.canvasHeight - 24))
+
+        ZStack(alignment: .bottom) {
+            if !slashMatches.isEmpty {
+                SlashCommandAutocompletePopupView(
+                    commands: slashMatches,
+                    language: language,
+                    maxHeight: popupMaxHeight,
+                    onSelect: { cmd in
+                        handleHomeSlashSelection(cmd)
+                    },
+                    onDismiss: {
+                        store.isSlashPopupDismissedManually = true
+                        draftState.isSlashPopupForced = false
+                    }
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let mentionContext {
+                ComposerMentionAutocompleteHostView(
+                    store: store,
+                    mentionContext: mentionContext,
+                    isCloudSession: isSelectedProjectCloud,
+                    workspaceUri: mentionWorkspaceUri,
+                    instanceUuidOverride: instanceUuidOverride,
+                    activeCascadeIdOverride: "",
+                    language: language,
+                    maxHeight: popupMaxHeight,
+                    onSelectCandidate: { candidate in
+                        handleHomeMentionSelection(candidate)
+                    },
+                    onSelectGoogleDrive: {
+                        if MentionAutocompleteEngine.hasGoogleDrivePluginEnabled(in: store.customizations.plugins) {
+                            let base = MentionAutocompleteEngine.applySelection(toDraft: draftState.draftText)
+                            let updated = MentionAutocompleteEngine.appendMentionTrigger(toDraft: base, token: "@drive:")
+                            draftState.draftText = updated
+                            if store.homeDraftText != updated {
+                                store.homeDraftText = updated
+                            }
+                            draftState.isMentionPopupDismissed = false
+                        } else {
+                            draftState.isMentionPopupDismissed = true
+                            onDismissKeyboard()
+                            store.openGlobalCustomizations()
+                        }
+                    },
+                    onDismiss: {
+                        draftState.isMentionPopupDismissed = true
+                    }
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        // Only animate popup show/hide; animating per filtered match ID forces frame-by-frame
+        // Liquid Glass material re-resolution on every keystroke.
+        .animation(.easeOut(duration: 0.16), value: isPopupVisible)
+        .onChange(of: isPopupVisible, initial: true) { _, visible in
+            if draftState.isAutocompletePopupVisible != visible {
+                draftState.isAutocompletePopupVisible = visible
+            }
+        }
+    }
+}
+
+private struct HomeComposerDockSection: View {
+    @Bindable var store: AntigravitySessionStore
+    @Bindable var draftState: HomeDraftUIState
+    let isSelectedProjectCloud: Bool
+    let resolvedProjectSlug: String
+    let language: AppLanguage
+
+    @State private var draftSyncTask: Task<Void, Never>? = nil
+
+    var body: some View {
+        ChatComposerView(
+            store: store,
+            placeholderOverride: language.t("Ask anything…", "输入任何问题…"),
+            isHomeComposer: true,
+            isRemoteSessionOverride: isSelectedProjectCloud,
+            externalDraftText: $draftState.draftText,
+            presentsInlineSlashPopup: false,
+            presentsInlineMentionPopup: false,
+            onRequestOpenMentions: { token in
+                draftState.isSlashPopupForced = false
+                let updated = MentionAutocompleteEngine.appendMentionTrigger(toDraft: draftState.draftText, token: token)
+                draftState.draftText = updated
+                if store.homeDraftText != updated {
+                    store.homeDraftText = updated
+                }
+                draftState.isMentionPopupDismissed = false
+            },
+            onRequestOpenActions: {
+                draftState.isMentionPopupDismissed = true
+                if store.isSlashPopupDismissedManually {
+                    store.isSlashPopupDismissedManually = false
+                }
+                if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: draftState.draftText) {
+                    draftState.draftText = prepared
+                    if store.homeDraftText != prepared {
+                        store.homeDraftText = prepared
+                    }
+                    draftState.isSlashPopupForced = false
+                } else {
+                    draftState.isSlashPopupForced = true
+                }
+            },
+            onSubmitDraft: { promptText in
+                draftSyncTask?.cancel()
+                draftSyncTask = nil
+                draftState.draftText = ""
+                if !store.homeDraftText.isEmpty {
+                    store.homeDraftText = ""
+                }
+                let attachments = store.composerAttachments
+                let workflowPrefix = store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let trimmedPrompt = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let combinedPrompt: String = {
+                    if workflowPrefix.isEmpty { return trimmedPrompt }
+                    if trimmedPrompt.isEmpty { return workflowPrefix }
+                    if trimmedPrompt.lowercased().hasPrefix(workflowPrefix.lowercased()) { return trimmedPrompt }
+                    return "\(workflowPrefix) \(trimmedPrompt)"
+                }()
+                store.composerWorkflowCommand = nil
+                let cleanTitle = String(combinedPrompt.prefix(48))
+                let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")
+                _ = store.createConversationInProject(
+                    resolvedProjectSlug,
+                    title: cleanTitle.isEmpty ? fallbackTitle : cleanTitle,
+                    initialPrompt: combinedPrompt,
+                    initialAttachments: attachments,
+                    isCloudOverride: isSelectedProjectCloud
+                )
+            }
+        )
+        .onAppear {
+            if draftState.draftText != store.homeDraftText {
+                draftState.draftText = store.homeDraftText
+            }
+        }
+        .onChange(of: draftState.draftText) { _, newValue in
+            // Debounce per-keystroke writes to global `@Observable store.homeDraftText` (180ms)
+            // so rapid typing never wakes global store observers (e.g. sidebar drawer) on every character.
+            draftSyncTask?.cancel()
+            draftSyncTask = nil
+            if newValue.isEmpty || store.isVerificationMode {
+                if store.homeDraftText != newValue {
+                    store.homeDraftText = newValue
+                }
+            } else {
+                let pendingText = newValue
+                draftSyncTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(180))
+                    guard !Task.isCancelled else { return }
+                    draftSyncTask = nil
+                    if store.homeDraftText != pendingText {
+                        store.homeDraftText = pendingText
+                    }
+                }
+            }
+            if store.isSlashPopupDismissedManually {
+                store.isSlashPopupDismissedManually = false
+            }
+            if draftState.isMentionPopupDismissed {
+                draftState.isMentionPopupDismissed = false
+            }
+            if draftState.isSlashPopupForced {
+                draftState.isSlashPopupForced = false
+            }
+        }
+        .onChange(of: store.homeDraftText) { _, newValue in
+            if draftSyncTask == nil && draftState.draftText != newValue {
+                draftState.draftText = newValue
+            }
+        }
+        .onDisappear {
+            draftSyncTask?.cancel()
+            draftSyncTask = nil
+            if store.homeDraftText != draftState.draftText {
+                store.homeDraftText = draftState.draftText
+            }
+            store.flushPendingComposerDraftPersistence()
+        }
+    }
+}

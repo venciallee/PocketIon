@@ -9390,6 +9390,15 @@ class CoreDomainStoreTest {
                 stepsAfterSparse.count { it.type == CortexStepType.USER_INPUT && it.userInput == "How to test these features" },
                 "Sparse PROD_UI live update must not leave a duplicate optimistic user bubble",
             )
+            assertNull(
+                coordinator.chatState.value.lastFailedSendByCascadeId[cid],
+                "Once live server steps confirm the timed-out prompt, lastFailedSendByCascadeId must auto-clear",
+            )
+            coordinator.chatStore.flushResolvedFailedSendDiskCleanup(cid)
+            assertTrue(
+                storage.loadFailedSends().none { it.cascadeId == cid },
+                "Resolved failed send must also be removed from disk so it never resurrects as a zombie red dot",
+            )
 
             // 3. Outbox replay probes server tail for online-dispatched transport drops and skips re-sending
             //    if the prompt already committed past baselineMaxStepIndex
@@ -11596,6 +11605,93 @@ class CoreDomainStoreTest {
             } finally {
                 coordinator.close()
             }
+        }
+    }
+
+    @Test
+    fun hydratePrunesStaleFailedSendWhenDiskStepsAlreadyAdvancedBeyondFailedIndex() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val cid = "conv-stale-failed-disk"
+        storage.saveSteps(
+            cid,
+            listOf(
+                CascadeStep(cid, 0, CortexStepType.USER_INPUT, CortexStepStatus.DONE, userInput = "Initial"),
+                CascadeStep(cid, 1, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE, plannerResponse = PlannerResponsePayload(response = "Reply")),
+                CascadeStep(cid, 2, CortexStepType.USER_INPUT, CortexStepStatus.DONE, userInput = "Timed out prompt"),
+                CascadeStep(cid, 3, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE, plannerResponse = PlannerResponsePayload(response = "Completed on desktop")),
+            ),
+        )
+        storage.saveFailedSend(
+            FailedSendRequest(
+                cascadeId = cid,
+                stepIndex = 2,
+                message = "Timed out prompt",
+                errorMessage = "504 ProxyCommand timed out",
+                attemptCount = 1,
+                failedAtEpochMs = 1_700_000_000_000L,
+            ),
+        )
+
+        val chatStore = CascadeChatDomainStore(projectionStorage = storage)
+        chatStore.hydratePersistedDeliveryState()
+
+        assertNull(
+            chatStore.state.value.lastFailedSendByCascadeId[cid],
+            "Hydration must prune stale failed send when disk steps already progressed past failed.stepIndex",
+        )
+        assertTrue(
+            storage.loadFailedSends().none { it.cascadeId == cid },
+            "Pruned zombie failed send must be removed from persistent storage",
+        )
+    }
+
+    @Test
+    fun deleteConversationRemoteClearsPersistedFailedSend() = runTest {
+        val storage = InMemoryProjectionStorage()
+        val cid = "conv-delete-clears-failed"
+        storage.saveFailedSend(
+            FailedSendRequest(
+                cascadeId = cid,
+                stepIndex = 1,
+                message = "Failed before delete",
+                errorMessage = "Network offline",
+                attemptCount = 4,
+                failedAtEpochMs = 1_700_000_000_000L,
+            ),
+        )
+        val coordinator = AntigravityCoreCoordinator(
+            preferencesStore = InMemoryPreferencesStore(),
+            projectionStorage = storage,
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        coordinator.isVerificationMode = true
+        try {
+            coordinator.conversationSyncStore.upsertSummary(
+                CascadeSummary(
+                    cascadeId = cid,
+                    title = "Will be deleted",
+                    projectSlug = "sample-svc",
+                    workspaceUri = "file:///Users/dev/sample-svc",
+                    status = CortexStepStatus.ERROR,
+                    stepCount = 1,
+                ),
+            )
+            coordinator.chatStore.hydratePersistedDeliveryState()
+            assertNotNull(coordinator.chatState.value.lastFailedSendByCascadeId[cid])
+
+            coordinator.deleteConversationRemote(cid)
+
+            assertNull(
+                coordinator.chatState.value.lastFailedSendByCascadeId[cid],
+                "Deleting a conversation must clear its in-memory failed send record",
+            )
+            assertTrue(
+                storage.loadFailedSends().none { it.cascadeId == cid },
+                "Deleting a conversation must remove its persisted failed send record from disk",
+            )
+        } finally {
+            coordinator.close()
         }
     }
 }

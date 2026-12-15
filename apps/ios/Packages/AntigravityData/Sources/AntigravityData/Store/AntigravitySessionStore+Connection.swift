@@ -1781,6 +1781,7 @@ extension AntigravitySessionStore {
         sendChainAliasByCascadeId.removeAll()
         inFlightSendCountByChainKey.removeAll()
         displayItemsCacheByCascadeId.removeAll()
+        stepsStreamingDigestCacheByCascadeId.removeAll()
         migratedCascadeIdByDraftId.removeAll()
         selectedProjectIsFallback = false
         networkMonitor.stop()

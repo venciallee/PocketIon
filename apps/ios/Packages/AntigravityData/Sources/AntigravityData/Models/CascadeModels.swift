@@ -1965,42 +1965,58 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     /// completed assistant replies are ignored so stale server step statuses never hijack UI state.
     public static func activeTrailingStep(in steps: [CascadeStep]) -> CascadeStep? {
         guard !steps.isEmpty else { return nil }
-        let turnTail: ArraySlice<CascadeStep> = {
-            if let lastUserIdx = steps.lastIndex(where: { $0.type == .userInput }) {
-                return steps[(lastUserIdx + 1)...]
+        return steps.withUnsafeBufferPointer { buf -> CascadeStep? in
+            let count = buf.count
+            var turnStart = 0
+            var i = count - 1
+            while i >= 0 {
+                if buf[i].type == .userInput {
+                    turnStart = i + 1
+                    break
+                }
+                i -= 1
             }
-            return steps[...]
-        }()
-        let meaningfulTail = turnTail.filter { !$0.isInternalHousekeepingStep }
-        guard let lastMeaningful = meaningfulTail.last else { return nil }
-        if lastMeaningful.isErrorMessageStep
-            || lastMeaningful.status == .error
-            || lastMeaningful.status == .cancelled {
+            guard turnStart < count else { return nil }
+            var lastMeaningfulIdx = count - 1
+            while lastMeaningfulIdx >= turnStart && buf[lastMeaningfulIdx].isInternalHousekeepingStep {
+                lastMeaningfulIdx -= 1
+            }
+            guard lastMeaningfulIdx >= turnStart else { return nil }
+            if buf[lastMeaningfulIdx].isErrorMessageStep
+                || buf[lastMeaningfulIdx].status == .error
+                || buf[lastMeaningfulIdx].status == .cancelled {
+                return nil
+            }
+            if (buf[lastMeaningfulIdx].type == .plannerResponse || buf[lastMeaningfulIdx].type == .notifyUser),
+               buf[lastMeaningfulIdx].status == .done,
+               !(buf[lastMeaningfulIdx].plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return nil
+            }
+            func isStepActive(at idx: Int) -> Bool {
+                buf[idx].status == .inProgress || (buf[idx].status == .pending && !buf[idx].isQueuedInOutbox)
+            }
+            if isStepActive(at: lastMeaningfulIdx) {
+                return buf[lastMeaningfulIdx]
+            }
+            let isTrailingEvidence = (buf[lastMeaningfulIdx].type.isGroupableEvidenceStep || buf[lastMeaningfulIdx].isGenericToolStep)
+                && !buf[lastMeaningfulIdx].isWaitingForUser
+                && buf[lastMeaningfulIdx].requestedInteraction == nil
+            guard isTrailingEvidence else { return nil }
+            var cursor = lastMeaningfulIdx - 1
+            while cursor >= turnStart {
+                if buf[cursor].isInternalHousekeepingStep {
+                    cursor -= 1
+                    continue
+                }
+                let sameEvidenceBlock = (buf[cursor].type.isGroupableEvidenceStep || buf[cursor].isGenericToolStep)
+                    && !buf[cursor].isWaitingForUser
+                    && buf[cursor].requestedInteraction == nil
+                if !sameEvidenceBlock { break }
+                if isStepActive(at: cursor) { return buf[cursor] }
+                cursor -= 1
+            }
             return nil
         }
-        if (lastMeaningful.type == .plannerResponse || lastMeaningful.type == .notifyUser),
-           lastMeaningful.status == .done,
-           !(lastMeaningful.plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return nil
-        }
-        func isStepActive(_ step: CascadeStep) -> Bool {
-            step.status == .inProgress || (step.status == .pending && !step.isQueuedInOutbox)
-        }
-        if isStepActive(lastMeaningful) {
-            return lastMeaningful
-        }
-        let isTrailingEvidence = (lastMeaningful.type.isGroupableEvidenceStep || lastMeaningful.isGenericToolStep)
-            && !lastMeaningful.isWaitingForUser
-            && lastMeaningful.requestedInteraction == nil
-        guard isTrailingEvidence else { return nil }
-        for candidate in meaningfulTail.dropLast().reversed() {
-            let sameEvidenceBlock = (candidate.type.isGroupableEvidenceStep || candidate.isGenericToolStep)
-                && !candidate.isWaitingForUser
-                && candidate.requestedInteraction == nil
-            if !sameEvidenceBlock { break }
-            if isStepActive(candidate) { return candidate }
-        }
-        return nil
     }
 
     public static func hasActiveTrailingStep(in steps: [CascadeStep]) -> Bool {
@@ -2148,34 +2164,44 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     /// tool step) still carries `.inProgress`.
     public static func latestTurnTerminalStatus(in steps: [CascadeStep]) -> CortexStepStatus? {
         guard !steps.isEmpty else { return nil }
-        let turnTail: ArraySlice<CascadeStep> = {
-            if let lastUserIdx = steps.lastIndex(where: { $0.type == .userInput }) {
-                return steps[(lastUserIdx + 1)...]
+        return steps.withUnsafeBufferPointer { buf -> CortexStepStatus? in
+            let count = buf.count
+            var turnStart = 0
+            var i = count - 1
+            while i >= 0 {
+                if buf[i].type == .userInput {
+                    turnStart = i + 1
+                    break
+                }
+                i -= 1
             }
-            return steps[...]
-        }()
-        let meaningfulTail = turnTail.filter { !$0.isInternalHousekeepingStep }
-        guard let lastMeaningful = meaningfulTail.last else { return nil }
-        if lastMeaningful.isErrorMessageStep || lastMeaningful.status == .error {
-            return .error
-        }
-        if lastMeaningful.status == .cancelled {
-            return .cancelled
-        }
-        if meaningfulTail.contains(where: {
-            $0.status == .waiting || $0.status == .blocked
-        }) {
+            guard turnStart < count else { return nil }
+            var lastMeaningfulIdx = count - 1
+            while lastMeaningfulIdx >= turnStart && buf[lastMeaningfulIdx].isInternalHousekeepingStep {
+                lastMeaningfulIdx -= 1
+            }
+            guard lastMeaningfulIdx >= turnStart else { return nil }
+            if buf[lastMeaningfulIdx].isErrorMessageStep || buf[lastMeaningfulIdx].status == .error {
+                return .error
+            }
+            if buf[lastMeaningfulIdx].status == .cancelled {
+                return .cancelled
+            }
+            var j = lastMeaningfulIdx
+            while j >= turnStart {
+                if !buf[j].isInternalHousekeepingStep,
+                   (buf[j].status == .waiting || buf[j].status == .blocked) {
+                    return nil
+                }
+                j -= 1
+            }
+            if (buf[lastMeaningfulIdx].type == .plannerResponse || buf[lastMeaningfulIdx].type == .notifyUser),
+               buf[lastMeaningfulIdx].status == .done,
+               !(buf[lastMeaningfulIdx].plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .done
+            }
             return nil
         }
-        if (lastMeaningful.type == .plannerResponse || lastMeaningful.type == .notifyUser),
-           lastMeaningful.status == .done,
-           !(lastMeaningful.plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .done
-        }
-        if hasActiveTrailingStep(in: steps) {
-            return nil
-        }
-        return nil
     }
 
     public static func hasTerminalTurnOutcome(in steps: [CascadeStep]) -> Bool {

@@ -666,7 +666,7 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
             .unreadDone
         )
         XCTAssertNil(SidebarTaskStatusHelper.classifyConversation(status: .done, isUnread: false))
-        XCTAssertNil(SidebarTaskStatusHelper.classifyConversation(status: .inProgress, hasFailedSend: true))
+        XCTAssertEqual(SidebarTaskStatusHelper.classifyConversation(status: .inProgress, hasFailedSend: true), .failed)
         XCTAssertNil(SidebarTaskStatusHelper.classifyConversation(status: .pending, isRetryingSend: true))
 
         let counts = SidebarTaskStatusHelper.countStatuses(
@@ -674,8 +674,9 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
             failedCascadeIds: ["cas-failed-send"],
             retryingCascadeIds: ["cas-retrying-send"]
         )
-        XCTAssertEqual(counts, SidebarTaskStatusCounts(runningCount: 2, waitingCount: 2, unreadDoneCount: 1))
+        XCTAssertEqual(counts, SidebarTaskStatusCounts(runningCount: 2, waitingCount: 2, unreadDoneCount: 1, failedCount: 1))
         XCTAssertTrue(counts.hasAny)
+        XCTAssertEqual(counts.count(for: .failed), 1)
         XCTAssertEqual(counts.count(for: .running), 2)
         XCTAssertEqual(counts.count(for: .waiting), 2)
         XCTAssertEqual(counts.count(for: .unreadDone), 1)

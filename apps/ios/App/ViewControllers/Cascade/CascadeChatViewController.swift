@@ -1000,9 +1000,986 @@ public struct CascadeChatViewController: View {
             .accessibilityIdentifier("chat-waiting-approval-divider")
         }
     }
+
+    private func buildTimelineEntries(
+        renderedRows: [CascadeTimelineRow],
+        firstRenderedRowId: String?,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleStepIds: Set<String>,
+        lastItemShowsActiveProgress: Bool,
+        subagentWaitings: [CascadeStep],
+        inlineSubagentWaitings: [CascadeStep]
+    ) -> [ChatTimelineEntry] {
+        var entries: [ChatTimelineEntry] = []
+        entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
+        let earlierHistoryFailure = activeEarlierHistoryFailure
+        let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps
+        if hiddenPrefixCount > 0 {
+            entries.append(.loadEarlier(hiddenCount: hiddenPrefixCount))
+        } else if hasUnloadedServerHistoryPrefix,
+                  let firstStepIdx = store.activeSteps.first?.stepIndex,
+                  firstStepIdx > 0 {
+            entries.append(
+                .loadEarlierServerHistory(
+                    earlierCount: firstStepIdx,
+                    isLoading: isLoadingEarlierServer,
+                    errorMessage: earlierHistoryFailure?.message
+                )
+            )
+        }
+        for row in renderedRows {
+            let isFirstRow = (row.id == firstRenderedRowId)
+            switch row {
+            case .singleStep(let step, let isTrailingItem):
+                entries.append(
+                    .singleStep(
+                        step: step,
+                        isTrailingItem: isTrailingItem,
+                        isFirstRow: isFirstRow,
+                        feedback: store.feedbackKind(for: step),
+                        isTargetHostOnline: isCurrentTargetHostOnline,
+                        isCloudConversation: isActiveSessionCloud,
+                        hasWorkspace: activeWorkspaceHasUri,
+                        latestConversationalStepIndex: latestConversationalStepIndex,
+                        lastUserStepIndex: lastUserStepIndex,
+                        isForkingConversation: store.isForkingConversation,
+                        showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id)
+                    )
+                )
+            case .evidenceGroupHeader(
+                let groupId,
+                let stepCount,
+                let hasActiveStep,
+                let metadata,
+                let isExpanded,
+                let isTrailingItem
+            ):
+                entries.append(
+                    .evidenceGroupHeader(
+                        groupId: groupId,
+                        stepCount: stepCount,
+                        hasActiveStep: hasActiveStep,
+                        metadata: metadata,
+                        isExpanded: isExpanded,
+                        isTrailingItem: isTrailingItem,
+                        isFirstRow: isFirstRow,
+                        isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
+                        isActivelyStreamingTrailing: isTrailingItem && store.isCascadeStreaming
+                    )
+                )
+            case .evidenceStepRow(let groupId, let step, let position):
+                entries.append(
+                    .evidenceStepRow(
+                        groupId: groupId,
+                        step: step,
+                        position: position,
+                        isTerminalExpanded: store.expandedTerminalStepIds.contains(step.id)
+                    )
+                )
+            }
+        }
+        if store.isCascadeStreaming && !lastItemShowsActiveProgress {
+            entries.append(.workingIndicator(isFirstRow: renderedRows.isEmpty, isAnimated: shouldAnimateLive))
+        }
+        if !subagentWaitings.isEmpty {
+            entries.append(.subagentBlockedHeader(count: subagentWaitings.count))
+            for subStep in inlineSubagentWaitings {
+                entries.append(.subagentWaiting(subStep))
+            }
+        }
+        return entries
+    }
+
+    private func computeTimelineRenderFingerprint(
+        allDisplayItemsCount: Int,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        renderedRowsCount: Int,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleCount: Int,
+        inlineSubagentWaitingsCount: Int
+    ) -> Int {
+        var hasher = Hasher()
+        hasher.combine(store.displayItemsRevisionByCascadeId[store.activeCascadeId] ?? 0)
+        hasher.combine(store.timelineInteractionRevision)
+        hasher.combine(allDisplayItemsCount)
+        hasher.combine(hiddenPrefixCount)
+        hasher.combine(hasUnloadedServerHistoryPrefix)
+        hasher.combine(hasUnloadedServerHistoryPrefix && (isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps))
+        hasher.combine(activeEarlierHistoryFailure?.message)
+        hasher.combine(renderedRowsCount)
+        hasher.combine(store.isCascadeStreaming)
+        hasher.combine(isCurrentTargetHostOnline)
+        hasher.combine(isActiveSessionCloud)
+        hasher.combine(activeWorkspaceHasUri)
+        hasher.combine(latestConversationalStepIndex)
+        hasher.combine(lastUserStepIndex)
+        hasher.combine(store.isForkingConversation)
+        hasher.combine(assistantFooterEligibleCount)
+        hasher.combine(store.expandedEvidenceGroupIds.count)
+        hasher.combine(store.expandedStepPlanGroupIds.count)
+        hasher.combine(store.expandedTerminalStepIds.count)
+        hasher.combine(store.stepFeedbackByStepId.count)
+        hasher.combine(inlineSubagentWaitingsCount)
+        return hasher.finalize()
+    }
+
+    private func liveTimelineCollectionSection(
+        scrollProxy: ScrollViewProxy,
+        allDisplayItems: [CascadeDisplayItem],
+        allItemIds: [String],
+        renderedItems: [CascadeDisplayItem],
+        renderedRows: [CascadeTimelineRow],
+        firstRenderedRowId: String?,
+        trailingDisplayItemId: String?,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleStepIds: Set<String>,
+        isPullToRefreshEnabled: Bool
+    ) -> some View {
+        let lastItemShowsActiveProgress = renderedItems.last?.isActivelyShowingInlineProgress(
+            isTrailingItem: renderedItems.last?.id == trailingDisplayItemId,
+            isSessionStreaming: store.isCascadeStreaming
+        ) ?? false
+        let subagentWaitings = store.activeSubagentWaitingSteps
+        let dockedWaitingKey: String? = {
+            guard !isTurnStopped,
+                  let docked = store.pendingWaitingStep,
+                  docked.effectiveRequestedInteraction != nil else { return nil }
+            return docked.waitingInteractionKey
+        }()
+        let inlineSubagentWaitings = subagentWaitings.filter {
+            $0.waitingInteractionKey != dockedWaitingKey && $0.effectiveRequestedInteraction != nil
+        }
+        let timelineEntries = buildTimelineEntries(
+            renderedRows: renderedRows,
+            firstRenderedRowId: firstRenderedRowId,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+            latestConversationalStepIndex: latestConversationalStepIndex,
+            lastUserStepIndex: lastUserStepIndex,
+            assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+            lastItemShowsActiveProgress: lastItemShowsActiveProgress,
+            subagentWaitings: subagentWaitings,
+            inlineSubagentWaitings: inlineSubagentWaitings
+        )
+        let timelineRenderFingerprint = computeTimelineRenderFingerprint(
+            allDisplayItemsCount: allDisplayItems.count,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            renderedRowsCount: renderedRows.count,
+            isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+            latestConversationalStepIndex: latestConversationalStepIndex,
+            lastUserStepIndex: lastUserStepIndex,
+            assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
+            inlineSubagentWaitingsCount: inlineSubagentWaitings.count
+        )
+        return ChatTimelineCollectionView(
+            cascadeId: store.activeCascadeId,
+            entries: timelineEntries,
+            renderFingerprint: timelineRenderFingerprint,
+            expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
+            topContentInset: max(56, topFloatingChromeHeight),
+            isPullToRefreshEnabled: isPullToRefreshEnabled,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            firstRenderedItemId: renderedItems.first?.id,
+            isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
+            scrollToBottomNonce: store.userScrollToBottomNonce,
+            onAttachController: { controller in
+                scrollBookkeeping.timelineController = controller
+            },
+            onPullToRefresh: {
+                await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+            },
+            onOcclusionChanged: { occluded in
+                scrollBookkeeping.latestScrollLayoutSnapshot = ChatScrollLayoutSnapshot(
+                    contentHeight: scrollBookkeeping.latestScrollLayoutSnapshot.contentHeight,
+                    containerHeight: max(1, scrollBookkeeping.latestScrollLayoutSnapshot.containerHeight),
+                    isOccluded: occluded
+                )
+                if scrollOverlayState.isContentOccludedBelowComposer != occluded {
+                    scrollOverlayState.isContentOccludedBelowComposer = occluded
+                }
+            },
+            onUserScrollingChanged: { userDriving in
+                scrollBookkeeping.isUserScrolling = userDriving
+                if userDriving {
+                    scrollBookkeeping.cancelAutoScrollSettle()
+                }
+            },
+            onAutoScrollPinnedChanged: { isPinned in
+                scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
+                if store.isAutoScrollPinnedToBottom != isPinned {
+                    store.isAutoScrollPinnedToBottom = isPinned
+                }
+                if scrollOverlayState.isPinnedToBottom != isPinned {
+                    scrollOverlayState.isPinnedToBottom = isPinned
+                }
+            },
+            onTriggerLoadOlder: { anchorId in
+                if hasSettledInitialScroll
+                    && !isLoadingOlderMessages
+                    && !isPullRefreshing
+                    && !scrollBookkeeping.isSettlingAutoScroll
+                    && !store.isLoadingSteps
+                    && !isAwaitingHistoricalPrefix
+                    && !store.isAutoScrollPinnedToBottom {
+                    loadOlderMessages(
+                        scrollProxy: scrollProxy,
+                        allItemIds: allItemIds,
+                        currentHiddenPrefixCount: hiddenPrefixCount,
+                        anchorItemId: anchorId
+                    )
+                }
+            },
+            onTriggerLoadEarlierServerHistory: { isPullingPastTopEdge in
+                let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
+                let shouldLoad = ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                    hasSettledInitialScroll: hasSettledInitialScroll,
+                    hiddenPrefixCount: hiddenPrefixCount,
+                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                    firstStepIndex: firstStepIdx,
+                    isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
+                    isPullingPastTopEdge: isPullingPastTopEdge,
+                    isWithinPreloadThreshold: true,
+                    isLoadingSteps: store.isLoadingSteps,
+                    isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+                    isLoadingOlderMessages: isLoadingOlderMessages,
+                    isPullRefreshing: isPullRefreshing,
+                    isSettlingAutoScroll: scrollBookkeeping.isSettlingAutoScroll,
+                    isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+                    isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+                    failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                )
+                guard shouldLoad else { return }
+                scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                store.isAutoScrollPinnedToBottom = false
+                store.loadFullHistoryForCascade(store.activeCascadeId)
+            },
+            cellContent: { entry in
+                timelineCellView(
+                    for: entry,
+                    scrollProxy: scrollProxy,
+                    allItemIds: allItemIds,
+                    hiddenPrefixCount: hiddenPrefixCount,
+                    firstRenderedItemId: renderedItems.first?.id
+                )
+                .environment(\.antigravityInspectArtifact) { uri in
+                    inspectedArtifactURI = uri
+                }
+                .environment(\.antigravityOpenImagePreview) { presentation in
+                    imagePreviewPresentation = presentation
+                }
+                .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
+                    desktopOnlyLinkNotice = kind
+                }
+                // `UIHostingConfiguration` cells don't inherit custom SwiftUI
+                // environment, so forward the Duo profile for the 720pt readable measure.
+                .antigravityReadableContentWidth()
+                .environment(\.antigravityDuoLayoutProfile, duoLayout)
+            }
+        )
+    }
+
+    private var staticEsddShowcaseScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 9) {
+                staticRateLimiterShowcaseBody
+                Color.clear
+                    .frame(height: 1)
+                    .id("chat-bottom-anchor")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .antigravityReadableContentWidth()
+        }
+        .id("chat-scroll-esdd")
+        .scrollBounceBehavior(.always, axes: .vertical)
+        .scrollDismissesKeyboard(.interactively)
+        .antigravityTrackBottomOcclusion(
+            isOccluded: Binding(
+                get: { scrollOverlayState.isContentOccludedBelowComposer },
+                set: { scrollOverlayState.isContentOccludedBelowComposer = $0 }
+            ),
+            isUserScrolling: Binding(
+                get: { scrollBookkeeping.isUserScrolling },
+                set: { scrollBookkeeping.isUserScrolling = $0 }
+            )
+        ) { isPinned in
+            scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
+            if store.isAutoScrollPinnedToBottom != isPinned {
+                store.isAutoScrollPinnedToBottom = isPinned
+            }
+            if scrollOverlayState.isPinnedToBottom != isPinned {
+                scrollOverlayState.isPinnedToBottom = isPinned
+            }
+        }
+    }
     #endif
 
+    @ViewBuilder
+    private func chatStatusBannersSection(
+        scrollProxy: ScrollViewProxy,
+        hasDisplayItems: Bool,
+        lastUserStepIndex: Int?
+    ) -> some View {
+        let hasInlineFailed = hasInlineFailedBubble(lastUserStepIndex: lastUserStepIndex)
+        if store.isForkingConversation {
+            let progressText: String = {
+                switch store.forkProgressTarget {
+                case .newWorktree:
+                    return lang.t(
+                        "Creating git worktree for the forked conversation...",
+                        "正在为分叉对话创建 Git Worktree…"
+                    )
+                case .newWorkspace:
+                    return lang.t(
+                        "Creating workspace for the forked conversation...",
+                        "正在为分叉对话创建工作区…"
+                    )
+                default:
+                    return lang.t(
+                        "Creating the forked conversation...",
+                        "正在创建分叉对话…"
+                    )
+                }
+            }()
+            HStack(alignment: .center, spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(AntigravityTheme.accentPeriwinkle)
+                Text(progressText)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(AntigravityTheme.surfaceCard)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
+            .accessibilityIdentifier("chat-fork-progress-banner")
+        }
+
+        if let forkWarning = store.forkWarningBannerText, !forkWarning.isEmpty {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.statusWaiting)
+                Text(forkWarning)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button(lang.t("Dismiss", "关闭")) {
+                    store.dismissForkWarning()
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AntigravityTheme.textSecondary)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-fork-warning-dismiss")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(AntigravityTheme.surfaceCard)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(AntigravityTheme.statusWaiting.opacity(0.4), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
+            .accessibilityIdentifier("chat-fork-warning-banner")
+        }
+
+        let hasInlineDockedApprovalFailure = !isStaticESDDFixtureView
+            && store.pendingWaitingStep.flatMap { store.approvalFailureMessage(for: $0) } != nil
+        let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
+            && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
+        if hasDisplayItems, !hasInlineFailed, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
+            chatInlineErrorBanner(errText: errText)
+        }
+
+        let activeLiveApprovalTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
+            guard !isStaticESDDFixtureView,
+                  activePendingDraft == nil,
+                  !isTurnStopped,
+                  let waitingStep = store.pendingWaitingStep,
+                  let waitingReq = waitingStep.effectiveRequestedInteraction,
+                  waitingReq.kind != .askQuestion,
+                  waitingReq.kind != .elicitation else { return nil }
+            return (waitingStep, waitingReq)
+        }()
+
+        if isStaticESDDFixtureView {
+            waitingStatusStrip(scrollProxy: scrollProxy)
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+        } else if activePendingDraft == nil,
+                  !isTurnStopped,
+                  activeLiveApprovalTakeover == nil,
+                  let waitingStep = store.pendingWaitingStep,
+                  let waitingReq = waitingStep.effectiveRequestedInteraction,
+                  (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation) {
+            dockedQuestionPromptCard(for: waitingStep, requested: waitingReq)
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder
+    private var chatBottomOverlayDock: some View {
+        let bottomTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
+            guard !isStaticESDDFixtureView,
+                  activePendingDraft == nil,
+                  !isTurnStopped,
+                  let waitingStep = store.pendingWaitingStep,
+                  let waitingReq = waitingStep.effectiveRequestedInteraction,
+                  waitingReq.kind != .askQuestion,
+                  waitingReq.kind != .elicitation else { return nil }
+            return (waitingStep, waitingReq)
+        }()
+
+        if let takeover = bottomTakeover {
+            StepInlineApprovalCardView(
+                store: store,
+                step: takeover.step,
+                requested: takeover.req
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
+            .antigravityReadableContentWidth()
+            .layoutPriority(1)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else {
+            CascadeComposerDockSection(
+                store: store,
+                draftState: draftState,
+                isActiveSessionCloud: isActiveSessionCloud,
+                isHostOffline: !isActiveSessionHostOnline,
+                isSendBlocked: isPendingDraftSendBlocked,
+                persistsDraftToStore: !isStaticESDDFixtureView
+            ) {
+                if let draft = activePendingDraft {
+                    CascadeDraftTargetSelectorBarView(
+                        store: store,
+                        draft: draft,
+                        activeProjectWorkspaceName: activeProjectWorkspace?.name,
+                        activeHostDisplayName: activeHostDisplayName,
+                        isPendingDraftSendBlocked: isPendingDraftSendBlocked
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+                    .padding(.bottom, 2)
+                }
+            }
+            .antigravityReadableContentWidth()
+        }
+    }
+
+    private func chatTranscriptScrollReader(
+        allDisplayItems: [CascadeDisplayItem],
+        allItemIds: [String],
+        tailWindow: ChatTailWindowResolution,
+        renderedItems: [CascadeDisplayItem],
+        renderedRows: [CascadeTimelineRow],
+        firstRenderedRowId: String?,
+        trailingDisplayItemId: String?,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleStepIds: Set<String>,
+        isPullToRefreshEnabled: Bool,
+        floatingPill: (title: String, accessibilityId: String)?
+    ) -> some View {
+        ScrollViewReader { scrollProxy in
+            ZStack(alignment: .top) {
+                if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 9) {
+                            emptyOrLoadingSessionCard
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .antigravityReadableContentWidth()
+                        .background(
+                            ChatScrollViewPullToRefreshBridge(
+                                isEnabled: isPullToRefreshEnabled
+                            ) {
+                                await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+                            }
+                        )
+                    }
+                    .scrollBounceBehavior(.always, axes: .vertical)
+                    .scrollDismissesKeyboard(.interactively)
+                } else {
+                    Group {
+                        #if canImport(UIKit)
+                        if !isStaticESDDFixtureView {
+                            liveTimelineCollectionSection(
+                                scrollProxy: scrollProxy,
+                                allDisplayItems: allDisplayItems,
+                                allItemIds: allItemIds,
+                                renderedItems: renderedItems,
+                                renderedRows: renderedRows,
+                                firstRenderedRowId: firstRenderedRowId,
+                                trailingDisplayItemId: trailingDisplayItemId,
+                                hiddenPrefixCount: hiddenPrefixCount,
+                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+                                latestConversationalStepIndex: latestConversationalStepIndex,
+                                lastUserStepIndex: lastUserStepIndex,
+                                assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+                                isPullToRefreshEnabled: isPullToRefreshEnabled
+                            )
+                        } else {
+                            staticEsddShowcaseScrollView
+                        }
+                        #else
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 9) {
+                                staticRateLimiterShowcaseBody
+                                Color.clear
+                                    .frame(height: 1)
+                                    .id("chat-bottom-anchor")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .antigravityReadableContentWidth()
+                        }
+                        .id(isStaticESDDFixtureView ? "chat-scroll-esdd" : "chat-scroll-\(store.activeCascadeId)")
+                        #endif
+                    }
+                    .onAppear {
+                        windowStateCascadeId = store.activeCascadeId
+                        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
+                        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
+                        lastTotalDisplayItemCount = allDisplayItems.count
+                        if isStaticESDDFixtureView {
+                            scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+                            DispatchQueue.main.async {
+                                scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+                            }
+                        }
+                    }
+                    .task(id: store.activeCascadeId) {
+                        guard !isStaticESDDFixtureView else { return }
+                        let targetCascadeId = store.activeCascadeId
+                        guard anchoredCascadeId != targetCascadeId else {
+                            if !hasSettledInitialScroll {
+                                hasSettledInitialScroll = true
+                                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
+                            }
+                            return
+                        }
+                        await settleInitialScrollToBottom(
+                            scrollProxy: scrollProxy,
+                            cascadeId: targetCascadeId
+                        )
+                    }
+                    .onChange(of: store.userScrollToBottomNonce) { _, _ in
+                        guard !isStaticESDDFixtureView else { return }
+                        windowStateCascadeId = store.activeCascadeId
+                        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
+                        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
+                        lastTotalDisplayItemCount = allDisplayItems.count
+                        scrollToBottom(
+                            scrollProxy: scrollProxy,
+                            forceSettle: true
+                        )
+                    }
+                    .onChange(of: streamingFollowSignature) { _, _ in
+                        handleStreamingFollowChange(
+                            scrollProxy: scrollProxy,
+                            tailWindow: tailWindow,
+                            allDisplayItemsCount: allDisplayItems.count
+                        )
+                    }
+                    .onDisappear {
+                        scrollBookkeeping.cancelAutoScrollSettle()
+                    }
+                    .onChange(of: store.isCascadeStreaming) { wasStreaming, nowStreaming in
+                        if wasStreaming && !nowStreaming {
+                            store.flushNextQueuedMessageIfIdle()
+                        }
+                    }
+                    .onChange(of: store.isLiveBackendConnected) { _, connected in
+                        if connected && !store.isCascadeStreaming {
+                            store.flushNextQueuedMessageIfIdle()
+                        }
+                    }
+                    .onAppear {
+                        if !store.isCascadeStreaming {
+                            store.flushNextQueuedMessageIfIdle()
+                        }
+                    }
+                    .task(id: offlineReconnectWatchKey) {
+                        await runOfflineReconnectWatch()
+                    }
+                    .task(
+                        id: idleEarlierHistoryTaskKey(
+                            hiddenPrefixCount: hiddenPrefixCount,
+                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+                        )
+                    ) {
+                        await runIdleEarlierHistoryPreload(
+                            hiddenPrefixCount: hiddenPrefixCount,
+                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+                        )
+                    }
+                }
+            }
+            .overlay(alignment: .top) {
+                ZStack(alignment: .top) {
+                    if let floatingPill {
+                        AntigravityFloatingLoadingPill(
+                            title: floatingPill.title,
+                            isAnimated: shouldAnimateLive
+                        )
+                        .padding(.top, 10)
+                        .allowsHitTesting(false)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .accessibilityIdentifier(floatingPill.accessibilityId)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: floatingPill?.title)
+            }
+            .antigravityDismissKeyboardOnTap(
+                isEnabled: !draftState.isAutocompletePopupVisible
+            )
+            .modifier(
+                CascadeScrollToBottomOverlayHost(
+                    overlayState: scrollOverlayState,
+                    isBaseEligible: isStaticESDDFixtureView || hasSettledInitialScroll,
+                    hasItems: isStaticESDDFixtureView || !allDisplayItems.isEmpty,
+                    accessibilityLabel: lang.t("Scroll to bottom", "滚动到底部"),
+                    isAnimated: shouldAnimateLive
+                ) {
+                    scrollBookkeeping.deferredOlderLoadAction = nil
+                    if isStaticESDDFixtureView {
+                        scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+                    } else {
+                        scrollToBottom(
+                            scrollProxy: scrollProxy,
+                            forceSettle: true,
+                            preferTrailingAnchor: true
+                        )
+                    }
+                }
+            )
+            .environment(\.antigravityInspectArtifact) { uri in
+                inspectedArtifactURI = uri
+            }
+            .environment(\.antigravityOpenImagePreview) { presentation in
+                imagePreviewPresentation = presentation
+            }
+            .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
+                desktopOnlyLinkNotice = kind
+            }
+
+            chatStatusBannersSection(
+                scrollProxy: scrollProxy,
+                hasDisplayItems: !allDisplayItems.isEmpty,
+                lastUserStepIndex: lastUserStepIndex
+            )
+        }
+    }
+
+    private func handleStreamingFollowChange(
+        scrollProxy: ScrollViewProxy,
+        tailWindow: ChatTailWindowResolution,
+        allDisplayItemsCount: Int
+    ) {
+        let didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
+        let didGrowTotalCount = allDisplayItemsCount > lastTotalDisplayItemCount
+        windowStateCascadeId = store.activeCascadeId
+        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
+        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
+        lastTotalDisplayItemCount = allDisplayItemsCount
+
+        guard !isStaticESDDFixtureView,
+              !scrollBookkeeping.isUserScrolling,
+              store.isAutoScrollPinnedToBottom else { return }
+
+        if didBackfillHistoryPrepend {
+            scrollBookkeeping.olderMessagesLoadTask?.cancel()
+            scrollBookkeeping.olderMessagesLoadTask = nil
+            isLoadingOlderMessages = false
+            scrollToBottom(
+                scrollProxy: scrollProxy,
+                forceSettle: true
+            )
+            if !isAwaitingHistoricalPrefix {
+                anchoredCascadeId = store.activeCascadeId
+                hasSettledInitialScroll = true
+                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
+            }
+            return
+        }
+
+        guard !isLoadingOlderMessages else { return }
+        if !hasSettledInitialScroll {
+            if didGrowTotalCount
+                || store.isCascadeStreaming
+                || scrollOverlayState.isContentOccludedBelowComposer
+                || scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
+                snapToBottomEdge(scrollProxy: scrollProxy)
+            }
+            if !isAwaitingHistoricalPrefix && !store.isLoadingSteps {
+                anchoredCascadeId = store.activeCascadeId
+                hasSettledInitialScroll = true
+                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
+            }
+            return
+        }
+        if !store.isCascadeStreaming
+            && !didGrowTotalCount
+            && !scrollOverlayState.isContentOccludedBelowComposer
+            && !scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
+            return
+        }
+        scrollToBottom(
+            scrollProxy: scrollProxy,
+            forceSettle: false
+        )
+    }
+
+    private func runOfflineReconnectWatch() async {
+        guard !store.isVerificationMode,
+              !isActiveSessionCloud,
+              store.hasPairedBackend,
+              store.isDeviceNetworkReachable,
+              !isActiveSessionHostOnline,
+              store.activeSteps.isEmpty,
+              activePendingDraft == nil,
+              !store.isBrandNewEmptyCascade(store.activeCascadeId) else {
+            return
+        }
+        let intervalNs: UInt64 = store.isLowPowerModeEnabled
+            ? 25_000_000_000
+            : 10_000_000_000
+        while !Task.isCancelled
+            && store.isDeviceNetworkReachable
+            && !isActiveSessionHostOnline
+            && store.activeSteps.isEmpty {
+            if store.activeHost.channel == .cloudRelay {
+                await store.refreshAvailableRelayHostsIfStale(
+                    minIntervalSeconds: 8.0,
+                    verifyEndToEnd: false
+                )
+            }
+            if Task.isCancelled || isActiveSessionHostOnline || !store.activeSteps.isEmpty {
+                break
+            }
+            try? await Task.sleep(nanoseconds: intervalNs)
+        }
+    }
+
+    private func runIdleEarlierHistoryPreload(
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool
+    ) async {
+        let targetCid = store.activeCascadeId
+        guard !targetCid.isEmpty else { return }
+        let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
+        let eligibleNow = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+            hasSettledInitialScroll: hasSettledInitialScroll,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            firstStepIndex: firstStepIdx,
+            isCascadeStreaming: store.isCascadeStreaming,
+            isLoadingSteps: store.isLoadingSteps,
+            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+            isLoadingOlderMessages: isLoadingOlderMessages,
+            isPullRefreshing: isPullRefreshing,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+            isLowPowerMode: store.isLowPowerModeEnabled,
+            isVerificationMode: store.isVerificationMode,
+            isCloudSession: isActiveSessionCloud,
+            hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
+            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+        )
+        guard eligibleNow else { return }
+        try? await Task.sleep(nanoseconds: ChatEarlierServerHistoryAutoLoadPolicy.idlePreloadDelayNanoseconds)
+        guard !Task.isCancelled, store.activeCascadeId == targetCid else { return }
+        let settledFirstIdx = store.activeSteps.first?.stepIndex ?? 0
+        let stillEligible = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+            hasSettledInitialScroll: hasSettledInitialScroll,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            firstStepIndex: settledFirstIdx,
+            isCascadeStreaming: store.isCascadeStreaming,
+            isLoadingSteps: store.isLoadingSteps,
+            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+            isLoadingOlderMessages: isLoadingOlderMessages,
+            isPullRefreshing: isPullRefreshing,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+            isLowPowerMode: store.isLowPowerModeEnabled,
+            isVerificationMode: store.isVerificationMode,
+            isCloudSession: isActiveSessionCloud,
+            hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
+            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+        )
+        guard stillEligible else { return }
+        idlePreloadedCascadeId = targetCid
+        store.loadFullHistoryForCascade(targetCid, silentBackgroundPreload: true)
+    }
+
+    private func idleEarlierHistoryTaskKey(
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool
+    ) -> String {
+        "\(store.activeCascadeId)|\(hasSettledInitialScroll)|\(hasUnloadedServerHistoryPrefix)|\(hiddenPrefixCount)|\(store.isCascadeStreaming)"
+    }
+
+    private var activeWorkspaceHasUri: Bool {
+        if let ws = activeProjectWorkspace?.workspaceUri,
+           !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        if let ws = store.activeSummary?.workspaceUri,
+           !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return false
+    }
+
+    private func resolveLatestStepIndices(in steps: [CascadeStep]) -> (latestConversational: Int, lastUser: Int?) {
+        var latestConversational = -1
+        var lastUser: Int? = nil
+        for step in steps.reversed() {
+            if latestConversational < 0
+                && (step.type == .userInput || step.type == .plannerResponse || step.type == .notifyUser) {
+                latestConversational = step.stepIndex
+            }
+            if lastUser == nil && step.type == .userInput {
+                lastUser = step.stepIndex
+            }
+            if latestConversational >= 0 && lastUser != nil {
+                break
+            }
+        }
+        return (latestConversational, lastUser)
+    }
+
+    private func hasInlineFailedBubble(lastUserStepIndex: Int?) -> Bool {
+        guard let failed = store.activeFailedSend else { return false }
+        let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.activeSteps.contains { step in
+            guard step.type == .userInput else { return false }
+            if step.stepIndex == failed.stepIndex { return true }
+            return step.stepIndex == lastUserStepIndex
+                && !trimmedFailed.isEmpty
+                && step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedFailed
+        }
+    }
+
+    private func chatInlineErrorBanner(errText: String) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Circle()
+                .fill(AntigravityTheme.statusError)
+                .frame(width: 7, height: 7)
+            Text(errText)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(AntigravityTheme.statusError)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            HStack(spacing: 10) {
+                Button(lang.t("Retry", "重试")) {
+                    if store.activeFailedSend != nil {
+                        store.retryLastFailedSend()
+                    } else {
+                        store.stepLoadErrorText = nil
+                        store.syncStepsForCascade(
+                            store.activeCascadeId,
+                            pollUntilIdle: true,
+                            forceRefresh: true,
+                            showLatestSyncIndicator: true
+                        )
+                    }
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-inline-error-retry")
+
+                Button(lang.t("Dismiss", "关闭")) {
+                    if store.activeFailedSend != nil {
+                        store.dismissFailedSend()
+                    } else {
+                        store.stepLoadErrorText = nil
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AntigravityTheme.textSecondary)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-inline-error-dismiss")
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(AntigravityTheme.surfaceCard)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+    }
+
     public var body: some View {
+        applyChatAlertModifiers(
+            applyChatToolbar(
+                applyChatSheetModifiers(
+                    applyChatLifecycleModifiers(chatContentColumn)
+                )
+            )
+        )
+    }
+
+    private var chatAutocompleteOverlay: some View {
+        CascadeAutocompleteOverlay(
+            store: store,
+            draftState: draftState,
+            isActiveSessionCloud: isActiveSessionCloud,
+            isNewConversation: activePendingDraft != nil,
+            workspaceUri: activeChatMentionWorkspaceUri,
+            instanceUuidOverride: activePendingDraft?.originInstanceUuid ?? store.activeSummary?.originInstanceUuid,
+            lang: lang
+        )
+        .antigravityReadableContentWidth()
+    }
+
+    private var chatContentColumn: some View {
         let allDisplayItems = store.displayItems
         let allItemIds = allDisplayItems.map(\.id)
         let isSameWindowCascade = windowStateCascadeId == store.activeCascadeId
@@ -1026,23 +2003,9 @@ public struct CascadeChatViewController: View {
             trailingDisplayItemId: trailingDisplayItemId
         )
         let firstRenderedRowId = renderedRows.first?.id
-        let activeWorkspaceHasUri: Bool = {
-            if let ws = activeProjectWorkspace?.workspaceUri,
-               !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            if let ws = store.activeSummary?.workspaceUri,
-               !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            return false
-        }()
-        let latestConversationalStepIndex: Int = store.activeSteps.reversed().first(where: {
-            $0.type == .userInput || $0.type == .plannerResponse || $0.type == .notifyUser
-        })?.stepIndex ?? -1
-        let lastUserStepIndex: Int? = store.activeSteps.reversed().first(where: {
-            $0.type == .userInput
-        })?.stepIndex
+        let stepIndices = resolveLatestStepIndices(in: store.activeSteps)
+        let latestConversationalStepIndex: Int = stepIndices.latestConversational
+        let lastUserStepIndex: Int? = stepIndices.lastUser
         let assistantFooterEligibleStepIds = CascadeDisplayItem.assistantFooterEligibleStepIds(
             in: allDisplayItems,
             isSessionStreaming: store.isCascadeStreaming
@@ -1065,7 +2028,7 @@ public struct CascadeChatViewController: View {
         let floatingPill = floatingHistoryLoadingPillState
         let effectiveTopInset = max(56, topFloatingChromeHeight)
 
-        ZStack(alignment: .top) {
+        return ZStack(alignment: .top) {
             // Avoid wrapping the chat scroll view + docked composer in a `GeometryReader`
             // with an explicit fixed frame so SwiftUI's native keyboard safe-area layout
             // tracks `.scrollDismissesKeyboard(.interactively)` smoothly frame-by-frame.
@@ -1729,7 +2692,11 @@ public struct CascadeChatViewController: View {
                             .accessibilityIdentifier("chat-inline-error-retry")
 
                             Button(lang.t("Dismiss", "关闭")) {
-                                store.stepLoadErrorText = nil
+                                if store.activeFailedSend != nil {
+                                    store.dismissFailedSend()
+                                } else {
+                                    store.stepLoadErrorText = nil
+                                }
                             }
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(AntigravityTheme.textSecondary)
@@ -1877,235 +2844,265 @@ public struct CascadeChatViewController: View {
             }
         }
         .background(AntigravityTheme.canvasObsidian)
-        .onChange(of: store.isCascadeStreaming) { _, streaming in
-            if streaming {
-                isTurnStopped = false
+    }
+
+    private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: store.isCascadeStreaming) { _, streaming in
+                if streaming {
+                    isTurnStopped = false
+                }
             }
-        }
-        .onChange(of: store.isLiveBackendConnected) { _, nowConnected in
-            if nowConnected && !store.activeCascadeId.isEmpty
-                && !store.isUnsentLocalNewConversation(store.activeCascadeId)
-                && !store.isBrandNewEmptyCascade(store.activeCascadeId) {
-                store.syncStepsForCascade(
-                    store.activeCascadeId,
-                    pollUntilIdle: true,
-                    forceRefresh: false,
-                    bypassIdleCache: true,
-                    showLatestSyncIndicator: store.isSyncingLatestSteps
-                )
-                store.flushNextQueuedMessageIfIdle()
-            }
-        }
-        .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
-            if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {
-                if !store.isUnsentLocalNewConversation(store.activeCascadeId)
+            .onChange(of: store.isLiveBackendConnected) { _, nowConnected in
+                if nowConnected && !store.activeCascadeId.isEmpty
+                    && !store.isUnsentLocalNewConversation(store.activeCascadeId)
                     && !store.isBrandNewEmptyCascade(store.activeCascadeId) {
                     store.syncStepsForCascade(
                         store.activeCascadeId,
                         pollUntilIdle: true,
                         forceRefresh: false,
-                        bypassIdleCache: true
+                        bypassIdleCache: true,
+                        showLatestSyncIndicator: store.isSyncingLatestSteps
                     )
-                }
-                store.flushNextQueuedMessageIfIdle()
-            }
-        }
-        .onChange(of: store.activeCascadeId) { _, newCid in
-            isHostInfoPopoverPresented = false
-            didCopyHostPathInPopover = false
-            if (store.hasPairedBackend || store.isLiveBackendConnected)
-                && !newCid.isEmpty
-                && (store.stepsByCascadeId[newCid] ?? []).isEmpty
-                && !store.isUnsentLocalNewConversation(newCid)
-                && !store.isBrandNewEmptyCascade(newCid)
-                && !store.hasActiveStepSync(for: newCid) {
-                store.syncStepsForCascade(newCid, pollUntilIdle: true, forceRefresh: false)
-            }
-        }
-        .task(id: store.activeCascadeId) {
-            if !isStaticESDDFixtureView && draftState.draftText != store.composerDraftText {
-                draftState.draftText = store.composerDraftText
-            }
-            isTurnStopped = false
-            isHostInfoPopoverPresented = false
-            didCopyHostPathInPopover = false
-            draftState.isMentionPopupDismissed = false
-            pendingRevertStep = nil
-            scrollBookkeeping.cancelAllTasks()
-            isLoadingOlderMessages = false
-            isPullRefreshing = false
-            scrollBookkeeping.isUserScrolling = false
-            scrollBookkeeping.isScrollPhaseIdle = true
-            scrollBookkeeping.isAutoScrollPinnedSnapshot = true
-            store.isAutoScrollPinnedToBottom = true
-            if windowStateCascadeId != store.activeCascadeId {
-                windowStateCascadeId = store.activeCascadeId
-                anchoredTopItemId = nil
-                anchoredHiddenPrefixCount = 0
-                lastTotalDisplayItemCount = 0
-            }
-            if anchoredCascadeId != store.activeCascadeId {
-                hasSettledInitialScroll = false
-                scrollBookkeeping.hasSettledInitialScrollSnapshot = false
-                scrollBookkeeping.initialSettleSnapCount = 0
-                if store.displayItems.isEmpty {
-                    scrollOverlayState.isContentOccludedBelowComposer = false
-                    scrollBookkeeping.latestScrollLayoutSnapshot = .empty
+                    store.flushNextQueuedMessageIfIdle()
                 }
             }
-            if (store.hasPairedBackend || store.isLiveBackendConnected)
-                && !store.activeCascadeId.isEmpty
-                && store.lastFailedSendByCascadeId[store.activeCascadeId] == nil
-                && !store.hasActiveStepSync(for: store.activeCascadeId) {
-                if store.isUnsentLocalNewConversation(store.activeCascadeId) {
-                    store.isLoadingSteps = false
-                } else {
-                    store.syncStepsForCascade(
-                        store.activeCascadeId,
-                        pollUntilIdle: true,
-                        forceRefresh: false
-                    )
+            .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
+                if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {
+                    if !store.isUnsentLocalNewConversation(store.activeCascadeId)
+                        && !store.isBrandNewEmptyCascade(store.activeCascadeId) {
+                        store.syncStepsForCascade(
+                            store.activeCascadeId,
+                            pollUntilIdle: true,
+                            forceRefresh: false,
+                            bypassIdleCache: true
+                        )
+                    }
+                    store.flushNextQueuedMessageIfIdle()
                 }
             }
-            if !store.isCascadeStreaming && isActiveSessionHostOnline {
-                store.flushNextQueuedMessageIfIdle()
+            .onChange(of: store.activeCascadeId) { _, newCid in
+                isHostInfoPopoverPresented = false
+                didCopyHostPathInPopover = false
+                if (store.hasPairedBackend || store.isLiveBackendConnected)
+                    && !newCid.isEmpty
+                    && (store.stepsByCascadeId[newCid] ?? []).isEmpty
+                    && !store.isUnsentLocalNewConversation(newCid)
+                    && !store.isBrandNewEmptyCascade(newCid)
+                    && !store.hasActiveStepSync(for: newCid) {
+                    store.syncStepsForCascade(newCid, pollUntilIdle: true, forceRefresh: false)
+                }
             }
-            if activePendingDraft != nil,
-               !store.isVerificationMode,
-               store.hasPairedBackend,
-               store.isDeviceNetworkReachable,
-               store.activeHost.channel == .cloudRelay {
-                await store.refreshAvailableRelayHostsIfStale(
-                    minIntervalSeconds: 3.0,
-                    verifyEndToEnd: false
-                )
+            .task(id: store.activeCascadeId) {
+                await handleActiveCascadeTask()
             }
+            .onDisappear {
+                handleChatDisappear()
+            }
+    }
+
+    @MainActor
+    private func handleActiveCascadeTask() async {
+        if !isStaticESDDFixtureView && draftState.draftText != store.composerDraftText {
+            draftState.draftText = store.composerDraftText
         }
-        .onDisappear {
-            pendingRevertStep = nil
-            isRenameAlertPresented = false
-            scrollBookkeeping.cancelAllTasks()
-            isLoadingOlderMessages = false
-            isPullRefreshing = false
-            if case .cascadeChat = store.activeRoute {
-                return
-            }
-            dismissChatKeyboard()
-            anchoredCascadeId = nil
-            windowStateCascadeId = ""
+        isTurnStopped = false
+        isHostInfoPopoverPresented = false
+        didCopyHostPathInPopover = false
+        draftState.isMentionPopupDismissed = false
+        pendingRevertStep = nil
+        scrollBookkeeping.cancelAllTasks()
+        isLoadingOlderMessages = false
+        isPullRefreshing = false
+        scrollBookkeeping.isUserScrolling = false
+        scrollBookkeeping.isScrollPhaseIdle = true
+        scrollBookkeeping.isAutoScrollPinnedSnapshot = true
+        store.isAutoScrollPinnedToBottom = true
+        if windowStateCascadeId != store.activeCascadeId {
+            windowStateCascadeId = store.activeCascadeId
             anchoredTopItemId = nil
             anchoredHiddenPrefixCount = 0
             lastTotalDisplayItemCount = 0
+        }
+        if anchoredCascadeId != store.activeCascadeId {
             hasSettledInitialScroll = false
             scrollBookkeeping.hasSettledInitialScrollSnapshot = false
             scrollBookkeeping.initialSettleSnapCount = 0
-            scrollBookkeeping.latestScrollLayoutSnapshot = .empty
-            scrollBookkeeping.isUserScrolling = false
-            scrollBookkeeping.isScrollPhaseIdle = true
-            Task { @MainActor in
-                if case .cascadeChat = store.activeRoute {
-                    return
-                }
-                store.stopLiveChatStream()
+            if store.displayItems.isEmpty {
+                scrollOverlayState.isContentOccludedBelowComposer = false
+                scrollBookkeeping.latestScrollLayoutSnapshot = .empty
             }
         }
-        .sheet(item: $pendingRevertStep) { target in
-            RevertConfirmationSheetView(
-                store: store,
-                targetStep: target,
-                onCancel: {
-                    pendingRevertStep = nil
-                },
-                onConfirm: { conversationOnly in
-                    store.revertUserMessage(target, conversationOnly: conversationOnly)
-                    pendingRevertStep = nil
-                }
+        if (store.hasPairedBackend || store.isLiveBackendConnected)
+            && !store.activeCascadeId.isEmpty
+            && !store.hasActiveStepSync(for: store.activeCascadeId) {
+            if store.isUnsentLocalNewConversation(store.activeCascadeId)
+                || AntigravitySessionStore.isOptimisticLocalDraftId(store.activeCascadeId) {
+                store.isLoadingSteps = false
+            } else {
+                store.syncStepsForCascade(
+                    store.activeCascadeId,
+                    pollUntilIdle: true,
+                    forceRefresh: false
+                )
+            }
+        }
+        if !store.isCascadeStreaming && isActiveSessionHostOnline {
+            store.flushNextQueuedMessageIfIdle()
+        }
+        if activePendingDraft != nil,
+           !store.isVerificationMode,
+           store.hasPairedBackend,
+           store.isDeviceNetworkReachable,
+           store.activeHost.channel == .cloudRelay {
+            await store.refreshAvailableRelayHostsIfStale(
+                minIntervalSeconds: 3.0,
+                verifyEndToEnd: false
             )
-            .antigravityAdaptiveSheet(detents: [.height(320), .medium])
         }
-        .background {
-            // Dedicated sibling anchors for hoisted artifact & full-screen image preview modals
-            // (eliminates per-cell `.sheet` / `.fullScreenCover` hosts inside `LazyVStack`, CLI-IOS-008).
-            Color.clear
-                .frame(width: 0, height: 0)
-                .sheet(
-                    isPresented: Binding(
-                        get: { inspectedArtifactURI != nil },
-                        set: { if !$0 { inspectedArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = inspectedArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
-        }
-        .background {
-            #if os(iOS)
-            Color.clear
-                .frame(width: 0, height: 0)
-                .fullScreenCover(item: $imagePreviewPresentation) { presentation in
-                    FullScreenImagePreviewSheet(
-                        items: presentation.items,
-                        initialIndex: presentation.initialIndex,
-                        store: store
-                    )
-                }
-            #else
-            Color.clear
-                .frame(width: 0, height: 0)
-                .sheet(item: $imagePreviewPresentation) { presentation in
-                    FullScreenImagePreviewSheet(
-                        items: presentation.items,
-                        initialIndex: presentation.initialIndex,
-                        store: store
-                    )
-                }
-            #endif
-        }
-        .toolbar {
-            if duoLayout.usesVerticalSystemBar {
-                if activePendingDraft == nil && (!(store.hasPairedBackend || store.isLiveBackendConnected) || store.totalDiffAdditions > 0 || store.totalDiffDeletions > 0) {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            store.currentRoute = .turnDiffReview
-                        } label: {
-                            Label(
-                                "+\(store.totalDiffAdditions) -\(store.totalDiffDeletions)",
-                                systemImage: "plus.forwardslash.minus"
-                            )
-                        }
-                        .accessibilityIdentifier("toolbar-chat-diff")
-                    }
-                    .antigravityDuoToolbarVisibilityPriority(.high)
-                }
+    }
 
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        store.presentedSheet = .conversationOverview
-                    } label: {
-                        Label(
-                            lang.t("Artifacts", "产物"),
-                            systemImage: "square.stack.3d.up"
+    private func handleChatDisappear() {
+        pendingRevertStep = nil
+        isRenameAlertPresented = false
+        scrollBookkeeping.cancelAllTasks()
+        isLoadingOlderMessages = false
+        isPullRefreshing = false
+        if case .cascadeChat = store.activeRoute {
+            return
+        }
+        dismissChatKeyboard()
+        anchoredCascadeId = nil
+        windowStateCascadeId = ""
+        anchoredTopItemId = nil
+        anchoredHiddenPrefixCount = 0
+        lastTotalDisplayItemCount = 0
+        hasSettledInitialScroll = false
+        scrollBookkeeping.hasSettledInitialScrollSnapshot = false
+        scrollBookkeeping.initialSettleSnapCount = 0
+        scrollBookkeeping.latestScrollLayoutSnapshot = .empty
+        scrollBookkeeping.isUserScrolling = false
+        scrollBookkeeping.isScrollPhaseIdle = true
+        Task { @MainActor in
+            if case .cascadeChat = store.activeRoute {
+                return
+            }
+            store.stopLiveChatStream()
+        }
+    }
+
+    private func applyChatSheetModifiers<Content: View>(_ content: Content) -> some View {
+        content
+            .sheet(item: $pendingRevertStep) { target in
+                RevertConfirmationSheetView(
+                    store: store,
+                    targetStep: target,
+                    onCancel: {
+                        pendingRevertStep = nil
+                    },
+                    onConfirm: { conversationOnly in
+                        store.revertUserMessage(target, conversationOnly: conversationOnly)
+                        pendingRevertStep = nil
+                    }
+                )
+                .antigravityAdaptiveSheet(detents: [.height(320), .medium])
+            }
+            .background {
+                // Dedicated sibling anchors for hoisted artifact & full-screen image preview modals
+                // (eliminates per-cell `.sheet` / `.fullScreenCover` hosts inside `LazyVStack`, CLI-IOS-008).
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(
+                        isPresented: Binding(
+                            get: { inspectedArtifactURI != nil },
+                            set: { if !$0 { inspectedArtifactURI = nil } }
+                        )
+                    ) {
+                        if let uri = inspectedArtifactURI {
+                            RemoteArtifactPreviewSheet(uri: uri, store: store)
+                        }
+                    }
+            }
+            .background {
+                #if os(iOS)
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $imagePreviewPresentation) { presentation in
+                        FullScreenImagePreviewSheet(
+                            items: presentation.items,
+                            initialIndex: presentation.initialIndex,
+                            store: store
                         )
                     }
-                    .accessibilityIdentifier("toolbar-chat-overview")
-                }
-                .antigravityDuoToolbarVisibilityPriority(.automatic)
+                #else
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(item: $imagePreviewPresentation) { presentation in
+                        FullScreenImagePreviewSheet(
+                            items: presentation.items,
+                            initialIndex: presentation.initialIndex,
+                            store: store
+                        )
+                    }
+                #endif
+            }
+    }
 
-                if activePendingDraft == nil {
+    private func applyChatToolbar<Content: View>(_ content: Content) -> some View {
+        content
+            .toolbar {
+                if duoLayout.usesVerticalSystemBar {
+                    if activePendingDraft == nil && (!(store.hasPairedBackend || store.isLiveBackendConnected) || store.totalDiffAdditions > 0 || store.totalDiffDeletions > 0) {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                store.currentRoute = .turnDiffReview
+                            } label: {
+                                Label(
+                                    "+\(store.totalDiffAdditions) -\(store.totalDiffDeletions)",
+                                    systemImage: "plus.forwardslash.minus"
+                                )
+                            }
+                            .accessibilityIdentifier("toolbar-chat-diff")
+                        }
+                        .antigravityDuoToolbarVisibilityPriority(.high)
+                    }
+
                     ToolbarItem(placement: .primaryAction) {
-                        ChatHeaderActivityToolbarButton(store: store)
+                        Button {
+                            store.presentedSheet = .conversationOverview
+                        } label: {
+                            Label(
+                                lang.t("Artifacts", "产物"),
+                                systemImage: "square.stack.3d.up"
+                            )
+                        }
+                        .accessibilityIdentifier("toolbar-chat-overview")
                     }
                     .antigravityDuoToolbarVisibilityPriority(.automatic)
-                }
 
-                if activePendingDraft == nil && !store.activeCascadeId.isEmpty {
-                    #if ANTIGRAVITY_IOS27_SDK && os(iOS)
-                    if #available(iOS 27.0, *) {
-                        ToolbarOverflowMenu {
-                            chatOverflowMenuActions
+                    if activePendingDraft == nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            ChatHeaderActivityToolbarButton(store: store)
                         }
-                    } else {
+                        .antigravityDuoToolbarVisibilityPriority(.automatic)
+                    }
+
+                    if activePendingDraft == nil && !store.activeCascadeId.isEmpty {
+                        #if ANTIGRAVITY_IOS27_SDK && os(iOS)
+                        if #available(iOS 27.0, *) {
+                            ToolbarOverflowMenu {
+                                chatOverflowMenuActions
+                            }
+                        } else {
+                            ToolbarItem(placement: .primaryAction) {
+                                Menu {
+                                    chatOverflowMenuActions
+                                } label: {
+                                    Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
+                                }
+                            }
+                        }
+                        #else
                         ToolbarItem(placement: .primaryAction) {
                             Menu {
                                 chatOverflowMenuActions
@@ -2113,48 +3110,43 @@ public struct CascadeChatViewController: View {
                                 Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
                             }
                         }
+                        #endif
                     }
-                    #else
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            chatOverflowMenuActions
-                        } label: {
-                            Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
+                }
+            }
+    }
+
+    private func applyChatAlertModifiers<Content: View>(_ content: Content) -> some View {
+        content
+            .background {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .alert(
+                        desktopOnlyLinkNotice?.alertTitle(language: lang) ?? "",
+                        isPresented: Binding(
+                            get: { desktopOnlyLinkNotice != nil },
+                            set: { if !$0 { desktopOnlyLinkNotice = nil } }
+                        ),
+                        presenting: desktopOnlyLinkNotice
+                    ) { _ in
+                        Button(lang.t("OK", "知道了"), role: .cancel) {
+                            desktopOnlyLinkNotice = nil
                         }
+                    } message: { kind in
+                        Text(kind.alertMessage(language: lang))
                     }
-                    #endif
-                }
             }
-        }
-        .background {
-            Color.clear
-                .frame(width: 0, height: 0)
-                .alert(
-                    desktopOnlyLinkNotice?.alertTitle(language: lang) ?? "",
-                    isPresented: Binding(
-                        get: { desktopOnlyLinkNotice != nil },
-                        set: { if !$0 { desktopOnlyLinkNotice = nil } }
-                    ),
-                    presenting: desktopOnlyLinkNotice
-                ) { _ in
-                    Button(lang.t("OK", "知道了"), role: .cancel) {
-                        desktopOnlyLinkNotice = nil
+            .alert(lang.t("Rename Conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
+                TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
+                Button(lang.t("Cancel", "取消"), role: .cancel) {}
+                Button(lang.t("Save", "保存")) {
+                    let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && !store.activeCascadeId.isEmpty {
+                        store.renameCascade(store.activeCascadeId, newTitle: trimmed)
                     }
-                } message: { kind in
-                    Text(kind.alertMessage(language: lang))
                 }
-        }
-        .alert(lang.t("Rename Conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
-            TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
-            Button(lang.t("Save", "保存")) {
-                let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty && !store.activeCascadeId.isEmpty {
-                    store.renameCascade(store.activeCascadeId, newTitle: trimmed)
-                }
+                .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
     }
 
     @ViewBuilder
@@ -4168,7 +5160,6 @@ private struct CascadeAutocompleteOverlay: View {
     var body: some View {
         let chatSlashMatches = activeChatSlashCommands
         let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
-        let chatPopupAnimationKey = "\(chatSlashMatches.map(\.id).joined(separator: ","))|\(chatMentionContext?.query ?? "")"
         let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
         let popupMaxHeight = min(
             340,
@@ -4236,7 +5227,9 @@ private struct CascadeAutocompleteOverlay: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.16), value: chatPopupAnimationKey)
+        // Only animate popup show/hide transitions; animating on every filtered match ID change
+        // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
+        .animation(.easeOut(duration: 0.16), value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if draftState.isAutocompletePopupVisible != visible {
                 draftState.isAutocompletePopupVisible = visible

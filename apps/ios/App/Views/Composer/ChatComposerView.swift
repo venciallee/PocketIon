@@ -239,7 +239,9 @@ public struct ChatComposerView: View {
         if canSendDraft {
             return .send
         }
-        if store.isCascadeStreaming && !isHomeComposer {
+        // Check `!isHomeComposer` BEFORE `store.isCascadeStreaming` so Home composer
+        // never evaluates or subscribes to active-chat `stepsByCascadeId` when empty.
+        if !isHomeComposer && store.isCascadeStreaming {
             return .stop
         }
         return .mic
@@ -266,8 +268,8 @@ public struct ChatComposerView: View {
         return false
     }
 
-    private var trailingActionAccessibilityId: String {
-        switch trailingActionMode {
+    private func trailingActionAccessibilityId(for mode: PocketIonComposerActionMode) -> String {
+        switch mode {
         case .mic:
             return "composer-btn-mic"
         case .send:
@@ -279,13 +281,17 @@ public struct ChatComposerView: View {
         }
     }
 
-    private var trailingActionAccessibilityLabel: String {
-        switch trailingActionMode {
+    private func trailingActionAccessibilityLabel(
+        for mode: PocketIonComposerActionMode,
+        isMidTurn: Bool,
+        isSteer: Bool
+    ) -> String {
+        switch mode {
         case .mic:
             return lang.t("Dictate message", "语音输入")
         case .send:
-            if isMidTurnStreaming {
-                return defaultMidTurnIsSteer
+            if isMidTurn {
+                return isSteer
                     ? lang.t("Steer agent at next step", "下一步立即引导代理")
                     : lang.t("Queue follow-up message", "排队等待当前轮结束发送")
             }
@@ -1211,13 +1217,15 @@ public struct ChatComposerView: View {
     private func composerTrailingActionSlot(isExpanded: Bool) -> some View {
         let mode = trailingActionMode
         let isActionDisabled = (mode == .send && isSendBlocked)
+        let isMidTurn = (mode == .send && isMidTurnStreaming)
+        let isSteer = isMidTurn && defaultMidTurnIsSteer
 
         PocketIonComposerActionButton(
             mode: mode,
             isExpanded: isExpanded,
             isDisabled: isActionDisabled,
-            accessibilityLabel: trailingActionAccessibilityLabel,
-            accessibilityIdentifier: trailingActionAccessibilityId
+            accessibilityLabel: trailingActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn, isSteer: isSteer),
+            accessibilityIdentifier: trailingActionAccessibilityId(for: mode)
         ) {
             handleTrailingAction()
         }
@@ -1243,7 +1251,7 @@ public struct ChatComposerView: View {
                         }
                     }
                 }
-            } else if mode == .send && isMidTurnStreaming && !isSendBlocked {
+            } else if isMidTurn && !isSendBlocked {
                 // Board 041: Running Send Menu (`Queue` / `Steer now` / `Stop & send now`)
                 Section(lang.t("Send while running", "运行中发送方式")) {
                     Button {
@@ -1252,7 +1260,7 @@ public struct ChatComposerView: View {
                     } label: {
                         Text(lang.t("Queue", "排队发送"))
                         Text(lang.t("Send after this step", "本轮结束后自动发送"))
-                        Image(systemName: !defaultMidTurnIsSteer ? "checkmark" : "clock")
+                        Image(systemName: !isSteer ? "checkmark" : "clock")
                     }
                     .accessibilityIdentifier("btn-send-menu-queue")
 
@@ -1262,7 +1270,7 @@ public struct ChatComposerView: View {
                     } label: {
                         Text(lang.t("Steer now", "立即引导"))
                         Text(lang.t("Agent reads it mid-step", "代理在下一步直接读取"))
-                        Image(systemName: defaultMidTurnIsSteer ? "checkmark" : "bolt.fill")
+                        Image(systemName: isSteer ? "checkmark" : "bolt.fill")
                     }
                     .accessibilityIdentifier("btn-send-menu-steer")
                 }

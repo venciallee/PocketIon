@@ -821,7 +821,7 @@ extension AntigravitySessionStore {
                         return
                     }
                     if let self, !targetCascadeId.isEmpty {
-                        self.lastFailedSendByCascadeId.removeValue(forKey: targetCascadeId)
+                        self.clearResolvedFailedSend(for: targetCascadeId, notifyKmp: false)
                         self.syncedStepsMarkerByCascadeId.removeValue(forKey: targetCascadeId)
                         self.recentlyCreatedCascadeExpiryById[targetCascadeId] = Date().addingTimeInterval(summaryIsCloud ? 180 : 120)
                         self.optimisticActiveUntilByCascadeId[targetCascadeId] = Date().addingTimeInterval(
@@ -2258,6 +2258,11 @@ extension AntigravitySessionStore {
                 }
             }
             if let failed = failedMap[cid] {
+                if failed.stepIndex > 0 && steps.contains(where: { $0.stepIndex > failed.stepIndex }) {
+                    failedMap.removeValue(forKey: cid)
+                    await projectionStore.removeFailedSend(cascadeId: cid)
+                    continue
+                }
                 let hasUserBubble = steps.contains(where: {
                     $0.type == .userInput && ($0.stepIndex == failed.stepIndex || $0.userInput == failed.message)
                 })

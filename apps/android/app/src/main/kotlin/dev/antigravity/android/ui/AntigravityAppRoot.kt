@@ -531,7 +531,7 @@ fun AntigravityAppRoot(
         if (!isManualRetry && !recoveredHostOnline && cid in coordinator.chatState.value.inFlightForegroundSyncCascadeIds) {
             return@LaunchedEffect
         }
-        if (!isManualRetry && !recoveredHostOnline && coordinator.chatState.value.lastFailedSendByCascadeId.containsKey(cid)) {
+        if (!isManualRetry && !recoveredHostOnline && cid.startsWith("cas-") && coordinator.chatState.value.lastFailedSendByCascadeId.containsKey(cid)) {
             return@LaunchedEffect
         }
         val summary = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cid }
@@ -621,7 +621,7 @@ fun AntigravityAppRoot(
     ) {
         val cid = activeChatRouteId ?: return@LaunchedEffect
         if (coordinator.isVerificationMode || cid.isBlank() || cid.startsWith("cascade-new-")) return@LaunchedEffect
-        if (coordinator.chatState.value.lastFailedSendByCascadeId.containsKey(cid)) return@LaunchedEffect
+        if (cid.startsWith("cas-") && coordinator.chatState.value.lastFailedSendByCascadeId.containsKey(cid)) return@LaunchedEffect
         if (!connectionState.isConnected && !hasAnyReachableRelayHost && !canSyncCloudDirectly) return@LaunchedEffect
         val summary = activeChatSummary
         if (cid in coordinator.chatState.value.inFlightForegroundSyncCascadeIds) {

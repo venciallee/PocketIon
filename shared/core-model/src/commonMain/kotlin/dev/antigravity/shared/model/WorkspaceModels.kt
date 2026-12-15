@@ -941,24 +941,27 @@ public object DeviceGroupingHelper {
  * (parity with Swift `SidebarQuickStatusFilter`).
  */
 public enum class SidebarQuickStatusFilter {
+    FAILED,
     RUNNING,
     WAITING,
     UNREAD_DONE,
 }
 
 /**
- * Aggregated counts of running, waiting-confirmation, and unread-completed conversations
+ * Aggregated counts of failed-send, running, waiting-confirmation, and unread-completed conversations
  * for a sidebar project/section or the global sidebar status summary bar.
  */
 public data class SidebarTaskStatusCounts(
     public val runningCount: Int = 0,
     public val waitingCount: Int = 0,
     public val unreadDoneCount: Int = 0,
+    public val failedCount: Int = 0,
 ) {
     public val hasAny: Boolean
-        get() = runningCount > 0 || waitingCount > 0 || unreadDoneCount > 0
+        get() = failedCount > 0 || runningCount > 0 || waitingCount > 0 || unreadDoneCount > 0
 
     public fun count(filter: SidebarQuickStatusFilter): Int = when (filter) {
+        SidebarQuickStatusFilter.FAILED -> failedCount
         SidebarQuickStatusFilter.RUNNING -> runningCount
         SidebarQuickStatusFilter.WAITING -> waitingCount
         SidebarQuickStatusFilter.UNREAD_DONE -> unreadDoneCount
@@ -969,6 +972,7 @@ public data class SidebarTaskStatusCounts(
             runningCount = runningCount + other.runningCount,
             waitingCount = waitingCount + other.waitingCount,
             unreadDoneCount = unreadDoneCount + other.unreadDoneCount,
+            failedCount = failedCount + other.failedCount,
         )
 
     public companion object {
@@ -977,7 +981,7 @@ public data class SidebarTaskStatusCounts(
 }
 
 /**
- * Shared pure-Kotlin helper for classifying and counting running, waiting-confirmation,
+ * Shared pure-Kotlin helper for classifying and counting failed-send, running, waiting-confirmation,
  * and unread-completed conversations in sidebar headers (parity with Swift `SidebarTaskStatusHelper`).
  */
 public object SidebarTaskStatusHelper {
@@ -988,7 +992,8 @@ public object SidebarTaskStatusHelper {
         hasFailedSend: Boolean = false,
         isRetryingSend: Boolean = false,
     ): SidebarQuickStatusFilter? {
-        if (hasFailedSend || isRetryingSend) return null
+        if (hasFailedSend) return SidebarQuickStatusFilter.FAILED
+        if (isRetryingSend) return null
         if (!pendingInteractionTitle.isNullOrBlank() ||
             status == CortexStepStatus.WAITING ||
             status == CortexStepStatus.BLOCKED
@@ -1022,6 +1027,7 @@ public object SidebarTaskStatusHelper {
         failedCascadeIds: Set<String> = emptySet(),
         retryingCascadeIds: Set<String> = emptySet(),
     ): SidebarTaskStatusCounts {
+        var failed = 0
         var running = 0
         var waiting = 0
         var unreadDone = 0
@@ -1035,6 +1041,7 @@ public object SidebarTaskStatusHelper {
                     isRetryingSend = summary.cascadeId in retryingCascadeIds,
                 )
             ) {
+                SidebarQuickStatusFilter.FAILED -> failed++
                 SidebarQuickStatusFilter.RUNNING -> running++
                 SidebarQuickStatusFilter.WAITING -> waiting++
                 SidebarQuickStatusFilter.UNREAD_DONE -> unreadDone++
@@ -1045,6 +1052,7 @@ public object SidebarTaskStatusHelper {
             runningCount = running,
             waitingCount = waiting,
             unreadDoneCount = unreadDone,
+            failedCount = failed,
         )
     }
 
