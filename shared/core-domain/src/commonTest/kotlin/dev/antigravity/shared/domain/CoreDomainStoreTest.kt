@@ -10736,6 +10736,131 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testPostConnectJetboxSyncRecoversAllPinnedAfterPartialGactHandshakeAndSyncsHostScope() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-pinned-post-connect"
+            val validKey = "AI" + "zaSyPINNEDPOSTCONNECT000000000000000"
+            val callMutex = Mutex()
+            var jetboxSnapshotCalls = 0
+
+            fun buildEntriesJson(startIdx: Int, count: Int): String = (0 until count).joinToString(",") { offset ->
+                val idx = startIdx + offset
+                """"pin-$idx":{"summary":"Pinned Task $idx","status":"CASCADE_RUN_STATUS_IDLE","stepCount":4,"lastModifiedTime":"2026-04-01T10:00:00Z","annotations":{"pinned":true,"title":"Pinned Task $idx"},"workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}"""
+            }
+
+            // Simulate live Desktop where GetAllCascadeTrajectories returns only 6 of 18 pinned chats,
+            // while JetboxSubscribeToSummaries delivers all 18 across 3 smaller (<100) chunks.
+            val partialGactJson = """{"trajectorySummaries":{${buildEntriesJson(0, 6)}}}"""
+            val frame0 = ConnectEnvelope.encode("""{"updates":{${buildEntriesJson(0, 6)}}}""".encodeToByteArray())
+            val frame1 = ConnectEnvelope.encode("""{"updates":{${buildEntriesJson(6, 6)}}}""".encodeToByteArray())
+            val frame2 = ConnectEnvelope.encode("""{"updates":{${buildEntriesJson(12, 6)}}}""".encodeToByteArray())
+            val endFrame = ConnectEnvelope.encode("{}".encodeToByteArray(), flags = dev.antigravity.shared.protocol.ConnectEnvelopeFlags.END_STREAM)
+            val relayBoqBody = """[["${ByteString.of(*frame0).base64()}",[["content-type","application/connect+json"]]],["${ByteString.of(*frame1).base64()}"],["${ByteString.of(*frame2).base64()}"],["${ByteString.of(*endFrame).base64()}"]]"""
+            val wsJson = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/sample-svc"}]}"""
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["demo-mac","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val unique = req.url.parameters["\$unique"].orEmpty()
+                        val bodyText = req.body.toByteArray().decodeToString()
+                        val isTraj = unique == "GetAllCascadeTrajectories" || bodyText.contains("GetAllCascadeTrajectories")
+                        val payload = if (isTraj) partialGactJson else wsJson
+                        val b64 = ByteString.of(*payload.encodeToByteArray()).base64()
+                        respond(
+                            content = """["$b64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/StreamProxyCommand") -> {
+                        callMutex.withLock { jetboxSnapshotCalls += 1 }
+                        respond(
+                            content = relayBoqBody,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val storage = InMemoryProjectionStorage()
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = storage,
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = true,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                // Handshake skips Jetbox (includeJetboxSnapshot=false) and returns only 6 GACT pinned items.
+                val handshake = coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                    resolvedInstanceUuid = hostUuid,
+                    relayApiKey = validKey,
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                assertTrue(handshake.initialSyncCompleted)
+                assertEquals(6, handshake.summaries.count { it.isPinned })
+                assertTrue(handshake.effectiveAuthoritativeSummaryInstanceUuids().isEmpty())
+
+                // Post-connect full sync must automatically trigger because hasIncompleteSummarySync=true,
+                // recovering all 18 pinned items without requiring manual pull-to-refresh.
+                val deadline = dev.antigravity.shared.protocol.currentTimeMillis() + 5_000L
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < deadline &&
+                    (coordinator.syncState.value.summaries.count { it.isPinned } < 18 ||
+                        coordinator.syncState.value.hasIncompleteSummarySync)
+                ) {
+                    delay(20L)
+                }
+
+                assertEquals(
+                    18,
+                    coordinator.syncState.value.summaries.count { it.isPinned },
+                    "Post-connect Jetbox sync must recover all 18 pinned conversations automatically",
+                )
+                assertFalse(coordinator.syncState.value.hasIncompleteSummarySync)
+                assertTrue(callMutex.withLock { jetboxSnapshotCalls } >= 1)
+
+                val persisted = storage.loadAllHostShards().first { it.hostKey == "host:$hostUuid" }
+                assertEquals(18, persisted.summaries.count { it.isPinned })
+
+                // Platform host-scope sync (e.g. iOS switching back to AllHosts) must update KMP state cleanly.
+                coordinator.syncSelectedHostScope(AgentsHostFilterScope.LocalHost(hostUuid, "demo-mac"))
+                assertEquals(
+                    AgentsHostFilterScope.LocalHost(hostUuid, "demo-mac"),
+                    coordinator.connectionState.value.selectedHostScope,
+                )
+                coordinator.syncSelectedHostScope(AgentsHostFilterScope.AllHosts)
+                assertEquals(AgentsHostFilterScope.AllHosts, coordinator.connectionState.value.selectedHostScope)
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 

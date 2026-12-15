@@ -424,6 +424,8 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func switchToRelayInstance(_ instance: RelayInstanceInfo) async
 
+    func syncSelectedHostScope(_ scope: AgentsHostFilterScope)
+
     func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]>
 
     /// Real-time stream of KMP `ConnectionState` changes (`isConnected`, `activeHost`, `availableRelayInstances`).
@@ -966,6 +968,7 @@ public extension AntigravityKmpEnginePort {
     var hasActiveBackendClient: Bool { true }
     func ensureSummaryStreamRunning(forceRestart: Bool) async -> Bool { false }
     func stopSummaryStream() {}
+    func syncSelectedHostScope(_ scope: AgentsHostFilterScope) {}
     func resetTransportConnectionPool(reason: String, force: Bool) async {}
     func renewCloudSessionIfStale(force: Bool) async -> Bool { false }
 

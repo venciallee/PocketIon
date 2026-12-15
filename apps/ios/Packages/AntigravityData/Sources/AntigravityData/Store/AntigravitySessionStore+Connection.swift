@@ -1488,6 +1488,7 @@ extension AntigravitySessionStore {
             } else {
                 selectedHostScope = .allHosts
             }
+            kmpEngine?.syncSelectedHostScope(selectedHostScope)
 
             if !handshake.isSelectedHostOnline {
                 isLiveBackendConnected = false
@@ -2226,6 +2227,7 @@ extension AntigravitySessionStore {
             return Date().timeIntervalSince(lastSync) >= 120.0
         }()
         let shouldSkipBriefFullSync = isBriefOnlineResume
+            && !hasIncompleteSummarySync
             && selectedTab != .automations
             && Date().timeIntervalSince(lastFullSyncAt) < briefResumeSkipFullSyncSeconds
         if !shouldSkipBriefFullSync {
@@ -3648,8 +3650,16 @@ extension AntigravitySessionStore {
             !handshake.initialSyncCompleted
                 || handshake.availableRelayInstances.contains(where: { $0.status.isReachable && !authoritativeLocalUuids.contains($0.uuid) })
         )
-        hasIncompleteSummarySync = missingReachableSummaryHosts
-        if !missingReachableSummaryHosts {
+        let cloudExpected = (!hostOnline && cloudOnline)
+            || !handshake.cloudProjects.isEmpty
+            || existingSummariesBeforeConnect.contains(where: \.isCloud)
+            || handshake.summaries.contains(where: \.isCloud)
+        let missingCloudSummaries = updatedHost.channel == .cloudRelay
+            && cloudExpected
+            && !isCloudReauthRequired
+            && !handshake.effectiveCloudSummariesSucceeded
+        hasIncompleteSummarySync = missingReachableSummaryHosts || missingCloudSummaries
+        if !hasIncompleteSummarySync {
             lastFullSyncAt = Date()
         }
 
@@ -3866,7 +3876,7 @@ extension AntigravitySessionStore {
         let shouldRefreshAutomations = (selectedTab == .automations) || !isVerificationMode
         let refreshAutomationsSilently = (selectedTab != .automations)
         let needsDeferredInitialSync = (hostOnline || (isCloudRelay && cloudOnline))
-            && (!handshake.initialSyncCompleted || (handshake.summaries.isEmpty && handshake.workspaces.isEmpty))
+            && (!handshake.initialSyncCompleted || hasIncompleteSummarySync || (handshake.summaries.isEmpty && handshake.workspaces.isEmpty))
         Task { [weak self] in
             guard let self else { return }
             await withTaskGroup(of: Void.self) { group in
@@ -3885,6 +3895,7 @@ extension AntigravitySessionStore {
                         await self?.refreshWorkspacesAndSummaries(
                             forceFullSync: true,
                             includeAutomations: false,
+                            skipRelayMetadataProbe: isCloudRelay,
                             targetScope: hostOnline ? nil : .antigravityCloud
                         )
                     }

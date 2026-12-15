@@ -664,6 +664,7 @@ extension AntigravitySessionStore {
                         let isRelay = (self.activeHost.channel == .cloudRelay)
                         let streamHealthy = self.isSummaryStreamHealthy
                         let reachableLocalCount = self.availableRelayInstances.filter(\.status.isReachable).count
+                        let hasIncompleteSync = self.hasIncompleteSummarySync
                         let needsFastLocalSync = self.needsActiveLocalFullSyncPolling(
                             isRelay: isRelay,
                             streamHealthy: streamHealthy,
@@ -673,7 +674,7 @@ extension AntigravitySessionStore {
                             && self.isCloudOnline
                             && !self.isCloudReauthRequired
                             && self.hasActiveCloudLiveTasks
-                        let needsFastActivePoll = needsFastLocalSync || needsFastCloudSync
+                        let needsFastActivePoll = needsFastLocalSync || needsFastCloudSync || hasIncompleteSync
                         let baseHeartbeat = isRelay
                             ? ConnectionPowerPolicy.relayTopologyHeartbeatInterval(
                                 isLowPowerMode: isLowPower,
@@ -691,7 +692,7 @@ extension AntigravitySessionStore {
                         )
                         let heartbeatInterval = needsFastActivePoll ? min(baseHeartbeat, activeSync) : baseHeartbeat
                         let referenceActivity: Date = {
-                            if needsFastLocalSync { return self.lastFullSyncAt }
+                            if needsFastLocalSync || hasIncompleteSync { return self.lastFullSyncAt }
                             if needsFastCloudSync { return max(self.lastFullSyncAt, self.lastCloudActiveSyncAt) }
                             return isRelay ? self.lastRelayTopologyProbeAt : self.lastBackendActivityAt
                         }()

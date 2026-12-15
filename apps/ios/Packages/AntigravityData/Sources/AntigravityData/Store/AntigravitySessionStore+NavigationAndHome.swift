@@ -1690,8 +1690,13 @@ extension AntigravitySessionStore {
                     || reachableRelays.contains(where: { $0.status.isReachable && !authoritativeLocalUuids.contains($0.uuid) })
             }
         }()
+        let cloudExpected = (scope == .antigravityCloud)
+            || !result.cloudProjects.isEmpty
+            || summaries.contains(where: { $0.isCloud })
         let missingCloudSummaries = isRelayChannel
             && (scope == .allHosts || scope == .antigravityCloud)
+            && cloudExpected
+            && !isCloudReauthRequired
             && !result.refreshedCloud
             && !result.cloudWarmingUp
         hasIncompleteSummarySync = missingLocalSummaries || missingCloudSummaries
@@ -1991,6 +1996,7 @@ extension AntigravitySessionStore {
         let didChangeScope = (selectedHostScope != scope)
         selectedHostScope = scope
         persistSelectedHostScope()
+        kmpEngine?.syncSelectedHostScope(scope)
 
         guard !isVerificationMode, hasPairedBackend || isLiveBackendConnected else {
             if case .localHost(let id, let name) = scope,
