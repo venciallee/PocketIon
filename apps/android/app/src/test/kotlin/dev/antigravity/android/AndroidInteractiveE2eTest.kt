@@ -10078,7 +10078,6 @@ class AndroidInteractiveE2eTest {
             projectionStorage = storage,
             autoPreloadConversations = false,
             enableForegroundHeartbeatLoop = false,
-            enablePeriodicMetadataRefresh = false,
         )
         val localHost = dev.antigravity.shared.model.RemoteHostInstance(
             instanceId = "uuid-dev-mac",
