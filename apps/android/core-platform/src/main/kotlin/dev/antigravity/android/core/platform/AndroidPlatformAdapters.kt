@@ -362,7 +362,11 @@ class AndroidNetworkReachabilityMonitor(
             if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("wifi")
             if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("cellular")
             if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add("ethernet")
-            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("vpn")
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                // Include the OS network handle so VPN tunnel restarts that stay on Wi-Fi/5G
+                // emit a distinct fingerprint and evict half-open HTTP/2 sockets.
+                add("vpn:${network.networkHandle}")
+            }
             if (isEmpty()) add("other")
         }.joinToString("+")
 

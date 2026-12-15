@@ -51,9 +51,10 @@ internal actual fun createManagedPlatformHttpClient(
         engine {
             configureSession {
                 if (config.isStreaming) {
-                    // Long-lived server push streams (JetboxSubscribeToSummaries): prevent 120s idle
-                    // and 360s resource self-abort cascades while staying bounded to 1h max lifetime.
-                    timeoutIntervalForRequest = maxOf(600.0, config.requestTimeoutMs / 1000.0)
+                    // Long-lived server push streams (JetboxSubscribeToSummaries / StreamAgentStateUpdates):
+                    // avoid spurious 60-120s idle aborts while bounding silent half-open VPN NAT zombies to
+                    // 180s (instead of 600s) and staying bounded to 1h max lifetime.
+                    timeoutIntervalForRequest = maxOf(180.0, config.requestTimeoutMs / 1000.0)
                     timeoutIntervalForResource = maxOf(3600.0, (config.requestTimeoutMs * 3) / 1000.0)
                 } else {
                     // Allow up to 65s cold Direct Cloud GetConversation hydrations, 45s StartCascade, & 60s photo uploads;

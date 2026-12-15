@@ -532,6 +532,16 @@ public class ConversationSyncStore(
                                                 isUsingShortPollingFallback = anyDegraded,
                                             )
                                         }
+                                        try {
+                                            client.resetTransportConnectionPool(
+                                                reason = "summary_stream_empty_eof",
+                                                force = false,
+                                                includeStreaming = true,
+                                            )
+                                        } catch (cancelErr: CancellationException) {
+                                            throw cancelErr
+                                        } catch (_: Throwable) {
+                                        }
                                     }
                                     delay(cleanEofDelayMs)
                                 } catch (e: CancellationException) {
@@ -571,6 +581,20 @@ public class ConversationSyncStore(
                                         onStreamError?.invoke(e)
                                     }
                                     if (!isActive) break
+                                    if (!isDefiniteFatal) {
+                                        // Evict half-open VPN/CG-NAT HTTP/2 sockets before retrying so consecutive
+                                        // stream attempts do not repeatedly fail on the exact same dead connection.
+                                        try {
+                                            client.resetTransportConnectionPool(
+                                                reason = "summary_stream_error",
+                                                force = false,
+                                                includeStreaming = true,
+                                            )
+                                        } catch (cancelErr: CancellationException) {
+                                            throw cancelErr
+                                        } catch (_: Throwable) {
+                                        }
+                                    }
                                     val backoffMs = if (enterShortPollingFallback) {
                                         summaryStreamDegradedRetryDelayMs
                                     } else {

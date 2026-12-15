@@ -1319,6 +1319,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var pendingPrioritizedRefreshCascadeId: String? = nil
     @ObservationIgnored internal var foregroundResumeTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var isResettingTransportForForegroundResume: Bool = false
+    @ObservationIgnored internal var pendingStepSyncAfterForegroundResetCascadeId: String? = nil
     /// True while a foreground networking resume (`resumeNetworkingFromForeground`) is in flight.
     public var isResumingForegroundNetworking: Bool {
         foregroundResumeTask != nil

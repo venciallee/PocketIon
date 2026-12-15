@@ -2605,6 +2605,18 @@ public class AntigravityCoreCoordinator(
                             if (!isActive) break
                             val isStillRunning = isConversationActivelyRunning(cascadeId)
                             if (monitor.watchdogTriggeredReconnect) {
+                                // Evict the stalled streaming HTTP/2 socket before reopening so a half-open
+                                // VPN/CG-NAT connection does not immediately stall the next stream attempt too.
+                                try {
+                                    client.resetTransportConnectionPool(
+                                        reason = "live_stream_stall",
+                                        force = false,
+                                        includeStreaming = true,
+                                    )
+                                } catch (cancelErr: CancellationException) {
+                                    throw cancelErr
+                                } catch (_: Throwable) {
+                                }
                                 if (monitor.watchdogRecoveredSteps) {
                                     consecutiveStreamFailures = 0
                                     delay(if (isStillRunning) 300L else 2_000L)
@@ -2634,6 +2646,16 @@ public class AntigravityCoreCoordinator(
                             }
                         }
                         if (!streamUnsupported && consecutiveStreamFailures < 3) {
+                            try {
+                                client.resetTransportConnectionPool(
+                                    reason = "live_stream_error",
+                                    force = false,
+                                    includeStreaming = true,
+                                )
+                            } catch (cancelErr: CancellationException) {
+                                throw cancelErr
+                            } catch (_: Throwable) {
+                            }
                             delay(minOf(4_000L, 600L * consecutiveStreamFailures))
                             continue
                         }
@@ -2675,6 +2697,11 @@ public class AntigravityCoreCoordinator(
                         )
                         consecutiveFallbackPollFailures = 0
                         if (synced.isNotEmpty()) {
+                            // Once fallback polling succeeds (VPN/network stabilized), allow re-upgrading
+                            // back to real-time StreamAgentStateUpdates on the next turn.
+                            if (consecutiveStreamFailures >= 3) {
+                                consecutiveStreamFailures = 0
+                            }
                             _liveChatUpdates.tryEmit(
                                 AgentStateLiveUpdate(
                                     cascadeId = cascadeId,

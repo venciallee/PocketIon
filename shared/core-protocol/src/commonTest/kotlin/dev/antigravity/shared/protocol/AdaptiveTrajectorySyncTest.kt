@@ -783,6 +783,74 @@ class AdaptiveTrajectorySyncTest {
     }
 
     @Test
+    fun testStaleWokenCacheAndAsyncPostWakeHydrationSelfHealWithoutManualReload() = runTest {
+        val recorded = mutableListOf<RecordedRequest>()
+        var loadCalls = 0
+        var protoCallsAfterEviction = 0
+        var evicted = false
+        val protoPayload = buildBinaryPlannerSteps(count = 3)
+
+        val engine = MockEngine { request ->
+            val ct = request.body.contentType?.toString()
+                ?: request.headers[HttpHeaders.ContentType].orEmpty()
+            val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+            recorded.add(RecordedRequest(request.url.encodedPath, ct, bytes))
+
+            when {
+                request.url.encodedPath.endsWith("/LoadTrajectory") -> {
+                    loadCalls += 1
+                    respond(
+                        content = "{}",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                request.url.encodedPath.endsWith("/GetCascadeTrajectorySteps") && ct.contains("application/proto") -> {
+                    if (!evicted) {
+                        respond(
+                            content = protoPayload,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/proto"),
+                        )
+                    } else {
+                        protoCallsAfterEviction += 1
+                        // Call 1 (pre-wake) and Call 2 (0ms immediate post-wake) return empty while Desktop
+                        // hydrates asynchronously; Call 3 (after postWakeSettleDelayMs) returns real steps.
+                        val body = if (protoCallsAfterEviction >= 3) protoPayload else ByteArray(0)
+                        respond(
+                            content = body,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/proto"),
+                        )
+                    }
+                }
+                else -> respond("""{"steps":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+
+        val client = AntigravityKmpRpcClient(
+            host = testHost("mac-evicted-wake"),
+            csrfToken = "test-csrf",
+            httpClientOverride = HttpClient(engine),
+        )
+        client.postWakeSettleDelayMs = 10L
+
+        // 1. Prime wokenInstanceCascadeKeys from an earlier open
+        val firstOpen = client.fetchAllTrajectorySteps(cascadeId = "cas-evicted-local", knownStepCount = 3)
+        assertEquals(3, firstOpen.size)
+        assertEquals(0, loadCalls)
+
+        // 2. Simulate Desktop evicting trajectory from RAM and summary reporting knownStepCount = 0.
+        //    Client must evict stale wokenInstanceCascadeKeys, call LoadTrajectory, and recover via
+        //    the post-wake settle retry without requiring a manual Reload tap.
+        evicted = true
+        val reopened = client.fetchAllTrajectorySteps(cascadeId = "cas-evicted-local", knownStepCount = 0)
+        assertEquals(3, reopened.size, "Reopen must recover steps via LoadTrajectory + settle retry")
+        assertEquals(1, loadCalls, "Stale woken cache must not skip LoadTrajectory when 0 steps are returned")
+        assertEquals(3, protoCallsAfterEviction)
+    }
+
+    @Test
     fun testCloudJetboxSummariesPreserveCloudFlagForUuidSessionsAndFilterLocalFileUris() {
         val event = buildJsonObject {
             put(

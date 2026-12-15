@@ -2024,6 +2024,7 @@ extension AntigravitySessionStore {
         foregroundResumeTask?.cancel()
         foregroundResumeTask = nil
         isResettingTransportForForegroundResume = false
+        pendingStepSyncAfterForegroundResetCascadeId = nil
         recordConnectionDiagnostic(code: "bg-suspend", detail: "Suspended streams and timers for background")
         hostSwitchTask?.cancel()
         hostSwitchTask = nil
@@ -2139,11 +2140,16 @@ extension AntigravitySessionStore {
             await rpcClient?.resetTransportConnectionPool(reason: "foreground", force: true)
         }
 
-        // Re-check `activeRoute` after awaiting pool reset so a Dynamic Island / notification
-        // deep link that arrived mid-reset immediately launches its prioritized step sync.
+        // Re-check `activeRoute` and any chat open deferred during transport reset so tapping a
+        // conversation while the foreground pool is resetting never strands the screen empty.
+        let deferredResetCid = pendingStepSyncAfterForegroundResetCascadeId
+        pendingStepSyncAfterForegroundResetCascadeId = nil
         let resolvedForegroundChatCascadeId: String? = {
             if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty, !isUnsentLocalNewConversation(cid) {
                 return cid
+            }
+            if let deferredResetCid, !deferredResetCid.isEmpty, !isUnsentLocalNewConversation(deferredResetCid) {
+                return deferredResetCid
             }
             return foregroundChatCascadeId
         }()
