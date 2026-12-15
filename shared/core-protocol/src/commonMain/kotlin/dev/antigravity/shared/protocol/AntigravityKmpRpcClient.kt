@@ -2505,11 +2505,6 @@ public class AntigravityKmpRpcClient(
             deadInstanceStrikesByUuid.remove(uuid)
             deadInstanceObservedUpdatedAtMsByUuid.remove(uuid)
             timedOutInstanceUntilMsByUuid.remove(uuid)
-            if (cachedRelayInstances.any { it.uuid == uuid && !it.status.isReachable }) {
-                cachedRelayInstances = cachedRelayInstances.map { inst ->
-                    if (inst.uuid == uuid) inst.copy(status = RelayInstanceStatus.CONNECTED) else inst
-                }
-            }
         }
     }
 

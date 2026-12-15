@@ -351,11 +351,6 @@ public actor AntigravityRPCClient {
         timedOutInstanceUntilByUuid.removeValue(forKey: clean)
         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: clean)
         lastEndToEndVerifiedAtByUuid[clean] = Date()
-        if cachedRelayInstances.contains(where: { $0.uuid == clean && !$0.status.isReachable }) {
-            cachedRelayInstances = cachedRelayInstances.map { inst in
-                inst.uuid == clean ? inst.withStatus(.connected) : inst
-            }
-        }
     }
 
     internal func isRelayInstanceInDeadCooldown(_ uuid: String, now: Date = Date()) -> Bool {
