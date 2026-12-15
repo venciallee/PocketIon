@@ -2606,6 +2606,7 @@ public final class AntigravitySessionStore {
                         merged.totalSteps = max(1, merged.stepCount)
                         merged.cloudProjectId = incoming.cloudProjectId ?? existing.cloudProjectId
                         merged.localProjectId = merged.isCloud ? nil : (incoming.localProjectId ?? existing.localProjectId)
+                        self.preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
                         if let optimisticExpiry = self.optimisticActiveUntilByCascadeId[preferredCid]
                             ?? self.optimisticActiveUntilByCascadeId[matchedKey],

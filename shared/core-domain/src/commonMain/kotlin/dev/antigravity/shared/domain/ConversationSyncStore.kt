@@ -516,11 +516,24 @@ public class ConversationSyncStore(
                                                             onShortPollingFallbackChanged?.invoke(false)
                                                         }
                                                     }
-                                                    val event = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
+                                                    val rawEvent = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
                                                         obj = jsonObj,
                                                         originInstanceUuid = targetUuid ?: host.instanceId,
                                                         originHostName = targetHostName,
                                                     )
+                                                    val enrichedSummaries = if (rawEvent.summaries.isNotEmpty()) {
+                                                        client.enrichLocalSummariesFromCache(
+                                                            summaries = rawEvent.summaries,
+                                                            defaultInstanceUuid = targetUuid ?: host.instanceId,
+                                                        )
+                                                    } else {
+                                                        emptyList()
+                                                    }
+                                                    val event = if (enrichedSummaries === rawEvent.summaries) {
+                                                        rawEvent
+                                                    } else {
+                                                        rawEvent.copy(summaries = enrichedSummaries)
+                                                    }
                                                     if (event.summaries.isNotEmpty() ||
                                                         event.removedCascadeIds.isNotEmpty() ||
                                                         event.childWaitingUpdates.isNotEmpty()
@@ -983,7 +996,11 @@ public class ConversationSyncStore(
                     existing = existing,
                     incoming = if (incoming.cascadeId == preferredCid) incoming else incoming.copy(cascadeId = preferredCid),
                 )
-                val normalizedRaw = normalizeStreamSummaryAgainstProjects(mergedRaw, prev.projects)
+                val normalizedRaw = normalizeStreamSummaryAgainstProjects(
+                    summary = mergedRaw,
+                    projects = prev.projects,
+                    existing = existing,
+                )
                 val mergedItem = projectSummaryWithTrackedChildWaitings(normalizedRaw, updatedChildIndex)
                 byId[preferredCid] = mergedItem
                 processedParentIds.add(preferredCid)
@@ -2290,6 +2307,7 @@ public class ConversationSyncStore(
                     activeBranch = existingProj.activeBranch,
                     worktrees = existingProj.worktrees,
                     isCloud = false,
+                    localProjectId = existingProj.localProjectId,
                     originInstanceUuid = existingProj.originInstanceUuid,
                     originHostName = existingProj.hostName,
                 )
@@ -2710,6 +2728,7 @@ public class ConversationSyncStore(
     private fun normalizeStreamSummaryAgainstProjects(
         summary: CascadeSummary,
         projects: List<ProjectWorkspace>,
+        existing: CascadeSummary? = null,
     ): CascadeSummary {
         if (projects.isEmpty()) return summary
         if (summary.isCloud) {
@@ -2732,13 +2751,46 @@ public class ConversationSyncStore(
                 proj.runtime != ProjectRuntimeTarget.CLOUD &&
                 proj.localProjectId.equals(lpid, ignoreCase = true) &&
                 (summary.originInstanceUuid.isNullOrBlank() || proj.originInstanceUuid.isNullOrBlank() || proj.originInstanceUuid == summary.originInstanceUuid)
-        } ?: return summary
-        return summary.copy(
-            projectSlug = matchedLocal.id,
-            workspaceUri = matchedLocal.workspaceUri.ifBlank { summary.workspaceUri },
-            branchName = summary.branchName.ifBlank { matchedLocal.activeBranch },
-            localProjectId = matchedLocal.localProjectId ?: lpid,
-        )
+        }
+        if (matchedLocal != null) {
+            return summary.copy(
+                projectSlug = matchedLocal.id,
+                workspaceUri = matchedLocal.workspaceUri.ifBlank { summary.workspaceUri },
+                branchName = summary.branchName.ifBlank { matchedLocal.activeBranch },
+                localProjectId = matchedLocal.localProjectId ?: lpid,
+            )
+        }
+        // Fallback when cached `projects` have not yet indexed `localProjectId` (e.g. cold cache
+        // before `ReadProject` completes): if this delta belongs to the same local project and
+        // `existing` already maps to a known named project while `summary` carries an unknown
+        // pre-rename/stale slug, keep `existing`'s project assignment instead of spawning a
+        // duplicate old-name project group on conversation rename/annotation updates.
+        if (existing != null &&
+            !existing.isCloud &&
+            existing.localProjectId.equals(lpid, ignoreCase = true) &&
+            !AntigravityCloudDetector.isNoProjectSlug(existing.projectSlug) &&
+            !existing.projectSlug.equals(summary.projectSlug, ignoreCase = true)
+        ) {
+            val existingSlug = AntigravityCloudDetector.stripProjectScopePrefix(existing.projectSlug)
+            val incomingSlug = AntigravityCloudDetector.stripProjectScopePrefix(summary.projectSlug)
+            fun matchesLocalProject(slug: String, rawSlug: String): Boolean = projects.any { proj ->
+                !proj.isNoProject &&
+                    proj.runtime != ProjectRuntimeTarget.CLOUD &&
+                    (summary.originInstanceUuid.isNullOrBlank() || proj.originInstanceUuid.isNullOrBlank() || proj.originInstanceUuid == summary.originInstanceUuid) &&
+                    (proj.id.equals(rawSlug, ignoreCase = true) || proj.name.equals(slug, ignoreCase = true))
+            }
+            if (matchesLocalProject(existingSlug, existing.projectSlug) &&
+                !matchesLocalProject(incomingSlug, summary.projectSlug)
+            ) {
+                return summary.copy(
+                    projectSlug = existing.projectSlug,
+                    workspaceUri = existing.workspaceUri.ifBlank { summary.workspaceUri },
+                    branchName = existing.branchName.ifBlank { summary.branchName },
+                    localProjectId = lpid,
+                )
+            }
+        }
+        return summary
     }
 
     private fun isMisclassifiedLocalSummary(

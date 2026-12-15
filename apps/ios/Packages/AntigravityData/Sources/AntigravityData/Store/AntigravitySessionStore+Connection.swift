@@ -273,6 +273,7 @@ extension AntigravitySessionStore {
                                 activeBranch: p.activeBranch,
                                 worktrees: p.worktrees,
                                 isCloud: false,
+                                localProjectId: p.localProjectId,
                                 originInstanceUuid: p.originInstanceUuid,
                                 originHostName: p.hostName
                             )
@@ -2937,6 +2938,54 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Guards incremental stream merges against stale pre-rename `workspaceUri` / `projectSlug`
+    /// deltas when cached `projects` / `workspaces` have not yet indexed `localProjectId`.
+    /// When `workspaces` already carries an authoritative entry for `localProjectId`,
+    /// `reconcileLiveProjects` takes precedence and adopts the authoritative name and URI.
+    internal func preserveStableLocalProjectIfUnindexed(
+        merged: inout CascadeSummary,
+        existing: CascadeSummary
+    ) {
+        guard !merged.isCloud,
+              !existing.isCloud,
+              let lpid = merged.localProjectId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !lpid.isEmpty,
+              existing.localProjectId?.caseInsensitiveCompare(lpid) == .orderedSame,
+              !AntigravityCloudDetector.isNoProjectSlug(existing.projectSlug),
+              existing.projectSlug.caseInsensitiveCompare(merged.projectSlug) != .orderedSame else {
+            return
+        }
+        let sOrigin = merged.originInstanceUuid
+        let hasAuthoritativeWorkspaceForId = workspaces.contains { ws in
+            !ws.isCloud
+                && ws.localProjectId?.caseInsensitiveCompare(lpid) == .orderedSame
+                && (sOrigin == nil || ws.originInstanceUuid == nil || ws.originInstanceUuid == sOrigin)
+        }
+        guard !hasAuthoritativeWorkspaceForId else { return }
+
+        let existingStripped = AntigravityCloudDetector.stripProjectScopePrefix(existing.projectSlug)
+        let incomingStripped = AntigravityCloudDetector.stripProjectScopePrefix(merged.projectSlug)
+        func matchesKnownLocalProject(rawSlug: String, strippedSlug: String) -> Bool {
+            projects.contains { proj in
+                !proj.isNoProject
+                    && proj.runtime != .cloud
+                    && (sOrigin == nil || proj.originInstanceUuid == nil || proj.originInstanceUuid == sOrigin)
+                    && (proj.id.caseInsensitiveCompare(rawSlug) == .orderedSame
+                        || proj.name.caseInsensitiveCompare(strippedSlug) == .orderedSame)
+            }
+        }
+        if matchesKnownLocalProject(rawSlug: existing.projectSlug, strippedSlug: existingStripped)
+            && !matchesKnownLocalProject(rawSlug: merged.projectSlug, strippedSlug: incomingStripped) {
+            merged.projectSlug = existing.projectSlug
+            if !existing.workspaceUri.isEmpty {
+                merged.workspaceUri = existing.workspaceUri
+            }
+            if merged.branchName.isEmpty {
+                merged.branchName = existing.branchName
+            }
+        }
+    }
+
     nonisolated internal static func reconcileLiveProjects(
         workspaces: [WorkspaceInfo],
         summaries: inout [CascadeSummary],
@@ -3002,7 +3051,7 @@ extension AntigravitySessionStore {
         }
 
         // Link Cloud summaries (by projectId, workspaceUri, or owner/repo label) to their canonical Cloud project,
-        // resolve local summaries with `localProjectId` (and empty `workspaceUri`) to their local project,
+        // resolve local summaries with `localProjectId` (even when carrying a pre-rename `workspaceUri`) to their authoritative local project,
         // and normalize unassigned / legacy `"workspace"` / `"outside-of-project"` / `"No Project"` / scratch playground summaries to `"Recents"`.
         for idx in summaries.indices {
             if let cp = AntigravityRPCClient.matchCloudProject(for: summaries[idx], cloudProjects: validCloudProjects) {
@@ -3012,7 +3061,6 @@ extension AntigravitySessionStore {
                 summaries[idx].workspaceUri = cp.workspaceUri
                 summaries[idx].originHostName = "Antigravity"
             } else if !summaries[idx].isCloud,
-                      summaries[idx].workspaceUri.isEmpty,
                       let lid = summaries[idx].localProjectId?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !lid.isEmpty {
                 let sOrigin = summaries[idx].originInstanceUuid
@@ -3022,7 +3070,9 @@ extension AntigravitySessionStore {
                         && (sOrigin == nil || ws.originInstanceUuid == nil || ws.originInstanceUuid == sOrigin)
                 }) {
                     summaries[idx].projectSlug = matchedWs.displayName
-                    summaries[idx].workspaceUri = matchedWs.workspaceUri
+                    if !matchedWs.workspaceUri.isEmpty {
+                        summaries[idx].workspaceUri = matchedWs.workspaceUri
+                    }
                     if summaries[idx].branchName.isEmpty {
                         summaries[idx].branchName = matchedWs.activeBranch
                     }
@@ -3033,7 +3083,9 @@ extension AntigravitySessionStore {
                         && (sOrigin == nil || proj.originInstanceUuid == nil || proj.originInstanceUuid == sOrigin)
                 }) {
                     summaries[idx].projectSlug = matchedProj.name
-                    summaries[idx].workspaceUri = matchedProj.workspaceUri
+                    if !matchedProj.workspaceUri.isEmpty {
+                        summaries[idx].workspaceUri = matchedProj.workspaceUri
+                    }
                     if summaries[idx].branchName.isEmpty {
                         summaries[idx].branchName = matchedProj.activeBranch
                     }
@@ -3257,6 +3309,21 @@ extension AntigravitySessionStore {
                 continue
             }
             let isCloud = ws.isCloud || AntigravityCloudDetector.isCloudWorkspaceURI(ws.workspaceUri)
+            if !isCloud,
+               let wsLocalId = ws.localProjectId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !wsLocalId.isEmpty,
+               let existingByLocalIdx = reconciled.firstIndex(where: { existing in
+                   !existing.isNoProject
+                       && existing.runtime != .cloud
+                       && existing.localProjectId?.caseInsensitiveCompare(wsLocalId) == .orderedSame
+                       && (ws.originInstanceUuid == nil || existing.originInstanceUuid == nil || existing.originInstanceUuid == ws.originInstanceUuid)
+               }) {
+                if reconciled[existingByLocalIdx].workspaceUri.isEmpty && !ws.workspaceUri.isEmpty {
+                    reconciled[existingByLocalIdx].workspaceUri = ws.workspaceUri
+                    reconciled[existingByLocalIdx].pathDisplay = ws.workspaceUri.replacingOccurrences(of: "file://", with: "")
+                }
+                continue
+            }
             if let existingIdx = reconciled.firstIndex(where: { existing in
                 guard !existing.workspaceUri.isEmpty,
                       existing.workspaceUri.caseInsensitiveCompare(ws.workspaceUri) == .orderedSame,

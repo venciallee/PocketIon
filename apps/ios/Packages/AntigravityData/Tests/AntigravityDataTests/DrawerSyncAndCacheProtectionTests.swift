@@ -755,4 +755,170 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
         let values = await accumulator.values()
         XCTAssertEqual(values.count, 12)
     }
+
+    @MainActor
+    func testReconcileLiveProjectsAndStreamDeltaNeverRevertRenamedProjectOnConversationRename() {
+        let hostUuid = "mac-rename-ios-01"
+        let hostName = "MacBook-Dev"
+        let stableProjectId = "11111111-2222-4333-8444-555555555555"
+
+        // 1. reconcileLiveProjects must match by localProjectId even when the summary carries a non-empty pre-rename URI.
+        let workspaces = [
+            WorkspaceInfo(
+                workspaceUri: "file:///Users/dev/workspace/NewApp",
+                displayName: "NewApp",
+                activeBranch: "main",
+                isCloud: false,
+                localProjectId: stableProjectId,
+                originInstanceUuid: hostUuid,
+                originHostName: hostName
+            ),
+            // Duplicate 0-conversation workspace with old URI sharing the same localProjectId must deduplicate
+            WorkspaceInfo(
+                workspaceUri: "file:///Users/dev/workspace/OldApp (2)",
+                displayName: "OldApp (2)",
+                activeBranch: "main",
+                isCloud: false,
+                localProjectId: stableProjectId,
+                originInstanceUuid: hostUuid,
+                originHostName: hostName
+            )
+        ]
+        var summaries = [
+            CascadeSummary(
+                cascadeId: "cas-renamed-1",
+                title: "Renamed Conversation",
+                projectSlug: "OldApp (2)",
+                workspaceUri: "file:///Users/dev/workspace/OldApp (2)",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 5,
+                updatedAt: Date(),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Running",
+                isCloud: false,
+                localProjectId: stableProjectId,
+                originInstanceUuid: hostUuid,
+                originHostName: hostName,
+                hasResolvedTitle: true
+            ),
+            CascadeSummary(
+                cascadeId: "cas-other-2",
+                title: "Existing Conversation",
+                projectSlug: "NewApp",
+                workspaceUri: "file:///Users/dev/workspace/NewApp",
+                branchName: "main",
+                status: .done,
+                stepCount: 8,
+                updatedAt: Date().addingTimeInterval(-60),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isCloud: false,
+                localProjectId: stableProjectId,
+                originInstanceUuid: hostUuid,
+                originHostName: hostName,
+                hasResolvedTitle: true
+            )
+        ]
+
+        let reconciled = AntigravitySessionStore.reconcileLiveProjects(
+            workspaces: workspaces,
+            summaries: &summaries,
+            existingProjects: [],
+            hostName: hostName
+        )
+        let namedProjects = reconciled.filter { !$0.isNoProject }
+        XCTAssertEqual(namedProjects.map(\.name), ["NewApp"], "Pre-rename URI with matching localProjectId must not spawn a duplicate OldApp (2) project")
+        XCTAssertTrue(summaries.allSatisfy { $0.projectSlug == "NewApp" })
+        XCTAssertTrue(summaries.allSatisfy { $0.workspaceUri == "file:///Users/dev/workspace/NewApp" })
+
+        // 2. Live Jetbox delta after conversation rename must preserve NewApp even when workspaces lack localProjectId.
+        let activeHost = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: hostName,
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(
+            hosts: [activeHost],
+            activeHost: activeHost,
+            createInitialRPCClient: false
+        )
+        store.workspaces = [
+            WorkspaceInfo(
+                workspaceUri: "file:///Users/dev/workspace/NewApp",
+                displayName: "NewApp",
+                activeBranch: "main",
+                isCloud: false,
+                localProjectId: nil,
+                originInstanceUuid: hostUuid,
+                originHostName: hostName
+            )
+        ]
+        store.projects = [
+            ProjectWorkspace(
+                id: "NewApp",
+                name: "NewApp",
+                pathDisplay: "/Users/dev/workspace/NewApp",
+                workspaceUri: "file:///Users/dev/workspace/NewApp",
+                runtime: .macBookPro,
+                hostName: hostName,
+                activeBranch: "main",
+                localProjectId: nil,
+                originInstanceUuid: hostUuid
+            )
+        ]
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cas-renamed-1",
+                title: "Before Rename",
+                projectSlug: "NewApp",
+                workspaceUri: "file:///Users/dev/workspace/NewApp",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 4,
+                updatedAt: Date().addingTimeInterval(-10),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Running",
+                isCloud: false,
+                localProjectId: stableProjectId,
+                originInstanceUuid: hostUuid,
+                originHostName: hostName,
+                hasResolvedTitle: true
+            )
+        ]
+
+        let renameDelta = CascadeSummary(
+            cascadeId: "cas-renamed-1",
+            title: "After Rename",
+            projectSlug: "OldApp (2)",
+            workspaceUri: "file:///Users/dev/workspace/OldApp (2)",
+            branchName: "main",
+            status: .inProgress,
+            stepCount: 5,
+            updatedAt: Date(),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Running",
+            isCloud: false,
+            localProjectId: stableProjectId,
+            originInstanceUuid: hostUuid,
+            originHostName: hostName,
+            hasResolvedTitle: true
+        )
+        store.applyDecodedJetboxSummaryBatch(
+            upserts: [renameDelta],
+            deletes: [],
+            singleEvent: nil,
+            forceCloud: false,
+            originInstanceUuid: hostUuid,
+            originHostName: hostName
+        )
+
+        let updated = store.summaries.first(where: { $0.cascadeId == "cas-renamed-1" })
+        XCTAssertEqual(updated?.title, "After Rename")
+        XCTAssertEqual(updated?.projectSlug, "NewApp", "Rename-triggered Jetbox delta must not switch project to OldApp (2)")
+        XCTAssertEqual(updated?.workspaceUri, "file:///Users/dev/workspace/NewApp")
+        XCTAssertEqual(store.projects.filter { !$0.isNoProject }.map { $0.name }, ["NewApp"])
+    }
 }
