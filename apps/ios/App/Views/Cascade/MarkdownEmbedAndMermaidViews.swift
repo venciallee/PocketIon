@@ -43,6 +43,44 @@ internal enum InlineEmbedHeightCache {
     }
 }
 
+/// Bounded `@MainActor` cache for wrapped HTML/SVG embed documents so `MarkdownAgentEmbedCardView.body`
+/// re-evaluations never re-allocate or re-wrap large HTML payloads on the main thread.
+@MainActor
+private enum WrappedEmbedHTMLCache {
+    private struct Entry {
+        let rawContent: String
+        let wrappedHTML: String
+    }
+
+    private static var storage: [String: Entry] = [:]
+    private static var order: [String] = []
+    private static let maxEntries = 48
+
+    static func wrappedDocument(
+        rawContent: String,
+        isSVG: Bool,
+        isDarkMode: Bool,
+        scaleToFitWidth: Bool
+    ) -> String {
+        let key = "\(isSVG ? "S" : "H")|\(isDarkMode ? "D" : "L")|\(scaleToFitWidth ? "F" : "N")|\(rawContent.count)|\(rawContent.hashValue)"
+        if let entry = storage[key], entry.rawContent == rawContent {
+            return entry.wrappedHTML
+        }
+        let rendered = isSVG
+            ? AntigravityEmbedHTMLWrapper.wrapSVG(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
+            : AntigravityEmbedHTMLWrapper.wrapHTML(rawContent, isDarkMode: isDarkMode, scaleToFitWidth: scaleToFitWidth)
+        if storage[key] == nil {
+            order.append(key)
+            if order.count > maxEntries, let evicted = order.first {
+                order.removeFirst()
+                storage.removeValue(forKey: evicted)
+            }
+        }
+        storage[key] = Entry(rawContent: rawContent, wrappedHTML: rendered)
+        return rendered
+    }
+}
+
 /// Bounded `@MainActor` cache for offline Mermaid SVG HTML generation so scrolling/re-renders
 /// never re-parse and re-layout the same diagram on the main thread.
 @MainActor
@@ -138,8 +176,10 @@ internal struct MarkdownAgentEmbedCardView: View {
     }
 
     /// Workspace-relative path (or `parent/file`) for the header, never the absolute host path.
+    /// Reads `nonTrackingActiveWorkspaceURI` so scrolling/heartbeats never trigger `@Observable`
+    /// invalidations on every visible inline HTML card.
     private var displayPath: String {
-        ResolvedEmbedResource.displayPath(for: src, workspaceURI: store?.activeSummary?.workspaceUri)
+        ResolvedEmbedResource.displayPath(for: src, workspaceURI: store?.nonTrackingActiveWorkspaceURI)
     }
 
     private var isDarkMode: Bool {
@@ -263,9 +303,12 @@ internal struct MarkdownAgentEmbedCardView: View {
                 .background(AntigravityTheme.surfaceCodeBlock)
             } else if let res = resolved, res.isHTML || res.isSVG, let htmlText = res.textContent {
                 #if canImport(WebKit) && canImport(UIKit)
-                let documentHTML = res.isSVG
-                    ? AntigravityEmbedHTMLWrapper.wrapSVG(htmlText, isDarkMode: isDarkMode, scaleToFitWidth: !expandedSheetMode)
-                    : AntigravityEmbedHTMLWrapper.wrapHTML(htmlText, isDarkMode: isDarkMode, scaleToFitWidth: !expandedSheetMode)
+                let documentHTML = WrappedEmbedHTMLCache.wrappedDocument(
+                    rawContent: htmlText,
+                    isSVG: res.isSVG,
+                    isDarkMode: isDarkMode,
+                    scaleToFitWidth: !expandedSheetMode
+                )
                 if expandedSheetMode {
                     SandboxedHTMLWidgetWebView(
                         htmlContent: documentHTML,
@@ -1454,11 +1497,134 @@ internal struct QuickLookDocumentLauncher: View {
 #endif
 
 #if canImport(WebKit) && canImport(UIKit)
-internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
-    /// Shared ephemeral data store so inline sandboxed WebViews reuse one warm WebContent process
-    /// instead of cold-booting a brand-new WebContent XPC process on every cell scroll-in.
-    @MainActor private static let sharedNonPersistentDataStore: WKWebsiteDataStore = .nonPersistent()
+/// Weak forwarding proxy so pooled `WKWebView` instances keep their `WKUserContentController`
+/// handler registered once without retaining any `SandboxedHTMLWidgetWebView.Coordinator`.
+@MainActor
+private final class WeakEmbedScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: (any WKScriptMessageHandler)?
 
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+/// Shared warm pool of configured `WKWebView` instances backed by a single `WKProcessPool` and
+/// single ephemeral `WKWebsiteDataStore`, eliminating synchronous `WebProcessPool::create`
+/// (~21 ms Mach IPC/sandbox extension) and `WKWebView`/`WKContentView` `dealloc` (~25 ms) hitches
+/// when scrolling past inline HTML/Mermaid cards.
+@MainActor
+private final class InlineWKWebViewPool {
+    static let shared = InlineWKWebViewPool()
+
+    private struct PooledEntry {
+        let webView: WKWebView
+        let messageProxy: WeakEmbedScriptMessageHandler
+        let scaleToFitWidth: Bool
+    }
+
+    private let sharedProcessPool = WKProcessPool()
+    private let sharedNonPersistentDataStore: WKWebsiteDataStore = .nonPersistent()
+    private var idleScaledPool: [PooledEntry] = []
+    private var idleUnscaledPool: [PooledEntry] = []
+    private var activeProxies: [ObjectIdentifier: WeakEmbedScriptMessageHandler] = [:]
+    private let maxScaledIdle = 4
+    private let maxUnscaledIdle = 2
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.drainIdlePool()
+            }
+        }
+    }
+
+    func acquire(
+        scaleToFitWidth: Bool,
+        coordinator: SandboxedHTMLWidgetWebView.Coordinator
+    ) -> WKWebView {
+        let entry: PooledEntry
+        if scaleToFitWidth, let reused = idleScaledPool.popLast() {
+            entry = reused
+        } else if !scaleToFitWidth, let reused = idleUnscaledPool.popLast() {
+            entry = reused
+        } else {
+            entry = makeEntry(scaleToFitWidth: scaleToFitWidth)
+        }
+        entry.messageProxy.target = coordinator
+        activeProxies[ObjectIdentifier(entry.webView)] = entry.messageProxy
+        entry.webView.navigationDelegate = coordinator
+        return entry.webView
+    }
+
+    func release(_ webView: WKWebView, scaleToFitWidth: Bool) {
+        let id = ObjectIdentifier(webView)
+        let proxy = activeProxies.removeValue(forKey: id)
+        proxy?.target = nil
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+
+        if let proxy {
+            let canPool = scaleToFitWidth
+                ? (idleScaledPool.count < maxScaledIdle)
+                : (idleUnscaledPool.count < maxUnscaledIdle)
+            if canPool {
+                // Clear document DOM/JS timers while keeping the WebContent process & WKWebView warm.
+                webView.loadHTMLString("", baseURL: nil)
+                let entry = PooledEntry(
+                    webView: webView,
+                    messageProxy: proxy,
+                    scaleToFitWidth: scaleToFitWidth
+                )
+                if scaleToFitWidth {
+                    idleScaledPool.append(entry)
+                } else {
+                    idleUnscaledPool.append(entry)
+                }
+                return
+            }
+        }
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
+    }
+
+    func drainIdlePool() {
+        for entry in idleScaledPool {
+            entry.messageProxy.target = nil
+            entry.webView.stopLoading()
+            entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
+        }
+        idleScaledPool.removeAll()
+        for entry in idleUnscaledPool {
+            entry.messageProxy.target = nil
+            entry.webView.stopLoading()
+            entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
+        }
+        idleUnscaledPool.removeAll()
+    }
+
+    private func makeEntry(scaleToFitWidth: Bool) -> PooledEntry {
+        let config = WKWebViewConfiguration()
+        config.processPool = sharedProcessPool
+        config.websiteDataStore = sharedNonPersistentDataStore
+        config.allowsInlineMediaPlayback = true
+        let proxy = WeakEmbedScriptMessageHandler()
+        config.userContentController.add(proxy, name: "embedHeight")
+        let bridgeScript = WKUserScript(
+            source: AntigravityEmbedHTMLWrapper.layoutBridgeScript(scaleToFitWidth: scaleToFitWidth),
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(bridgeScript)
+        let webView = WKWebView(frame: .zero, configuration: config)
+        return PooledEntry(webView: webView, messageProxy: proxy, scaleToFitWidth: scaleToFitWidth)
+    }
+}
+
+internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     fileprivate struct ContentSignature: Equatable {
         let isDarkMode: Bool
         let scaleToFitWidth: Bool
@@ -1476,6 +1642,7 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
+            scaleToFitWidth: scaleToFitWidth,
             onHeightChange: { newHeight in
                 if abs(measuredHeight - newHeight) > 2.0 {
                     measuredHeight = newHeight
@@ -1488,19 +1655,10 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = Self.sharedNonPersistentDataStore
-        config.allowsInlineMediaPlayback = true
-        config.userContentController.add(context.coordinator, name: "embedHeight")
-        let bridgeScript = WKUserScript(
-            source: AntigravityEmbedHTMLWrapper.layoutBridgeScript(scaleToFitWidth: scaleToFitWidth),
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true
+        let webView = InlineWKWebViewPool.shared.acquire(
+            scaleToFitWidth: scaleToFitWidth,
+            coordinator: context.coordinator
         )
-        config.userContentController.addUserScript(bridgeScript)
-
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
         // Solid opaque surface eliminates per-frame offscreen alpha compositing during chat scroll.
         webView.isOpaque = true
         webView.backgroundColor = AntigravityTheme.canvasObsidianUIColor
@@ -1533,9 +1691,8 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        uiView.stopLoading()
-        uiView.navigationDelegate = nil
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "embedHeight")
+        coordinator.lastLoadedSignature = nil
+        InlineWKWebViewPool.shared.release(uiView, scaleToFitWidth: coordinator.scaleToFitWidth)
     }
 
     private func loadContent(into webView: WKWebView, coordinator: Coordinator) {
@@ -1556,14 +1713,17 @@ internal struct SandboxedHTMLWidgetWebView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        let scaleToFitWidth: Bool
         var onHeightChange: @MainActor (CGFloat) -> Void
         var onExternalLink: @MainActor (URL) -> Void
         fileprivate var lastLoadedSignature: ContentSignature? = nil
 
         init(
+            scaleToFitWidth: Bool,
             onHeightChange: @escaping @MainActor (CGFloat) -> Void,
             onExternalLink: @escaping @MainActor (URL) -> Void
         ) {
+            self.scaleToFitWidth = scaleToFitWidth
             self.onHeightChange = onHeightChange
             self.onExternalLink = onExternalLink
         }

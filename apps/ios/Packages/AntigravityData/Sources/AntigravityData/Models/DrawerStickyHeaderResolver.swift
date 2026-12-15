@@ -334,17 +334,25 @@ public enum DrawerStickyHeaderResolver {
         sectionHeaderHeights: [DrawerStickySectionKind: Double],
         projectHeaderHeights: [String: Double]
     ) -> DrawerStickySnapshot {
-        guard !indexMap.sections.isEmpty, !contentFramesByIndex.isEmpty else {
+        // At rest at the top or overscrolling during pull-to-refresh (`scrollOffsetY <= 0`),
+        // no section header can have scrolled above the viewport top.
+        guard scrollOffsetY > activationEpsilon,
+              !indexMap.sections.isEmpty,
+              !contentFramesByIndex.isEmpty else {
             return .none
         }
 
         func viewportBounds(headerIndex: Int, endIndexInclusive: Int) -> DrawerStickyBounds? {
             guard endIndexInclusive >= headerIndex else { return nil }
-            let headerFrame = contentFramesByIndex[headerIndex]
+            // Content-space header frames are cached once a header is laid out and never evicted
+            // on upward scroll, so an unmeasured `headerIndex` belongs to a lazy offscreen-below
+            // section/project (not yet scrolled past) and must never synthesize `-offscreenExtent`.
+            guard let headerFrame = contentFramesByIndex[headerIndex] else { return nil }
+
             // Prefer the last row's explicit `maxY` when measured, or derive it in O(1) from
             // the immediately following header/spacer/sentinel's `minY` (`endIndexInclusive + 1`)
             // so conversation rows never need `.onGeometryChange` modifiers at all.
-            let contentEndY: Double? = {
+            let rawContentEndY: Double? = {
                 if let endFrame = contentFramesByIndex[endIndexInclusive] {
                     return endFrame.maxY
                 }
@@ -353,16 +361,11 @@ public enum DrawerStickyHeaderResolver {
                 }
                 return nil
             }()
-
-            let minY: Double
-            if let headerFrame {
-                minY = headerFrame.minY - scrollOffsetY
-            } else if let contentEndY, (contentEndY - scrollOffsetY) > activationEpsilon {
-                minY = -offscreenExtent
-            } else {
-                return nil
+            let contentEndY: Double? = rawContentEndY.flatMap { endY in
+                endY >= headerFrame.maxY - activationEpsilon ? endY : nil
             }
 
+            let minY = headerFrame.minY - scrollOffsetY
             let maxY: Double
             if let contentEndY {
                 maxY = contentEndY - scrollOffsetY

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import AntigravityData
 
@@ -405,5 +406,105 @@ struct ChatScrollAndPagedHistoryTests {
 
         #expect(!lfBlocks.isEmpty)
         #expect(lfBlocks.count == crlfBlocks.count)
+    }
+
+    @Test
+    @MainActor
+    func heartbeatNoOpStoreWritesSuppressRedundantObservableInvalidations() {
+        let initialHost = RemoteHostInstance(
+            instanceId: "host-obs-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-obs-1")!,
+            isOnline: true,
+            latencyMs: 22
+        )
+        let store = AntigravitySessionStore(
+            activeHost: initialHost,
+            createInitialRPCClient: false
+        )
+        store.connectionLifecyclePhase = .onlineIdle
+        store.isLiveBackendConnected = true
+        store.availableRelayInstances = [
+            RelayInstanceInfo(
+                uuid: "host-obs-1",
+                name: "Demo Mac",
+                status: .connected,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_000)
+            )
+        ]
+
+        nonisolated(unsafe) var invalidationCount = 0
+        withObservationTracking {
+            _ = store.connectionLifecyclePhase
+            _ = store.isLiveBackendConnected
+            _ = store.activeHost
+            _ = store.availableRelayInstances
+        } onChange: {
+            invalidationCount += 1
+        }
+
+        // Identical lifecycle/connected flags, latency-only host update, and updatedAt-only relay tick must NOT invalidate.
+        store.connectionLifecyclePhase = .onlineIdle
+        store.isLiveBackendConnected = true
+        var latencyOnlyHost = initialHost
+        latencyOnlyHost.latencyMs = 47
+        store.activeHost = latencyOnlyHost
+        store.availableRelayInstances = [
+            RelayInstanceInfo(
+                uuid: "host-obs-1",
+                name: "Demo Mac",
+                status: .connected,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_015)
+            )
+        ]
+        #expect(invalidationCount == 0)
+        #expect(store.activeHost.latencyMs == 47)
+
+        // Real semantic change (host going offline) MUST invalidate immediately.
+        var offlineHost = latencyOnlyHost
+        offlineHost.isOnline = false
+        store.activeHost = offlineHost
+        #expect(invalidationCount == 1)
+    }
+
+    @Test
+    @MainActor
+    func scrollPinningAndWorkspaceURISnapshotDoNotTrackObservableChanges() {
+        let host = RemoteHostInstance(
+            instanceId: "host-obs-2",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-obs-2")!,
+            isOnline: true
+        )
+        let summary = CascadeSummary(
+            cascadeId: "cas-obs-pin",
+            title: "Demo Chat",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo-repo",
+            status: .done,
+            stepCount: 10,
+            updatedAt: Date(timeIntervalSince1970: 1_750_000_000)
+        )
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [summary],
+            activeCascadeId: summary.cascadeId,
+            createInitialRPCClient: false
+        )
+        #expect(store.nonTrackingActiveWorkspaceURI == "file:///Users/dev/demo-repo")
+
+        nonisolated(unsafe) var invalidationCount = 0
+        withObservationTracking {
+            _ = store.isAutoScrollPinnedToBottom
+            _ = store.nonTrackingActiveWorkspaceURI
+        } onChange: {
+            invalidationCount += 1
+        }
+
+        store.isAutoScrollPinnedToBottom = false
+        store.isAutoScrollPinnedToBottom = true
+        #expect(invalidationCount == 0)
     }
 }

@@ -643,6 +643,95 @@ final class CloudRelayReauthBannerRegressionTests: XCTestCase {
         XCTAssertTrue(keyErrEngine.didCancelPendingAttempt, "Store cancelPendingConnectionAttempt must cancel KMP engine too")
     }
 
+    @MainActor
+    func testOfflineRecoveryAndReconnectSkipHeadlessRenewalWhenSignInSheetOrReauthActive() async throws {
+        XCTAssertEqual(CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds, 15.0)
+        XCTAssertEqual(CloudRelaySignInUXPolicy.navigationStallTimeoutNanoseconds, 15_000_000_000)
+        XCTAssertFalse(CloudRelaySignInUXPolicy.localizedWebContentTerminatedMessage(language: .english).isEmpty)
+        XCTAssertFalse(CloudRelaySignInUXPolicy.localizedWebContentTerminatedMessage(language: .zhHans).isEmpty)
+
+        let hostUuid = "11111111-2222-3333-4444-666666666666-v2"
+        let relayEndpoint = "https://antigravity.google.com/r/\(hostUuid)"
+        let secretStore = InMemorySecretStore()
+        await secretStore.saveCredentials(
+            SavedBackendCredentials(
+                endpointURLString: relayEndpoint,
+                channel: .cloudRelay,
+                hostname: "demo-mac",
+                sessionCookie: nil,
+                authUser: "0",
+                resolvedInstanceUuid: hostUuid
+            )
+        )
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-signin-suppress-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let renewCounter = RenewalCallCounter()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: secretStore,
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        store.liveCookieReader = { _ in nil }
+        store.liveSessionRenewer = { _, _ in
+            await renewCounter.increment()
+            return CloudRelaySilentRenewalOutcome(
+                requiresInteractiveSignIn: true,
+                failureReason: "interactive-signin-required"
+            )
+        }
+        store.isDeviceNetworkReachable = true
+        store.hasPairedBackend = true
+        store.activeHost = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: relayEndpoint)!,
+            isOnline: false
+        )
+        store.rpcClient = AntigravityRPCClient(
+            host: store.activeHost,
+            sessionCookie: "",
+            resolvedInstanceUuid: hostUuid
+        )
+
+        // 1. When a local interactive Sign-In sheet is already open (e.g. from Home/Settings/Welcome),
+        //    connectCloudRelay with missing cookies must NOT flip isPresentingCloudReauthSheet = true
+        //    (which would tear down and recreate a duplicate sheet).
+        store.beginInteractiveCloudSignInPresentation()
+        defer { store.endInteractiveCloudSignInPresentation() }
+        XCTAssertTrue(store.isAnyCloudSignInSheetPresented)
+
+        let okMissing = await store.connectCloudRelay(
+            relayURLString: relayEndpoint,
+            sessionCookie: "",
+            isRestoringSavedSession: true
+        )
+        XCTAssertFalse(okMissing)
+        XCTAssertTrue(store.isCloudReauthRequired)
+        XCTAssertFalse(
+            store.isPresentingCloudReauthSheet,
+            "Must not present a duplicate shell reauth sheet while an interactive Sign-In sheet is already visible"
+        )
+        let renewalsAfterFirstRestore = await renewCounter.value()
+        XCTAssertEqual(renewalsAfterFirstRestore, 1)
+
+        // 2. Background offline recovery probe and non-user reconnect must skip headless renewal
+        //    completely while interactive Sign-In is open or Cloud reauth is required.
+        let recovered = await store.performOfflineRecoveryProbe()
+        XCTAssertFalse(recovered)
+        await store.reconnectNow(userInitiated: false)
+        let renewalsAfterBackgroundChecks = await renewCounter.value()
+        XCTAssertEqual(
+            renewalsAfterBackgroundChecks,
+            1,
+            "Offline recovery probes and background reconnects must never spawn headless renewals while Sign-In/reauth is active"
+        )
+    }
+
     func testSwift400ApiKeyRecoveryAndTransient500RetryDuringLogin() async throws {
         // 1. Validate Google API key filter & Boq <link rel="preload" as="script"> script extraction
         XCTAssertTrue(SAPISIDHashGenerator.isPlausibleGoogleApiKey("AI" + "zaSyVALIDSWIFTKEY00000000000000000000"))

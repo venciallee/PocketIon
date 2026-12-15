@@ -294,4 +294,62 @@ class CloudRelayReauthStateTest {
             assertEquals("Offline · demo-mac-studio", store.state.value.statusText)
         }
     }
+
+    @Test
+    fun probeHostReachabilityDoesNotLaunchHeadlessRenewalWhileCloudSignInRequired() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "cccccccc-dddd-eeee-ffff-111111111111-v2"
+            val secretStore = InMemorySecretStore()
+            secretStore.saveCredentials(
+                SavedBackendCredentials(
+                    endpointUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    hostname = "demo-mac-studio",
+                    sessionCookie = null,
+                    authUser = "0",
+                    resolvedInstanceUuid = hostUuid,
+                ),
+            )
+            var silentRenewalCount = 0
+            val cookieJar = object : LiveCookieProvider {
+                override suspend fun readCookieHeader(targetOrigin: String): String? = null
+                override suspend fun applySetCookieHeaders(originUrl: String, setCookieHeaders: List<String>) = Unit
+                override suspend fun renewSessionSilently(originUrl: String, reason: String): SilentCookieRenewalResult {
+                    silentRenewalCount += 1
+                    return SilentCookieRenewalResult(
+                        requiresInteractiveSignIn = true,
+                        failureReason = "interactive-signin-required",
+                    )
+                }
+                override suspend fun clearCookies() = Unit
+            }
+
+            val store = ConnectionDomainStore(
+                secretStore = secretStore,
+                networkMonitor = NoopNetworkReachabilityMonitor(),
+                powerStateProvider = StaticPowerStateProvider(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                liveCookieProvider = cookieJar,
+            )
+
+            // 1. Initial restore detects missing cookies and runs headless renewal once before marking requiresCloudSignIn=true
+            assertFailsWith<AntigravityRpcError.Unauthorized> {
+                store.restoreSavedSession()
+            }
+            assertTrue(store.state.value.requiresCloudSignIn)
+            assertEquals(1, silentRenewalCount)
+
+            // 2. Subsequent passive probeHostReachability must fail fast with Unauthorized instead of
+            //    re-launching headless WebView renewal in a background loop while waiting for interactive sign-in.
+            assertFailsWith<AntigravityRpcError.Unauthorized> {
+                store.probeHostReachability(allowCrossHostFallback = true, verifyEndToEnd = true)
+            }
+            assertEquals(
+                1,
+                silentRenewalCount,
+                "probeHostReachability must not trigger additional headless renewals while requiresCloudSignIn is true",
+            )
+        }
+    }
 }

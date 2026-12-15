@@ -270,6 +270,7 @@ public struct CloudRelaySignInSheet: View {
     @State private var statusHintText: String? = nil
     @State private var reloadTrigger: Int = 0
     @State private var resetCookiesTrigger: Int = 0
+    @State private var isRegisteredInteractiveSession: Bool = false
 
     public init(
         targetRelayURLString: String,
@@ -508,6 +509,18 @@ public struct CloudRelaySignInSheet: View {
         .presentationCornerRadius(30)
         .onAppear {
             CloudRelayCookieExtractor.markWebKitSessionActive()
+            if !isRegisteredInteractiveSession {
+                isRegisteredInteractiveSession = true
+                AntigravitySessionStore.beginGlobalInteractiveCloudSignInPresentation()
+                CloudRelayHeadlessSessionRenewer.shared.beginInteractiveSignIn()
+            }
+        }
+        .onDisappear {
+            if isRegisteredInteractiveSession {
+                isRegisteredInteractiveSession = false
+                CloudRelayHeadlessSessionRenewer.shared.endInteractiveSignIn()
+                AntigravitySessionStore.endGlobalInteractiveCloudSignInPresentation()
+            }
         }
     }
 }
@@ -593,7 +606,7 @@ private final class WeakRelayScriptMessageHandler: NSObject, WKScriptMessageHand
 }
 
 @MainActor
-private final class CloudRelayWebAuthViewController: UIViewController, WKNavigationDelegate, WKHTTPCookieStoreObserver {
+private final class CloudRelayWebAuthViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKHTTPCookieStoreObserver {
     #if canImport(os)
     private static let logger = Logger(
         subsystem: "com.thousandtimes.pocketion",
@@ -919,8 +932,10 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     private var didObserveApiServiceSuccess = false
     private var lastLoadErrorSnapshot: CloudRelaySignInErrorSnapshot?
     private var lastLoadErrorText: String?
+    private var didTerminateWebContent = false
     private var autoRetryGate = CloudRelaySignInUXPolicy.AutoRetryGate()
     private var pendingAutoRetryTask: Task<Void, Never>?
+    private var pendingLoadTimeoutTask: Task<Void, Never>?
     private var pendingCompletionFallbackTask: Task<Void, Never>?
     private var pendingKeyInspectRetryTask: Task<Void, Never>?
     private var pendingCookieEvaluationTask: Task<Void, Never>?
@@ -970,6 +985,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         let wv = WKWebView(frame: view.bounds, configuration: config)
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         wv.navigationDelegate = self
+        wv.uiDelegate = self
         wv.customUserAgent =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         view.addSubview(wv)
@@ -982,11 +998,11 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
                 await CloudRelayCookieExtractor.clearGoogleCookies()
                 guard let self else { return }
                 self.isReadyForAutoCapture = true
-                self.webView.load(URLRequest(url: self.initialURL))
+                self.loadURL(self.initialURL)
             }
         } else {
             isReadyForAutoCapture = true
-            wv.load(URLRequest(url: initialURL))
+            loadURL(initialURL)
         }
     }
 
@@ -1003,6 +1019,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         super.viewWillDisappear(animated)
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
+        cancelProvisionalLoadTimeoutWatchdog()
         stopNetworkAndLifecycleObservers()
         cancelPendingFallbackTimer()
         pendingCookieEvaluationTask?.cancel()
@@ -1030,6 +1047,17 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
                 lastLoadErrorText,
                 nil
             )
+        } else if didTerminateWebContent {
+            lastLoadErrorText = CloudRelaySignInUXPolicy.localizedWebContentTerminatedMessage(language: newLanguage)
+            onStateChange?(
+                webView?.url?.host ?? initialURL.host,
+                webView?.url?.absoluteString,
+                false,
+                false,
+                bestCapturedRelayApiKey,
+                lastLoadErrorText,
+                nil
+            )
         } else if webView != nil {
             Task { @MainActor [weak self] in
                 await self?.evaluateSessionReadiness(autoFinishIfOnRelayHost: false)
@@ -1042,18 +1070,62 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         performReload()
     }
 
+    private func makeNavigationRequest(for url: URL) -> URLRequest {
+        URLRequest(
+            url: url,
+            cachePolicy: .useProtocolCachePolicy,
+            timeoutInterval: CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds
+        )
+    }
+
+    private func loadURL(_ url: URL) {
+        didTerminateWebContent = false
+        startProvisionalLoadTimeoutWatchdog(forHost: url.host ?? initialURL.host)
+        webView?.load(makeNavigationRequest(for: url))
+    }
+
+    private func startProvisionalLoadTimeoutWatchdog(forHost host: String?) {
+        pendingLoadTimeoutTask?.cancel()
+        let targetHost = (host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? host!
+            : (initialURL.host ?? "antigravity.google.com")
+        pendingLoadTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: CloudRelaySignInUXPolicy.navigationStallTimeoutNanoseconds)
+            guard let self, !Task.isCancelled, !self.didCompleteCapture, self.webView != nil else {
+                return
+            }
+            self.pendingLoadTimeoutTask = nil
+            Self.log("WebView provisional navigation timed out host=\(targetHost)")
+            self.webView.stopLoading()
+            let timeoutError = NSError(
+                domain: NSURLErrorDomain,
+                code: NSURLErrorTimedOut,
+                userInfo: [
+                    NSLocalizedDescriptionKey: "Timed out waiting for response from \(targetHost)."
+                ]
+            )
+            self.handleNavigationFailure(timeoutError)
+        }
+    }
+
+    private func cancelProvisionalLoadTimeoutWatchdog() {
+        pendingLoadTimeoutTask?.cancel()
+        pendingLoadTimeoutTask = nil
+    }
+
     private func performReload() {
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
         lastLoadErrorSnapshot = nil
         lastLoadErrorText = nil
+        didTerminateWebContent = false
         cancelPendingFallbackTimer()
         if let current = webView?.url,
            let scheme = current.scheme?.lowercased(),
            (scheme == "https" || scheme == "http") {
-            webView.load(URLRequest(url: current))
+            loadURL(current)
         } else {
-            webView?.load(URLRequest(url: initialURL))
+            loadURL(initialURL)
         }
     }
 
@@ -1061,8 +1133,10 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         autoRetryGate.resetAfterManualActionOrSuccess()
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
+        cancelProvisionalLoadTimeoutWatchdog()
         lastLoadErrorSnapshot = nil
         lastLoadErrorText = nil
+        didTerminateWebContent = false
         didCompleteCapture = false
         verifiedApiServiceKey = nil
         fallbackRelayApiKey = nil
@@ -1084,7 +1158,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             guard let self else { return }
             Self.log("Cleared Google cookies for fresh sign-in")
             self.isReadyForAutoCapture = true
-            self.webView.load(URLRequest(url: self.initialURL))
+            self.loadURL(self.initialURL)
         }
     }
 
@@ -1244,7 +1318,9 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         cancelPendingFallbackTimer()
         lastLoadErrorSnapshot = nil
         lastLoadErrorText = nil
+        didTerminateWebContent = false
         let host = webView.url?.host ?? initialURL.host
+        startProvisionalLoadTimeoutWatchdog(forHost: host)
         Self.log("WebView navigation started host=\(host ?? "unknown")")
         onStateChange?(
             host,
@@ -1257,12 +1333,34 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         )
     }
 
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        let host = webView.url?.host ?? initialURL.host
+        startProvisionalLoadTimeoutWatchdog(forHost: host)
+        Self.log("WebView redirected host=\(host ?? "unknown")")
+        onStateChange?(
+            host,
+            webView.url?.absoluteString,
+            true,
+            false,
+            bestCapturedRelayApiKey,
+            nil,
+            CloudRelaySignInUXPolicy.localizedLoadingHostHint(host: host, language: appLanguage)
+        )
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        cancelProvisionalLoadTimeoutWatchdog()
+        Self.log("WebView didCommit host=\(webView.url?.host ?? "unknown")")
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
+        cancelProvisionalLoadTimeoutWatchdog()
         autoRetryGate.resetAfterManualActionOrSuccess()
         lastLoadErrorSnapshot = nil
         lastLoadErrorText = nil
+        didTerminateWebContent = false
         Self.log("WebView didFinish host=\(webView.url?.host ?? "unknown")")
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1272,6 +1370,38 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             }
             await self.evaluateSessionReadiness(autoFinishIfOnRelayHost: true)
         }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        cancelProvisionalLoadTimeoutWatchdog()
+        cancelPendingFallbackTimer()
+        pendingCookieEvaluationTask?.cancel()
+        pendingCookieEvaluationTask = nil
+        didTerminateWebContent = true
+        lastLoadErrorSnapshot = nil
+        lastLoadErrorText = CloudRelaySignInUXPolicy.localizedWebContentTerminatedMessage(language: appLanguage)
+        Self.log("WebView WebContent process terminated host=\(webView.url?.host ?? initialURL.host ?? "unknown")")
+        onStateChange?(
+            webView.url?.host ?? initialURL.host,
+            webView.url?.absoluteString,
+            false,
+            false,
+            bestCapturedRelayApiKey,
+            lastLoadErrorText,
+            nil
+        )
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            loadURL(url)
+        }
+        return nil
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -1287,6 +1417,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         if CloudRelaySignInUXPolicy.shouldIgnoreNavigationError(domain: nsError.domain, code: nsError.code) {
             return
         }
+        cancelProvisionalLoadTimeoutWatchdog()
         cancelPendingFallbackTimer()
         pendingCookieEvaluationTask?.cancel()
         pendingCookieEvaluationTask = nil
@@ -1380,6 +1511,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         didCompleteCapture = true
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
+        cancelProvisionalLoadTimeoutWatchdog()
         cancelPendingFallbackTimer()
         let finalURLStr = currentURL?.absoluteString
         let parsed = finalURLStr.flatMap { RemoteHostInstance.parseRemoteControlTarget($0) }
@@ -1539,22 +1671,50 @@ public final class CloudRelayHeadlessSessionRenewer {
     }
 
     private var inFlightTask: Task<CloudRelaySilentRenewalOutcome, Never>?
+    private weak var activeRunner: HeadlessWebRenewalSession?
+    private var interactiveSignInCount: Int = 0
 
     private init() {}
+
+    public func beginInteractiveSignIn() {
+        interactiveSignInCount += 1
+        activeRunner?.cancelForInteractiveSignIn()
+    }
+
+    public func endInteractiveSignIn() {
+        interactiveSignInCount = max(0, interactiveSignInCount - 1)
+    }
 
     public func renewSession(
         originURLString: String,
         reason: String
     ) async -> CloudRelaySilentRenewalOutcome {
+        if interactiveSignInCount > 0 {
+            Self.log("Skipping headless WKWebView renewal reason=\(reason) (interactive sign-in active)")
+            return CloudRelaySilentRenewalOutcome(
+                requiresInteractiveSignIn: true,
+                failureReason: "interactive-signin-active"
+            )
+        }
         if let existing = inFlightTask {
             return await existing.value
         }
         let normalizedOrigin = SAPISIDHashGenerator.normalizeOrigin(originURLString)
         let targetURL = URL(string: "\(normalizedOrigin)/") ?? URL(string: "\(SAPISIDHashGenerator.defaultOrigin)/")!
         let task = Task<CloudRelaySilentRenewalOutcome, Never> { @MainActor in
+            if self.interactiveSignInCount > 0 {
+                return CloudRelaySilentRenewalOutcome(
+                    requiresInteractiveSignIn: true,
+                    failureReason: "interactive-signin-active"
+                )
+            }
             Self.log("Starting headless WKWebView renewal reason=\(reason) host=\(targetURL.host ?? "antigravity.google.com")")
             let runner = HeadlessWebRenewalSession(targetURL: targetURL, reason: reason)
+            self.activeRunner = runner
             let outcome = await runner.run()
+            if self.activeRunner === runner {
+                self.activeRunner = nil
+            }
             Self.log(
                 "Finished headless WKWebView renewal reason=\(reason) ok=\(outcome.cookieHeader != nil) interactive=\(outcome.requiresInteractiveSignIn) err=\(outcome.failureReason ?? "none")"
             )
@@ -1686,7 +1846,18 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
             }
         }
 
-        wv.load(URLRequest(url: targetURL))
+        var request = URLRequest(url: targetURL)
+        request.timeoutInterval = CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds
+        wv.load(request)
+    }
+
+    func cancelForInteractiveSignIn() {
+        finish(
+            CloudRelaySilentRenewalOutcome(
+                requiresInteractiveSignIn: true,
+                failureReason: "interactive-signin-active"
+            )
+        )
     }
 
     private func activeForegroundKeyWindow() -> UIWindow? {
@@ -1923,6 +2094,8 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
 public final class CloudRelayHeadlessSessionRenewer {
     public static let shared = CloudRelayHeadlessSessionRenewer()
     private init() {}
+    public func beginInteractiveSignIn() {}
+    public func endInteractiveSignIn() {}
     public func renewSession(originURLString: String, reason: String) async -> CloudRelaySilentRenewalOutcome {
         CloudRelaySilentRenewalOutcome(requiresInteractiveSignIn: false, failureReason: "webkit-unavailable")
     }

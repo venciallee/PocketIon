@@ -1,7 +1,9 @@
 package dev.antigravity.android
 
 import android.webkit.WebViewClient
+import dev.antigravity.android.core.platform.AndroidHeadlessCookieRenewer
 import dev.antigravity.android.ui.pairing.CloudRelayAndroidAutoRetryGate
+import dev.antigravity.android.ui.pairing.NAVIGATION_STALL_TIMEOUT_MS
 import dev.antigravity.android.ui.pairing.formatCloudRelayWebViewError
 import dev.antigravity.android.ui.pairing.shouldShowCloudRelayTransientStatus
 import dev.antigravity.shared.model.AppLanguage
@@ -153,5 +155,23 @@ class CloudRelaySignInUxTest {
 
         gate.resetAfterManualActionOrSuccess()
         assertEquals(0, gate.consecutiveAutoRetries)
+    }
+
+    @Test
+    fun interactiveSignInGuardsSuppressHeadlessRenewalAndUseBoundedStallTimeout() {
+        assertEquals(15_000L, NAVIGATION_STALL_TIMEOUT_MS)
+        assertFalse(AndroidHeadlessCookieRenewer.isInteractiveSignInActive())
+
+        AndroidHeadlessCookieRenewer.beginInteractiveSignIn()
+        try {
+            assertTrue(AndroidHeadlessCookieRenewer.isInteractiveSignInActive())
+        } finally {
+            AndroidHeadlessCookieRenewer.endInteractiveSignIn()
+        }
+        assertFalse(AndroidHeadlessCookieRenewer.isInteractiveSignInActive())
+
+        // Extra end calls clamp cleanly at zero without going negative
+        AndroidHeadlessCookieRenewer.endInteractiveSignIn()
+        assertFalse(AndroidHeadlessCookieRenewer.isInteractiveSignInActive())
     }
 }

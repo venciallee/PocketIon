@@ -422,4 +422,152 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
         XCTAssertEqual(pushingTier2AtSentinel.activeProjectId, "demo-app")
         XCTAssertEqual(pushingTier2AtSentinel.tier2OffsetY, -20)
     }
+
+    func testUnmaterializedRecentsWithMeasuredListEndSentinelNeverSticksAtTopOrPullToRefreshOrProjects() {
+        // Layout mimicking real drawer with collapsed Pinned + Projects(demo-app) + unrendered Recents at bottom:
+        // 0: spacer-before-pinned, 1: pinned-header, 2: spacer-before-projects,
+        // 3: section-projects, 4: proj-header-demo-app, 5...14: demo-app rows,
+        // 15: spacer-before-recents, 16: section-recents, 17...20: recents rows,
+        // 21 (entryIds.count): listEndSentinelId
+        var entryIds: [String] = [
+            "spacer-before-pinned",
+            "section-pinned",
+            "spacer-before-projects",
+            "section-projects",
+            "proj-header-demo-app"
+        ]
+        for i in 5...14 { entryIds.append("proj-conv-demo-app-\(i)") }
+        entryIds.append("spacer-before-recents")
+        entryIds.append("section-recents")
+        for i in 17...20 { entryIds.append("recents-conv-\(i)") }
+
+        let indexMap = DrawerStickyIndexMap(
+            entryIds: entryIds,
+            sections: [
+                DrawerStickySectionRange(kind: .projects, headerIndex: 3, endIndexInclusive: 15),
+                DrawerStickySectionRange(kind: .recents, headerIndex: 16, endIndexInclusive: 20)
+            ],
+            projects: [
+                DrawerStickyProjectRange(
+                    projectId: "demo-app",
+                    section: .projects,
+                    headerIndex: 4,
+                    endIndexInclusive: 14
+                )
+            ]
+        )
+
+        // LazyVStack materialized top headers and eager trailing sentinel, while Recents (15, 16) is offscreen below.
+        let initialContentFrames: [Int: DrawerStickyBounds] = [
+            0: DrawerStickyBounds(minY: 0, maxY: 12),
+            1: DrawerStickyBounds(minY: 12, maxY: 54),
+            2: DrawerStickyBounds(minY: 54, maxY: 72),
+            3: DrawerStickyBounds(minY: 72, maxY: 114),
+            4: DrawerStickyBounds(minY: 114, maxY: 156),
+            entryIds.count: DrawerStickyBounds(minY: 2200, maxY: 2200)
+        ]
+
+        // 1. At rest (scrollOffsetY = 0): no sticky header should cover Pinned.
+        let atRest = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: initialContentFrames,
+            scrollOffsetY: 0,
+            sectionHeaderHeights: [.projects: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(atRest, .none)
+
+        // 2. Pulling down to refresh (scrollOffsetY = -80): no sticky header should clip the refresh orb.
+        let pullingDown = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: initialContentFrames,
+            scrollOffsetY: -80,
+            sectionHeaderHeights: [.projects: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(pullingDown, .none)
+
+        // 3. Scrolled into Projects -> demo-app (scrollOffsetY = 200): Projects + demo-app stick; Recents must NOT hijack.
+        let inProjects = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: initialContentFrames,
+            scrollOffsetY: 200,
+            sectionHeaderHeights: [.projects: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(inProjects.activeSection, .projects)
+        XCTAssertEqual(inProjects.activeProjectId, "demo-app")
+        XCTAssertEqual(inProjects.tier1OffsetY, 0)
+        XCTAssertEqual(inProjects.tier2OffsetY, 0)
+
+        // 4. Once Recents header is materialized and scrolled past (scrollOffsetY = 1260), Recents sticks normally.
+        var scrolledFrames = initialContentFrames
+        scrolledFrames[15] = DrawerStickyBounds(minY: 1180, maxY: 1200)
+        scrolledFrames[16] = DrawerStickyBounds(minY: 1200, maxY: 1242)
+        let inRecents = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: scrolledFrames,
+            scrollOffsetY: 1260,
+            sectionHeaderHeights: [.projects: 42, .recents: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(inRecents.activeSection, .recents)
+        XCTAssertNil(inRecents.activeProjectId)
+        XCTAssertEqual(inRecents.tier1OffsetY, 0)
+
+        // 5. Even if the list-end sentinel temporarily reports a stale height smaller than Recents header maxY,
+        // Recents stays pinned instead of disappearing prematurely.
+        var staleSentinelFrames = scrolledFrames
+        staleSentinelFrames[entryIds.count] = DrawerStickyBounds(minY: 900, maxY: 900)
+        let inRecentsStaleSentinel = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: staleSentinelFrames,
+            scrollOffsetY: 1260,
+            sectionHeaderHeights: [.projects: 42, .recents: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(inRecentsStaleSentinel.activeSection, .recents)
+        XCTAssertEqual(inRecentsStaleSentinel.tier1OffsetY, 0)
+    }
+
+    func testUnmaterializedLastProjectWithMeasuredSentinelDoesNotHijackTier2() {
+        var entryIds: [String] = [
+            "section-projects",
+            "runtime-local",
+            "proj-header-first"
+        ]
+        for i in 3...8 { entryIds.append("proj-conv-first-\(i)") }
+        entryIds.append("proj-header-last")
+        for i in 10...14 { entryIds.append("proj-conv-last-\(i)") }
+
+        let indexMap = DrawerStickyIndexMap(
+            entryIds: entryIds,
+            sections: [
+                DrawerStickySectionRange(kind: .projects, headerIndex: 0, endIndexInclusive: 14)
+            ],
+            projects: [
+                DrawerStickyProjectRange(projectId: "first", section: .projects, headerIndex: 2, endIndexInclusive: 8),
+                DrawerStickyProjectRange(projectId: "last", section: .projects, headerIndex: 9, endIndexInclusive: 14)
+            ]
+        )
+
+        // Scrolled just past Projects header (0..42), while `first` (80..120) has not yet reached Tier 1 bottom (42),
+        // and `last` (index 9) is offscreen below with only listEndSentinelId measured.
+        let contentFrames: [Int: DrawerStickyBounds] = [
+            0: DrawerStickyBounds(minY: 0, maxY: 42),
+            1: DrawerStickyBounds(minY: 42, maxY: 80),
+            2: DrawerStickyBounds(minY: 80, maxY: 120),
+            entryIds.count: DrawerStickyBounds(minY: 1600, maxY: 1600)
+        ]
+
+        let snapshot = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: indexMap,
+            contentFramesByIndex: contentFrames,
+            scrollOffsetY: 20,
+            sectionHeaderHeights: [.projects: 42],
+            projectHeaderHeights: ["first": 40]
+        )
+        XCTAssertEqual(snapshot.activeSection, .projects)
+        XCTAssertNil(snapshot.activeProjectId)
+    }
 }

@@ -90,6 +90,39 @@ public extension EnvironmentValues {
     }
 }
 
+/// Bounded `@MainActor` LRU cache for parsed Markdown AST blocks so `UICollectionView` cell
+/// re-entries and SwiftUI re-evaluations avoid re-parsing unchanged Markdown on the main thread
+/// (mirrors Android `MarkdownAstLruCache`).
+@MainActor
+private enum MarkdownASTCache {
+    private struct Entry {
+        let source: String
+        let blocks: [MarkdownBlock]
+    }
+
+    private static var storage: [String: Entry] = [:]
+    private static var order: [String] = []
+    private static let maxEntries = 256
+
+    static func parse(_ markdown: String) -> [MarkdownBlock] {
+        guard !markdown.isEmpty else { return [] }
+        let key = "\(markdown.utf8.count)|\(markdown.hashValue)"
+        if let entry = storage[key], entry.source == markdown {
+            return entry.blocks
+        }
+        let parsed = AntigravityMarkdownParser.parse(markdown)
+        if storage[key] == nil {
+            order.append(key)
+            if order.count > maxEntries, let evicted = order.first {
+                order.removeFirst()
+                storage.removeValue(forKey: evicted)
+            }
+        }
+        storage[key] = Entry(source: markdown, blocks: parsed)
+        return parsed
+    }
+}
+
 public struct AntigravityMarkdownView: View {
     public let markdown: String
     public let variant: MarkdownRenderVariant
@@ -153,7 +186,7 @@ public struct AntigravityMarkdownView: View {
     }
 
     private var markdownBody: some View {
-        let blocks = AntigravityMarkdownParser.parse(markdown)
+        let blocks = MarkdownASTCache.parse(markdown)
         return VStack(alignment: .leading, spacing: 6) {
             if blocks.isEmpty {
                 Text(markdown)

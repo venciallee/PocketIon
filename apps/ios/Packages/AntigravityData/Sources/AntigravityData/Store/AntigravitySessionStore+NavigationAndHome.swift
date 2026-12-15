@@ -884,6 +884,7 @@ extension AntigravitySessionStore {
 
     internal func refreshCachedActiveSummary() {
         let resolved = Self.resolveSummary(for: activeCascadeId, in: summaries)
+        nonTrackingActiveWorkspaceURI = resolved?.workspaceUri
         if cachedActiveSummary != resolved {
             cachedActiveSummary = resolved
         }
