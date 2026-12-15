@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -24,16 +25,23 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.motion.LocalReducedMotion
+import dev.antigravity.android.core.ui.motion.rememberPrefersReducedMotion
 
 /**
- * Extended Antigravity semantic design tokens providing 1:1 color & status parity across
- * Linear-refined Neutral Obsidian Dark (`#090A0D` / `#13151A`) and Ion Porcelain Light (`#F3F5FA`)
- * themes, while locking semantic status hues even when Material You Dynamic Color is enabled on Android 12+.
+ * Extended PocketIon v2 semantic design tokens providing 1:1 color & status parity across
+ * Obsidian Dark (`#08090A` / `#131416`) and Porcelain Light (`#F4F5F7` / `#FFFFFF`) themes
+ * (Board 001 + Board 002), while locking all 4 semantic status hues even when Android 12–15
+ * Material You Dynamic Color is enabled.
+ *
+ * Every text token passes WCAG AA (>= 4.5:1) on its intended surface.
+ * Dark surface elevation ladder stays strictly monotonic and pure neutral carbon (`B - R <= 4`):
+ * `canvasObsidian (#08090A) < surfaceObsidian (#0E0F11) < surfaceCard (#131416) < surfaceBubble (#18191B) < surfaceElevated (#1B1C1E) < surfaceWell (#1D1E20) < surfacePopover (#222326)`.
  */
 @Immutable
 data class AntigravityExtendedColors(
     val isDark: Boolean,
-    // Surfaces & Borders
+    // Surfaces & Borders (Board 001 + Board 002)
     val canvasObsidian: Color,
     val surfaceObsidian: Color,
     val surfaceCard: Color,
@@ -53,12 +61,12 @@ data class AntigravityExtendedColors(
     val inkOnAmberCta: Color,
     val pillActiveBackground: Color,
     val pillActiveForeground: Color,
-    // Locked Semantic Status Palette (Cross-Platform Invariant)
+    // Locked Semantic Status Palette (Cross-Platform Invariant, WCAG AA >= 4.5:1)
     val statusRunning: Color,
     val statusWaiting: Color,
     val statusDone: Color,
     val statusError: Color,
-    // Ink & Text Hierarchy
+    // Ink & Text Hierarchy (Board 001, WCAG AA >= 4.5:1)
     val inkReading: Color,
     val inkLabel: Color,
     val inkSecondary: Color,
@@ -81,40 +89,100 @@ data class AntigravityExtendedColors(
     val syntaxFunction: Color,
     val syntaxProperty: Color,
     // Additional Rich Markdown & Chrome Tokens
-    val surfaceKbd: Color = if (isDark) Color(0xFF202123) else Color(0xFFEAEFF8),
-    val inkKbd: Color = if (isDark) Color(0xFFF4F5F6) else Color(0xFF0B0E17),
-    val surfaceMarkHighlight: Color = if (isDark) Color(0xFFEBB365).copy(alpha = 0.26f) else Color(0xFFFFE082).copy(alpha = 0.55f),
+    val surfaceKbd: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFEEF0F3),
+    val inkKbd: Color = if (isDark) Color(0xFFF4F5F6) else Color(0xFF0C0D10),
+    val surfaceMarkHighlight: Color = if (isDark) Color(0xFFF2B866).copy(alpha = 0.26f) else Color(0xFFFFE082).copy(alpha = 0.55f),
     val inkMarkHighlight: Color = if (isDark) Color(0xFFFFF3D6) else Color(0xFF4A3000),
-    val surfaceInput: Color = if (isDark) Color(0xFF121315) else Color(0xFFFFFFFF),
-    val surfaceBadge: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFE6ECF6),
-    val sheetHandle: Color = if (isDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.18f),
-    val composerStopBackground: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFEAEFF7),
-    val composerStopIcon: Color = if (isDark) Color(0xFFE5534B) else Color(0xFFCF372E),
-    val composerOuterRim: Color = if (isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.06f),
-    val composerUserBubble: Color = if (isDark) Color(0xFF18191B) else Color(0xFFE9EDF5),
+    val surfaceInput: Color = if (isDark) Color(0xFF131416) else Color(0xFFFFFFFF),
+    val surfaceBadge: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFEEF0F3),
+    val sheetHandle: Color = if (isDark) Color.White.copy(alpha = 0.24f) else Color(0xFF0C0D10).copy(alpha = 0.18f),
+    val composerStopBackground: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFEEF0F3),
+    val composerStopIcon: Color = if (isDark) Color(0xFFF07167) else Color(0xFFCF372E),
+    val composerOuterRim: Color = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFF0C0D10).copy(alpha = 0.10f),
+    val composerUserBubble: Color = if (isDark) Color(0xFF18191B) else Color(0xFFECEEF1),
     /** Pure Obsidian Monochrome primary CTA anchor (Porcelain White on Dark, Obsidian Ink on Light). */
-    val monochromeCtaBackground: Color = if (isDark) Color(0xFFF4F5F6) else Color(0xFF0B0E17),
+    val monochromeCtaBackground: Color = if (isDark) Color(0xFFF4F5F6) else Color(0xFF0C0D10),
     val monochromeCtaForeground: Color = if (isDark) Color(0xFF08090A) else Color(0xFFFFFFFF),
     /** Machined obsidian top/bottom micro-gradient & directional silver specular rim tokens. */
     val composerSurfaceTop: Color = if (isDark) Color(0xFF161719) else Color(0xFFFFFFFF),
-    val composerSurfaceBottom: Color = if (isDark) Color(0xFF111214) else Color(0xFFFBFCFE),
-    val specularRimTop: Color = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
-    val specularRimBottom: Color = if (isDark) Color.White.copy(alpha = 0.03f) else Color.Black.copy(alpha = 0.11f),
-    val specularRimFocusTop: Color = if (isDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.22f),
-    val specularRimFocusBottom: Color = if (isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.15f),
+    val composerSurfaceBottom: Color = if (isDark) Color(0xFF111214) else Color(0xFFF9FAFB),
+    val specularRimTop: Color = if (isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.95f),
+    val specularRimBottom: Color = if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFF0C0D10).copy(alpha = 0.11f),
+    val specularRimFocusTop: Color = if (isDark) Color.White.copy(alpha = 0.28f) else Color(0xFF0C0D10).copy(alpha = 0.22f),
+    val specularRimFocusBottom: Color = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0C0D10).copy(alpha = 0.15f),
     /** Deep rich cobalt CTA fill for crisp white-label pills (e.g. error card Retry) on tinted surfaces. */
-    val accentCobaltCta: Color = if (isDark) Color(0xFF2B63D9) else Color(0xFF2050CC),
-    /** Soft semantic capsule icon hues (aligned with iOS `AntigravityTheme.capsuleIndigo` / `capsuleTeal`). */
-    val capsuleIndigo: Color = if (isDark) Color(0xFFA5B4FC) else Color(0xFF4F46E5),
-    val capsuleTeal: Color = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0D9488),
+    val accentCobaltCta: Color = if (isDark) Color(0xFF2B63D9) else Color(0xFF255CE6),
+    /**
+     * Backward-compatible aliases mapped to v2 Violet & Cyan (Board 001):
+     * Indigo → Violet (`#B794F6` / `#7C3AED`), Teal → Cyan (`#5FD4E8` / `#0E7490`).
+     */
+    val capsuleIndigo: Color = if (isDark) Color(0xFFB794F6) else Color(0xFF7C3AED),
+    val capsuleTeal: Color = if (isDark) Color(0xFF5FD4E8) else Color(0xFF0E7490),
+
+    // -------------------------------------------------------------------------
+    // PocketIon v2 Named Surface & Chrome Tokens (Boards 001, 002, 005)
+    // -------------------------------------------------------------------------
+    /** User message & selected row fill (Board 001 Bubble: `#18191B` / `#ECEEF1`). */
+    val surfaceBubble: Color = if (isDark) Color(0xFF18191B) else Color(0xFFECEEF1),
+    /** Chips, Deny button, stop well & neutral file capsule fill (Board 001 Well: `#1D1E20` / `#EEF0F3`). */
+    val surfaceWell: Color = if (isDark) Color(0xFF1D1E20) else Color(0xFFEEF0F3),
+    /** Android modal sheet container base (`#141517` dark / `#F9FAFB` light, Boards 099/100). */
+    val surfaceSheetContainer: Color = if (isDark) Color(0xFF141517) else Color(0xFFF9FAFB),
+    /** Android 16 40×40dp r12 neutral leading icon box (Board 005: `#222326` / `#EEF0F3`). */
+    val androidIconBoxNeutral: Color = if (isDark) Color(0xFF222326) else Color(0xFFEEF0F3),
+    /** Android M3 Expressive tonal button fill (`v2-ds-standard`: `#2B2C2F` dark / `#E6E8EC` light). */
+    val tonalButtonBackground: Color = if (isDark) Color(0xFF2B2C2F) else Color(0xFFE6E8EC),
+    /** Android M3 Expressive tonal button foreground (`v2-ds-standard`: `#F4F5F6` dark / `#0C0D10` light). */
+    val tonalButtonForeground: Color = if (isDark) Color(0xFFF4F5F6) else Color(0xFF0C0D10),
+    /** Destructive capsule button background (Board 002: 12% coral wash). */
+    val destructiveSurface: Color = if (isDark) Color(0xFFF07167).copy(alpha = 0.12f) else Color(0xFFCF372E).copy(alpha = 0.12f),
+    /** Destructive capsule button foreground text (Board 002: `#F48A81` dark / `#C2352C` light). */
+    val destructiveForeground: Color = if (isDark) Color(0xFFF48A81) else Color(0xFFC2352C),
+    /** Emerald switch active track (Board 002: `#34C77B`). */
+    val switchActiveTrack: Color = Color(0xFF34C77B),
+    /** Brand progress ring stroke (`#F0F1F4` dark / `#0C0D10` light, Board 002). */
+    val brandRingStroke: Color = if (isDark) Color(0xFFF0F1F4) else Color(0xFF0C0D10),
+    /** Brand progress ring subtle track (Board 002). */
+    val brandRingTrack: Color = if (isDark) Color(0xFFF0F1F4).copy(alpha = 0.16f) else Color(0xFF0C0D10).copy(alpha = 0.16f),
+
+    // -------------------------------------------------------------------------
+    // PocketIon v2 Closed 7-Slot Accent Palette (Board 001 + Board 002)
+    // -------------------------------------------------------------------------
+    val slotEmerald: Color = if (isDark) Color(0xFF6FD8A6) else Color(0xFF198754),
+    val slotEmeraldText: Color = if (isDark) Color(0xFF6FD8A6) else Color(0xFF157347),
+    val slotIonBlue: Color = if (isDark) Color(0xFF8EB4FF) else Color(0xFF255CE6),
+    val slotIonBlueText: Color = if (isDark) Color(0xFF8EB4FF) else Color(0xFF255CE6),
+    val slotViolet: Color = if (isDark) Color(0xFFB794F6) else Color(0xFF7C3AED),
+    val slotVioletText: Color = if (isDark) Color(0xFFC4A9F8) else Color(0xFF7C3AED),
+    val slotCyan: Color = if (isDark) Color(0xFF5FD4E8) else Color(0xFF0E7490),
+    val slotCyanText: Color = if (isDark) Color(0xFF5FD4E8) else Color(0xFF0E7490),
+    val slotAmber: Color = if (isDark) Color(0xFFF2B866) else Color(0xFFC27A0E),
+    val slotAmberText: Color = if (isDark) Color(0xFFF2B866) else Color(0xFF8F5600),
+    val slotCoral: Color = if (isDark) Color(0xFFF07167) else Color(0xFFCF372E),
+    val slotCoralText: Color = if (isDark) Color(0xFFF48A81) else Color(0xFFC2352C),
+    val slotNeutral: Color = if (isDark) Color(0xFFE8EAEE) else Color(0xFF161B26),
+    val slotNeutralText: Color = if (isDark) Color(0xFFE8EAEE) else Color(0xFF161B26),
 ) {
+    /** Alias for long body text (Board 001 Body: `#D4D6DA` / `#2A2C31`). */
+    val inkBody: Color
+        get() = inkLabel
+
+    /** High-contrast diff addition counter text (`+128`, Board 002). */
+    val diffAdditionText: Color
+        get() = slotEmeraldText
+
+    /** High-contrast diff deletion counter text (`−14`, Board 002). */
+    val diffDeletionText: Color
+        get() = slotCoralText
+
     /** Subtle coral surface tint for compact terminal error cards (aligned with iOS `surfaceErrorCardTint`). */
     val surfaceErrorCardTint: Color
-        get() = statusError.copy(alpha = if (isDark) 0.085f else 0.055f)
+        get() = slotCoral.copy(alpha = if (isDark) 0.085f else 0.055f)
 
     /** Hairline coral border for compact terminal error cards (aligned with iOS `borderErrorCard`). */
     val borderErrorCard: Color
-        get() = statusError.copy(alpha = if (isDark) 0.28f else 0.24f)
+        get() = slotCoral.copy(alpha = if (isDark) 0.28f else 0.24f)
+
     val canvasBackgroundHex: Int
         get() = canvasObsidian.toArgb()
 
@@ -135,48 +203,59 @@ data class AntigravityExtendedColors(
 }
 
 /**
- * Normative Android Material 3 geometry & color token factory aligned with `AntigravityTheme.swift`.
+ * Normative Android Material 3 geometry, typography, spacing & color token factory aligned with
+ * PocketIon v2 Boards 001, 002, 005 and `AntigravityTheme.swift`.
  */
 object AntigravityDesignTokens {
     const val MIN_TOUCH_TARGET_DP: Int = 48
 
     val MinTouchTarget = MIN_TOUCH_TARGET_DP.dp
-    val CardCornerRadius = 18.dp
+    val CardCornerRadius = 20.dp
+    val CompactCardCornerRadius = 18.dp
     val SheetCornerRadius = 28.dp
     val PillCornerRadius = 100.dp
+    val ComposerCornerRadius = 22.dp
+    val ChipCornerRadius = 8.dp
     val FabCornerRadius = 16.dp
     val FabSize = 56.dp
 
-    // Locked cross-platform semantic status colors (Dark, Obsidian Brand aligned)
-    private val DarkStatusRunning = Color(0xFF7DA7FF)
+    /** Centralized v2 style token tables for fast global adjustments (`v2-ds-standard`). */
+    val TypographyScale: PocketIonTypographyScale = PocketIonTypographyScale()
+    val IconSizes: PocketIonIconSizes = PocketIonIconSizes()
+    val Spacing: PocketIonSpacing = PocketIonSpacing()
+    val Radii: PocketIonRadii = PocketIonRadii()
+    val Metrics: PocketIonComponentMetrics = PocketIonComponentMetrics()
+
+    // Locked cross-platform semantic status colors (Dark · Obsidian, Board 001)
+    private val DarkStatusRunning = Color(0xFF8EB4FF)
     private val DarkStatusWaiting = Color(0xFFF2B866)
     private val DarkStatusDone = Color(0xFF6FD8A6)
     private val DarkStatusError = Color(0xFFF07167)
 
-    // Locked cross-platform semantic status colors (Light, WCAG AA >= 4.5:1)
+    // Locked cross-platform semantic status colors (Light · Porcelain, WCAG AA >= 4.5:1, Board 001)
     private val LightStatusRunning = Color(0xFF255CE6)
-    private val LightStatusWaiting = Color(0xFFB86E00)
-    private val LightStatusDone = Color(0xFF198754)
-    private val LightStatusError = Color(0xFFCF372E)
+    private val LightStatusWaiting = Color(0xFF8F5600)
+    private val LightStatusDone = Color(0xFF157347)
+    private val LightStatusError = Color(0xFFC2352C)
 
     private val ObsidianDark = AntigravityExtendedColors(
         isDark = true,
-        canvasObsidian = Color(0xFF090A0D),
+        canvasObsidian = Color(0xFF08090A),
         surfaceObsidian = Color(0xFF0E0F11),
         surfaceCard = Color(0xFF131416),
-        surfaceSheet = Color(0xFF111214),
+        surfaceSheet = Color(0xFF0E0F11),
         surfacePill = Color(0xFF18191B),
         surfaceSubtleBox = Color(0xFF17181A),
         surfaceElevated = Color(0xFF1B1C1E),
         surfaceSheetGroup = Color(0xFF1B1C1E),
-        surfacePopover = Color(0xFF222325),
+        surfacePopover = Color(0xFF222326),
         surfaceActiveTab = Color(0xFF27282A),
-        cardBorder = Color.White.copy(alpha = 0.08f),
-        subtleDivider = Color.White.copy(alpha = 0.065f),
+        cardBorder = Color.White.copy(alpha = 0.09f),
+        subtleDivider = Color.White.copy(alpha = 0.07f),
         accentPeriwinkle = Color(0xFF8EB4FF),
         accentSecondary = Color(0xFF7AA5FF),
-        inkOnPrimaryCta = Color(0xFF090D16),
-        inkOnAmberCta = Color(0xFF090D16),
+        inkOnPrimaryCta = Color(0xFF08090A),
+        inkOnAmberCta = Color(0xFF08090A),
         pillActiveBackground = Color(0xFF27282A),
         pillActiveForeground = Color(0xFFF4F5F6),
         statusRunning = DarkStatusRunning,
@@ -184,74 +263,78 @@ object AntigravityDesignTokens {
         statusDone = DarkStatusDone,
         statusError = DarkStatusError,
         inkReading = Color(0xFFF4F5F6),
-        inkLabel = Color(0xFFD2D4D8),
+        inkLabel = Color(0xFFD4D6DA),
         inkSecondary = Color(0xFF8B8D93),
-        inkMuted = Color(0xFF606268),
+        inkMuted = Color(0xFF808288),
         surfaceSelectionTint = Color(0xFF1B1C1E),
         surfaceAmberTint = Color(0xFF221C13),
-        surfaceCodeBlock = Color(0xFF0C0D0F),
+        surfaceCodeBlock = Color(0xFF0B0C0E),
         surfaceInlineCode = Color(0xFF1A1B1D),
         inkInlineCode = Color(0xFFE2E4E9),
         surfaceDiffAdd = DarkStatusDone.copy(alpha = 0.14f),
         surfaceDiffRemove = DarkStatusError.copy(alpha = 0.14f),
         ringTrack = Color(0xFF242527),
-        syntaxComment = Color(0xFF6E768A),
-        syntaxKeyword = Color(0xFFC594F6),
+        syntaxComment = Color(0xFF808288),
+        syntaxKeyword = Color(0xFFC4A9F8),
         syntaxString = Color(0xFF6FD8A6),
         syntaxNumber = Color(0xFFF2B866),
         syntaxType = Color(0xFF8EB4FF),
-        syntaxFunction = Color(0xFF7CC7FF),
-        syntaxProperty = Color(0xFFE6A4B4),
+        syntaxFunction = Color(0xFF5FD4E8),
+        syntaxProperty = Color(0xFFF48A81),
     )
 
     private val ObsidianLight = AntigravityExtendedColors(
         isDark = false,
-        canvasObsidian = Color(0xFFF3F5FA),
-        surfaceObsidian = Color(0xFFEAEFF8),
+        canvasObsidian = Color(0xFFF4F5F7),
+        surfaceObsidian = Color(0xFFF9FAFB),
         surfaceCard = Color(0xFFFFFFFF),
-        surfaceSheet = Color(0xFFF6F8FC),
-        surfacePill = Color(0xFFE6ECF7),
-        surfaceSubtleBox = Color(0xFFECF0F8),
-        surfaceElevated = Color(0xFFE4EAF6),
+        surfaceSheet = Color(0xFFF9FAFB),
+        surfacePill = Color(0xFFECEEF1),
+        surfaceSubtleBox = Color(0xFFEEF0F3),
+        surfaceElevated = Color(0xFFEAECEF),
         surfaceSheetGroup = Color(0xFFFFFFFF),
         surfacePopover = Color(0xFFFFFFFF),
-        surfaceActiveTab = Color(0xFFDFE7F5),
-        cardBorder = Color.Black.copy(alpha = 0.09f),
-        subtleDivider = Color.Black.copy(alpha = 0.08f),
+        surfaceActiveTab = Color(0xFFE4E7EC),
+        cardBorder = Color(0xFF0C0D10).copy(alpha = 0.10f),
+        subtleDivider = Color(0xFF0C0D10).copy(alpha = 0.08f),
         accentPeriwinkle = Color(0xFF255CE6),
         accentSecondary = Color(0xFF3268EC),
         inkOnPrimaryCta = Color(0xFFFFFFFF),
         inkOnAmberCta = Color(0xFFFFFFFF),
-        pillActiveBackground = Color(0xFF0B0E17),
+        pillActiveBackground = Color(0xFF0C0D10),
         pillActiveForeground = Color(0xFFFFFFFF),
         statusRunning = LightStatusRunning,
         statusWaiting = LightStatusWaiting,
         statusDone = LightStatusDone,
         statusError = LightStatusError,
-        inkReading = Color(0xFF0B0E17),
-        inkLabel = Color(0xFF222836),
-        inkSecondary = Color(0xFF525B6E),
-        inkMuted = Color(0xFF616B80),
+        inkReading = Color(0xFF0C0D10),
+        inkLabel = Color(0xFF2A2C31),
+        inkSecondary = Color(0xFF55585F),
+        inkMuted = Color(0xFF686B72),
         surfaceSelectionTint = Color(0xFFE8F0FF),
-        surfaceAmberTint = LightStatusWaiting.copy(alpha = 0.10f),
-        surfaceCodeBlock = Color(0xFFEEF2F9),
-        surfaceInlineCode = Color(0xFFE6ECF7),
+        surfaceAmberTint = Color(0xFFC27A0E).copy(alpha = 0.10f),
+        surfaceCodeBlock = Color(0xFFF6F7F9),
+        surfaceInlineCode = Color(0xFFEEF0F3),
         inkInlineCode = Color(0xFF1B44A6),
-        surfaceDiffAdd = LightStatusDone.copy(alpha = 0.12f),
-        surfaceDiffRemove = LightStatusError.copy(alpha = 0.12f),
-        ringTrack = Color(0xFFD4DDF0),
-        syntaxComment = Color(0xFF6A737D),
-        syntaxKeyword = Color(0xFF8238C8),
-        syntaxString = Color(0xFF177A4A),
-        syntaxNumber = Color(0xFFB35C00),
-        syntaxType = Color(0xFF1E52CC),
-        syntaxFunction = Color(0xFF0969DA),
-        syntaxProperty = Color(0xFFA6294F),
+        surfaceDiffAdd = Color(0xFF198754).copy(alpha = 0.12f),
+        surfaceDiffRemove = Color(0xFFCF372E).copy(alpha = 0.12f),
+        ringTrack = Color(0xFFE1E3E8),
+        syntaxComment = Color(0xFF686B72),
+        syntaxKeyword = Color(0xFF7C3AED),
+        syntaxString = Color(0xFF157347),
+        syntaxNumber = Color(0xFF8F5600),
+        syntaxType = Color(0xFF255CE6),
+        syntaxFunction = Color(0xFF0E7490),
+        syntaxProperty = Color(0xFFC2352C),
     )
 
     fun extendedColors(
         darkTheme: Boolean = true,
     ): AntigravityExtendedColors = if (darkTheme) ObsidianDark else ObsidianLight
+
+    fun glassTokens(
+        darkTheme: Boolean = true,
+    ): PocketIonGlassTokens = PocketIonGlassTokens.forTheme(darkTheme = darkTheme)
 }
 
 val LocalAntigravityColors = staticCompositionLocalOf {
@@ -264,13 +347,11 @@ val MaterialTheme.antigravityColors: AntigravityExtendedColors
     get() = LocalAntigravityColors.current
 
 /**
- * 5-Tier Semantic Typography aligned with PRD Section 1.2:
- * - Large Title: `displaySmall` / `headlineMedium`
- * - Tier 1 (Reading): `bodyLarge` (16sp / 24sp Normal)
- * - Tier 2 (Evidence): `titleSmall` (14sp / 20sp SemiBold)
- * - Tier 3 (Process): `bodyMedium` (13sp / 18sp Normal)
- * - Tier 4 (Metadata): `labelSmall` (11sp / 14sp Medium Monospace)
- * - Tier 5 (Chrome): `labelLarge` (13sp / 18sp SemiBold)
+ * PocketIon v2 Material 3 Typography aligned 1:1 with `v2-ds-standard` Android M3 type scale:
+ * `headlineMedium 28/36·400`, `headlineSmall 24/32·400`, `titleLarge 22/28·400`,
+ * `titleMedium 16/24·500`, `titleSmall 14/20·500`, `bodyLarge 16/24·400`,
+ * `bodyMedium 14/20·400`, `bodySmall 12/16·400`, `labelLarge 14/20·500`,
+ * `labelMedium 12/16·500`, `labelSmall 11/16·500`.
  */
 val AntigravityTypography = Typography(
     displaySmall = TextStyle(
@@ -280,82 +361,25 @@ val AntigravityTypography = Typography(
         lineHeight = 38.sp,
         letterSpacing = (-0.5).sp,
     ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.3).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp,
-    ),
+    headlineMedium = AntigravityDesignTokens.TypographyScale.headlineMedium,
+    headlineSmall = AntigravityDesignTokens.TypographyScale.headlineSmall,
+    titleLarge = AntigravityDesignTokens.TypographyScale.titleLarge,
+    titleMedium = AntigravityDesignTokens.TypographyScale.titleMedium,
+    titleSmall = AntigravityDesignTokens.TypographyScale.titleSmall,
+    bodyLarge = AntigravityDesignTokens.TypographyScale.bodyLarge,
+    bodyMedium = AntigravityDesignTokens.TypographyScale.bodyMedium,
+    bodySmall = AntigravityDesignTokens.TypographyScale.bodySmall,
+    labelLarge = AntigravityDesignTokens.TypographyScale.labelLarge,
+    labelMedium = AntigravityDesignTokens.TypographyScale.labelMedium,
+    labelSmall = AntigravityDesignTokens.TypographyScale.labelSmall,
 )
 
 val AntigravityShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(AntigravityDesignTokens.Radii.chip),
+    small = RoundedCornerShape(AntigravityDesignTokens.Radii.androidIconBox),
+    medium = RoundedCornerShape(AntigravityDesignTokens.Radii.card),
+    large = RoundedCornerShape(AntigravityDesignTokens.Radii.drawer),
+    extraLarge = RoundedCornerShape(AntigravityDesignTokens.Radii.sheet),
 )
 
 private fun AntigravityExtendedColors.toMaterialColorScheme(): ColorScheme = if (isDark) {
@@ -375,7 +399,7 @@ private fun AntigravityExtendedColors.toMaterialColorScheme(): ColorScheme = if 
         error = statusError,
         onError = inkOnPrimaryCta,
         errorContainer = surfaceDiffRemove,
-        onErrorContainer = statusError,
+        onErrorContainer = slotCoralText,
         background = canvasObsidian,
         onBackground = inkReading,
         surface = canvasObsidian,
@@ -407,7 +431,7 @@ private fun AntigravityExtendedColors.toMaterialColorScheme(): ColorScheme = if 
         error = statusError,
         onError = inkOnPrimaryCta,
         errorContainer = surfaceDiffRemove,
-        onErrorContainer = statusError,
+        onErrorContainer = slotCoralText,
         background = canvasObsidian,
         onBackground = inkReading,
         surface = canvasObsidian,
@@ -429,11 +453,28 @@ fun AntigravityTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     useDynamicColor: Boolean = false,
     language: dev.antigravity.shared.model.AppLanguage = dev.antigravity.shared.model.AppLanguage.ENGLISH,
+    reducedMotionOverride: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
     val extendedColors = AntigravityDesignTokens.extendedColors(darkTheme = darkTheme)
+    val glassTokens = AntigravityDesignTokens.glassTokens(darkTheme = darkTheme)
+    val designProfile = remember { AntigravityDesignProfile.forSdkInt() }
+    val systemReducedMotion = rememberPrefersReducedMotion()
+    val reducedMotion = reducedMotionOverride ?: systemReducedMotion
 
-    val designProfile = AntigravityDesignProfile.forSdkInt()
+    val styleConfig = remember(extendedColors, glassTokens, designProfile, reducedMotion) {
+        PocketIonStyleConfig(
+            colors = extendedColors,
+            typography = AntigravityDesignTokens.TypographyScale,
+            iconSizes = AntigravityDesignTokens.IconSizes,
+            spacing = AntigravityDesignTokens.Spacing,
+            radii = AntigravityDesignTokens.Radii,
+            metrics = AntigravityDesignTokens.Metrics,
+            glass = glassTokens,
+            profile = designProfile,
+            reducedMotion = reducedMotion,
+        )
+    }
 
     val colorScheme = if (useDynamicColor && designProfile.supportsDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
@@ -442,10 +483,18 @@ fun AntigravityTheme(
         } else {
             dynamicLightColorScheme(context)
         }
-        // Keep semantic error & approval roles consistent while adopting Material You surfaces/accents
+        // Keep semantic error & waiting roles locked while adopting Material You surfaces/accents.
+        // Status tokens (`statusRunning`, `statusWaiting`, `statusDone`, `statusError`) stay locked
+        // in `extendedColors` for every surface across Android 12–16.
         dynamicScheme.copy(
             error = extendedColors.statusError,
+            onError = extendedColors.inkOnPrimaryCta,
+            errorContainer = extendedColors.surfaceDiffRemove,
+            onErrorContainer = extendedColors.slotCoralText,
             tertiary = extendedColors.statusWaiting,
+            onTertiary = extendedColors.inkOnAmberCta,
+            tertiaryContainer = extendedColors.surfaceAmberTint,
+            onTertiaryContainer = extendedColors.statusWaiting,
         )
     } else {
         extendedColors.toMaterialColorScheme()
@@ -455,6 +504,14 @@ fun AntigravityTheme(
         LocalAntigravityColors provides extendedColors,
         LocalAntigravityDesignProfile provides designProfile,
         LocalAppLanguage provides language,
+        LocalReducedMotion provides reducedMotion,
+        LocalPocketIonTypography provides styleConfig.typography,
+        LocalPocketIonIconSizes provides styleConfig.iconSizes,
+        LocalPocketIonSpacing provides styleConfig.spacing,
+        LocalPocketIonRadii provides styleConfig.radii,
+        LocalPocketIonMetrics provides styleConfig.metrics,
+        LocalPocketIonGlass provides glassTokens,
+        LocalPocketIonStyle provides styleConfig,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

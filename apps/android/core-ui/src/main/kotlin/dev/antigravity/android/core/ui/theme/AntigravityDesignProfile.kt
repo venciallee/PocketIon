@@ -37,6 +37,20 @@ data class AntigravityDesignProfile(
     val drawerCornerRadius: Dp,
     val sheetCornerRadius: Dp,
     val drawerBackgroundParallax: Dp,
+    /** Android 16+ M3 Expressive wavy progress indicator (Board 154: 2dp amplitude, 20dp wavelength). */
+    val usesWavyProgressIndicator: Boolean = usesExpressiveMotion,
+    /** Android 16+ M3 Expressive button shape morph (Board 158: send↔stop 48dp square r16 → r12). */
+    val supportsShapeMorph: Boolean = usesExpressiveMotion,
+    /** Android 10–11 M2 fallback avoids expensive RenderEffect blur and uses crisp 1dp hairline surfaces. */
+    val supportsSurfaceBlur: Boolean = designLanguage != AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK,
+    /** Grouped card corner radius adapted by OS generation (Board 001: 20dp Android). */
+    val cardCornerRadius: Dp = 20.dp,
+    /** Segmented M3 list row corner radius (Board 005: 16dp). */
+    val segmentedRowCornerRadius: Dp = 16.dp,
+    /** Predictive back gesture corner radius (Board 155: 28dp). */
+    val predictiveBackCornerRadius: Dp = 28.dp,
+    /** Predictive back gesture minimum scale (Board 155: 0.90f). */
+    val predictiveBackMinScale: Float = 0.90f,
 ) {
     companion object {
         fun forSdkInt(sdkInt: Int = Build.VERSION.SDK_INT): AntigravityDesignProfile = when {
@@ -48,6 +62,13 @@ data class AntigravityDesignProfile(
                 drawerCornerRadius = 24.dp,
                 sheetCornerRadius = 28.dp,
                 drawerBackgroundParallax = 20.dp,
+                usesWavyProgressIndicator = true,
+                supportsShapeMorph = true,
+                supportsSurfaceBlur = true,
+                cardCornerRadius = 20.dp,
+                segmentedRowCornerRadius = 16.dp,
+                predictiveBackCornerRadius = 28.dp,
+                predictiveBackMinScale = 0.90f,
             )
 
             sdkInt >= Build.VERSION_CODES.S -> AntigravityDesignProfile(
@@ -58,6 +79,13 @@ data class AntigravityDesignProfile(
                 drawerCornerRadius = 20.dp,
                 sheetCornerRadius = 28.dp,
                 drawerBackgroundParallax = 16.dp,
+                usesWavyProgressIndicator = false,
+                supportsShapeMorph = false,
+                supportsSurfaceBlur = true,
+                cardCornerRadius = 20.dp,
+                segmentedRowCornerRadius = 16.dp,
+                predictiveBackCornerRadius = 28.dp,
+                predictiveBackMinScale = 0.90f,
             )
 
             else -> AntigravityDesignProfile(
@@ -68,6 +96,13 @@ data class AntigravityDesignProfile(
                 drawerCornerRadius = 16.dp,
                 sheetCornerRadius = 24.dp,
                 drawerBackgroundParallax = 12.dp,
+                usesWavyProgressIndicator = false,
+                supportsShapeMorph = false,
+                supportsSurfaceBlur = false,
+                cardCornerRadius = 18.dp,
+                segmentedRowCornerRadius = 14.dp,
+                predictiveBackCornerRadius = 24.dp,
+                predictiveBackMinScale = 0.94f,
             )
         }
     }
