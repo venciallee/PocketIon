@@ -148,6 +148,8 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.DynamicWorkflowPayload
 import dev.antigravity.shared.model.EvidenceRowPosition
 import dev.antigravity.shared.model.ForkConversationTarget
+import dev.antigravity.shared.model.UserPromptCapsuleParser
+import dev.antigravity.shared.model.canRevertUserStep
 import dev.antigravity.shared.model.GitHubPullRequestInfo
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.McpToolCallPayload

@@ -525,6 +525,26 @@ private fun ActivityRootContent(
                 )
             }
         } else {
+            val swarmBoardForStrings = snapshot.swarmBoard
+            val swarmPlanSubtitle = if (swarmBoardForStrings != null) {
+                tr(
+                    "${swarmBoardForStrings.members.size} agents in swarm",
+                    "${swarmBoardForStrings.members.size} 位协作代理",
+                )
+            } else {
+                ""
+            }
+            val swarmSharedBoardTitle = tr("Shared board", "共享讨论板")
+            val swarmSharedBoardSubtitle = if (swarmBoardForStrings != null) {
+                tr(
+                    "${swarmBoardForStrings.posts.size} posts · ${swarmBoardForStrings.members.size} agents",
+                    "${swarmBoardForStrings.posts.size} 条讨论 · ${swarmBoardForStrings.members.size} 位成员",
+                )
+            } else {
+                ""
+            }
+            val swarmActiveBranchFallback = tr("Active branch", "当前分支")
+
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -571,10 +591,7 @@ private fun ActivityRootContent(
                                         icon = Icons.Rounded.Description,
                                         slot = PocketIonAccentSlot.VIOLET,
                                         title = planArtifactTitle,
-                                        subtitle = tr(
-                                            "${board.members.size} agents in swarm",
-                                            "${board.members.size} 位协作代理",
-                                        ),
+                                        subtitle = swarmPlanSubtitle,
                                         testTag = if (board.posts.isEmpty()) "btn-swarm-open-board" else "swarm-note-plan",
                                         onClick = onOpenBoard,
                                     ),
@@ -586,11 +603,8 @@ private fun ActivityRootContent(
                                         key = "board",
                                         icon = Icons.Rounded.Description,
                                         slot = PocketIonAccentSlot.VIOLET,
-                                        title = tr("Shared board", "共享讨论板"),
-                                        subtitle = tr(
-                                            "${board.posts.size} posts · ${board.members.size} agents",
-                                            "${board.posts.size} 条讨论 · ${board.members.size} 位成员",
-                                        ),
+                                        title = swarmSharedBoardTitle,
+                                        subtitle = swarmSharedBoardSubtitle,
                                         testTag = "btn-swarm-open-board",
                                         onClick = onOpenBoard,
                                     ),
@@ -603,7 +617,7 @@ private fun ActivityRootContent(
                                         icon = Icons.Rounded.AccountTree,
                                         slot = PocketIonAccentSlot.NEUTRAL,
                                         title = activeGitBranch,
-                                        subtitle = repoName.ifBlank { tr("Active branch", "当前分支") },
+                                        subtitle = repoName.ifBlank { swarmActiveBranchFallback },
                                         testTag = "swarm-note-branch",
                                         onClick = onOpenBoard,
                                     ),

@@ -157,6 +157,7 @@ import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFloatingLoadingPill
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
+import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
 import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
 import dev.antigravity.android.core.ui.components.AntigravityWorkingIndicator

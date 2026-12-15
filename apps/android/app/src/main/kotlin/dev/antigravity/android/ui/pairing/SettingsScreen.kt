@@ -2006,6 +2006,8 @@ private fun SettingsNotificationsSubpage(
 
         // Group 3: Mid-turn messages (Board 138 M3 Connected Segmented Control)
         SettingsSectionHeader(tr("Mid-turn messages", "运行中消息"))
+        val steerNowLabel = tr("Steer now", "立即插话")
+        val queueLabel = tr("Queue", "排队等待")
         PocketIonSegmentedControl(
             options = listOf(
                 MessageDeliveryStrategy.WHEN_IDLE,
@@ -2014,9 +2016,9 @@ private fun SettingsNotificationsSubpage(
             selectedOption = appearance.queuedMessageDeliveryStrategy,
             labelFor = { strategy ->
                 if (strategy == MessageDeliveryStrategy.NEXT_INVOCATION) {
-                    tr("Steer now", "立即插话")
+                    steerNowLabel
                 } else {
-                    tr("Queue", "排队等待")
+                    queueLabel
                 }
             },
             onSelect = { strategy ->

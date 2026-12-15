@@ -142,8 +142,8 @@ fun SlashMenuOverlayScreen(
     }
     val liveCommands = if (isRemoteSession || coordinator.isVerificationMode) null else settingsState.liveSlashCommands
     val activeWorkspaceName = remember(syncState.summaries, chatState.activeCascadeId) {
-        syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
-            ?.workspace
+        val summary = syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
+        (summary?.workspaceUri?.takeIf { it.isNotBlank() } ?: summary?.projectSlug)
             ?.trimEnd('/', '\\')
             ?.substringAfterLast('/')
             ?.substringAfterLast('\\')

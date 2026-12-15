@@ -106,7 +106,7 @@ class MainActivity : FragmentActivity() {
                 if (sharedPayload != null) {
                     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
                     val appearance = settingsState.appearance
-                    val isDark = darkThemeOverride ?: when (appearance.mode) {
+                    val isDark = darkThemeOverride ?: when (appearance.appearanceMode) {
                         AppAppearanceMode.DARK -> true
                         AppAppearanceMode.LIGHT -> false
                         AppAppearanceMode.SYSTEM -> isSystemInDarkTheme()
