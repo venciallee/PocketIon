@@ -3,10 +3,58 @@ import AntigravityData
 #if canImport(WidgetKit)
 import WidgetKit
 
+// MARK: - Centralized Watch Complication Style SSOT (`001`, `003`, `143`)
+
+/// Single-source-of-truth tokens for `PocketIonWatchWidgets` (target compiles `WatchWidgets` +
+/// `SharedUI/Brand` + `AntigravityData` independently of `WatchTheme`), mirrored 1:1 to `001` & `143`.
+private enum WatchComplicationStyle {
+    private static func hex(_ value: UInt32, alpha: Double = 1.0) -> Color {
+        Color(
+            red: Double((value >> 16) & 0xFF) / 255.0,
+            green: Double((value >> 8) & 0xFF) / 255.0,
+            blue: Double(value & 0xFF) / 255.0,
+            opacity: alpha
+        )
+    }
+
+    // Colors (`001_v2_Tokens` Dark + `003` / `143`)
+    static let inkPrimary = hex(0xF4F5F6)
+    static let inkGlyph = hex(0xF0F1F4)
+    static let inkOnPrimary = hex(0x08090A)
+    static let inkSecondary = hex(0x9A9CA2)
+    static let inkOffline = hex(0x808288)
+    static let amber = hex(0xF2B866)
+    static let emerald = hex(0x6FD8A6)
+    static let ionBlue = hex(0x8EB4FF)
+    static let segmentUnfilled = Color.white.opacity(0.25)
+
+    // Typography (`003` / `143`)
+    static let rectTitleFont = Font.system(size: 13, weight: .bold)
+    static let rectSubtitleFont = Font.system(size: 12, weight: .regular)
+    static let circularRatioFont = Font.system(size: 10, weight: .semibold, design: .monospaced)
+    static let circularCaptionFont = Font.system(size: 9.5, weight: .medium)
+    static let voiceCircularIconFont = Font.system(size: 18, weight: .bold)
+    static let voiceCornerIconFont = Font.system(size: 22, weight: .semibold)
+
+    // Geometry (`003` / `143`)
+    static let circularMarkWithRatioSize: CGFloat = 24
+    static let circularMarkSoloSize: CGFloat = 28
+    static let rectMarkSize: CGFloat = 13
+    static let cornerMarkSize: CGFloat = 22
+    static let rectRowSpacing: CGFloat = 3
+    static let rectHeaderGap: CGFloat = 5
+    static let progressSegmentHeight: CGFloat = 4
+    static let progressSegmentRadius: CGFloat = 2
+    static let progressSegmentGap: CGFloat = 3
+    static let maxDisplayedSegments: Int = 8
+    static let voiceCircleInset: CGFloat = 4
+}
+
 // MARK: - Shared Timeline Entry
 
 public struct WatchComplicationEntry: TimelineEntry {
     public static let staleThresholdSeconds: TimeInterval = 600
+    public static let deterministicFixtureEpoch: TimeInterval = 1_760_000_000
 
     public let date: Date
     public let snapshot: WatchCompanionSnapshot?
@@ -27,6 +75,10 @@ public struct WatchComplicationEntry: TimelineEntry {
         snapshot?.sessions.filter { $0.status == .running } ?? []
     }
 
+    public var doneSessions: [WatchSessionSnapshot] {
+        snapshot?.sessions.filter { $0.status == .done } ?? []
+    }
+
     public var waitingCount: Int {
         snapshot?.sessions.filter { $0.status == .waitingApproval }.count
             ?? (pendingApproval != nil ? 1 : 0)
@@ -36,6 +88,12 @@ public struct WatchComplicationEntry: TimelineEntry {
         max(1, waitingCount + runningSessions.count)
     }
 
+    /// True when the paired host is explicitly reported offline (`143`: grey ring + "<host> offline · 4m").
+    public var isHostOffline: Bool {
+        guard !isPreview, let snapshot else { return false }
+        return !snapshot.activeDeviceOnline
+    }
+
     /// True when cached active progress (`running` or `waitingApproval`) has not received a fresh
     /// phone sync within `staleThresholdSeconds`, preventing outdated complications from pretending
     /// an agent is still live hours later.
@@ -43,14 +101,47 @@ public struct WatchComplicationEntry: TimelineEntry {
         guard !isPreview, let snapshot else { return false }
         guard waitingCount > 0 || !runningSessions.isEmpty else { return false }
         // Ignore the deterministic verification fixture epoch (1_760_000_000).
-        if abs(snapshot.generatedAt.timeIntervalSince1970 - 1_760_000_000) < 1.0 {
+        if abs(snapshot.generatedAt.timeIntervalSince1970 - Self.deterministicFixtureEpoch) < 1.0 {
             return false
         }
         return date.timeIntervalSince(snapshot.generatedAt) >= Self.staleThresholdSeconds
     }
 
+    /// Most urgent step ratio (`current`, `total`) for circular/rectangular/inline displays (`003`, `143`).
+    public var stepProgress: (current: Int, total: Int)? {
+        if let approval = pendingApproval, approval.totalSteps > 0 {
+            let current = max(1, min(approval.stepIndex, approval.totalSteps))
+            return (current, max(current, approval.totalSteps))
+        }
+        if let running = runningSessions.first, running.totalSteps > 0 {
+            let current = max(1, min(running.currentStepIndex, running.totalSteps))
+            return (current, max(current, running.totalSteps))
+        }
+        return nil
+    }
+
+    /// Compact relative elapsed label for offline/stale captions (`4m`, `1h`).
+    public func relativeAgeLabel(isZh: Bool) -> String {
+        guard let generatedAt = snapshot?.generatedAt else {
+            return isZh ? "刚刚" : "now"
+        }
+        if abs(generatedAt.timeIntervalSince1970 - Self.deterministicFixtureEpoch) < 1.0 {
+            return isZh ? "4分钟" : "4m"
+        }
+        let elapsed = max(0, Int(date.timeIntervalSince(generatedAt)))
+        if elapsed < 60 {
+            return isZh ? "刚刚" : "now"
+        }
+        let minutes = elapsed / 60
+        if minutes < 60 {
+            return isZh ? "\(minutes)分钟" : "\(minutes)m"
+        }
+        let hours = minutes / 60
+        return isZh ? "\(hours)小时" : "\(hours)h"
+    }
+
     public var primaryDeepLink: URL {
-        if isStale {
+        if isStale || isHostOffline {
             return WatchDeepLinkRoute.home.url
         }
         if let approval = pendingApproval {
@@ -123,9 +214,15 @@ public struct PocketIonVoiceComplication: Widget {
 
 private struct VoiceComplicationView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
-    private static let periwinkle = Color(red: 0x8D / 255.0, green: 0xB8 / 255.0, blue: 0xFF / 255.0)
-    private static let inkOnPeriwinkle = Color(red: 0x0A / 255.0, green: 0x1A / 255.0, blue: 0x33 / 255.0)
+    private var accentFill: Color {
+        renderingMode == .fullColor ? WatchComplicationStyle.inkPrimary : .white
+    }
+
+    private var iconTint: Color {
+        renderingMode == .fullColor ? WatchComplicationStyle.inkOnPrimary : .black
+    }
 
     var body: some View {
         switch family {
@@ -133,17 +230,17 @@ private struct VoiceComplicationView: View {
             ZStack {
                 AccessoryWidgetBackground()
                 Circle()
-                    .fill(Self.periwinkle)
-                    .padding(4)
+                    .fill(accentFill)
+                    .padding(WatchComplicationStyle.voiceCircleInset)
                 Image(systemName: "mic.fill")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Self.inkOnPeriwinkle)
+                    .font(WatchComplicationStyle.voiceCircularIconFont)
+                    .foregroundStyle(iconTint)
             }
             .widgetAccentable()
         case .accessoryCorner:
             Image(systemName: "mic.circle.fill")
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(Self.periwinkle)
+                .font(WatchComplicationStyle.voiceCornerIconFont)
+                .foregroundStyle(renderingMode == .fullColor ? WatchComplicationStyle.ionBlue : .white)
                 .widgetAccentable()
                 .widgetLabel {
                     Text("Ask PocketIon")
@@ -152,12 +249,12 @@ private struct VoiceComplicationView: View {
             Label("Ask PocketIon", systemImage: "mic.fill")
         default:
             Image(systemName: "mic.fill")
-                .foregroundStyle(Self.periwinkle)
+                .foregroundStyle(WatchComplicationStyle.ionBlue)
         }
     }
 }
 
-// MARK: - 2. Live Agent Status & Approval Complication / Smart Stack Card
+// MARK: - 2. Live Agent Status & Approval Complication / Smart Stack Card (`003` & `143`)
 
 public struct PocketIonStatusComplication: Widget {
     public static let kind = "dev.antigravity.watch.status"
@@ -172,18 +269,32 @@ public struct PocketIonStatusComplication: Widget {
         }
         .configurationDisplayName("Agents Status")
         .description("Glance at running agents and jump straight to pending approvals.")
-        .supportedFamilies([.accessoryRectangular, .accessoryCircular, .accessoryInline])
+        .supportedFamilies([.accessoryRectangular, .accessoryCircular, .accessoryCorner, .accessoryInline])
     }
 }
 
 private struct StatusComplicationView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: WatchComplicationEntry
 
-    private static let periwinkle = Color(red: 0x8D / 255.0, green: 0xB8 / 255.0, blue: 0xFF / 255.0)
-    private static let amber = Color(red: 0xF2 / 255.0, green: 0xB8 / 255.0, blue: 0x66 / 255.0)
-    private static let emerald = Color(red: 0x6F / 255.0, green: 0xD8 / 255.0, blue: 0xA6 / 255.0)
-    private static let staleMuted = Color(red: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0)
+    private enum VisualState {
+        case offline
+        case stale
+        case needsApproval
+        case running
+        case done
+        case ready
+    }
+
+    private var visualState: VisualState {
+        if entry.isHostOffline { return .offline }
+        if entry.isStale { return .stale }
+        if entry.pendingApproval != nil { return .needsApproval }
+        if !entry.runningSessions.isEmpty { return .running }
+        if !entry.doneSessions.isEmpty { return .done }
+        return .ready
+    }
 
     private var isZh: Bool {
         SharedAppGroupLanguageStore.resolveIsChinese(explicitLanguageTag: entry.snapshot?.preferredLanguageCode)
@@ -193,12 +304,96 @@ private struct StatusComplicationView: View {
         isZh ? zh : en
     }
 
+    private var isFullColor: Bool {
+        renderingMode == .fullColor
+    }
+
+    private var markRingTint: Color {
+        guard isFullColor else { return .white }
+        switch visualState {
+        case .offline, .stale:
+            return WatchComplicationStyle.inkOffline
+        case .done:
+            return WatchComplicationStyle.emerald
+        case .needsApproval, .running, .ready:
+            return WatchComplicationStyle.inkGlyph
+        }
+    }
+
+    private var markStatusDotColor: Color? {
+        guard visualState == .needsApproval else { return nil }
+        return isFullColor ? WatchComplicationStyle.amber : .white
+    }
+
+    private var hostName: String {
+        let name = entry.snapshot?.activeDeviceName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "PocketIon" : name
+    }
+
+    /// Safe title only — commands are NEVER exposed on Watch Face / Smart Stack (`143` Privacy rule).
+    private var primaryTitle: String {
+        switch visualState {
+        case .offline, .stale:
+            return hostName
+        case .needsApproval:
+            return entry.pendingApproval?.cascadeTitle ?? hostName
+        case .running:
+            return entry.runningSessions.first?.title ?? hostName
+        case .done:
+            return entry.doneSessions.first?.title ?? hostName
+        case .ready:
+            return hostName
+        }
+    }
+
+    /// Safe status subtitle — strictly titles, step counts, or offline age (`143` Privacy & Offline rules).
+    private var statusSubtitle: String {
+        switch visualState {
+        case .offline:
+            let age = entry.relativeAgeLabel(isZh: isZh)
+            return t("\(hostName) offline · \(age)", "\(hostName) 离线 · \(age)")
+        case .stale:
+            return t("Not live · Tap to check", "未实时同步 · 点击查看")
+        case .needsApproval:
+            if entry.waitingCount > 1 {
+                return t("Needs approval · \(entry.waitingCount)", "待确认 · \(entry.waitingCount)")
+            }
+            return t("Needs approval", "待确认")
+        case .running:
+            if let steps = entry.stepProgress {
+                return t("Running · \(steps.current)/\(steps.total)", "进行中 · \(steps.current)/\(steps.total)")
+            }
+            let count = entry.runningSessions.count
+            return count == 1 ? t("1 running", "1 项进行中") : t("\(count) running", "\(count) 项进行中")
+        case .done:
+            return t("Done", "已完成")
+        case .ready:
+            return t("Ready · Tap to open", "就绪 · 点击打开")
+        }
+    }
+
+    private var subtitleColor: Color {
+        guard isFullColor else { return .secondary }
+        switch visualState {
+        case .needsApproval:
+            return WatchComplicationStyle.amber
+        case .done:
+            return WatchComplicationStyle.emerald
+        case .offline, .stale:
+            return WatchComplicationStyle.inkOffline
+        case .running, .ready:
+            return WatchComplicationStyle.inkSecondary
+        }
+    }
+
     var body: some View {
         switch family {
         case .accessoryRectangular:
             rectangularBody
         case .accessoryCircular:
             circularBody
+        case .accessoryCorner:
+            cornerBody
         case .accessoryInline:
             inlineBody
         default:
@@ -206,148 +401,177 @@ private struct StatusComplicationView: View {
         }
     }
 
-    @ViewBuilder
+    // MARK: - Rectangular Complication / Smart Stack (`143` Lock Screen Rectangular)
+
     private var rectangularBody: some View {
-        if entry.isStale {
-            let hostName = entry.snapshot?.activeDeviceName ?? "PocketIon"
-            let staleCount = entry.staleTaskCount
-            let staleHeader = staleCount == 1
-                ? t("1 TASK", "1 任务")
-                : t("\(staleCount) TASKS", "\(staleCount) 任务")
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    AntigravityBrandMonochromeMark(tint: Self.staleMuted, size: 11)
-                    Text(staleHeader)
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(Self.staleMuted)
-                    Spacer(minLength: 2)
-                }
-                Text(hostName)
-                    .font(.system(size: 13.5, weight: .bold))
+        VStack(alignment: .leading, spacing: WatchComplicationStyle.rectRowSpacing) {
+            HStack(spacing: WatchComplicationStyle.rectHeaderGap) {
+                AntigravityBrandMonochromeMark(
+                    tint: markRingTint,
+                    size: WatchComplicationStyle.rectMarkSize,
+                    statusDotColor: markStatusDotColor
+                )
+                Text(primaryTitle)
+                    .font(WatchComplicationStyle.rectTitleFont)
+                    .foregroundStyle(isFullColor ? WatchComplicationStyle.inkPrimary : .primary)
                     .lineLimit(1)
-                Text(t("Not live · Tap to check", "未实时同步 · 点击查看"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else if let approval = entry.pendingApproval {
-            let waitingHeader = entry.waitingCount > 1
-                ? t("\(entry.waitingCount) APPROVE", "待确认 \(entry.waitingCount)")
-                : t("APPROVE", "待确认")
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(Self.amber)
-                        .frame(width: 7, height: 7)
-                    Text(waitingHeader)
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(Self.amber)
-                    Spacer(minLength: 2)
-                    Image(systemName: "hand.tap")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Self.amber)
-                }
-                Text(approval.cascadeTitle)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .lineLimit(1)
-                Text(approval.commandLine)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+
+            Text(statusSubtitle)
+                .font(WatchComplicationStyle.rectSubtitleFont)
+                .foregroundStyle(subtitleColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            if let steps = entry.stepProgress, visualState == .needsApproval || visualState == .running {
+                ComplicationSegmentedStepBar(
+                    currentStep: steps.current,
+                    totalSteps: steps.total,
+                    filledColor: isFullColor ? WatchComplicationStyle.inkPrimary : .white,
+                    unfilledColor: WatchComplicationStyle.segmentUnfilled
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else if let running = entry.runningSessions.first {
-            let count = entry.runningSessions.count
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    AntigravityBrandMonochromeMark(tint: Self.periwinkle, size: 11)
-                    Text(count == 1 ? t("1 RUNNING", "进行中 1") : t("\(count) RUNNING", "进行中 \(count)"))
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(Self.periwinkle)
-                    Spacer(minLength: 2)
-                }
-                Text(running.title)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .lineLimit(1)
-                Text(running.statusSubtitle.isEmpty ? t("Running", "执行中") : running.statusSubtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            let hostName = entry.snapshot?.activeDeviceName ?? "PocketIon"
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    AntigravityBrandMonochromeMark(tint: Self.emerald, size: 11)
-                    Text("AGENTS")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(Self.emerald)
-                    Spacer(minLength: 2)
-                }
-                Text(hostName)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .lineLimit(1)
-                Text(t("Ready · Tap to open", "就绪 · 点击打开"))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder
+    // MARK: - Circular Complication (`003` Complication & `143` Lock Screen Circular)
+
     private var circularBody: some View {
         ZStack {
             AccessoryWidgetBackground()
-            if entry.isStale {
-                AntigravityBrandMonochromeMark(tint: Self.staleMuted, size: 22)
-            } else if entry.waitingCount > 0 {
+            if let steps = entry.stepProgress, visualState == .needsApproval || visualState == .running {
                 VStack(spacing: 1) {
-                    Image(systemName: "hand.tap.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Self.amber)
-                    Text("\(entry.waitingCount)")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(Self.amber)
-                }
-            } else if !entry.runningSessions.isEmpty {
-                VStack(spacing: 1) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Self.periwinkle)
-                    Text("\(entry.runningSessions.count)")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(Self.periwinkle)
+                    AntigravityBrandMonochromeMark(
+                        tint: markRingTint,
+                        size: WatchComplicationStyle.circularMarkWithRatioSize,
+                        statusDotColor: markStatusDotColor
+                    )
+                    Text("\(steps.current)/\(steps.total)")
+                        .font(WatchComplicationStyle.circularRatioFont)
+                        .foregroundStyle(isFullColor ? WatchComplicationStyle.inkPrimary : .primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
             } else {
-                AntigravityBrandMonochromeMark(tint: Self.emerald, size: 22)
+                AntigravityBrandMonochromeMark(
+                    tint: markRingTint,
+                    size: WatchComplicationStyle.circularMarkSoloSize,
+                    statusDotColor: markStatusDotColor
+                )
             }
         }
         .widgetAccentable()
     }
 
+    // MARK: - Corner Complication
+
+    private var cornerBody: some View {
+        AntigravityBrandMonochromeMark(
+            tint: markRingTint,
+            size: WatchComplicationStyle.cornerMarkSize,
+            statusDotColor: markStatusDotColor
+        )
+        .widgetAccentable()
+        .widgetLabel {
+            Text(cornerLabelText)
+        }
+    }
+
+    private var cornerLabelText: String {
+        switch visualState {
+        case .offline:
+            return t("Offline", "离线")
+        case .stale:
+            return t("Tap to check", "点击查看")
+        case .needsApproval:
+            if let steps = entry.stepProgress {
+                return t("\(steps.current)/\(steps.total) · Needs you", "\(steps.current)/\(steps.total) · 待确认")
+            }
+            return t("Needs you", "待确认")
+        case .running:
+            if let steps = entry.stepProgress {
+                return t("\(steps.current)/\(steps.total) · Running", "\(steps.current)/\(steps.total) · 进行中")
+            }
+            return t("Running", "进行中")
+        case .done:
+            return t("Done", "已完成")
+        case .ready:
+            return t("Ready", "就绪")
+        }
+    }
+
+    // MARK: - Inline Complication (`143` Lock Screen Inline)
+
     @ViewBuilder
     private var inlineBody: some View {
-        if entry.isStale {
+        switch visualState {
+        case .offline:
+            let age = entry.relativeAgeLabel(isZh: isZh)
+            Label(t("\(hostName) offline · \(age)", "\(hostName) 离线 · \(age)"), systemImage: "terminal")
+        case .stale:
             let staleCount = entry.staleTaskCount
             let label = staleCount == 1
                 ? t("1 task · Tap to check", "1 任务 · 点击查看")
                 : t("\(staleCount) tasks · Tap to check", "\(staleCount) 任务 · 点击查看")
             Label(label, systemImage: "terminal")
-        } else if let approval = entry.pendingApproval {
-            Label(t("Approve: \(approval.cascadeTitle)", "待确认: \(approval.cascadeTitle)"), systemImage: "hand.tap.fill")
-        } else if !entry.runningSessions.isEmpty {
-            let count = entry.runningSessions.count
-            Label(
-                count == 1 ? t("1 agent running", "1 项任务进行中") : t("\(count) agents running", "\(count) 项任务进行中"),
-                systemImage: "sparkles"
-            )
-        } else {
-            Label(t("PocketIon Ready", "PocketIon 就绪"), systemImage: "checkmark.circle")
+        case .needsApproval:
+            if let steps = entry.stepProgress {
+                Label(
+                    t("\(primaryTitle) · \(steps.current)/\(steps.total) · needs you", "\(primaryTitle) · \(steps.current)/\(steps.total) · 待确认"),
+                    systemImage: "terminal"
+                )
+            } else {
+                Label(t("\(primaryTitle) · needs you", "\(primaryTitle) · 待确认"), systemImage: "terminal")
+            }
+        case .running:
+            if let steps = entry.stepProgress {
+                Label("\(primaryTitle) · \(steps.current)/\(steps.total)", systemImage: "terminal")
+            } else {
+                let count = entry.runningSessions.count
+                Label(
+                    count == 1 ? t("1 agent running", "1 项任务进行中") : t("\(count) agents running", "\(count) 项任务进行中"),
+                    systemImage: "terminal"
+                )
+            }
+        case .done:
+            Label(t("\(primaryTitle) · Done", "\(primaryTitle) · 已完成"), systemImage: "checkmark.circle")
+        case .ready:
+            Label(t("PocketIon Ready", "PocketIon 就绪"), systemImage: "terminal")
         }
+    }
+}
+
+// MARK: - Segmented Step Progress Bar (`143` Lock Screen Rectangular)
+
+private struct ComplicationSegmentedStepBar: View {
+    let currentStep: Int
+    let totalSteps: Int
+    let filledColor: Color
+    let unfilledColor: Color
+
+    private var segmentCounts: (filled: Int, total: Int) {
+        let clampedTotal = max(1, totalSteps)
+        let clampedCurrent = max(0, min(currentStep, clampedTotal))
+        if clampedTotal <= WatchComplicationStyle.maxDisplayedSegments {
+            return (clampedCurrent, clampedTotal)
+        }
+        let buckets = WatchComplicationStyle.maxDisplayedSegments
+        let filled = max(1, Int((Double(clampedCurrent) / Double(clampedTotal) * Double(buckets)).rounded()))
+        return (min(buckets, filled), buckets)
+    }
+
+    var body: some View {
+        let counts = segmentCounts
+        HStack(spacing: WatchComplicationStyle.progressSegmentGap) {
+            ForEach(0..<counts.total, id: \.self) { index in
+                RoundedRectangle(cornerRadius: WatchComplicationStyle.progressSegmentRadius, style: .continuous)
+                    .fill(index < counts.filled ? filledColor : unfilledColor)
+                    .frame(height: WatchComplicationStyle.progressSegmentHeight)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 #endif

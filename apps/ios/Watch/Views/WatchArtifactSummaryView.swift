@@ -1,7 +1,9 @@
 import SwiftUI
 import AntigravityData
 
-/// Screen `W04_ARTIFACT_SUMMARY`: Watch · 产物摘要 (`Walkthrough` numbered key points, iPhone Handoff & `See changes` CTA).
+/// Screen `W04_ARTIFACT_SUMMARY`: Watch v2 · Plan / Walkthrough summary (`149_Watch_计划摘要.html`).
+/// Renders the Violet capsule document badge, title + subtitle, `<= 3` concise bullet points,
+/// iPhone Handoff action, and a full-width porcelain white primary CTA (`Proceed` or `See changes`).
 public struct WatchArtifactSummaryView: View {
     @Bindable public var store: WatchAppStore
     public let cascadeId: String
@@ -25,33 +27,58 @@ public struct WatchArtifactSummaryView: View {
         store.proceededArtifactIds.contains(artifact.id)
     }
 
+    private var subtitleText: String {
+        let trimmedHeadline = artifact.headline.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedHeadline.isEmpty {
+            return trimmedHeadline
+        }
+        return session?.title ?? ""
+    }
+
     public var body: some View {
         ZStack(alignment: .bottom) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 5) {
-                    WatchNavigationHeader(title: artifact.title, onBack: onBack)
+                VStack(alignment: .leading, spacing: WatchMetrics.detailStackGap) {
+                    WatchTopChromeBar(topInset: WatchMetrics.topSafeInsetCompact) {
+                        WatchGlassCircleButton(
+                            systemName: "chevron.left",
+                            accessibilityLabel: "Back",
+                            accessibilityId: "watch.nav.back",
+                            action: onBack
+                        )
+                    }
 
-                    VStack(alignment: .leading, spacing: 5.5) {
-                        Text(artifact.headline)
-                            .font(.system(size: 13.5, weight: .bold))
-                            .foregroundStyle(WatchTheme.inkPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.9)
+                    VStack(alignment: .leading, spacing: WatchMetrics.detailStackGap) {
+                        headerRow
 
-                        VStack(alignment: .leading, spacing: 5.5) {
+                        VStack(alignment: .leading, spacing: WatchMetrics.bulletGap) {
                             ForEach(Array(artifact.points.prefix(WatchArtifactSummarySnapshot.maxKeyPoints))) { point in
-                                keyPointRow(point)
+                                bulletPointRow(point)
                             }
                         }
+                        .padding(.leading, WatchSpacing.xs)
+
+                        HStack {
+                            Spacer(minLength: 0)
+                            WatchSecondaryTextAction(
+                                "Open on iPhone",
+                                systemName: "iphone",
+                                accessibilityId: "watch.artifact.openOnPhone"
+                            ) {
+                                store.openOnPhone(cascadeId: cascadeId, target: .artifact)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, WatchSpacing.xs)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 52)
+                    .padding(.horizontal, WatchMetrics.contentHorizontalInset)
+                    .padding(.bottom, WatchMetrics.scrollBottomClearanceWithCTA)
                 }
             }
             .contentMargins(.vertical, 0, for: .scrollContent)
-            .background(WatchTheme.canvas.ignoresSafeArea())
+            .watchBackdrop()
 
-            bottomActionBar
+            bottomActionDock
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.container, edges: [.top, .bottom])
@@ -62,17 +89,41 @@ public struct WatchArtifactSummaryView: View {
         }
     }
 
-    private func keyPointRow(_ point: WatchArtifactPoint) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            Text("\(point.index)")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(WatchTheme.inkPrimary)
-                .frame(width: 16, height: 16)
-                .background(Circle().fill(WatchTheme.elevatedButton))
-                .padding(.top, 1)
+    private var headerRow: some View {
+        HStack(alignment: .center, spacing: WatchMetrics.compactRowGap) {
+            WatchIconBadge(
+                systemName: "doc.text.fill",
+                tone: .violet,
+                size: .standard
+            )
+
+            VStack(alignment: .leading, spacing: WatchSpacing.xxs) {
+                Text(artifact.title)
+                    .font(WatchTypography.cardTitle)
+                    .foregroundStyle(WatchTheme.v2InkPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.9)
+
+                if !subtitleText.isEmpty {
+                    Text(subtitleText)
+                        .font(WatchTypography.metaCompact)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func bulletPointRow(_ point: WatchArtifactPoint) -> some View {
+        HStack(alignment: .top, spacing: WatchSpacing.sm) {
+            Text("\u{2022}")
+                .font(WatchTypography.bullet)
+                .foregroundStyle(WatchTheme.v2InkBody)
 
             renderedPointText(point.spans)
-                .lineSpacing(1.0)
+                .lineSpacing(WatchTypography.bodyLineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -82,82 +133,42 @@ public struct WatchArtifactSummaryView: View {
             switch span.kind {
             case .plain:
                 return acc + Text(span.text)
-                    .font(.system(size: 12.2, weight: .regular))
-                    .foregroundStyle(WatchTheme.inkPrimary)
+                    .font(WatchTypography.bullet)
+                    .foregroundStyle(WatchTheme.v2InkBody)
             case .code:
                 return acc + Text(span.text)
-                    .font(.system(size: 11.8, weight: .regular, design: .monospaced))
-                    .foregroundStyle(WatchTheme.inkPrimary)
+                    .font(WatchTypography.monoFileName)
+                    .foregroundStyle(WatchTheme.v2InkPrimary)
             case .metricHighlight:
                 return acc + Text(span.text)
-                    .font(.system(size: 12.2, weight: .bold))
-                    .foregroundStyle(WatchTheme.emerald)
+                    .font(WatchTypography.bullet.weight(.semibold))
+                    .foregroundStyle(WatchTheme.slotEmerald)
             }
         }
     }
 
-    private var bottomActionBar: some View {
-        HStack(spacing: 7) {
-            WatchCircleChromeButton(
-                systemName: "iphone",
-                foreground: WatchTheme.inkPrimary,
-                background: WatchTheme.elevatedButton,
-                diameter: WatchTheme.bottomControlHeight,
-                iconSize: 14,
-                accessibilityId: "watch.artifact.openOnPhone"
-            ) {
-                store.openOnPhone(cascadeId: cascadeId, target: .artifact)
-            }
-
+    private var bottomActionDock: some View {
+        WatchBottomActionDock {
             if artifact.primaryAction == .proceed {
-                Button {
+                WatchPrimaryCTAButton(
+                    isProceeded ? "Proceeding" : "Proceed",
+                    isConfirmed: isProceeded,
+                    enableDoubleTap: false,
+                    accessibilityId: "watch.artifact.proceed"
+                ) {
                     store.proceedPlan(cascadeId: cascadeId, artifact: artifact)
-                } label: {
-                    HStack(spacing: 5) {
-                        if isProceeded {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12.5, weight: .bold))
-                        }
-                        Text(isProceeded ? "Proceeding" : "Proceed")
-                            .font(.system(size: 13.5, weight: .semibold))
-                    }
-                    .foregroundStyle(WatchTheme.inkOnPeriwinkle)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: WatchTheme.bottomControlHeight)
-                    .background(
-                        Capsule().fill(isProceeded ? WatchTheme.emerald : WatchTheme.accentPeriwinkle)
-                    )
                 }
-                .buttonStyle(.plain)
                 .watchPrimaryDoubleTap(enabled: !isProceeded)
-                .accessibilityIdentifier("watch.artifact.proceed")
             } else {
-                Button {
-                    WatchHaptics.click()
+                WatchPrimaryCTAButton(
+                    "See changes",
+                    enableDoubleTap: false,
+                    accessibilityId: "watch.artifact.seeChanges"
+                ) {
                     store.navigationPath.append(.changes(cascadeId: cascadeId))
-                } label: {
-                    Text("See changes")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(WatchTheme.inkOnPeriwinkle)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: WatchTheme.bottomControlHeight)
-                        .background(Capsule().fill(WatchTheme.accentPeriwinkle))
                 }
-                .buttonStyle(.plain)
                 .watchPrimaryDoubleTap()
-                .accessibilityIdentifier("watch.artifact.seeChanges")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, WatchTheme.bottomBezelInset)
-        .background(
-            LinearGradient(
-                colors: [WatchTheme.canvas.opacity(0.0), WatchTheme.canvas.opacity(0.92), WatchTheme.canvas],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .bottom)
-        )
     }
 }
