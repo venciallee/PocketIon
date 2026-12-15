@@ -930,7 +930,6 @@ extension AntigravitySessionStore {
             }()
             let cloudExpected = !includeLocal
                 || !federated.cloudProjects.isEmpty
-                || isCloudOnline
                 || summaries.contains(where: { $0.isCloud })
             let missingCloudSummaries = isRelay && includeCloud && cloudExpected && !isCloudReauthRequired && !federated.cloudSucceeded && !federated.cloudWarmingUp
             hasIncompleteSummarySync = missingTargetedLocalSummaries || missingCloudSummaries

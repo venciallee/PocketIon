@@ -3034,7 +3034,7 @@ extension AntigravityRPCClient {
         func merge(
             _ items: [CascadeSummary],
             cloudProjectsById: [String: ProjectWorkspace],
-            tailSettleWindow: TimeInterval = 0.15
+            tailSettleWindow: TimeInterval = 0.35
         ) {
             guard !items.isEmpty else { return }
             for item in items {
@@ -3045,7 +3045,9 @@ extension AntigravityRPCClient {
             lastFrameAt = now
             if items.count >= 100 {
                 tailSettleDeadline = nil
-            } else if tailSettleDeadline == nil {
+            } else {
+                // Slide the tail settle window on every <100 frame so multi-frame
+                // snapshots with smaller chunk sizes or Relay jitter never truncate early.
                 tailSettleDeadline = now.addingTimeInterval(tailSettleWindow)
             }
         }

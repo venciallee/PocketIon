@@ -256,7 +256,13 @@ public class ConversationSyncStore(
         val missingReachableSummaryHosts = host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
             (!handshake.initialSyncCompleted ||
                 handshake.availableRelayInstances.any { it.status.isReachable && it.uuid !in authoritativeUuids })
-        _state.update { it.copy(hasIncompleteSummarySync = missingReachableSummaryHosts) }
+        val cloudExpected = (!handshake.isSelectedHostOnline && handshake.isCloudReachable) ||
+            handshake.cloudProjects.isNotEmpty() ||
+            _state.value.summaries.any { it.isCloud }
+        val missingCloudSummaries = host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            cloudExpected &&
+            !handshake.effectiveCloudSummariesSucceeded()
+        _state.update { it.copy(hasIncompleteSummarySync = missingReachableSummaryHosts || missingCloudSummaries) }
     }
 
     @Throws(Throwable::class)
