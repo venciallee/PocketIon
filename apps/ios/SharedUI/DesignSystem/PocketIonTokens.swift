@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 #endif
 
-// MARK: - 1. Centralized v2 Color Palette SSOT (Board 001 & Board 002)
+// MARK: - 1. Centralized v2 Color Palette SSOT (Board 001, Board 002 & v2-ds-standard)
 
 /// Single Source of Truth for every PocketIon v2 Dark (Obsidian) & Light (Porcelain) color value.
 ///
@@ -52,7 +52,7 @@ public enum PocketIonPalette {
     public static let mutedDark = RGB(0x808288)
     public static let mutedLight = RGB(0x686B72)
 
-    // MARK: Borders, Hairlines & Dividers (Board 002 & Board 005)
+    // MARK: Borders, Hairlines & Dividers (Board 002, Board 005 & v2-ds-standard)
     public static let hairlineDark = RGB(white: 1.0, alpha: 0.09)
     public static let hairlineLight = RGB(0x0C0D10, alpha: 0.10)
 
@@ -62,11 +62,27 @@ public enum PocketIonPalette {
     public static let glassBorderDark = RGB(white: 1.0, alpha: 0.13)
     public static let glassBorderLight = RGB(0x0C0D10, alpha: 0.11)
 
-    // MARK: Glass Controls (Board 002 — Floating Layer Only)
+    // MARK: Glass Controls & iOS 26 Liquid Glass Buttons (Board 002 & v2-ds-standard)
     public static let glassFillTopDark = RGB(white: 1.0, alpha: 0.10)
     public static let glassFillBottomDark = RGB(white: 1.0, alpha: 0.04)
     public static let glassFillTopLight = RGB(white: 1.0, alpha: 0.92)
     public static let glassFillBottomLight = RGB(white: 1.0, alpha: 0.72)
+
+    /// `.glassProminent` monochrome capsule button fill (`#FFFFFF → #ECEDF0` dark / `#0C0D10` light).
+    public static let glassProminentTopDark = RGB(0xFFFFFF)
+    public static let glassProminentBottomDark = RGB(0xECEDF0)
+    public static let glassProminentBorderDark = RGB(white: 1.0, alpha: 0.60)
+    public static let glassProminentTopLight = RGB(0x16181D)
+    public static let glassProminentBottomLight = RGB(0x0C0D10)
+    public static let glassProminentBorderLight = RGB(0x0C0D10, alpha: 0.20)
+
+    /// `.glass` secondary/destructive capsule button surface (`white 12%` fill, `white 16%` border, `white 22%` specular).
+    public static let glassButtonFillDark = RGB(white: 1.0, alpha: 0.12)
+    public static let glassButtonBorderDark = RGB(white: 1.0, alpha: 0.16)
+    public static let glassButtonSpecularDark = RGB(white: 1.0, alpha: 0.22)
+    public static let glassButtonFillLight = RGB(0x0C0D10, alpha: 0.06)
+    public static let glassButtonBorderLight = RGB(0x0C0D10, alpha: 0.11)
+    public static let glassButtonSpecularLight = RGB(white: 1.0, alpha: 0.90)
 
     public static let glassSpecularTopDark = RGB(white: 1.0, alpha: 0.20)
     public static let glassSpecularTopLight = RGB(white: 1.0, alpha: 0.95)
@@ -74,7 +90,7 @@ public enum PocketIonPalette {
     public static let glassShadowDark = RGB(white: 0.0, alpha: 0.22)
     public static let glassShadowLight = RGB(0x0C0D10, alpha: 0.07)
 
-    // MARK: Glass-on-Glass Attachment Chip (Board 002)
+    // MARK: Glass-on-Glass Attachment Chip (Board 002 & v2-ds-standard)
     public static let chipFillDark = RGB(white: 1.0, alpha: 0.10)
     public static let chipFillLight = RGB(0x0C0D10, alpha: 0.06)
     public static let chipBorderDark = RGB(white: 1.0, alpha: 0.14)
@@ -221,104 +237,160 @@ public enum PocketIonAccentSlot: String, Sendable, Equatable, Hashable, CaseIter
     public static let permissionRiskRamp: [PocketIonAccentSlot] = [.emerald, .ionBlue, .amber]
 }
 
-// MARK: - 3. Typography Scale SSOT (Board 001, Dynamic Type Ready)
+// MARK: - 3. Typography Scale SSOT (`v2-ds-standard` Apple HIG Large Default + Semantic Roles)
 
-/// Centralized v2 typography scale (`SF Pro` & `SF Mono` in app) with Dynamic Type support.
+/// Centralized v2 iOS typography scale aligned 1:1 with `v2-ds-standard` (Apple HIG Large default, Dynamic Type ready).
+///
+/// Guidance from `v2-ds-standard`:
+/// - Screen titles: `.largeTitle` (pages) / `.headline` (sheets, nav)
+/// - List rows: `.calloutSemibold` (`.rowTitle`) + `.footnote` (`.secondary`)
+/// - Chat prose: `.subhead` (`15/20`)
+/// - Code: `SF Mono` `12–13pt` (`.mono`, `.monoSmall`, `.monoRegular`)
+/// - **Never below `11pt`** (`.caption2`).
 public enum PocketIonTypography {
+    /// Minimum allowed font size across all iOS screens (`11pt` per `v2-ds-standard`).
+    public static let minimumPointSize: CGFloat = 11
+
     public enum Style: String, Sendable, Equatable, Hashable, CaseIterable {
-        /// `28pt / Bold (700)` — Screen titles ("Pick up?")
-        case title
-        /// `17pt / Semibold (600)` — Modal/card headlines ("Run this command?")
+        // MARK: Full 11-Tier Apple HIG iOS Scale (`v2-ds-standard`)
+        /// `34/41 · 700` (Bold) — Page screen titles
+        case largeTitle
+        /// `28/34 · 700` (Bold) — Hero / compact page titles ("Pick up?")
+        case title1
+        /// `22/28 · 700` (Bold)
+        case title2
+        /// `20/25 · 600` (Semibold)
+        case title3
+        /// `17/22 · 600` (Semibold) — Sheet/nav titles, Large/Regular button labels ("Run this command?")
         case headline
-        /// `15pt / Regular (400)` — Primary reading body ("Plan approved with your 2 comments.")
+        /// `17/22 · 400` (Regular) — HIG standard body
         case body
-        /// `15pt / Semibold (600)` — List row titles, button labels, section leads
-        case rowTitle
-        /// `14pt / Semibold (600)` — Compact pill chrome (host selector, compact badges)
-        case chrome
-        /// `13pt / Regular (400)` — Subtitles & metadata ("ledger-svc · main · MacBook Pro")
-        case secondary
-        /// `13pt / Semibold (600)` — Eyebrows, attachment chip labels, section captions ("Documents")
-        case eyebrow
-        /// `12.5pt / Regular (400)` — Stream card secondary subtitle & compact captions
-        case caption
-        /// `12.5pt / Regular (400)` monospaced — Commands, paths, diff stats (`vegeta attack -rate=2000/s`)
+        /// `16/21 · 400` (Regular) — Callout text
+        case callout
+        /// `16/21 · 600` (Semibold) — Primary list row titles (`callout semibold`)
+        case calloutSemibold
+        /// `15/20 · 400` (Regular) — Chat prose & reading text (`subhead`)
+        case subhead
+        /// `15/20 · 600` (Semibold) — Compact card button labels (`Steer`, `Retry`) & card titles
+        case subheadSemibold
+        /// `13/18 · 400` (Regular) — Row subtitles & metadata (`footnote`)
+        case footnote
+        /// `13/18 · 600` (Semibold) — Eyebrows, filter pills, chip labels
+        case footnoteSemibold
+        /// `12/16 · 400` (Regular) — Small captions (`caption1`)
+        case caption1
+        /// `12/16 · 700` (Bold) — Uppercase section eyebrows (`caption1 bold`)
+        case caption1Bold
+        /// `11/13 · 400` (Regular) — Smallest permitted label (`caption2`, never below 11)
+        case caption2
+        /// `11/13 · 700` (Bold) — Compact micro-badges (`test`, `推荐`)
+        case caption2Bold
+
+        // MARK: Monospace Code Scale (`SF Mono 12–13` per `v2-ds-standard`)
+        /// `12/16 · 400` monospaced — Compact chips & inline badges (`ratelimit.go`)
+        case monoSmall
+        /// `12.5/18 · 400` monospaced — Standard code / command text (`vegeta attack -rate=2000/s`)
         case mono
-        /// `12pt / Semibold (600)` — Uppercase micro-headers & group eyebrows
-        case microHeader
-        /// `11.5pt / Bold (700)` — Compact pill tags (`test`, `推荐`)
-        case badge
+        /// `13/18 · 400` monospaced — Expanded code & diff lines
+        case monoRegular
+
+        // MARK: Semantic Convenience Roles
+        /// `14/18 · 600` — Toolbar glass pills (`MacBook Pro`, `+128 −14`)
+        case chrome
+
+        // Static semantic aliases mapping to the canonical HIG tiers above
+        public static let title: Style = .title1
+        public static let rowTitle: Style = .calloutSemibold
+        public static let chatProse: Style = .subhead
+        public static let secondary: Style = .footnote
+        public static let eyebrow: Style = .footnoteSemibold
+        public static let caption: Style = .caption1
+        public static let microHeader: Style = .caption1Bold
+        public static let badge: Style = .caption2Bold
 
         public var basePointSize: CGFloat {
             switch self {
-            case .title: return 28
-            case .headline: return 17
-            case .body: return 15
-            case .rowTitle: return 15
+            case .largeTitle: return 34
+            case .title1: return 28
+            case .title2: return 22
+            case .title3: return 20
+            case .headline, .body: return 17
+            case .callout, .calloutSemibold: return 16
+            case .subhead, .subheadSemibold: return 15
             case .chrome: return 14
-            case .secondary: return 13
-            case .eyebrow: return 13
-            case .caption: return 12.5
+            case .footnote, .footnoteSemibold, .monoRegular: return 13
             case .mono: return 12.5
-            case .microHeader: return 12
-            case .badge: return 11.5
+            case .caption1, .caption1Bold, .monoSmall: return 12
+            case .caption2, .caption2Bold: return 11
+            }
+        }
+
+        /// Target line height (pt) from `v2-ds-standard`.
+        public var lineHeight: CGFloat {
+            switch self {
+            case .largeTitle: return 41
+            case .title1: return 34
+            case .title2: return 28
+            case .title3: return 25
+            case .headline, .body: return 22
+            case .callout, .calloutSemibold: return 21
+            case .subhead, .subheadSemibold: return 20
+            case .chrome: return 18
+            case .footnote, .footnoteSemibold, .mono, .monoRegular: return 18
+            case .caption1, .caption1Bold, .monoSmall: return 16
+            case .caption2, .caption2Bold: return 13
             }
         }
 
         public var weight: Font.Weight {
             switch self {
-            case .title: return .bold
-            case .headline: return .semibold
-            case .body: return .regular
-            case .rowTitle: return .semibold
-            case .chrome: return .semibold
-            case .secondary: return .regular
-            case .eyebrow: return .semibold
-            case .caption: return .regular
-            case .mono: return .regular
-            case .microHeader: return .semibold
-            case .badge: return .bold
+            case .largeTitle, .title1, .title2, .caption1Bold, .caption2Bold:
+                return .bold
+            case .title3, .headline, .calloutSemibold, .subheadSemibold, .chrome, .footnoteSemibold:
+                return .semibold
+            case .body, .callout, .subhead, .footnote, .caption1, .caption2, .monoSmall, .mono, .monoRegular:
+                return .regular
             }
         }
 
         public var design: Font.Design {
-            self == .mono ? .monospaced : .default
+            switch self {
+            case .monoSmall, .mono, .monoRegular:
+                return .monospaced
+            default:
+                return .default
+            }
         }
 
         public var relativeTextStyle: Font.TextStyle {
             switch self {
-            case .title: return .title
+            case .largeTitle: return .largeTitle
+            case .title1: return .title
+            case .title2: return .title2
+            case .title3: return .title3
             case .headline: return .headline
-            case .body, .rowTitle: return .body
-            case .chrome: return .subheadline
-            case .secondary, .eyebrow: return .footnote
-            case .caption, .mono, .microHeader: return .caption
-            case .badge: return .caption2
+            case .body: return .body
+            case .callout, .calloutSemibold: return .callout
+            case .subhead, .subheadSemibold, .chrome: return .subheadline
+            case .footnote, .footnoteSemibold, .monoRegular: return .footnote
+            case .caption1, .caption1Bold, .mono, .monoSmall: return .caption
+            case .caption2, .caption2Bold: return .caption2
             }
         }
 
-        /// Recommended line spacing (pt) aligned to Board 001/005 (`1.30–1.45×` line height).
+        /// Extra inter-line spacing approximating `v2-ds-standard` `lineHeight` on SF Pro / SF Mono.
         public var lineSpacing: CGFloat {
-            switch self {
-            case .title: return 4
-            case .headline: return 3
-            case .body: return 5
-            case .rowTitle: return 3
-            case .chrome: return 2
-            case .secondary, .eyebrow: return 3
-            case .caption, .mono: return 3
-            case .microHeader, .badge: return 1
-            }
+            max(0, (lineHeight - basePointSize) * 0.6)
         }
 
-        /// Fixed baseline font for contexts where layout geometry constrains size (e.g. Live Activity / compact chrome).
+        /// Fixed baseline font for constrained chrome (e.g., Live Activity / Dynamic Island).
         public var fixedFont: Font {
             .system(size: basePointSize, weight: weight, design: design)
         }
 
         /// Dynamic Type–aware scaled font computed against a live `@ScaledMetric` point size.
         public func font(scaledSize: CGFloat) -> Font {
-            .system(size: scaledSize, weight: weight, design: design)
+            .system(size: max(PocketIonTypography.minimumPointSize, scaledSize), weight: weight, design: design)
         }
     }
 }
@@ -352,37 +424,54 @@ public extension View {
     }
 }
 
-// MARK: - 4. Spacing & Row Rhythm SSOT (Board 005 — iOS 26 pt)
+// MARK: - 4. Spacing & Row Rhythm SSOT (`v2-ds-standard` + Board 005 — iOS 26 pt)
 
-/// Centralized spacing and grouped-list rhythm tokens matching Board 005 (`005_v2_行间距规范`).
+/// Centralized spacing scale (`2·4·6·8·10·12·14·16·20·24·28·32·40·48`) and grouped-list rhythm tokens
+/// matching `v2-ds-standard` and Board 005 (`005_v2_行间距规范`).
 ///
 /// One lead slot (`34pt`) across every iOS row so text leading edges align on a single vertical
 /// axis (`x = 62pt = 16 + 34 + 12`) and no icon ever touches a card edge.
 public enum PocketIonSpacing {
-    // Micro / Base scale
-    public static let xxs: CGFloat = 4
-    public static let xs: CGFloat = 6
-    public static let sm: CGFloat = 8
-    public static let md: CGFloat = 12
-    public static let lg: CGFloat = 16
-    public static let xl: CGFloat = 20
-    public static let xxl: CGFloat = 24
+    // Canonical v2-ds-standard numeric scale (pt)
+    public static let s2: CGFloat = 2
+    public static let s4: CGFloat = 4
+    public static let s6: CGFloat = 6
+    public static let s8: CGFloat = 8
+    public static let s10: CGFloat = 10
+    public static let s12: CGFloat = 12
+    public static let s14: CGFloat = 14
+    public static let s16: CGFloat = 16
+    public static let s20: CGFloat = 20
+    public static let s24: CGFloat = 24
+    public static let s28: CGFloat = 28
+    public static let s32: CGFloat = 32
+    public static let s40: CGFloat = 40
+    public static let s48: CGFloat = 48
+
+    // Semantic scale aliases
+    public static let xxs: CGFloat = s4
+    public static let xs: CGFloat = s6
+    public static let sm: CGFloat = s8
+    public static let md: CGFloat = s12
+    public static let lg: CGFloat = s16
+    public static let xl: CGFloat = s20
+    public static let xxl: CGFloat = s24
 
     // Board 005 — iOS Grouped List & Stream Card Row Rhythm
     /// Leading card inset (`16pt`) — icon never touches the card edge.
-    public static let rowLeadingInset: CGFloat = 16
+    public static let rowLeadingInset: CGFloat = s16
     /// Fixed lead slot width (`34pt`) — holds `34×28` badge, centered `16–18pt` bare glyph, or `34×28` file icon capsule.
     public static let rowLeadSlotWidth: CGFloat = 34
     /// Standard lead capsule height (`28pt`).
-    public static let rowLeadSlotHeight: CGFloat = 28
+    public static let rowLeadSlotHeight: CGFloat = s28
     /// Gap between lead slot and text column (`12pt`, never less).
-    public static let rowLeadToTextGap: CGFloat = 12
+    public static let rowLeadToTextGap: CGFloat = s12
     /// Gap between text column and trailing accessory (`12pt`).
-    public static let rowTextToTrailingGap: CGFloat = 12
+    public static let rowTextToTrailingGap: CGFloat = s12
     /// Trailing inset for standard list rows (`14pt`).
-    public static let rowTrailingInset: CGFloat = 14
+    public static let rowTrailingInset: CGFloat = s14
     /// Trailing inset when a card ends in full-width buttons (`16pt`).
-    public static let rowTrailingInsetFullButton: CGFloat = 16
+    public static let rowTrailingInsetFullButton: CGFloat = s16
     /// Hairline divider leading inset (`62pt = 16 + 34 + 12`), aligned flush with row text leading edge.
     public static let rowDividerInset: CGFloat = rowLeadingInset + rowLeadSlotWidth + rowLeadToTextGap
 
@@ -390,35 +479,49 @@ public enum PocketIonSpacing {
     public static let listRowHeightSingle: CGFloat = 54
     public static let listRowHeightSubtitle: CGFloat = 60
     public static let streamCardMinHeight: CGFloat = 52
-    public static let streamCardVerticalPadding: CGFloat = 10
-    public static let cardStackGap: CGFloat = 8
+    public static let streamCardVerticalPadding: CGFloat = s10
+    public static let cardStackGap: CGFloat = s8
 
     // Screen & Container Insets
-    public static let screenHorizontalPadding: CGFloat = 16
-    public static let sectionGap: CGFloat = 20
-    public static let floatingSheetOuterInset: CGFloat = 8
+    public static let screenHorizontalPadding: CGFloat = s16
+    public static let sectionGap: CGFloat = s20
+    public static let floatingSheetOuterInset: CGFloat = s8
     public static let drawerWidthPt: CGFloat = 324
 }
 
-// MARK: - 5. Corner Radii SSOT (Boards 001, 002, 153, 158)
+// MARK: - 5. Corner Radii SSOT (`v2-ds-standard` + Boards 001, 002, 153, 158)
 
+/// Canonical iOS corner radius scale (`v2-ds-standard`):
+/// `badge 14 · card 18 · group in sheet 22 · popover 22 · menu 24 · dock 26 · sheet 44 · controls capsule`.
 public enum PocketIonRadii {
+    /// `34×28pt` icon badge & file icon capsule (`14pt`).
+    public static let iconBadge: CGFloat = 14
+    /// Attachment chip (`15pt` for `30pt` height).
+    public static let chip: CGFloat = 15
+    /// Filter pill (`16pt` for `32pt` height).
+    public static let filterPill: CGFloat = 16
     /// Grouped list cards (`18pt` continuous on iOS).
     public static let card: CGFloat = 18
+    /// Grouped section inside a floating sheet (`22pt` per `v2-ds-standard`).
+    public static let groupInSheet: CGFloat = 22
+    /// Floating popover card (`22pt` per `v2-ds-standard`).
+    public static let popover: CGFloat = 22
     /// Expanded multi-line composer card (`22pt` per Board 001).
     public static let composer: CGFloat = 22
+    /// Context menu container (`24pt` per `v2-ds-standard`).
+    public static let menu: CGFloat = 24
     /// Collapsed single-line `50pt` pill composer (`25pt` per Board 002 & 158).
     public static let composerPill: CGFloat = 25
+    /// Bottom docked approval/action card (`26pt` per `v2-ds-standard`).
+    public static let dock: CGFloat = 26
     /// Concentric expanded composer with `10pt` inner padding (`29pt` per Board 158).
     public static let composerExpandedConcentric: CGFloat = 29
-    /// Floating modal sheet (`40pt` per Board 001).
-    public static let sheet: CGFloat = 40
-    /// Floating inset glass sheet (`44pt` per Board 153).
+    /// Floating glass sheet (`44pt` per `v2-ds-standard` & Board 153).
+    public static let sheet: CGFloat = 44
+    /// Alias for `sheet` (`44pt`).
     public static let floatingSheet: CGFloat = 44
-    /// Attachment chip (`15pt` for `30pt` height per Board 001 & 002).
-    public static let chip: CGFloat = 15
-    /// `34×28pt` icon capsule (`14pt`).
-    public static let iconBadge: CGFloat = 14
+    /// Compact partial sheet fallback radius (`40pt` per Board 001).
+    public static let compactSheet: CGFloat = 40
     /// Code / command block well (`12pt` per Board 157).
     public static let codeBlock: CGFloat = 12
     /// Stop button inner square (`3pt` per Board 002).
@@ -429,62 +532,90 @@ public enum PocketIonRadii {
     public static let floatingTabBar: CGFloat = 30
 }
 
-// MARK: - 6. Component & Chrome Metrics SSOT (Boards 002, 004, 005)
+// MARK: - 6. Component & Chrome Metrics SSOT (`v2-ds-standard`, Boards 002, 004, 005)
 
 public enum PocketIonMetrics {
     /// Minimum accessible touch target (`44pt` HIG).
     public static let minTouchTargetPt: CGFloat = 44
 
-    /// `34×28pt` 7-slot Liquid Glass Tinted Capsule Icon Badge (Board 002).
+    /// Canonical iOS icon glyph sizes (`v2-ds-standard`: `13 inline · 15 badge · 18 row · 20 toolbar · 22 composer`).
+    /// Filled glyphs are used ONLY inside `34×28` badges; bare icons use `2.0` stroke (`2.2–2.6` only below `15pt`).
+    public enum IconSize {
+        public static let inline: CGFloat = 13
+        public static let badge: CGFloat = 15
+        public static let row: CGFloat = 18
+        public static let toolbar: CGFloat = 20
+        public static let composer: CGFloat = 22
+    }
+
+    /// `34×28pt` 7-slot Liquid Glass Tinted Capsule Icon Badge (Board 002 & `v2-ds-standard`).
     public enum IconBadge {
         public static let width: CGFloat = 34
         public static let height: CGFloat = 28
-        public static let cornerRadius: CGFloat = 14
-        public static let glyphSize: CGFloat = 15
+        public static let cornerRadius: CGFloat = PocketIonRadii.iconBadge
+        public static let glyphSize: CGFloat = IconSize.badge
         public static let borderLineWidth: CGFloat = 1.0
         public static let specularInset: CGFloat = 0.75
         public static let specularLineWidth: CGFloat = 0.75
     }
 
-    /// Bare glyph centered inside the `34pt` lead slot (Board 005).
+    /// Bare glyph centered inside the `34pt` lead slot (Board 005 & `v2-ds-standard`).
     public enum BareLeadGlyph {
         public static let size: CGFloat = 16
-        public static let maxSize: CGFloat = 18
+        public static let maxSize: CGFloat = IconSize.row
         public static let slotWidth: CGFloat = PocketIonSpacing.rowLeadSlotWidth
     }
 
-    /// MIT Material Icon Theme file icon metrics (Board 004 & Board 005).
+    /// MIT Material Icon Theme file icon metrics (Board 004, Board 005 & `v2-ds-standard`).
     public enum FileIcon {
         /// Standard bare file icon glyph size (`18pt` per Board 004).
-        public static let glyphPt: CGFloat = 18
+        public static let glyphPt: CGFloat = IconSize.row
         /// Inline/compact chip file icon size (`16pt`).
         public static let compactGlyphPt: CGFloat = 16
         /// Neutral capsule carrier width (`34pt`) × height (`28pt`) per Board 004 & 005.
         public static let capsuleWidth: CGFloat = 34
         public static let capsuleHeight: CGFloat = 28
-        public static let capsuleCornerRadius: CGFloat = 14
+        public static let capsuleCornerRadius: CGFloat = PocketIonRadii.iconBadge
         public static let capsuleBorderWidth: CGFloat = 1.0
     }
 
-    /// Capsule button heights & dimensions (Board 002).
+    /// iOS 26 Liquid Glass Capsule Button scale (`v2-ds-standard`: `50 large · 44 regular · 36 compact`).
+    /// Strictly ONE `.glassProminent` primary button per view!
     public enum Button {
-        /// Compact capsule pill CTA (`Create`, `Cancel`, `Delete`).
-        public static let pillHeight: CGFloat = 44
+        /// Large primary/approval capsule (`50pt` height, `17pt Semibold`, `.glassProminent` / `.glass`, e.g. `Allow` / `Deny`).
+        public static let largeHeight: CGFloat = 50
+        public static let largeCornerRadius: CGFloat = 25
+        /// Regular capsule CTA (`44pt` height, `17pt Semibold`, `20pt` horizontal padding, e.g. `Run Now` / `Cancel` / `Delete`).
+        public static let regularHeight: CGFloat = 44
+        public static let regularCornerRadius: CGFloat = 22
+        public static let pillHeight: CGFloat = regularHeight
         public static let pillHorizontalPadding: CGFloat = 20
-        /// Approval dock action buttons (`Deny` 96pt + flexible `Allow`).
-        public static let approvalHeight: CGFloat = 46
+        /// Compact capsule CTA (`36pt` height, `15pt Semibold`, `20pt` horizontal padding, ONLY inside cards, e.g. `Steer` / `Retry`).
+        public static let compactHeight: CGFloat = 36
+        public static let compactCornerRadius: CGFloat = 18
+        /// Approval dock action dimensions (`Deny` 96pt + flexible `Allow`, `50pt` large per `v2-ds-standard`).
+        public static let approvalHeight: CGFloat = largeHeight
         public static let approvalDenyWidth: CGFloat = 96
-        public static let approvalGap: CGFloat = 8
-        /// Full-width primary/destructive CTA minimum height.
-        public static let fullWidthHeight: CGFloat = 48
+        public static let approvalGap: CGFloat = 10
+        /// Full-width primary/destructive CTA minimum height (`50pt` large).
+        public static let fullWidthHeight: CGFloat = largeHeight
     }
 
-    /// Floating glass top-bar & chrome controls (Board 002).
+    /// Filter pill capsule (`32pt` height per `v2-ds-standard`, e.g. `All 8`, `Docs 3`).
+    public enum FilterPill {
+        public static let height: CGFloat = 32
+        public static let cornerRadius: CGFloat = PocketIonRadii.filterPill
+        public static let horizontalPadding: CGFloat = 13
+    }
+
+    /// Floating glass top-bar & chrome controls (Board 002 & `v2-ds-standard`).
     public enum GlassControl {
         public static let iconButtonSize: CGFloat = 44
-        public static let hostPillHeight: CGFloat = 40
+        /// Toolbar glass pill (`36pt` per `v2-ds-standard`, e.g. `MacBook Pro`, `+128 −14`).
+        public static let toolbarPillHeight: CGFloat = 36
+        public static let hostPillHeight: CGFloat = toolbarPillHeight
         public static let donePillHeight: CGFloat = 38
-        public static let diffPillHeight: CGFloat = 36
+        public static let diffPillHeight: CGFloat = toolbarPillHeight
         public static let pillHorizontalPadding: CGFloat = 14
         public static let pillContentGap: CGFloat = 7
         public static let statusDotDiameter: CGFloat = 8
@@ -495,13 +626,13 @@ public enum PocketIonMetrics {
         public static let lightShadowY: CGFloat = 3
     }
 
-    /// Glass-on-glass attachment chip inside composer (Board 002).
+    /// Glass-on-glass attachment chip inside composer (`30pt` per Board 002 & `v2-ds-standard`).
     public enum AttachmentChip {
         public static let height: CGFloat = 30
-        public static let cornerRadius: CGFloat = 15
-        public static let leadingPadding: CGFloat = 8
-        public static let trailingPadding: CGFloat = 6
-        public static let contentGap: CGFloat = 5
+        public static let cornerRadius: CGFloat = PocketIonRadii.chip
+        public static let leadingPadding: CGFloat = 10
+        public static let trailingPadding: CGFloat = 8
+        public static let contentGap: CGFloat = 6
         public static let removeButtonSize: CGFloat = 20
         public static let removeGlyphSize: CGFloat = 11
     }
@@ -509,15 +640,15 @@ public enum PocketIonMetrics {
     /// 3-part floating glass composer (`+ │ text │ one action`) (Board 002 & Board 158).
     public enum Composer {
         public static let pillHeight: CGFloat = 50
-        public static let pillCornerRadius: CGFloat = 25
-        public static let expandedCornerRadius: CGFloat = 22
-        public static let expandedConcentricCornerRadius: CGFloat = 29
+        public static let pillCornerRadius: CGFloat = PocketIonRadii.composerPill
+        public static let expandedCornerRadius: CGFloat = PocketIonRadii.composer
+        public static let expandedConcentricCornerRadius: CGFloat = PocketIonRadii.composerExpandedConcentric
         public static let expandedInnerPadding: CGFloat = 10
         public static let plusSlotWidth: CGFloat = 42
         public static let actionSlotSize: CGFloat = 38
         public static let stopWellSize: CGFloat = 40
         public static let stopSquareSize: CGFloat = 12
-        public static let stopSquareCornerRadius: CGFloat = 3
+        public static let stopSquareCornerRadius: CGFloat = PocketIonRadii.stopSquare
         public static let maxVisibleLines: Int = 6
     }
 
@@ -529,7 +660,7 @@ public enum PocketIonMetrics {
         public static let heroRingLineWidth: CGFloat = 2.2
         public static let stepSegmentHeight: CGFloat = 4
         public static let stepSegmentGap: CGFloat = 3
-        public static let stepSegmentCornerRadius: CGFloat = 4
+        public static let stepSegmentCornerRadius: CGFloat = PocketIonRadii.progressSegment
     }
 
     /// Toggle switch dimensions (Board 002).

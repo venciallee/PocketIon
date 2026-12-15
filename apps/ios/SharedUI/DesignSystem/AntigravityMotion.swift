@@ -9,8 +9,11 @@ import UIKit
 ///
 /// Change any response, damping, duration, or threshold here once and every surface updates consistently.
 public enum PocketIonMotionSpec {
-    // MARK: Motion 01 — Sheets & Popovers (Board 153)
-    public static let sheetSpringResponse: Double = 0.38
+    // MARK: Canonical Reduce Motion Cross-Fade (`v2-ds-standard`)
+    public static let reduceMotionCrossfadeDuration: Double = 0.20
+
+    // MARK: Motion 01 — Sheets & Popovers (`v2-ds-standard` SSOT + Board 153)
+    public static let sheetSpringResponse: Double = 0.35
     public static let sheetSpringDamping: Double = 0.86
     public static let sheetScrimFadeDuration: Double = 0.25
     public static let sheetRowFadeDuration: Double = 0.20
@@ -20,9 +23,11 @@ public enum PocketIonMotionSpec {
     public static let popoverSpringResponse: Double = 0.30
     public static let popoverSpringDamping: Double = 0.82
     public static let popoverInitialScale: CGFloat = 0.92
+    public static let pressSpringResponse: Double = 0.20
+    public static let pressSpringDamping: Double = 1.00
     public static let sheetDismissVelocityThresholdPtPerSec: CGFloat = 600.0
     public static let sheetDismissProgressThreshold: CGFloat = 0.40
-    public static let sheetReduceMotionFadeDuration: Double = 0.15
+    public static let sheetReduceMotionFadeDuration: Double = 0.20
 
     // MARK: Motion 02 — Loading & Progress (Board 154)
     public static let loadingShowDelaySeconds: Double = 0.30
@@ -50,11 +55,11 @@ public enum PocketIonMotionSpec {
     public static let drawerSpringDamping: Double = 0.90
     public static let pageReduceMotionFadeDuration: Double = 0.20
 
-    // MARK: Motion 04 — Dynamic Island & Live Updates (Board 156)
+    // MARK: Motion 04 — Dynamic Island & Live Updates (`v2-ds-standard` SSOT + Board 156)
     public static let islandNumericRollDuration: Double = 0.25
     public static let islandStatusDotDuration: Double = 0.15
     public static let islandStatusDotInitialScale: CGFloat = 0.60
-    public static let islandExpandSpringResponse: Double = 0.42
+    public static let islandExpandSpringResponse: Double = 0.45
     public static let islandExpandSpringDamping: Double = 0.78
     public static let islandContentFadeDuration: Double = 0.18
     public static let islandContentFadeDelay: Double = 0.15
@@ -549,11 +554,19 @@ public enum AntigravityMotion {
             : .spring(response: 0.28, dampingFraction: 0.80)
     }
 
-    /// Tactile micro-spring for button press scale / release rebound.
+    /// Tactile micro-spring for button press scale / release rebound (`spring 0.20 / 1.0` per `v2-ds-standard`).
     public static func pressFeedback(reduceMotion: Bool = false) -> Animation {
         reduceMotion
-            ? .easeOut(duration: 0.10)
-            : .spring(response: 0.22, dampingFraction: 0.76)
+            ? .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
+            : .spring(
+                response: PocketIonMotionSpec.pressSpringResponse,
+                dampingFraction: PocketIonMotionSpec.pressSpringDamping
+            )
+    }
+
+    /// Standard Reduce Motion cross-fade (`200ms ease-out`, no scale or slide per `v2-ds-standard`).
+    public static func reduceMotionCrossfade() -> Animation {
+        .easeOut(duration: PocketIonMotionSpec.reduceMotionCrossfadeDuration)
     }
 
     /// Dimmed scrim opacity transitions.

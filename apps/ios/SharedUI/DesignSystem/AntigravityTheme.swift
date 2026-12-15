@@ -121,6 +121,31 @@ public enum AntigravityTheme {
         dark: RGB(white: 1.0, alpha: 0.06),
         light: RGB(0x0C0D10, alpha: 0.14)
     )
+    /// `.glassProminent` & `.glass` button surface tokens (`v2-ds-standard`).
+    public static let glassProminentTop = dynamicColor(
+        dark: PocketIonPalette.glassProminentTopDark,
+        light: PocketIonPalette.glassProminentTopLight
+    )
+    public static let glassProminentBottom = dynamicColor(
+        dark: PocketIonPalette.glassProminentBottomDark,
+        light: PocketIonPalette.glassProminentBottomLight
+    )
+    public static let glassProminentBorder = dynamicColor(
+        dark: PocketIonPalette.glassProminentBorderDark,
+        light: PocketIonPalette.glassProminentBorderLight
+    )
+    public static let glassButtonFill = dynamicColor(
+        dark: PocketIonPalette.glassButtonFillDark,
+        light: PocketIonPalette.glassButtonFillLight
+    )
+    public static let glassButtonBorder = dynamicColor(
+        dark: PocketIonPalette.glassButtonBorderDark,
+        light: PocketIonPalette.glassButtonBorderLight
+    )
+    public static let glassButtonSpecular = dynamicColor(
+        dark: PocketIonPalette.glassButtonSpecularDark,
+        light: PocketIonPalette.glassButtonSpecularLight
+    )
     /// Standard 1pt hairline border on cards, capsules, and list dividers (`rgba(255,255,255,0.09)` dark / `rgba(12,13,16,0.10)` light).
     public static let glassHairline = dynamicColor(
         dark: PocketIonPalette.hairlineDark,
@@ -419,13 +444,13 @@ public enum AntigravityTheme {
 
         public var v2Style: PocketIonTypography.Style {
             switch self {
-            case .largeTitle: return .title
+            case .largeTitle: return .largeTitle
             case .headline: return .headline
-            case .reading: return .body
-            case .evidence: return .rowTitle
-            case .process: return .secondary
+            case .reading: return .subhead
+            case .evidence: return .calloutSemibold
+            case .process: return .footnote
             case .metadata: return .mono
-            case .eyebrow: return .eyebrow
+            case .eyebrow: return .footnoteSemibold
             case .chrome: return .chrome
             }
         }
