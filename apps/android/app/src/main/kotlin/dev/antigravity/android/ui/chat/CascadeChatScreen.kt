@@ -3876,6 +3876,12 @@ fun CascadeChatScreen(
                             it.type == CortexStepType.NOTIFY_USER
                     }?.stepIndex ?: -1
                 }
+                val assistantFooterEligibleStepIds = remember(displayItems, isCascadeStreaming) {
+                    CascadeDisplayItem.assistantFooterEligibleStepIds(
+                        items = displayItems,
+                        isSessionStreaming = isCascadeStreaming,
+                    )
+                }
 
                 CompositionLocalProvider(
                     LocalEmbedResourceResolver provides embedResourceResolver,
@@ -4166,7 +4172,10 @@ fun CascadeChatScreen(
                                     onOpenPullRequest = { pr ->
                                         coordinator.markPullRequestOpenedExternally(pr)
                                     },
-                                    showFooterActions = !coordinator.isVerificationMode,
+                                    showFooterActions = !coordinator.isVerificationMode && (
+                                        step.type == CortexStepType.USER_INPUT ||
+                                            step.id in assistantFooterEligibleStepIds
+                                    ),
                                     selectedFeedback = chatState.feedbackForStep(step.id),
                                     onSelectFeedback = { feedbackKind ->
                                         scope.launch(start = CoroutineStart.UNDISPATCHED) {

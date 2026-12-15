@@ -7803,6 +7803,149 @@ final class AntigravityCompatibilityTests: XCTestCase {
         store.selectHostScope(localScope)
         XCTAssertEqual(store.selectedProjectId, localRepo.id)
     }
+
+    func testAssistantFooterOnlyAppearsOnFinalReplyOfCompletedTurn() {
+        let cid = "cas-turn-footer-swift"
+        let user1 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 0,
+            type: .userInput,
+            status: .done,
+            userInput: "Check CI gates and merge"
+        )
+        let update1 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 1,
+            type: .plannerResponse,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "Security gate passed, waiting on builds.")
+        )
+        let update2 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 2,
+            type: .plannerResponse,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "Shared Core passed, waiting on mobile.")
+        )
+        let cmd1 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 3,
+            type: .runCommand,
+            status: .done,
+            runCommand: RunCommandPayload(commandId: "c1", commandLine: "gh run watch", cwd: "~", durationMs: 42_000)
+        )
+        let update3 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 4,
+            type: .plannerResponse,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "Android gate passed.")
+        )
+        let cmd2 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 5,
+            type: .runCommand,
+            status: .inProgress,
+            runCommand: RunCommandPayload(commandId: "c2", commandLine: "gh run watch ios", cwd: "~")
+        )
+
+        // 1. Active multi-update turn while streaming -> ZERO assistant footers on intermediate updates
+        let runningItems = CascadeDisplayItem.buildDisplayItems(from: [user1, update1, update2, cmd1, update3, cmd2])
+        XCTAssertEqual(
+            CascadeDisplayItem.assistantFooterEligibleStepIds(in: runningItems, isSessionStreaming: true),
+            []
+        )
+
+        // 2. Queued outbox follow-up must NOT prematurely close the still-streaming turn
+        let queuedUser = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 6,
+            type: .userInput,
+            status: .pending,
+            userInput: "Also tag release",
+            isQueuedInOutbox: true
+        )
+        let runningWithQueued = CascadeDisplayItem.buildDisplayItems(
+            from: [user1, update1, update2, cmd1, update3, cmd2, queuedUser]
+        )
+        XCTAssertEqual(
+            CascadeDisplayItem.assistantFooterEligibleStepIds(in: runningWithQueued, isSessionStreaming: true),
+            []
+        )
+
+        // 3. Turn finishes with final summary -> ONLY the final summary step gets the footer
+        var completedCmd2 = cmd2
+        completedCmd2.status = .done
+        let finalReply1 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 6,
+            type: .plannerResponse,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "All gates passed and PR merged.")
+        )
+        let completedItems = CascadeDisplayItem.buildDisplayItems(
+            from: [user1, update1, update2, cmd1, update3, completedCmd2, finalReply1]
+        )
+        XCTAssertEqual(
+            CascadeDisplayItem.assistantFooterEligibleStepIds(in: completedItems, isSessionStreaming: false),
+            [finalReply1.id]
+        )
+
+        // 4. Follow-up Turn 2 starts streaming -> Turn 1 keeps its ONE footer; Turn 2 has ZERO footers
+        let user2 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 7,
+            type: .userInput,
+            status: .done,
+            userInput: "Now check release notes"
+        )
+        let turn2Update1 = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 8,
+            type: .plannerResponse,
+            status: .done,
+            plannerResponse: PlannerResponsePayload(response: "Inspecting recent commits...")
+        )
+        let turn2StreamingItems = CascadeDisplayItem.buildDisplayItems(
+            from: [user1, update1, update2, cmd1, update3, completedCmd2, finalReply1, user2, turn2Update1]
+        )
+        XCTAssertEqual(
+            CascadeDisplayItem.assistantFooterEligibleStepIds(in: turn2StreamingItems, isSessionStreaming: true),
+            [finalReply1.id]
+        )
+
+        // 5. Trailing turn paused on WAITING approval gate -> no footer on intermediate narration before gate
+        let waitingGate = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 9,
+            type: .runCommand,
+            status: .waiting,
+            runCommand: RunCommandPayload(commandId: "c3", commandLine: "git tag v1.0.0", cwd: "~")
+        )
+        let waitingItems = CascadeDisplayItem.buildDisplayItems(
+            from: [user1, finalReply1, user2, turn2Update1, waitingGate]
+        )
+        XCTAssertEqual(
+            CascadeDisplayItem.assistantFooterEligibleStepIds(in: waitingItems, isSessionStreaming: false),
+            [finalReply1.id]
+        )
+
+        // 6. Trailing turn ending in ERROR_MESSAGE -> no footer on earlier narration in that failed turn
+        let errorStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 9,
+            type: .errorMessage,
+            status: .error,
+            errorMessage: ErrorMessagePayload(message: "Upstream timeout")
+        )
+        let errorItems = CascadeDisplayItem.buildDisplayItems(
+            from: [user1, finalReply1, user2, turn2Update1, errorStep]
+        )
+        XCTAssertEqual(
+            CascadeDisplayItem.assistantFooterEligibleStepIds(in: errorItems, isSessionStreaming: false),
+            [finalReply1.id]
+        )
+    }
 }
 
 private final class LockedArray<Element>: @unchecked Sendable {

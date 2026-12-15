@@ -2455,6 +2455,97 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         flushBuffer()
         return result
     }
+
+    /// Returns the set of assistant step IDs (`CascadeStep.id`) eligible to render the
+    /// turn-level response footer (`Copy`, `Fork`, `👍`, `👎`, relative timestamp).
+    ///
+    /// A single assistant turn (between one confirmed `USER_INPUT` and the next, or the end of
+    /// the timeline) frequently emits multiple intermediate `PLANNER_RESPONSE` progress updates
+    /// interleaved with tool work (`Worked for ...`). Only the **final** completed assistant
+    /// prose step of a finished turn should display the footer — never intermediate narration
+    /// steps, and never while the trailing turn is still actively streaming, paused on a
+    /// trailing approval gate, or terminated by an error step.
+    public static func assistantFooterEligibleStepIds(
+        in items: [CascadeDisplayItem],
+        isSessionStreaming: Bool
+    ) -> Set<String> {
+        guard !items.isEmpty else { return [] }
+        var eligible = Set<String>()
+
+        func isTurnBoundaryUserItem(_ item: CascadeDisplayItem) -> Bool {
+            guard case .single(let step) = item else { return false }
+            return step.type == .userInput && !step.isQueuedInOutbox
+        }
+
+        func isCompletedAssistantProse(_ step: CascadeStep) -> Bool {
+            guard step.type == .plannerResponse || step.type == .notifyUser else { return false }
+            guard step.status != .error,
+                  step.status != .inProgress,
+                  step.status != .pending,
+                  step.status != .waiting,
+                  step.status != .blocked,
+                  !step.isWaitingForUser else {
+                return false
+            }
+            let prose = (step.plannerResponse?.response ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !prose.isEmpty
+        }
+
+        func blocksTrailingTurnFooter(_ item: CascadeDisplayItem) -> Bool {
+            switch item {
+            case .evidenceGroup:
+                return false
+            case .single(let step):
+                return step.isWaitingForUser
+                    || step.effectiveRequestedInteraction != nil
+                    || step.status == .waiting
+                    || step.status == .blocked
+                    || step.isErrorMessageStep
+                    || step.status == .error
+            }
+        }
+
+        var turnStart = 0
+        while turnStart < items.count {
+            if isTurnBoundaryUserItem(items[turnStart]) {
+                turnStart += 1
+                continue
+            }
+            var turnEnd = turnStart
+            while turnEnd < items.count && !isTurnBoundaryUserItem(items[turnEnd]) {
+                turnEnd += 1
+            }
+            let isTrailingTurn = (turnEnd == items.count)
+            if !(isTrailingTurn && isSessionStreaming) {
+                var lastProseIdx: Int? = nil
+                var i = turnEnd - 1
+                while i >= turnStart {
+                    if case .single(let step) = items[i], isCompletedAssistantProse(step) {
+                        lastProseIdx = i
+                        break
+                    }
+                    i -= 1
+                }
+                if let lastProseIdx {
+                    var blocked = false
+                    if isTrailingTurn && (lastProseIdx + 1) < turnEnd {
+                        for j in (lastProseIdx + 1)..<turnEnd {
+                            if blocksTrailingTurnFooter(items[j]) {
+                                blocked = true
+                                break
+                            }
+                        }
+                    }
+                    if !blocked, case .single(let finalStep) = items[lastProseIdx] {
+                        eligible.insert(finalStep.id)
+                    }
+                }
+            }
+            turnStart = turnEnd
+        }
+
+        return eligible
+    }
 }
 
 public extension CascadeStep {

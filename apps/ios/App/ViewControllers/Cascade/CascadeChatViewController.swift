@@ -777,7 +777,8 @@ public struct CascadeChatViewController: View {
             let hasWorkspace,
             let latestConversationalStepIndex,
             let lastUserStepIndex,
-            let isForkingConversation
+            let isForkingConversation,
+            let showAssistantFooter
         ):
             CascadeStepCellView(
                 store: store,
@@ -788,6 +789,7 @@ public struct CascadeChatViewController: View {
                 precomputedHasWorkspace: hasWorkspace,
                 precomputedLatestConversationalStepIndex: latestConversationalStepIndex,
                 precomputedLastUserStepIndex: lastUserStepIndex,
+                showAssistantFooter: showAssistantFooter,
                 onRequestRevert: {
                     pendingRevertStep = step
                 }
@@ -800,7 +802,8 @@ public struct CascadeChatViewController: View {
                         Label(lang.t("Quote in Reply", "引用回复"), systemImage: "text.quote")
                     }
                 }
-                if (step.type == .plannerResponse || step.type == .notifyUser),
+                if showAssistantFooter,
+                   (step.type == .plannerResponse || step.type == .notifyUser),
                    let responseText = step.plannerResponse?.response,
                    !responseText.isEmpty,
                    step.status != .inProgress,
@@ -1013,6 +1016,10 @@ public struct CascadeChatViewController: View {
         let lastUserStepIndex: Int? = store.activeSteps.reversed().first(where: {
             $0.type == .userInput
         })?.stepIndex
+        let assistantFooterEligibleStepIds = CascadeDisplayItem.assistantFooterEligibleStepIds(
+            in: allDisplayItems,
+            isSessionStreaming: store.isCascadeStreaming
+        )
         let isCurrentTargetHostOnline = store.isDeviceNetworkReachable
             && isActiveSessionHostOnline
             && (isActiveSessionCloud || store.isLiveBackendConnected)
@@ -1111,7 +1118,8 @@ public struct CascadeChatViewController: View {
                                                     hasWorkspace: activeWorkspaceHasUri,
                                                     latestConversationalStepIndex: latestConversationalStepIndex,
                                                     lastUserStepIndex: lastUserStepIndex,
-                                                    isForkingConversation: store.isForkingConversation
+                                                    isForkingConversation: store.isForkingConversation,
+                                                    showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id)
                                                 )
                                             )
                                         case .evidenceGroupHeader(
@@ -1174,6 +1182,7 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(latestConversationalStepIndex)
                                     hasher.combine(lastUserStepIndex)
                                     hasher.combine(store.isForkingConversation)
+                                    hasher.combine(assistantFooterEligibleStepIds.count)
                                     hasher.combine(store.expandedEvidenceGroupIds.count)
                                     hasher.combine(store.expandedStepPlanGroupIds.count)
                                     hasher.combine(store.expandedTerminalStepIds.count)
@@ -4243,7 +4252,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         hasWorkspace: Bool,
         latestConversationalStepIndex: Int?,
         lastUserStepIndex: Int?,
-        isForkingConversation: Bool
+        isForkingConversation: Bool,
+        showAssistantFooter: Bool
     )
     case evidenceGroupHeader(
         groupId: String,
@@ -4272,7 +4282,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "btn-load-earlier-messages"
         case .loadEarlierServerHistory:
             return "btn-load-earlier-server-history"
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _):
             return "\(step.id)-\(step.type.rawValue)"
         case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _):
             return groupId
@@ -4315,7 +4325,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return .evidenceStepRow
         case .subagentWaiting:
             return .interactiveOrSpecial
-        case .singleStep(let step, _, _, _, _, _, _, _, _, _):
+        case .singleStep(let step, _, _, _, _, _, _, _, _, _, _):
             if step.isWaitingForUser || step.effectiveRequestedInteraction != nil {
                 return .interactiveOrSpecial
             }

@@ -10197,4 +10197,169 @@ class AndroidInteractiveE2eTest {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
     }
+
+    @Test
+    fun multiUpdateAssistantTurnShowsFooterOnlyOnFinalCompletedReply() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        val cid = "cas-multi-update-footer"
+        val nowMs = System.currentTimeMillis()
+        coordinator.isVerificationMode = false
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = emptyList(),
+            summaries = listOf(
+                dev.antigravity.shared.model.CascadeSummary(
+                    cascadeId = cid,
+                    title = "CI Gate Watch",
+                    projectSlug = "sample-repo",
+                    workspaceUri = "file:///Users/dev/sample-repo",
+                    branchName = "main",
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 6,
+                ),
+            ),
+        )
+        coordinator.chatStore.setActiveCascade(cid, markLoadingIfEmpty = false)
+        val baseSteps = listOf(
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 0,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = nowMs - 900_000L,
+                userInput = "Watch CI and merge",
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 1,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = nowMs - 840_000L,
+                plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(
+                    response = "Security gate passed, waiting on builds.",
+                ),
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 2,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = nowMs - 780_000L,
+                plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(
+                    response = "Shared Core passed, waiting on Android and iOS.",
+                ),
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 3,
+                type = CortexStepType.RUN_COMMAND,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = nowMs - 700_000L,
+                runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                    commandId = "cmd-1",
+                    commandLine = "gh run watch",
+                    cwd = "~",
+                    durationMs = 42_000,
+                ),
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 4,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = nowMs - 600_000L,
+                plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(
+                    response = "Android build passed, waiting on iOS.",
+                ),
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 5,
+                type = CortexStepType.RUN_COMMAND,
+                status = CortexStepStatus.IN_PROGRESS,
+                createdAtEpochMs = nowMs - 110_000L,
+                runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                    commandId = "cmd-2",
+                    commandLine = "gh run watch ios",
+                    cwd = "~",
+                ),
+            ),
+        )
+        coordinator.chatStore.applyLiveSteps(cid, baseSteps)
+
+        try {
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.CascadeChatScreen(
+                        coordinator = coordinator,
+                        onBack = {},
+                        onOpenDiffReview = {},
+                        onOpenPlanReview = {},
+                        onOpenAddContext = {},
+                        onOpenModelAndMode = {},
+                        onOpenOverview = {},
+                        onOpenSideQuestion = {},
+                        onOpenSwarmBoard = {},
+                        onOpenVoiceMode = {},
+                        onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. While the turn is actively streaming, NO intermediate progress update shows thumbs/copy actions
+            composeRule.onNodeWithTag("btn-assistant-thumbs-up-1").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-thumbs-up-2").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-thumbs-up-4").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-copy-1").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-copy-2").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-copy-4").assertDoesNotExist()
+
+            // 2. When the turn finishes with a final reply, ONLY that final step shows the footer
+            coordinator.conversationSyncStore.seedFixtureData(
+                workspaces = emptyList(),
+                projects = emptyList(),
+                summaries = listOf(
+                    dev.antigravity.shared.model.CascadeSummary(
+                        cascadeId = cid,
+                        title = "CI Gate Watch",
+                        projectSlug = "sample-repo",
+                        workspaceUri = "file:///Users/dev/sample-repo",
+                        branchName = "main",
+                        status = CortexStepStatus.DONE,
+                        stepCount = 7,
+                    ),
+                ),
+            )
+            coordinator.chatStore.applyLiveSteps(
+                cid,
+                baseSteps.dropLast(1) + listOf(
+                    baseSteps.last().copy(status = CortexStepStatus.DONE),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 6,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = nowMs - 5_000L,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(
+                            response = "All gates passed and merged to main.",
+                        ),
+                    ),
+                ),
+            )
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("btn-assistant-thumbs-up-1").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-thumbs-up-2").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-thumbs-up-4").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-assistant-copy-6").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-assistant-thumbs-up-6").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-assistant-thumbs-down-6").assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
 }

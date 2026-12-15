@@ -2080,6 +2080,93 @@ public sealed interface CascadeDisplayItem {
             flushBuffer()
             return result
         }
+
+        /**
+         * Returns the set of assistant step IDs (`CascadeStep.id`) eligible to render the
+         * turn-level response footer (`Copy`, `Fork`, `👍`, `👎`, relative timestamp).
+         *
+         * A single assistant turn (between one confirmed `USER_INPUT` and the next, or the end of
+         * the timeline) frequently emits multiple intermediate `PLANNER_RESPONSE` progress updates
+         * interleaved with tool work (`Worked for ...`). Only the **final** completed assistant
+         * prose step of a finished turn should display the footer — never intermediate narration
+         * steps, and never while the trailing turn is still actively streaming, paused on a
+         * trailing approval gate, or terminated by an error step.
+         */
+        public fun assistantFooterEligibleStepIds(
+            items: List<CascadeDisplayItem>,
+            isSessionStreaming: Boolean,
+        ): Set<String> {
+            if (items.isEmpty()) return emptySet()
+            val eligible = LinkedHashSet<String>()
+
+            fun isTurnBoundaryUserItem(item: CascadeDisplayItem): Boolean =
+                item is Single &&
+                    item.step.type == CortexStepType.USER_INPUT &&
+                    !item.step.isQueuedInOutbox
+
+            fun isCompletedAssistantProse(step: CascadeStep): Boolean =
+                (step.type == CortexStepType.PLANNER_RESPONSE || step.type == CortexStepType.NOTIFY_USER) &&
+                    step.status != CortexStepStatus.ERROR &&
+                    step.status != CortexStepStatus.IN_PROGRESS &&
+                    step.status != CortexStepStatus.PENDING &&
+                    step.status != CortexStepStatus.WAITING &&
+                    step.status != CortexStepStatus.BLOCKED &&
+                    !step.isWaitingForUser &&
+                    !step.plannerResponse?.response.isNullOrBlank()
+
+            fun blocksTrailingTurnFooter(item: CascadeDisplayItem): Boolean = when (item) {
+                is EvidenceGroup -> false
+                is Single -> {
+                    val s = item.step
+                    s.isWaitingForUser ||
+                        s.effectiveRequestedInteraction != null ||
+                        s.status == CortexStepStatus.WAITING ||
+                        s.status == CortexStepStatus.BLOCKED ||
+                        s.isErrorMessageStep ||
+                        s.status == CortexStepStatus.ERROR
+                }
+            }
+
+            var turnStart = 0
+            while (turnStart < items.size) {
+                if (isTurnBoundaryUserItem(items[turnStart])) {
+                    turnStart += 1
+                    continue
+                }
+                var turnEnd = turnStart
+                while (turnEnd < items.size && !isTurnBoundaryUserItem(items[turnEnd])) {
+                    turnEnd += 1
+                }
+                val isTrailingTurn = (turnEnd == items.size)
+                if (!(isTrailingTurn && isSessionStreaming)) {
+                    var lastProseIdx = -1
+                    for (i in turnEnd - 1 downTo turnStart) {
+                        val item = items[i]
+                        if (item is Single && isCompletedAssistantProse(item.step)) {
+                            lastProseIdx = i
+                            break
+                        }
+                    }
+                    if (lastProseIdx >= 0) {
+                        var blocked = false
+                        if (isTrailingTurn) {
+                            for (j in (lastProseIdx + 1) until turnEnd) {
+                                if (blocksTrailingTurnFooter(items[j])) {
+                                    blocked = true
+                                    break
+                                }
+                            }
+                        }
+                        if (!blocked) {
+                            eligible.add((items[lastProseIdx] as Single).step.id)
+                        }
+                    }
+                }
+                turnStart = turnEnd
+            }
+
+            return eligible
+        }
     }
 }
 

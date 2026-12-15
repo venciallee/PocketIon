@@ -2022,6 +2022,7 @@ public struct CascadeStepCellView: View {
     public let precomputedHasWorkspace: Bool?
     public let precomputedLatestConversationalStepIndex: Int?
     public let precomputedLastUserStepIndex: Int?
+    public let showAssistantFooter: Bool
     public let onRequestRevert: (() -> Void)?
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @State private var previewArtifactURI: String? = nil
@@ -2035,6 +2036,7 @@ public struct CascadeStepCellView: View {
         precomputedHasWorkspace: Bool? = nil,
         precomputedLatestConversationalStepIndex: Int? = nil,
         precomputedLastUserStepIndex: Int? = nil,
+        showAssistantFooter: Bool = true,
         onRequestRevert: (() -> Void)? = nil
     ) {
         self.store = store
@@ -2045,6 +2047,7 @@ public struct CascadeStepCellView: View {
         self.precomputedHasWorkspace = precomputedHasWorkspace
         self.precomputedLatestConversationalStepIndex = precomputedLatestConversationalStepIndex
         self.precomputedLastUserStepIndex = precomputedLastUserStepIndex
+        self.showAssistantFooter = showAssistantFooter
         self.onRequestRevert = onRequestRevert
     }
 
@@ -2153,7 +2156,7 @@ public struct CascadeStepCellView: View {
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("step-prose-\(step.stepIndex)")
 
-                            if !stepIsActive && shouldAnimateLive {
+                            if showAssistantFooter && !stepIsActive && shouldAnimateLive {
                                 let canFork = store.canForkStep(
                                     step,
                                     isCloudConversation: isCloudConversation,

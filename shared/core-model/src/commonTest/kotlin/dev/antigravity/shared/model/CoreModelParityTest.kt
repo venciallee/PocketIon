@@ -947,4 +947,147 @@ class CoreModelParityTest {
         )
         assertEquals(listOf("develop"), wsInfo.worktrees)
     }
+
+    @Test
+    fun testAssistantFooterOnlyAppearsOnFinalReplyOfCompletedTurn() {
+        val cid = "cas-turn-footer"
+        val user1 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 0,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Check CI gates and merge",
+        )
+        val update1 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 1,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+            plannerResponse = PlannerResponsePayload(response = "Security gate passed, waiting on builds."),
+        )
+        val update2 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 2,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+            plannerResponse = PlannerResponsePayload(response = "Shared Core passed, waiting on mobile."),
+        )
+        val cmd1 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 3,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.DONE,
+            runCommand = RunCommandPayload(commandId = "c1", commandLine = "gh run watch", cwd = "~", durationMs = 42_000),
+        )
+        val update3 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 4,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+            plannerResponse = PlannerResponsePayload(response = "Android gate passed."),
+        )
+        val cmd2 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 5,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.IN_PROGRESS,
+            runCommand = RunCommandPayload(commandId = "c2", commandLine = "gh run watch ios", cwd = "~"),
+        )
+
+        // 1. Active multi-update turn while streaming -> ZERO assistant footers on intermediate updates
+        val runningItems = CascadeDisplayItem.buildDisplayItems(listOf(user1, update1, update2, cmd1, update3, cmd2))
+        assertEquals(
+            emptySet(),
+            CascadeDisplayItem.assistantFooterEligibleStepIds(runningItems, isSessionStreaming = true),
+        )
+
+        // 2. Queued offline/outbox follow-up must NOT prematurely close the still-streaming turn
+        val queuedUser = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 6,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.PENDING,
+            userInput = "Also tag release",
+            isQueuedInOutbox = true,
+        )
+        val runningWithQueued = CascadeDisplayItem.buildDisplayItems(
+            listOf(user1, update1, update2, cmd1, update3, cmd2, queuedUser),
+        )
+        assertEquals(
+            emptySet(),
+            CascadeDisplayItem.assistantFooterEligibleStepIds(runningWithQueued, isSessionStreaming = true),
+        )
+
+        // 3. Turn finishes with final summary -> ONLY the final summary step gets the footer
+        val finalReply1 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 6,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+            plannerResponse = PlannerResponsePayload(response = "All gates passed and PR merged."),
+        )
+        val completedCmd2 = cmd2.copy(status = CortexStepStatus.DONE)
+        val completedItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(user1, update1, update2, cmd1, update3, completedCmd2, finalReply1),
+        )
+        assertEquals(
+            setOf(finalReply1.id),
+            CascadeDisplayItem.assistantFooterEligibleStepIds(completedItems, isSessionStreaming = false),
+        )
+
+        // 4. Follow-up Turn 2 starts streaming -> Turn 1 keeps its ONE footer; Turn 2 has ZERO footers
+        val user2 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 7,
+            type = CortexStepType.USER_INPUT,
+            status = CortexStepStatus.DONE,
+            userInput = "Now check release notes",
+        )
+        val turn2Update1 = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 8,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.DONE,
+            plannerResponse = PlannerResponsePayload(response = "Inspecting recent commits..."),
+        )
+        val turn2StreamingItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(user1, update1, update2, cmd1, update3, completedCmd2, finalReply1, user2, turn2Update1),
+        )
+        assertEquals(
+            setOf(finalReply1.id),
+            CascadeDisplayItem.assistantFooterEligibleStepIds(turn2StreamingItems, isSessionStreaming = true),
+        )
+
+        // 5. Trailing turn paused on WAITING approval gate -> no footer on intermediate narration before gate
+        val waitingGate = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 9,
+            type = CortexStepType.RUN_COMMAND,
+            status = CortexStepStatus.WAITING,
+            runCommand = RunCommandPayload(commandId = "c3", commandLine = "git tag v1.0.0", cwd = "~"),
+        )
+        val waitingItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(user1, finalReply1, user2, turn2Update1, waitingGate),
+        )
+        assertEquals(
+            setOf(finalReply1.id),
+            CascadeDisplayItem.assistantFooterEligibleStepIds(waitingItems, isSessionStreaming = false),
+        )
+
+        // 6. Trailing turn ending in ERROR_MESSAGE -> no footer on earlier narration in that failed turn
+        val errorStep = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 9,
+            type = CortexStepType.ERROR_MESSAGE,
+            status = CortexStepStatus.ERROR,
+            errorMessage = ErrorMessagePayload(message = "Upstream timeout"),
+        )
+        val errorItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(user1, finalReply1, user2, turn2Update1, errorStep),
+        )
+        assertEquals(
+            setOf(finalReply1.id),
+            CascadeDisplayItem.assistantFooterEligibleStepIds(errorItems, isSessionStreaming = false),
+        )
+    }
 }
