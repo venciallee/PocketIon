@@ -12,14 +12,17 @@ import CoreImage
 import Vision
 #endif
 
-/// Native camera + photo library + clipboard QR code scanner for pairing directly with
+/// Native camera + photo library + link-paste QR code scanner for pairing directly with
 /// Antigravity Desktop's official Remote Control QR (`https://antigravity.google.com/r/<id>`).
+/// Matches UE v2 Board `010_iOS_扫码配对` (`v2-ios-qr-scan.png`).
 public struct RemoteControlQRScannerSheet: View {
     public var onScannedQR: (String) -> Void
     public var onDismiss: () -> Void
 
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var manualLinkDraft: String = ""
+    @State private var isManualLinkExpanded: Bool = false
     @State private var scannerErrorMessage: String? = nil
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var isCameraAvailable: Bool = true
@@ -39,46 +42,29 @@ public struct RemoteControlQRScannerSheet: View {
         self.onDismiss = onDismiss
     }
 
+    private var showsManualLinkInput: Bool {
+        isManualLinkExpanded || !isCameraAvailable
+    }
+
     public var body: some View {
-        VStack(spacing: 16) {
-            // Sheet Top Bar: Circular Close · Concise Title
-            HStack {
-                Button {
-                    onDismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(AntigravityTheme.surfaceCard))
-                        .overlay(Circle().strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
-                        .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Cancel", "取消"))
-                .accessibilityIdentifier("btn-qr-close")
+        let viewfinderRadius: CGFloat = 28
+        let viewfinderShape = RoundedRectangle(cornerRadius: viewfinderRadius, style: .continuous)
+        let cameraInk = PocketIonPalette.inkDark.swiftUIColor
 
-                Spacer()
+        VStack(spacing: PocketIonSpacing.s14) {
+            // Board 010 Header: Centered "Pair via QR Code" + trailing circular 40pt glass Close button
+            PocketIonSheetHeaderBar(
+                title: lang.t("Pair via QR Code", "扫码配对"),
+                closeAccessibilityLabel: lang.t("Close", "关闭"),
+                closeAccessibilityIdentifier: "btn-qr-close",
+                horizontalPadding: 0,
+                onClose: onDismiss
+            )
 
-                Text(lang.t("Scan QR Code", "扫描二维码"))
-                    .font(.system(size: 16.5, weight: .bold))
-                    .tracking(-0.2)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-
-                Spacer()
-
-                Color.clear
-                    .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-
-            // Camera Viewfinder Card
+            // Camera Viewfinder Card (330pt, r28, dark backdrop, monochrome brackets + scanline, bottom Torch & Photos)
             ZStack {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(AntigravityTheme.surfaceCard)
+                viewfinderShape
+                    .fill(PocketIonPalette.codeDark.swiftUIColor)
 
                 #if canImport(UIKit) && canImport(AVFoundation)
                 if isCameraAvailable {
@@ -105,7 +91,7 @@ public struct RemoteControlQRScannerSheet: View {
                             }
                         }
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .clipShape(viewfinderShape)
                 } else {
                     cameraFallbackPlaceholder
                 }
@@ -113,229 +99,268 @@ public struct RemoteControlQRScannerSheet: View {
                 cameraFallbackPlaceholder
                 #endif
 
-                // Modern 4-Corner Periwinkle Viewfinder Brackets
+                // Monochrome 4-Corner Viewfinder Brackets + Animated Scanline (Board 010)
                 if isCameraAvailable {
-                    QRViewfinderCornersShape(cornerLength: 30, cornerRadius: 18)
-                        .stroke(
-                            AntigravityTheme.accentPeriwinkle.opacity(0.92),
-                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round)
+                    ZStack {
+                        QRViewfinderCornersShape(cornerLength: 38, cornerRadius: 16)
+                            .stroke(
+                                cameraInk,
+                                style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+                            )
+
+                        QRViewfinderScanlineView(
+                            color: cameraInk,
+                            reduceMotion: reduceMotion
                         )
-                        .shadow(color: AntigravityTheme.accentPeriwinkle.opacity(0.38), radius: 8, x: 0, y: 0)
-                        .frame(width: 216, height: 216)
-                        .allowsHitTesting(false)
+                        .padding(.horizontal, 26)
+                    }
+                    .frame(width: 200, height: 200)
+                    .allowsHitTesting(false)
                 }
 
-                // Viewfinder Controls Overlay (Zoom + Refocus + Torch)
-                if isCameraAvailable {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 10) {
-                            if maxDisplayZoom > 1.15 {
-                                Button {
-                                    toggleQuickZoom()
-                                } label: {
-                                    Text(formattedZoomLabel(currentDisplayZoom))
-                                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 12)
-                                        .frame(minWidth: 46, minHeight: 34)
-                                        .background(
-                                            Capsule()
-                                                .fill(Color.black.opacity(0.58))
-                                        )
-                                        .overlay(
-                                            Capsule()
-                                                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("btn-qr-zoom-toggle")
-                                .accessibilityLabel(lang.t("Toggle camera zoom", "切换相机倍率"))
-                            }
-
-                            Spacer()
-
+                // Bottom-Overlay Circular Liquid Glass Controls: Torch (Left) + Choose from Photos (Right)
+                VStack {
+                    Spacer()
+                    HStack {
+                        if isCameraAvailable {
                             Button {
-                                requestedRefocusNonce &+= 1
+                                guard hasTorch else { return }
+                                AntigravityHaptics.selection()
+                                isTorchEnabled.toggle()
                             } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "viewfinder")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                    Text(lang.t("AF", "对焦"))
-                                        .font(.system(size: 12, weight: .semibold))
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 11)
-                                .frame(minHeight: 34)
-                                .background(
-                                    Capsule()
-                                        .fill(Color.black.opacity(0.58))
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
-                                )
+                                Image(systemName: isTorchEnabled ? "bolt.fill" : "bolt")
+                                    .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
+                                    .foregroundStyle(
+                                        isTorchEnabled
+                                            ? PocketIonPalette.canvasDark.swiftUIColor
+                                            : cameraInk
+                                    )
+                                    .frame(width: 40, height: 40)
+                                    .background {
+                                        if isTorchEnabled {
+                                            Circle().fill(cameraInk)
+                                        } else {
+                                            Circle()
+                                                .fill(Color.clear)
+                                                .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+                                        }
+                                    }
+                                    .frame(
+                                        minWidth: PocketIonMetrics.minTouchTargetPt,
+                                        minHeight: PocketIonMetrics.minTouchTargetPt,
+                                        alignment: .leading
+                                    )
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("btn-qr-refocus")
-                            .accessibilityLabel(lang.t("Refocus camera", "重新对焦"))
+                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
+                            .opacity(hasTorch ? 1.0 : 0.42)
+                            .disabled(!hasTorch)
+                            .accessibilityIdentifier("btn-qr-torch-toggle")
+                            .accessibilityLabel(lang.t("Toggle flashlight", "开关手电筒"))
+                        }
 
-                            if hasTorch {
-                                Button {
-                                    isTorchEnabled.toggle()
-                                } label: {
-                                    Image(systemName: isTorchEnabled ? "flashlight.on.fill" : "flashlight.off.fill")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(isTorchEnabled ? AntigravityTheme.inkOnPrimaryCTA : .white)
-                                        .frame(width: 34, height: 34)
-                                        .background(
-                                            Circle()
-                                                .fill(isTorchEnabled ? AntigravityTheme.accentPeriwinkle : Color.black.opacity(0.58))
-                                        )
-                                        .overlay(
-                                            Circle()
-                                                .strokeBorder(
-                                                    isTorchEnabled ? Color.clear : Color.white.opacity(0.22),
-                                                    lineWidth: 0.75
-                                                )
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("btn-qr-torch-toggle")
-                                .accessibilityLabel(lang.t("Toggle flashlight", "开关手电筒"))
+                        Spacer()
+
+                        #if canImport(PhotosUI)
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            QRViewfinderPhotosIconLabel(color: cameraInk)
+                        }
+                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.80))
+                        .accessibilityLabel(lang.t("Choose from Photos", "从相册选择"))
+                        .accessibilityIdentifier("btn-qr-choose-photos")
+                        .onChange(of: selectedPhotoItem) { _, newItem in
+                            guard let newItem else { return }
+                            Task {
+                                await decodeQRFromPhotoItem(newItem)
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 12)
+                        #endif
                     }
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .padding(.bottom, PocketIonSpacing.s12)
                 }
             }
-            .frame(height: isCameraAvailable ? 390 : 250)
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-            .padding(.horizontal, 16)
+            .frame(height: isCameraAvailable ? 330 : 210)
+            .clipShape(viewfinderShape)
 
-            Text(lang.t(
-                "Antigravity → Remote Control",
-                "电脑端 Antigravity → 远程控制"
-            ))
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+            // Left-Aligned Instruction Copy with Bold "Remote Control" (Board 010)
+            instructionText
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, PocketIonSpacing.s4)
 
             if let scannerErrorMessage, !scannerErrorMessage.isEmpty {
-                Text(scannerErrorMessage)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.statusWaiting)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 20)
+                HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .padding(.top, PocketIonSpacing.s2)
+                        .accessibilityHidden(true)
+
+                    Text(scannerErrorMessage)
+                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: PocketIonSpacing.s14, style: .continuous)
+                        .fill(PocketIonAccentSlot.amber.softCarrierFill)
+                )
             }
 
-            if !isCameraAvailable {
-                HStack(spacing: 8) {
-                    TextField(lang.t("https://antigravity.google.com/r/... or device ID", "https://antigravity.google.com/r/... 或设备 ID"), text: $manualLinkDraft)
-                        .font(.system(size: 13, weight: .regular, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 46)
-                        .background(AntigravityTheme.surfaceInput)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                        )
-                        .accessibilityIdentifier("input-qr-manual-link")
-
-                    Button {
-                        _ = handleScannedCandidate(manualLinkDraft)
-                    } label: {
-                        Text(lang.t("Connect", "连接"))
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                            .padding(.horizontal, 18)
-                            .frame(minHeight: 46)
-                            .background(
-                                Capsule()
-                                    .fill(AntigravityTheme.accentPeriwinkle)
-                            )
+            // Always-Visible "Paste link instead" Glass-Nested Card Row (Board 010 + Board 005 spacing)
+            PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                Button {
+                    AntigravityHaptics.selection()
+                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                        isManualLinkExpanded.toggle()
                     }
-                    .buttonStyle(.plain)
-                    .disabled(manualLinkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("btn-qr-manual-connect")
+                } label: {
+                    PocketIonListRow(
+                        leading: .badge(systemName: "link", slot: .neutral),
+                        title: lang.t("Paste link instead", "改为粘贴链接"),
+                        subtitle: "antigravity.google/r/…",
+                        showsChevron: !showsManualLinkInput,
+                        minHeight: PocketIonSpacing.listRowHeightSubtitle
+                    )
                 }
-                .padding(.horizontal, 16)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-qr-paste-link-toggle")
+
+                if showsManualLinkInput {
+                    PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
+
+                    VStack(spacing: PocketIonSpacing.s10) {
+                        HStack(spacing: PocketIonSpacing.s8) {
+                            TextField(
+                                lang.t("https://antigravity.google.com/r/…", "https://antigravity.google.com/r/…"),
+                                text: $manualLinkDraft
+                            )
+                            .pocketIonFont(.mono, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.go)
+                            .onSubmit {
+                                _ = handleScannedCandidate(manualLinkDraft)
+                            }
+                            .padding(.horizontal, PocketIonSpacing.s12)
+                            .frame(minHeight: PocketIonMetrics.Button.regularHeight)
+                            .background(
+                                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                                    .fill(AntigravityTheme.surfaceWell)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                            )
+                            .accessibilityIdentifier("input-qr-manual-link")
+
+                            #if canImport(UIKit)
+                            PocketIonCapsuleButton(
+                                lang.t("Paste", "粘贴"),
+                                role: .secondary,
+                                size: .compact,
+                                accessibilityIdentifier: "btn-qr-paste-clipboard"
+                            ) {
+                                // Only access UIPasteboard on explicit user tap (never unsolicited on appear)
+                                if let pasted = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   !pasted.isEmpty {
+                                    manualLinkDraft = pasted
+                                }
+                            }
+                            #endif
+                        }
+
+                        PocketIonCapsuleButton(
+                            lang.t("Connect", "连接"),
+                            role: .prominent,
+                            size: .regular,
+                            isFullWidth: true,
+                            accessibilityIdentifier: "btn-qr-manual-connect"
+                        ) {
+                            _ = handleScannedCandidate(manualLinkDraft)
+                        }
+                        .disabled(manualLinkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.vertical, PocketIonSpacing.s12)
+                    .transition(.opacity)
+                }
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: PocketIonSpacing.s8)
 
-            #if canImport(PhotosUI)
-            // Pure Capsule Secondary CTA: Choose from Photos
-            let pickPhotoTitle = lang.t("Choose from Photos", "从相册选择")
-            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                HStack(spacing: 8) {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: 15.5, weight: .semibold))
-                    Text(pickPhotoTitle)
-                        .font(.system(size: 15.5, weight: .semibold))
-                }
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(Capsule().fill(AntigravityTheme.surfaceCard))
-                .overlay(Capsule().strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 18)
-            .padding(.bottom, 16)
-            .onChange(of: selectedPhotoItem) { _, newItem in
-                guard let newItem else { return }
-                Task {
-                    await decodeQRFromPhotoItem(newItem)
-                }
-            }
-            #endif
+            // Bottom Security Note (honest privacy copy per Board 010)
+            Text(lang.t(
+                "Pairing links this device to your Antigravity Remote Control. You can revoke access anytime from Remote Control.",
+                "配对会将此设备连接到你的 Antigravity 远程控制。你可以随时在远程控制中撤销访问权限。"
+            ))
+            .pocketIonFont(.footnote, maxPointSize: 15)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .multilineTextAlignment(.center)
+            .lineSpacing(PocketIonSpacing.s4)
+            .padding(.horizontal, PocketIonSpacing.s4)
         }
-        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
-        .antigravityDuoSheetBehavior(disableVerticalBar: true, placement: .centered)
+        .padding(.horizontal, PocketIonSpacing.s14)
+        .padding(.top, PocketIonSpacing.s10)
+        .padding(.bottom, PocketIonSpacing.s16)
+        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .pocketIonModalSheetPresentation(
+            preset: .largeOnly,
+            dragIndicator: .visible,
+            disableDuoVerticalBar: true,
+            duoPlacement: .centered
+        )
     }
 
-    private func toggleQuickZoom() {
-        let target: CGFloat = currentDisplayZoom < 1.75 ? min(2.0, maxDisplayZoom) : 1.0
-        requestedZoomTarget = target
-        requestedZoomNonce &+= 1
-    }
-
-    private func formattedZoomLabel(_ zoom: CGFloat) -> String {
-        let rounded = (zoom * 10).rounded() / 10
-        if abs(rounded - rounded.rounded()) < 0.05 {
-            return "\(Int(rounded.rounded()))x"
+    private var instructionText: Text {
+        if lang == .zhHans {
+            let lead = Text("在电脑上打开 Antigravity → ")
+                .font(PocketIonTypography.Style.subhead.fixedFont)
+                .foregroundColor(AntigravityTheme.textBody)
+            let emphasis = Text("远程控制")
+                .font(PocketIonTypography.Style.subheadSemibold.fixedFont)
+                .fontWeight(.bold)
+                .foregroundColor(AntigravityTheme.inkReading)
+            let tail = Text("，将相机对准配对二维码。")
+                .font(PocketIonTypography.Style.subhead.fixedFont)
+                .foregroundColor(AntigravityTheme.textBody)
+            return Text("\(lead)\(emphasis)\(tail)")
+        } else {
+            let lead = Text("On your computer, open Antigravity → ")
+                .font(PocketIonTypography.Style.subhead.fixedFont)
+                .foregroundColor(AntigravityTheme.textBody)
+            let emphasis = Text("Remote Control")
+                .font(PocketIonTypography.Style.subheadSemibold.fixedFont)
+                .fontWeight(.bold)
+                .foregroundColor(AntigravityTheme.inkReading)
+            let tail = Text(" and point the camera at its QR code.")
+                .font(PocketIonTypography.Style.subhead.fixedFont)
+                .foregroundColor(AntigravityTheme.textBody)
+            return Text("\(lead)\(emphasis)\(tail)")
         }
-        return String(format: "%.1fx", rounded)
     }
 
     private var cameraFallbackPlaceholder: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: PocketIonSpacing.s10) {
             Image(systemName: "qrcode.viewfinder")
-                .font(.system(size: 46, weight: .light))
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(PocketIonPalette.inkDark.swiftUIColor.opacity(0.85))
             Text(lang.t("Camera Unavailable", "相机不可用"))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkReading)
+                .pocketIonFont(.calloutSemibold, maxPointSize: 18)
+                .foregroundStyle(PocketIonPalette.inkDark.swiftUIColor)
             Text(lang.t(
-                "Choose a QR screenshot from Photos or paste the https://antigravity.google.com/r/... link below.",
-                "请从相册选择二维码截图，或在下方粘贴 https://antigravity.google.com/r/... 链接。"
+                "Choose a QR screenshot from Photos or paste the link below.",
+                "请从相册选择二维码截图，或在下方粘贴配对链接。"
             ))
-                .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
+            .pocketIonFont(.footnote, maxPointSize: 15)
+            .foregroundStyle(PocketIonPalette.secondaryDark.swiftUIColor)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, PocketIonSpacing.s24)
         }
     }
 
@@ -346,9 +371,7 @@ public struct RemoteControlQRScannerSheet: View {
         if RemoteHostInstance.parseRemoteControlTarget(trimmed) != nil
             || RemoteHostInstance.isDirectLANPairingURI(trimmed) {
             scannerErrorMessage = nil
-            #if canImport(UIKit)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            #endif
+            AntigravityHaptics.successNotification()
             onScannedQR(trimmed)
             return true
         } else {
@@ -418,6 +441,52 @@ public struct RemoteControlQRScannerSheet: View {
     }
     #endif
     #endif
+}
+
+/// Circular Liquid Glass Photos icon label for `PhotosPicker` (keeps `@MainActor` isolation clean in Swift 6).
+private struct QRViewfinderPhotosIconLabel: View {
+    let color: Color
+
+    var body: some View {
+        Image(systemName: "photo.fill")
+            .font(.system(size: PocketIonMetrics.IconSize.row, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 40, height: 40)
+            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+            .frame(
+                minWidth: PocketIonMetrics.minTouchTargetPt,
+                minHeight: PocketIonMetrics.minTouchTargetPt,
+                alignment: .trailing
+            )
+            .contentShape(Rectangle())
+    }
+}
+
+/// Subtle horizontal scanline inside the QR reticle (Board 010).
+/// Smoothly oscillates vertically when active, and stays centered static under Reduce Motion.
+private struct QRViewfinderScanlineView: View {
+    let color: Color
+    let reduceMotion: Bool
+
+    @State private var atBottom: Bool = false
+
+    var body: some View {
+        Capsule()
+            .fill(color)
+            .frame(height: 2)
+            .shadow(color: color.opacity(0.60), radius: 7, x: 0, y: 0)
+            .offset(y: reduceMotion ? 0 : (atBottom ? 58 : -58))
+            .onAppear {
+                guard !reduceMotion else { return }
+                atBottom = false
+                withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+                    atBottom = true
+                }
+            }
+            .onDisappear {
+                atBottom = false
+            }
+    }
 }
 
 private struct QRViewfinderCornersShape: Shape {
