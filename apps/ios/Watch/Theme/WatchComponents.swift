@@ -494,7 +494,8 @@ public struct WatchPocketIonMark: View {
     }
 }
 
-/// Compact dark obsidian PocketIon app icon badge (`20×20pt`, `r6` default) used in `147`, `148`, and empty states.
+/// Compact dark obsidian PocketIon app icon badge (`20×20pt`, `r6` default) delegating to the
+/// canonical SSOT `AntigravityBrandVectorBadge` (`003`, `147`, `148`).
 public struct WatchAppIconTile: View {
     public var size: CGFloat
     public var cornerRadius: CGFloat?
@@ -512,23 +513,7 @@ public struct WatchAppIconTile: View {
     }
 
     public var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [WatchTheme.obsidianSurfaceTop, WatchTheme.obsidianSurface],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
-                .strokeBorder(WatchTheme.appIconBorder, lineWidth: 1)
-            WatchPocketIonMark(
-                variant: .brandOnly(tint: WatchTheme.v2InkPrimary),
-                size: size * WatchMetrics.watchAppIconGlyphRatio
-            )
-        }
-        .frame(width: size, height: size)
+        AntigravityBrandVectorBadge(size: size, cornerRadius: resolvedRadius)
     }
 }
 
@@ -1222,8 +1207,23 @@ public struct WatchToastBanner: View {
                             .strokeBorder(WatchTheme.glassBorder, lineWidth: 1)
                     )
             )
-            .padding(.horizontal, 10)
+            .padding(.horizontal, WatchSpacing.mdPlus)
             .padding(.bottom, WatchMetrics.topBarTopOffset)
             .accessibilityIdentifier(accessibilityId)
+    }
+}
+
+// MARK: - Environment Handoff Bridge (`PocketIonWatchApp` -> Approval / Child Sheets)
+
+private struct WatchOpenOnPhoneActionKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable () -> Void)? = nil
+}
+
+public extension EnvironmentValues {
+    /// Optional iPhone Handoff action injected by `PocketIonWatchApp` so `WatchApprovalNotificationView`
+    /// (`On iPhone` in Boards `147`/`148`) triggers `WatchAppStore.openOnPhone` cleanly across targets.
+    var watchOpenOnPhone: (@MainActor @Sendable () -> Void)? {
+        get { self[WatchOpenOnPhoneActionKey.self] }
+        set { self[WatchOpenOnPhoneActionKey.self] = newValue }
     }
 }
