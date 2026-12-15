@@ -2,7 +2,7 @@ import SwiftUI
 import AntigravityData
 
 /// Permission Gate & Question Modal (`InteractionGateSheetController`) bridging sheet presentations
-/// to `InlineCommandApprovalCardView` (Face ID biometric gate) and `StructuredQuestionCardView`.
+/// to `StepInlineApprovalCardView` / `InlineCommandApprovalCardView` and `StructuredQuestionCardView`.
 public struct InteractionGateSheetController: View {
     public enum PresentationMode: Sendable {
         case permissionGate
@@ -29,50 +29,36 @@ public struct InteractionGateSheetController: View {
         switch mode {
         case .permissionGate:
             let targetStep = store.waitingStep(at: stepIndex)
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(lang.t("Approval Required", "需要审批"))
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                        if let targetStep {
-                            Text(lang.t("Step \(targetStep.stepIndex + 1) · \(store.activeSummary?.title ?? "Agent")", "第 \(targetStep.stepIndex + 1) 步 · \(store.activeSummary?.title ?? "Agent")"))
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer()
-                    Button {
-                        store.presentedSheet = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .frame(width: 32, height: 32)
-                            .background(AntigravityTheme.surfaceSheetChip, in: Circle())
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92))
-                    .accessibilityIdentifier("btn-close-approval-sheet")
+            let subtitle: String? = targetStep.map { step in
+                lang.t(
+                    "Step \(step.stepIndex + 1) · \(store.activeSummary?.title ?? "Agent")",
+                    "第 \(step.stepIndex + 1) 步 · \(store.activeSummary?.title ?? "Agent")"
+                )
+            }
+            PocketIonModalSheet(
+                title: lang.t("Approval Required", "需要审批"),
+                subtitle: subtitle,
+                isPresentedAsNativeSheet: true,
+                contentHorizontalPadding: PocketIonSpacing.s16,
+                contentSpacing: PocketIonSpacing.s14,
+                closeAccessibilityLabel: lang.t("Close", "关闭"),
+                closeAccessibilityIdentifier: "btn-close-approval-sheet",
+                onClose: {
+                    store.presentedSheet = nil
                 }
-
+            ) {
                 if let targetStep, let effectiveReq = targetStep.effectiveRequestedInteraction {
-                    ScrollView {
-                        StepInlineApprovalCardView(
-                            store: store,
-                            step: targetStep,
-                            requested: effectiveReq
-                        )
-                    }
+                    StepInlineApprovalCardView(
+                        store: store,
+                        step: targetStep,
+                        requested: effectiveReq,
+                        presentationStyle: .inlineCard
+                    )
                 } else {
                     InlineCommandApprovalCardView(store: store)
                 }
-
-                Spacer(minLength: 0)
             }
-            .padding(16)
-            .antigravitySheetContentBackground(isPresentedAsNativeSheet: true)
-            .antigravityAdaptiveSheet(detents: [.medium, .large])
+            .pocketIonModalSheetPresentation(preset: .mediumLarge)
 
         case .askQuestion:
             StructuredQuestionCardView(
@@ -80,7 +66,7 @@ public struct InteractionGateSheetController: View {
                 stepIndex: stepIndex,
                 isPresentedAsNativeSheet: true
             )
-            .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+            .pocketIonModalSheetPresentation(preset: .mediumLarge)
         }
     }
 }

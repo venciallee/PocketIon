@@ -244,190 +244,158 @@ public struct UserPromptContextBubbleView: View {
     }
 
     private var bubbleContent: some View {
-        HStack {
-            Spacer(minLength: isFailedSend ? 16 : 48)
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(alignment: .center, spacing: 6) {
-                    if isFailedSend {
-                        Button {
-                            onRetryFailedSend?()
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(AntigravityTheme.statusError)
-                                    .frame(width: 24, height: 24)
-                                Image(systemName: "exclamationmark")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(.white)
-                            }
-                            .frame(width: 40, height: 40)
-                            .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(lang.t("Retry sending message", "重试发送消息"))
-                        .accessibilityIdentifier("btn-user-failed-exclamation")
-                    }
+        let bubbleShape = UnevenRoundedRectangle(
+            topLeadingRadius: 20,
+            bottomLeadingRadius: 20,
+            bottomTrailingRadius: 6,
+            topTrailingRadius: 20,
+            style: .continuous
+        )
+        let imageMedia = attachedMedia.filter(\.isImage)
+        let nonImageMedia = attachedMedia.filter { !$0.isImage && $0.uri?.isEmpty == false }
+        let handledMediaLabelsLower = Set((imageMedia + nonImageMedia).map { $0.label.lowercased() })
+        let rawRemainingContextChips = contextChips.filter { !handledMediaLabelsLower.contains($0.lowercased()) }
+        let parsedPrompt = UserPromptCapsuleParser.parse(
+            promptText: promptText,
+            attachedMentions: rawRemainingContextChips
+        )
+        let hasTextBubbleBody = !(promptText?.isEmpty ?? true)
+            || !parsedPrompt.remainingChips.isEmpty
 
-                    let imageMedia = attachedMedia.filter(\.isImage)
-                    let nonImageMedia = attachedMedia.filter { !$0.isImage && $0.uri?.isEmpty == false }
-                    let handledMediaLabelsLower = Set((imageMedia + nonImageMedia).map { $0.label.lowercased() })
-                    let rawRemainingContextChips = contextChips.filter { !handledMediaLabelsLower.contains($0.lowercased()) }
-                    let parsedPrompt = UserPromptCapsuleParser.parse(
-                        promptText: promptText,
-                        attachedMentions: rawRemainingContextChips
-                    )
-                    let hasTextBubbleBody = !nonImageMedia.isEmpty
-                        || !(promptText?.isEmpty ?? true)
-                        || !parsedPrompt.remainingChips.isEmpty
-                        || (isQueuedInOutbox && !isFailedSend)
-
-                    VStack(alignment: .trailing, spacing: 6) {
-                        if !imageMedia.isEmpty {
-                            if imageMedia.count == 1, let only = imageMedia.first {
-                                StepMediaThumbnailView(
-                                    media: only,
-                                    store: store,
-                                    width: 210,
-                                    height: 150,
-                                    cornerRadius: 16
-                                ) {
-                                    openImagePreview(
-                                        ImagePreviewPresentation(
-                                            items: imageMedia.map(ImagePreviewItem.fromStepMedia),
-                                            initialIndex: 0
+        return HStack {
+            Spacer(minLength: 48)
+            VStack(alignment: .trailing, spacing: PocketIonSpacing.s6) {
+                // Board 078 Attachment Chips ABOVE User Bubble (`28pt`, `r=14`, MIT file icon + mono filename)
+                if !nonImageMedia.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: PocketIonSpacing.s6) {
+                            ForEach(nonImageMedia) { media in
+                                Button {
+                                    if let uri = media.uri, !uri.isEmpty {
+                                        AntigravityHaptics.selection()
+                                        openArtifactURI(uri)
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        AntigravityFileIconView(
+                                            path: media.uri ?? media.label,
+                                            size: 14,
+                                            style: .bare
                                         )
-                                    )
-                                }
-                            } else {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 8) {
-                                        ForEach(Array(imageMedia.enumerated()), id: \.element.id) { idx, media in
-                                            StepMediaThumbnailView(
-                                                media: media,
-                                                store: store,
-                                                width: 88,
-                                                height: 88,
-                                                cornerRadius: 14
-                                            ) {
-                                                openImagePreview(
-                                                    ImagePreviewPresentation(
-                                                        items: imageMedia.map(ImagePreviewItem.fromStepMedia),
-                                                        initialIndex: idx
-                                                    )
-                                                )
-                                            }
-                                        }
+                                        Text(media.label)
+                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(AntigravityTheme.inkReading)
+                                            .lineLimit(1)
                                     }
-                                }
-                            }
-                        }
-
-                        if hasTextBubbleBody {
-                            VStack(alignment: .leading, spacing: 7) {
-                                if !nonImageMedia.isEmpty {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 6) {
-                                            ForEach(nonImageMedia) { media in
-                                                Button {
-                                                    if let uri = media.uri, !uri.isEmpty {
-                                                        AntigravityHaptics.selection()
-                                                        openArtifactURI(uri)
-                                                    }
-                                                } label: {
-                                                    let kind = MarkdownEmbedKind.detect(from: media.uri ?? media.label)
-                                                    HStack(spacing: 5) {
-                                                        Image(systemName: kind.semanticIcon.sfSymbolName)
-                                                            .font(.system(size: 11, weight: .semibold))
-                                                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                                        Text(media.label)
-                                                            .font(.system(size: 12, weight: .medium))
-                                                            .foregroundStyle(AntigravityTheme.inkLabel)
-                                                            .lineLimit(1)
-                                                    }
-                                                    .padding(.horizontal, 10)
-                                                    .padding(.vertical, 5)
-                                                    .background(AntigravityTheme.surfacePopover)
-                                                    .clipShape(Capsule())
-                                                }
-                                                .buttonStyle(.plain)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if let promptText, !promptText.isEmpty {
-                                    if parsedPrompt.hasInlineCapsules {
-                                        UserPromptInlineTextView(parsed: parsedPrompt)
-                                    } else {
-                                        AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
-                                    }
-                                }
-
-                                if !parsedPrompt.remainingChips.isEmpty {
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 6) {
-                                            ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
-                                                PromptCapsulePillView(capsule: chip)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if isQueuedInOutbox && !isFailedSend {
-                                    let canSendNow = isTargetHostOnline ?? (store?.canReplayQueuedMessageNow() ?? false)
-                                    HStack(spacing: 8) {
-                                        HStack(spacing: 5) {
-                                            if retryingStatus?.isRetryingNow == true {
-                                                AntigravityThinSpinnerView(
-                                                    isAnimated: true,
-                                                    size: 11,
-                                                    lineWidth: 1.6,
-                                                    tint: AntigravityTheme.statusWaiting
-                                                )
-                                            } else {
-                                                Image(systemName: "clock")
-                                                    .font(.system(size: 11, weight: .semibold))
-                                            }
-                                            Text(queuedRetryStatusLabel(canSendNow: canSendNow))
-                                                .font(.system(size: 11.5, weight: .medium))
-                                        }
-                                        .foregroundStyle(AntigravityTheme.statusWaiting)
-
-                                        if canSendNow, let store {
-                                            Button {
-                                                Task { await store.replayPendingOutboxNow() }
-                                            } label: {
-                                                Text(lang.t("Send now", "立即发送"))
-                                                    .font(.system(size: 11.5, weight: .semibold))
-                                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .accessibilityIdentifier("btn-user-queued-send-now")
-                                        }
-                                    }
-                                    .accessibilityIdentifier("step-user-queued-badge")
-                                }
-                            }
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .fill(AntigravityTheme.composerUserBubble)
+                                    .padding(.horizontal, PocketIonSpacing.s10)
+                                    .frame(height: 28)
+                                    .background(AntigravityTheme.attachmentChipFill, in: Capsule())
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                            .fill(isFailedSend ? AntigravityTheme.surfaceErrorCardTint : Color.clear)
+                                        Capsule()
+                                            .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
                                     )
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .stroke(
-                                        isFailedSend ? AntigravityTheme.borderErrorCard : AntigravityTheme.glassHairline,
-                                        lineWidth: isFailedSend ? 1.0 : 0.75
-                                    )
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
+                }
+
+                if !imageMedia.isEmpty {
+                    if imageMedia.count == 1, let only = imageMedia.first {
+                        StepMediaThumbnailView(
+                            media: only,
+                            store: store,
+                            width: 210,
+                            height: 150,
+                            cornerRadius: 16
+                        ) {
+                            openImagePreview(
+                                ImagePreviewPresentation(
+                                    items: imageMedia.map { ImagePreviewItem.fromStepMedia($0, stepIndex: stepIndex) },
+                                    initialIndex: 0
+                                )
+                            )
+                        }
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: PocketIonSpacing.s8) {
+                                ForEach(Array(imageMedia.enumerated()), id: \.element.id) { idx, media in
+                                    StepMediaThumbnailView(
+                                        media: media,
+                                        store: store,
+                                        width: 88,
+                                        height: 88,
+                                        cornerRadius: 14
+                                    ) {
+                                        openImagePreview(
+                                            ImagePreviewPresentation(
+                                                items: imageMedia.map { ImagePreviewItem.fromStepMedia($0, stepIndex: stepIndex) },
+                                                initialIndex: idx
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if hasTextBubbleBody {
+                    VStack(alignment: .leading, spacing: 7) {
+                        if let promptText, !promptText.isEmpty {
+                            if parsedPrompt.hasInlineCapsules {
+                                UserPromptInlineTextView(parsed: parsedPrompt)
+                            } else {
+                                AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
+                            }
+                        }
+
+                        if !parsedPrompt.remainingChips.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: PocketIonSpacing.s6) {
+                                    ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
+                                        PromptCapsulePillView(capsule: chip)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.vertical, PocketIonSpacing.s10)
+                    .background(AntigravityTheme.surfaceBubble, in: bubbleShape)
+                    .opacity((isFailedSend || isQueuedInOutbox) ? 0.70 : 1.0)
+                }
+
+                // Board 078 Queued Status Row Below Bubble
+                if isQueuedInOutbox && !isFailedSend {
+                    let canSendNow = isTargetHostOnline ?? (store?.canReplayQueuedMessageNow() ?? false)
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        if retryingStatus?.isRetryingNow == true {
+                            PocketIonRingSpinner(
+                                size: 11,
+                                tint: AntigravityTheme.inkSecondary,
+                                respectsShowDelay: false
+                            )
+                        }
+                        Text(queuedRetryStatusLabel(canSendNow: canSendNow))
+                            .font(.system(size: 12))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+
+                        if canSendNow, let store {
+                            Button {
+                                Task { await store.replayPendingOutboxNow() }
+                            } label: {
+                                Text(lang.t("Send now", "立即发送"))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("btn-user-queued-send-now")
+                        }
+                    }
+                    .padding(.trailing, 2)
+                    .accessibilityIdentifier("step-user-queued-badge")
                 }
 
                 if let failedReason = failedSendError {
@@ -441,9 +409,9 @@ public struct UserPromptContextBubbleView: View {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 10, weight: .bold))
                         Text(lang.t("Steered · Next step", "已引导 · 下一步生效"))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 11.5, weight: .medium))
                     }
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                    .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                     .accessibilityIdentifier("step-user-steered-badge")
                 }
             }
@@ -460,51 +428,52 @@ public struct UserPromptContextBubbleView: View {
             ? lang.t("Send failed\(retrySuffix)", "发送失败\(retrySuffix)")
             : lang.t("Send failed · \(trimmedReason)\(retrySuffix)", "发送失败 · \(trimmedReason)\(retrySuffix)")
 
-        VStack(alignment: .trailing, spacing: 6) {
+        HStack(spacing: PocketIonSpacing.s6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+
             Text(summaryLabel)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(AntigravityTheme.statusError)
+                .font(.system(size: 12))
+                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 .multilineTextAlignment(.trailing)
-                .lineLimit(3)
+                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("step-user-failed-reason")
 
-            HStack(spacing: 10) {
-                if let onDismissFailedSend {
-                    Button {
-                        onDismissFailedSend()
-                    } label: {
-                        Text(lang.t("Delete", "删除"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 30)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-user-failed-dismiss")
+            if let onRetryFailedSend {
+                Text("·")
+                    .font(.system(size: 12))
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                Button {
+                    AntigravityHaptics.selection()
+                    onRetryFailedSend()
+                } label: {
+                    Text(lang.t("Retry", "重试"))
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-user-failed-retry")
+            }
 
-                if let onRetryFailedSend {
-                    Button {
-                        onRetryFailedSend()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(lang.t("Retry", "重试发送"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 30)
-                        .background(Capsule().fill(AntigravityTheme.statusError))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-user-failed-retry")
+            if let onDismissFailedSend {
+                Text("·")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                Button {
+                    AntigravityHaptics.selection()
+                    onDismissFailedSend()
+                } label: {
+                    Text(lang.t("Delete", "删除"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-user-failed-dismiss")
             }
         }
-        .padding(.trailing, 4)
+        .padding(.trailing, 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("step-user-failed-actions")
     }
@@ -644,8 +613,9 @@ private struct AssistantMessageFooterRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+            // Board 078 32×32 circular toolbar buttons (`gap: 4pt`)
+            HStack(spacing: PocketIonSpacing.s4) {
                 Button {
                     MarkdownClipboardHelper.copyText(proseText)
                     didCopy = true
@@ -655,10 +625,11 @@ private struct AssistantMessageFooterRow: View {
                     }
                 } label: {
                     Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 13.5, weight: .regular))
-                        .foregroundStyle(didCopy ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkSecondary)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(didCopy ? AntigravityTheme.surfaceWell : Color.clear))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy response", "复制回复"))
@@ -666,10 +637,8 @@ private struct AssistantMessageFooterRow: View {
 
                 if !forkTargets.isEmpty {
                     if isForking {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(AntigravityTheme.inkSecondary)
-                            .frame(minWidth: 28, minHeight: 28)
+                        PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
+                            .frame(width: 32, height: 32)
                             .accessibilityLabel(lang.t("Creating Fork...", "正在分叉对话…"))
                             .accessibilityIdentifier("btn-assistant-fork-\(stepIndex)")
                     } else {
@@ -686,10 +655,10 @@ private struct AssistantMessageFooterRow: View {
                             }
                         } label: {
                             Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 13.5, weight: .regular))
+                                .font(.system(size: 15, weight: .regular))
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .frame(minWidth: 28, minHeight: 28)
-                                .contentShape(Rectangle())
+                                .frame(width: 32, height: 32)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(lang.t("Fork Conversation", "分叉对话"))
@@ -703,18 +672,11 @@ private struct AssistantMessageFooterRow: View {
                 } label: {
                     let isSelected = selectedFeedback == .positive
                     Image(systemName: isSelected ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.system(size: 13.5, weight: .regular))
+                        .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(thumbForeground(for: .positive))
-                        .frame(minWidth: 28, minHeight: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isSelected ? AntigravityTheme.surfaceCard : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(isSelected ? AntigravityTheme.glassHairline : Color.clear, lineWidth: 0.75)
-                        )
-                        .contentShape(Rectangle())
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(isSelected ? AntigravityTheme.surfaceWell : Color.clear))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(lang.t("Good response", "赞"))
@@ -728,18 +690,11 @@ private struct AssistantMessageFooterRow: View {
                 } label: {
                     let isSelected = selectedFeedback == .negative
                     Image(systemName: isSelected ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                        .font(.system(size: 13.5, weight: .regular))
+                        .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(thumbForeground(for: .negative))
-                        .frame(minWidth: 28, minHeight: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isSelected ? AntigravityTheme.surfaceCard : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(isSelected ? AntigravityTheme.glassHairline : Color.clear, lineWidth: 0.75)
-                        )
-                        .contentShape(Rectangle())
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(isSelected ? AntigravityTheme.surfaceWell : Color.clear))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(lang.t("Bad response", "踩"))
@@ -754,7 +709,7 @@ private struct AssistantMessageFooterRow: View {
                         fontSize: 12.5,
                         lang: lang
                     )
-                    .padding(.leading, 2)
+                    .padding(.leading, PocketIonSpacing.s4)
                 }
 
                 Spacer(minLength: 0)
@@ -805,8 +760,7 @@ private struct AssistantMessageFooterRow: View {
     }
 }
 
-/// Collapsible `👁 Thought for 14s ›` reasoning row (`row-thought-14s`) with live streaming timer & reasoning preview.
-/// Defaults to collapsed during both streaming and completed states; users tap to expand or collapse.
+/// Collapsible `✦ Thought for 14s ⌄` reasoning card (`row-thought-14s` — Boards 075 & 157).
 public struct CollapsibleThoughtRowView: View {
     public let durationSeconds: Int
     public let reasoningSummary: String
@@ -814,6 +768,7 @@ public struct CollapsibleThoughtRowView: View {
     public let startedAt: Date?
     public let store: AntigravitySessionStore?
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded: Bool = false
 
     public init(
@@ -831,20 +786,38 @@ public struct CollapsibleThoughtRowView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        PocketIonGroupedCard {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isExpanded.toggle()
+                AntigravityHaptics.selection()
+                let nextExpanded = !isExpanded
+                let anim = nextExpanded
+                    ? AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                    : AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                withAnimation(anim) {
+                    isExpanded = nextExpanded
                 }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                    Group {
+                        if isStreaming {
+                            PocketIonRingSpinner(
+                                size: 14,
+                                tint: AntigravityTheme.inkReading,
+                                respectsShowDelay: false
+                            )
+                        } else {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                        }
+                    }
+                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
                     if isStreaming {
-                        AntigravityRunningArcIndicatorView(isAnimated: true)
                         TimelineView(.periodic(from: .now, by: 1.0)) { context in
                             let rawElapsed: Int? = {
                                 if let startedAt, startedAt.timeIntervalSince1970 > 1_000_000_000 {
                                     let delta = Int(context.date.timeIntervalSince(startedAt))
-                                    // Guard against stale/historical timestamps producing absurd timers (e.g. 5653s).
                                     if delta >= 0 && delta <= 1800 {
                                         return max(durationSeconds, max(1, delta))
                                     }
@@ -856,44 +829,51 @@ public struct CollapsibleThoughtRowView: View {
                                 lang.t("Thinking · \(sec)s…", "思考中 · \(sec)秒…")
                             } ?? lang.t("Thinking…", "思考中…")
                             Text(label)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     } else {
-                        Image(systemName: "eye")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
                         Text(lang.t("Thought for \(durationSeconds)s", "思考了 \(durationSeconds) 秒"))
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
                     }
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isStreaming ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary)
-                    Spacer()
+
+                    Spacer(minLength: PocketIonSpacing.s8)
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
                 }
-                .frame(minHeight: AntigravityTheme.minTouchTargetPt)
+                .padding(.leading, PocketIonSpacing.rowLeadingInset)
+                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("row-thought-14s")
 
             if isExpanded {
+                Rectangle()
+                    .fill(AntigravityTheme.glassHairline)
+                    .frame(height: 1)
+
                 let trimmed = reasoningSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    AntigravityMarkdownView(markdown: reasoningSummary, variant: .thought, store: store)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCard)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else if isStreaming {
-                    Text(lang.t("Analyzing workspace context and planning next steps…", "正在分析工作区上下文并规划下一步…"))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCard)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Group {
+                    if !trimmed.isEmpty {
+                        AntigravityMarkdownView(markdown: reasoningSummary, variant: .thought, store: store)
+                    } else if isStreaming {
+                        Text(lang.t("Analyzing workspace context and planning next steps…", "正在分析工作区上下文并规划下一步…"))
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
                 }
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.vertical, PocketIonSpacing.s12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.opacity)
             }
         }
         .onChange(of: reasoningSummary) { _, _ in
@@ -902,7 +882,7 @@ public struct CollapsibleThoughtRowView: View {
     }
 }
 
-/// Embedded **Implementation Plan** artifact card (`card-artifact-plan`), navigating to `.planReview`.
+/// Embedded **Implementation Plan** artifact card (`card-artifact-plan` — Boards 034 & 035).
 public struct EmbeddedImplementationPlanCardView: View {
     public let title: String
     public let statusSubtitle: String
@@ -919,48 +899,26 @@ public struct EmbeddedImplementationPlanCardView: View {
     }
 
     public var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(AntigravityTheme.accentPeriwinkle.opacity(0.14))
-                        .frame(width: 38, height: 38)
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    Text(statusSubtitle)
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+        Button {
+            AntigravityHaptics.selection()
+            onTap()
+        } label: {
+            PocketIonGroupedCard {
+                PocketIonListRow(
+                    leading: .badge(systemName: "doc.text.fill", slot: .violet),
+                    title: title,
+                    subtitle: statusSubtitle,
+                    showsChevron: true,
+                    minHeight: 56
+                )
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: 58)
-            .background(AntigravityTheme.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
         .accessibilityIdentifier("card-artifact-plan")
     }
 }
 
-/// **7-Segment Task Progress Card** (`card-task-progress-7seg`):
+/// **7-Segment Task Progress Card** (`card-task-progress-7seg` — Board 076):
 /// Renders exact UE07 showcase fixture when initialized with defaults, and renders real live
 /// `TaskBoundaryPayload` (`taskName`, `taskStatus`, `taskSummary`, `checklist`) on live sessions.
 public struct SevenSegmentTaskProgressCardView: View {
@@ -1009,97 +967,99 @@ public struct SevenSegmentTaskProgressCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 Text(headerTitle)
-                    .font(.system(size: 14.5, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(2)
-                Spacer(minLength: 6)
+                Spacer(minLength: PocketIonSpacing.s6)
                 if !elapsedLabel.isEmpty {
                     Text(elapsedLabel)
-                        .font(.system(size: 13, weight: .regular, design: .monospaced))
+                        .font(.system(size: 12.5, weight: .regular, design: .monospaced))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
             }
 
             if totalCount > 0 {
-                let cappedSegments = min(12, totalCount)
-                HStack(spacing: 5) {
-                    ForEach(0..<cappedSegments, id: \.self) { index in
-                        Capsule()
-                            .fill(segmentColor(at: index))
-                            .frame(height: 4)
-                    }
-                }
+                PocketIonSegmentedProgressBar(
+                    completedCount: completedCount,
+                    totalCount: min(12, totalCount),
+                    completedSlot: .ionBlue,
+                    activeSlot: .amber,
+                    isActivePulsing: !isStaticShowcaseMode
+                )
             }
 
             if isStaticShowcaseMode {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 9) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    HStack(spacing: PocketIonSpacing.s10) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.statusDone)
-                            .frame(width: 12)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                            .frame(width: 14)
                         Text("Wire limiter into router")
                             .font(.system(size: 13.5))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .foregroundStyle(AntigravityTheme.inkReading)
                         Spacer()
                     }
 
-                    HStack(spacing: 9) {
+                    HStack(spacing: PocketIonSpacing.s10) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.statusDone)
-                            .frame(width: 12)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                            .frame(width: 14)
                         Text("go test ./internal/...")
                             .font(.system(size: 13, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .foregroundStyle(AntigravityTheme.inkReading)
                         Spacer()
                         Text("42 passed")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.statusDone)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                     }
 
-                    HStack(spacing: 9) {
-                        Circle()
-                            .fill(AntigravityTheme.statusWaiting)
-                            .frame(width: 8, height: 8)
-                            .frame(width: 12)
+                    HStack(spacing: PocketIonSpacing.s10) {
+                        PocketIonStatusDot(slot: .amber, diameter: 8)
+                            .frame(width: 14)
                         Text("Load test with vegeta")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.statusWaiting)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
                         Spacer()
                     }
                 }
             } else if let checklist, !checklist.isEmpty {
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     ForEach(checklist) { item in
-                        HStack(spacing: 9) {
+                        HStack(spacing: PocketIonSpacing.s10) {
                             checklistStatusIcon(for: item.status)
                             Text(item.title)
-                                .font(.system(size: 13.5, weight: item.status == .waiting ? .medium : .regular))
+                                .font(.system(
+                                    size: 13.5,
+                                    weight: (item.status == .waiting || item.status == .inProgress) ? .semibold : .regular
+                                ))
                                 .foregroundStyle(checklistTextColor(for: item.status))
                                 .lineLimit(2)
                             Spacer()
                             if let badge = item.trailingBadge, !badge.isEmpty {
                                 Text(badge)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(AntigravityTheme.statusDone)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                             }
                         }
                     }
                 }
             } else {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
                     if let status = taskStatus?.trimmingCharacters(in: .whitespacesAndNewlines), !status.isEmpty {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(AntigravityTheme.accentPeriwinkle)
-                                .frame(width: 6, height: 6)
+                        HStack(spacing: PocketIonSpacing.s8) {
+                            PocketIonRingSpinner(
+                                size: 12,
+                                tint: AntigravityTheme.inkReading,
+                                respectsShowDelay: false
+                            )
                             Text(status)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkReading)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -1114,25 +1074,18 @@ public struct SevenSegmentTaskProgressCardView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
+        .padding(.leading, PocketIonSpacing.s16)
+        .padding(.trailing, PocketIonSpacing.s14)
         .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-task-progress-7seg")
-    }
-
-    private func segmentColor(at index: Int) -> Color {
-        if index < completedCount {
-            return AntigravityTheme.accentPeriwinkle
-        }
-        if index == completedCount {
-            return AntigravityTheme.statusWaiting
-        }
-        return AntigravityTheme.ringTrack
     }
 
     @ViewBuilder
@@ -1140,39 +1093,35 @@ public struct SevenSegmentTaskProgressCardView: View {
         switch status {
         case .done:
             Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(AntigravityTheme.statusDone)
-                .frame(width: 12)
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                .frame(width: 14)
         case .waiting:
-            Circle()
-                .fill(AntigravityTheme.statusWaiting)
-                .frame(width: 8, height: 8)
-                .frame(width: 12)
+            PocketIonStatusDot(slot: .amber, diameter: 8)
+                .frame(width: 14)
         case .inProgress:
-            Circle()
-                .fill(AntigravityTheme.accentPeriwinkle)
-                .frame(width: 8, height: 8)
-                .frame(width: 12)
+            PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                .frame(width: 14)
         case .pending:
             Circle()
-                .stroke(AntigravityTheme.inkSecondary.opacity(0.5), lineWidth: 1.2)
-                .frame(width: 8, height: 8)
-                .frame(width: 12)
+                .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.5)
+                .frame(width: 10, height: 10)
+                .frame(width: 14)
         }
     }
 
     private func checklistTextColor(for status: TaskChecklistStatus) -> Color {
         switch status {
-        case .waiting: return AntigravityTheme.statusWaiting
-        case .inProgress: return AntigravityTheme.inkReading
-        case .done, .pending: return AntigravityTheme.inkSecondary
+        case .waiting: return PocketIonAccentSlot.amber.textColor
+        case .inProgress, .done: return AntigravityTheme.inkReading
+        case .pending: return AntigravityTheme.inkSecondary
         }
     }
 }
 
-/// **Inline `Run this command?` Neutral Approval Card** (`card-command-approval`):
-/// Displays monospaced command with left `Deny` (`btn-command-deny`)
-/// and right brand cobalt `Allow` (`btn-command-allow-faceid`).
+/// **Inline `Run this command?` v2 Liquid Glass Approval Card** (`card-command-approval` — Boards 034, 038, 039):
+/// Displays monospaced command with risk highlighting, left `Deny` (`btn-command-deny`)
+/// and right monochrome prominent `Allow` (`btn-command-allow-faceid`).
 public struct InlineCommandApprovalCardView: View {
     private enum ResolutionOutcome {
         case denied
@@ -1215,71 +1164,106 @@ public struct InlineCommandApprovalCardView: View {
         return trimmed.isEmpty ? lang.t("Confirm pending terminal command", "确认待执行的终端命令") : commandLine
     }
 
+    private var subtitleLine: String? {
+        let host = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? store.activeSummary?.originHostName
+            ?? store.activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preset = store.effectivePermissionPreset(for: store.activeCascadeId).localizedTitle(for: lang)
+        if !host.isEmpty {
+            return "\(host) · \(preset)"
+        }
+        return preset
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                Text(headerTitle)
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Spacer()
+        let riskTokens = CommandRiskAnalyzer.detectTokens(in: displayCommandLine)
+
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s10) {
+                AntigravityIconBadge(
+                    systemName: resolutionState == .approvedFaceID ? "checkmark" : "terminal.fill",
+                    slot: resolutionState == .approvedFaceID ? .emerald : .amber
+                )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headerTitle)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                    if let subtitleLine {
+                        Text(subtitleLine)
+                            .font(.system(size: 12))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: PocketIonSpacing.s6)
+            }
+
+            if !riskTokens.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: PocketIonSpacing.s6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                    Text(riskBannerAttributed(tokens: riskTokens))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             ApprovalScrollableCodeBox(
                 text: displayCommandLine,
-                lineSpacing: 2,
-                horizontalPadding: 10,
-                verticalPadding: 10,
-                maxHeight: 112
+                highlightedText: CommandRiskAnalyzer.highlightedCommand(displayCommandLine, fontSize: 12),
+                lineSpacing: 3.0,
+                horizontalPadding: PocketIonSpacing.s12,
+                verticalPadding: PocketIonSpacing.s10,
+                maxHeight: 108,
+                showsContainerChrome: true
             )
 
-            HStack(spacing: 10) {
-                Button {
+            PocketIonApprovalActionPair(
+                denyTitle: lang.t("Deny", "拒绝"),
+                allowTitle: lang.t("Allow", "允许"),
+                allowSystemImage: "faceid",
+                denyAccessibilityIdentifier: "btn-command-deny",
+                allowAccessibilityIdentifier: "btn-command-allow-faceid",
+                onDeny: {
                     resolutionState = .denied
                     if let targetIdx = stepIndex ?? store.pendingWaitingStep?.stepIndex {
                         store.resolveWaitingStep(stepIndex: targetIdx, decision: .reject)
                     }
-                } label: {
-                    Text(lang.t("Deny", "拒绝"))
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(AntigravityTheme.surfaceBadge, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
-                        )
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
-                .accessibilityIdentifier("btn-command-deny")
-
-                Button {
+                },
+                onAllow: {
                     commitDirectApproval()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13.5, weight: .bold))
-                        Text(lang.t("Allow", "允许"))
-                            .font(.system(size: 14.5, weight: .semibold))
-                    }
-                    .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
-                .accessibilityIdentifier("btn-command-allow-faceid")
-            }
+            )
         }
-        .padding(14)
-        .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+        .padding(PocketIonSpacing.s14)
+        .antigravityLiquidGlass(
+            in: RoundedRectangle(cornerRadius: PocketIonRadii.dock, style: .continuous),
+            isInteractive: false
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-command-approval")
+    }
+
+    private func riskBannerAttributed(tokens: [CommandRiskToken]) -> AttributedString {
+        var out = AttributedString(lang.t("Contains ", "包含 "))
+        out.swiftUI.font = .system(size: 12.5)
+        out.swiftUI.foregroundColor = AntigravityTheme.inkSecondary
+        for (idx, item) in tokens.prefix(3).enumerated() {
+            if idx > 0 {
+                var sep = AttributedString(idx == min(tokens.count, 3) - 1 ? lang.t(" and ", " 和 ") : ", ")
+                sep.swiftUI.font = .system(size: 12.5)
+                sep.swiftUI.foregroundColor = AntigravityTheme.inkSecondary
+                out.append(sep)
+            }
+            var tok = AttributedString(item.token)
+            tok.swiftUI.font = .system(size: 12, weight: .semibold, design: .monospaced)
+            tok.swiftUI.foregroundColor = item.isCritical
+                ? PocketIonAccentSlot.coral.textColor
+                : PocketIonAccentSlot.amber.textColor
+            out.append(tok)
+        }
+        return out
     }
 
     private func commitDirectApproval() {
@@ -1292,50 +1276,12 @@ public struct InlineCommandApprovalCardView: View {
 
 // MARK: - Live Trajectory Step Cell Views (Preserved & Expanded for Full Compatibility)
 
-/// Animated 2x2 four-dot indicator matching Antigravity Web's active `in_progress` step plan icon.
-private struct StepPlanActiveDotsView: View {
-    let isAnimated: Bool
-    var tint: Color = AntigravityTheme.statusRunning
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let shouldAnimate = isAnimated && !reduceMotion
-        if shouldAnimate {
-            TimelineView(.periodic(from: .now, by: 0.16)) { context in
-                let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.16) % 4
-                dotsGrid(activeIndex: phase)
-            }
-        } else {
-            dotsGrid(activeIndex: nil)
-        }
-    }
-
-    private func dotsGrid(activeIndex: Int?) -> some View {
-        VStack(spacing: 2.5) {
-            HStack(spacing: 2.5) {
-                dot(opacity: activeIndex == nil ? 0.85 : (activeIndex == 0 ? 1.0 : 0.30))
-                dot(opacity: activeIndex == nil ? 0.55 : (activeIndex == 1 ? 1.0 : 0.30))
-            }
-            HStack(spacing: 2.5) {
-                dot(opacity: activeIndex == nil ? 0.55 : (activeIndex == 3 ? 1.0 : 0.30))
-                dot(opacity: activeIndex == nil ? 0.85 : (activeIndex == 2 ? 1.0 : 0.30))
-            }
-        }
-        .frame(width: 15, height: 15)
-    }
-
-    private func dot(opacity: Double) -> some View {
-        Circle()
-            .fill(tint.opacity(opacity))
-            .frame(width: 4, height: 4)
-    }
-}
-
-/// Read-only live TODO checklist card rendered from Antigravity `update_steps` payloads.
+/// Read-only live TODO checklist card rendered from Antigravity `update_steps` payloads (Board 076).
 public struct StepPlanCardView: View {
     public let plan: StepPlanPayload
     public let isLive: Bool
     public let groupId: String
+    @Environment(\.appLanguage) private var lang
 
     public init(plan: StepPlanPayload, isLive: Bool, groupId: String) {
         self.plan = plan
@@ -1344,12 +1290,23 @@ public struct StepPlanCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                Text(lang.t("Plan", "计划"))
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                Spacer(minLength: PocketIonSpacing.s6)
+                Text("\(plan.completedCount)/\(plan.totalCount)")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+
             ForEach(Array(plan.steps.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
                     statusIcon(for: item.status)
                     Text(item.title)
-                        .font(.system(size: 13.5, weight: item.status == .inProgress ? .medium : .regular))
+                        .font(.system(size: 13.5, weight: item.status == .inProgress ? .semibold : .regular))
                         .foregroundStyle(textColor(for: item.status))
                         .strikethrough(item.status == .skipped, color: AntigravityTheme.inkSecondary)
                         .lineLimit(2)
@@ -1358,15 +1315,17 @@ public struct StepPlanCardView: View {
                 }
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 10)
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
+        .padding(.leading, PocketIonSpacing.s16)
+        .padding(.trailing, PocketIonSpacing.s14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-step-plan-\(groupId)")
     }
@@ -1375,46 +1334,44 @@ public struct StepPlanCardView: View {
     private func statusIcon(for status: StepPlanStatus) -> some View {
         switch status {
         case .done:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(AntigravityTheme.statusDone)
-                .frame(width: 16, height: 16)
+            Image(systemName: "checkmark")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                .frame(width: 14, height: 14)
         case .inProgress:
             if isLive {
-                StepPlanActiveDotsView(isAnimated: true, tint: AntigravityTheme.statusRunning)
-                    .frame(width: 16, height: 16)
+                PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                    .frame(width: 14, height: 14)
             } else {
-                Image(systemName: "pause.circle.fill")
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.statusWaiting)
-                    .frame(width: 16, height: 16)
+                PocketIonStatusDot(slot: .amber, diameter: 8)
+                    .frame(width: 14, height: 14)
             }
         case .pending:
-            Image(systemName: "circle")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .frame(width: 16, height: 16)
+            Circle()
+                .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.5)
+                .frame(width: 10, height: 10)
+                .frame(width: 14, height: 14)
         case .skipped:
-            Image(systemName: "minus.circle")
-                .font(.system(size: 14, weight: .regular))
+            Image(systemName: "minus")
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(AntigravityTheme.inkMuted)
-                .frame(width: 16, height: 16)
+                .frame(width: 14, height: 14)
         case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(AntigravityTheme.statusError)
-                .frame(width: 16, height: 16)
+            Image(systemName: "xmark")
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                .frame(width: 14, height: 14)
         }
     }
 
     private func textColor(for status: StepPlanStatus) -> Color {
         switch status {
-        case .done, .skipped:
-            return AntigravityTheme.inkSecondary
-        case .inProgress, .pending:
+        case .done, .inProgress:
             return AntigravityTheme.inkReading
+        case .pending, .skipped:
+            return AntigravityTheme.inkSecondary
         case .failed:
-            return AntigravityTheme.statusError
+            return PocketIonAccentSlot.coral.textColor
         }
     }
 }
@@ -1671,27 +1628,47 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         let primaryLabel = (focusText?.isEmpty == false)
             ? focusText!
             : lang.t("Working…", "处理中…")
-        let rowContent = HStack(spacing: 6) {
-            AntigravityWorkingIndicatorView(
-                title: primaryLabel,
-                isAnimated: shouldAnimateLive,
-                showsLeadingIndicator: true,
-                fontSize: 13.5
-            )
-            LiveWorkedDurationText(
-                baseDurationSeconds: baseDurationSeconds,
-                startedAt: metadata.startedAt,
-                isAnimated: shouldAnimateLive
-            )
-            if canExpandActions {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+        let rowContent = PocketIonGroupedCard {
+            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                PocketIonRingSpinner(
+                    size: 14,
+                    tint: AntigravityTheme.inkReading,
+                    respectsShowDelay: false
+                )
+                .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(primaryLabel)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+                    if stepCount > 0 {
+                        Text(lang.t("\(stepCount) steps", "\(stepCount) 个步骤"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+                }
+
+                Spacer(minLength: PocketIonSpacing.s8)
+
+                LiveWorkedDurationText(
+                    baseDurationSeconds: baseDurationSeconds,
+                    startedAt: metadata.startedAt,
+                    isAnimated: shouldAnimateLive
+                )
+
+                if canExpandActions {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
             }
-            Spacer(minLength: 0)
+            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+            .padding(.trailing, PocketIonSpacing.s14)
+            .padding(.vertical, PocketIonSpacing.s10)
+            .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
+            .contentShape(Rectangle())
         }
-        .frame(minHeight: 28)
-        .contentShape(Rectangle())
 
         if canExpandActions {
             Button(action: triggerToggleExpanded) {
@@ -1708,18 +1685,40 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     @ViewBuilder
     private var completedSummaryButton: some View {
         let duration = CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(baseDurationSeconds)
-        let labelView = HStack(spacing: 5) {
-            Text("Worked for \(duration)")
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            if canExpandActions {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+        let labelView = PocketIonGroupedCard {
+            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14.5, weight: .medium))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lang.t("Worked for \(duration)", "已执行 \(duration)"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+                    if stepCount > 0 {
+                        Text(lang.t("\(stepCount) steps", "\(stepCount) 个步骤"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: PocketIonSpacing.s8)
+
+                if canExpandActions {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
             }
+            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+            .padding(.trailing, PocketIonSpacing.s14)
+            .padding(.vertical, PocketIonSpacing.s10)
+            .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
+            .contentShape(Rectangle())
         }
-        .frame(minHeight: 28)
-        .contentShape(Rectangle())
 
         if canExpandActions {
             Button(action: triggerToggleExpanded) {
@@ -1774,11 +1773,11 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     }
 
     private var topCornerRadius: CGFloat {
-        (position == .first || position == .only) ? 12 : 0
+        (position == .first || position == .only) ? PocketIonRadii.card : 0
     }
 
     private var bottomCornerRadius: CGFloat {
-        (position == .last || position == .only) ? 12 : 0
+        (position == .last || position == .only) ? PocketIonRadii.card : 0
     }
 
     private var topPadding: CGFloat {
@@ -1849,17 +1848,17 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                     }
                     Spacer()
                     if ca.additions > 0 || ca.deletions > 0 {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             if ca.additions > 0 {
                                 Text("+\(ca.additions)")
-                                    .foregroundStyle(AntigravityTheme.statusDone)
+                                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
                             }
                             if ca.deletions > 0 {
-                                Text("-\(ca.deletions)")
-                                    .foregroundStyle(AntigravityTheme.statusError)
+                                Text("−\(ca.deletions)")
+                                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                             }
                         }
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
@@ -2314,30 +2313,46 @@ public struct CascadeStepCellView: View {
                 // and superseded gates were never executed).
                 if let cmd = step.runCommand, !step.isWaitingForUser {
                     let isExpanded = store.expandedTerminalStepIds.contains(step.id)
-                    VStack(alignment: .leading, spacing: 6) {
+                    let out = cmd.outputPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let previewOut: String = {
+                        guard !out.isEmpty else { return "" }
+                        if isExpanded { return out }
+                        let lines = out.components(separatedBy: "\n")
+                        if lines.count <= 3 { return out }
+                        return lines.prefix(3).joined(separator: "\n") + "\n…"
+                    }()
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                         Button {
                             store.toggleTerminalOutputExpanded(stepId: step.id)
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: PocketIonSpacing.s8) {
                                 Image(systemName: "terminal")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
                                 Text(cmd.commandLine)
                                     .font(.system(size: 12.5, design: .monospaced))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                                     .lineLimit(isExpanded ? nil : 1)
-                                Spacer()
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: PocketIonSpacing.s6)
                                 if let code = cmd.exitCode {
                                     Text(code == 0 ? "exit 0" : "exit \(code)")
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(code == 0 ? AntigravityTheme.statusDone : AntigravityTheme.statusError)
+                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(
+                                            code == 0
+                                                ? PocketIonAccentSlot.emerald.textColor
+                                                : PocketIonAccentSlot.coral.textColor
+                                        )
                                 } else if (step.status == .inProgress || step.status == .pending) && shouldAnimateLive {
                                     HStack(spacing: 5) {
-                                        AntigravityRunningArcIndicatorView(isAnimated: true)
-                                            .scaleEffect(0.82)
+                                        PocketIonRingSpinner(
+                                            size: 12,
+                                            tint: AntigravityTheme.inkReading,
+                                            respectsShowDelay: false
+                                        )
                                         Text(lang.t("running", "运行中"))
-                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(AntigravityTheme.inkSecondary)
                                     }
                                 }
                             }
@@ -2345,25 +2360,71 @@ public struct CascadeStepCellView: View {
                         }
                         .buttonStyle(.plain)
 
-                        if isExpanded, let out = cmd.outputPreview, !out.isEmpty {
-                            Text(out)
+                        if !previewOut.isEmpty {
+                            Text(previewOut)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .multilineTextAlignment(.leading)
-                                .padding(8)
+                                .padding(.horizontal, PocketIonSpacing.s10)
+                                .padding(.vertical, PocketIonSpacing.s8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(AntigravityTheme.surfaceCodeBlock)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+
+                        // Board 075 Compact Bottom Action Row (`Expand command` · `Copy`)
+                        HStack(spacing: PocketIonSpacing.s14) {
+                            if !out.isEmpty || cmd.commandLine.contains("\n") || cmd.commandLine.count > 48 {
+                                Button {
+                                    AntigravityHaptics.selection()
+                                    store.toggleTerminalOutputExpanded(stepId: step.id)
+                                } label: {
+                                    Text(
+                                        isExpanded
+                                            ? lang.t("Collapse", "收起")
+                                            : lang.t("Expand command", "展开命令")
+                                    )
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Button {
+                                MarkdownClipboardHelper.copyText(cmd.commandLine)
+                            } label: {
+                                Text(lang.t("Copy", "复制"))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Spacer(minLength: 0)
                         }
                     }
-                    .padding(11)
+                    .padding(.top, PocketIonSpacing.s12)
+                    .padding(.bottom, PocketIonSpacing.s12)
+                    .padding(.leading, PocketIonSpacing.s16)
+                    .padding(.trailing, PocketIonSpacing.s14)
                     .background(AntigravityTheme.surfaceCard)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                            .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                    )
                 }
 
             case .codeAction:
                 if let ca = step.codeAction {
+                    let cleanPath = MarkdownLinkFormatting.cleanDisplayPath(ca.targetFileUri)
+                    let dirSubtitle: String? = {
+                        let parent = (cleanPath as NSString).deletingLastPathComponent
+                        guard !parent.isEmpty && parent != "/" && parent != "." else { return nil }
+                        let parts = parent.split(separator: "/").suffix(2)
+                        return parts.isEmpty ? nil : parts.joined(separator: "/") + "/"
+                    }()
                     Button {
+                        AntigravityHaptics.selection()
                         let embedKind = MarkdownEmbedKind.detect(from: ca.targetFileUri)
                         if ca.isArtifactFile || [.image, .video, .audio, .pdf, .document].contains(embedKind) {
                             openArtifactPreview(ca.targetFileUri)
@@ -2371,47 +2432,56 @@ public struct CascadeStepCellView: View {
                             store.presentedSheet = .fileDiffPreview(filePath: ca.targetFileUri, stepIndex: step.stepIndex)
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            AntigravityFileIconView(
-                                path: ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri,
-                                size: 18
-                            )
-                            if ca.hasResolvedFilePath {
-                                Text(lang.t("Edited", "已编辑"))
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                Text(ca.fileName)
-                                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                        PocketIonGroupedCard {
+                            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                                AntigravityFileIconView(
+                                    path: ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri,
+                                    size: 20,
+                                    style: .neutralCapsule
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(
+                                        ca.hasResolvedFilePath
+                                            ? lang.t("Edited \(ca.fileName)", "已编辑 \(ca.fileName)")
+                                            : lang.t("Edited file", "已编辑文件")
+                                    )
+                                    .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(AntigravityTheme.inkReading)
                                     .lineLimit(1)
-                            } else {
-                                Text(lang.t("Edited file", "已编辑文件"))
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 6)
-                            if ca.additions > 0 || ca.deletions > 0 {
-                                HStack(spacing: 4) {
-                                    if ca.additions > 0 {
-                                        Text("+\(ca.additions)")
-                                            .foregroundStyle(AntigravityTheme.statusDone)
-                                    }
-                                    if ca.deletions > 0 {
-                                        Text("-\(ca.deletions)")
-                                            .foregroundStyle(AntigravityTheme.statusError)
+                                    if let dirSubtitle {
+                                        Text(dirSubtitle)
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
                                     }
                                 }
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                Spacer(minLength: PocketIonSpacing.s6)
+                                if ca.additions > 0 || ca.deletions > 0 {
+                                    HStack(spacing: 4) {
+                                        if ca.additions > 0 {
+                                            Text("+\(ca.additions)")
+                                                .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                                        }
+                                        if ca.deletions > 0 {
+                                            Text("−\(ca.deletions)")
+                                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                                        }
+                                    }
+                                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
                             }
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkMuted)
+                            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+                            .padding(.trailing, PocketIonSpacing.s14)
+                            .padding(.vertical, PocketIonSpacing.s10)
+                            .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
+                            .contentShape(Rectangle())
                         }
-                        .frame(minHeight: 28)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.94))
                 }
 
             case .viewFile, .listDirectory, .viewContentChunk:
@@ -2426,45 +2496,30 @@ public struct CascadeStepCellView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 8) {
-                            AntigravityFileIconView(
-                                path: vf.fileUri.isEmpty ? vf.fileName : vf.fileUri,
-                                isDirectory: step.type == .listDirectory,
-                                size: 18
+                        PocketIonGroupedCard {
+                            PocketIonListRow(
+                                leading: .fileIcon(
+                                    path: vf.fileUri.isEmpty ? vf.fileName : vf.fileUri,
+                                    isDirectory: step.type == .listDirectory
+                                ),
+                                title: vf.fileName,
+                                showsChevron: step.type != .listDirectory,
+                                minHeight: PocketIonSpacing.streamCardMinHeight
                             )
-                            Text(vf.fileName)
-                                .font(.system(size: 13, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .lineLimit(1)
-                            Spacer()
-                            if step.type != .listDirectory {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkMuted)
-                            }
                         }
-                        .padding(10)
-                        .background(AntigravityTheme.surfaceCard)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
 
             case .search:
                 if let sc = step.search, !step.isWaitingForUser {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(sc.query)
-                            .font(.system(size: 13, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                        Spacer()
+                    PocketIonGroupedCard {
+                        PocketIonListRow(
+                            leading: .bareSymbol(systemName: "magnifyingglass", color: AntigravityTheme.inkSecondary, size: 15),
+                            title: sc.query,
+                            minHeight: PocketIonSpacing.streamCardMinHeight
+                        )
                     }
-                    .padding(10)
-                    .background(AntigravityTheme.surfaceCard)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
             case .subagentInvocation:
@@ -2497,25 +2552,23 @@ public struct CascadeStepCellView: View {
                 }
 
             case .readUrlContent, .browserSubagent:
-                HStack(spacing: 9) {
-                    Image(systemName: step.type == .browserSubagent ? "safari" : "globe")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    Text(
-                        step.plannerResponse?.response
-                            ?? (step.type == .browserSubagent
-                                ? lang.t("Browser subagent activity", "浏览器子代理活动")
-                                : lang.t("Read web page", "读取网页"))
+                let title = step.type == .browserSubagent
+                    ? lang.t("Browser subagent", "浏览器子代理")
+                    : lang.t("Read web page", "读取网页")
+                let urlSubtitle = step.plannerResponse?.response.trimmingCharacters(in: .whitespacesAndNewlines)
+                PocketIonGroupedCard {
+                    PocketIonListRow(
+                        leading: .badge(
+                            systemName: step.type == .browserSubagent ? "safari.fill" : "globe",
+                            slot: .emerald
+                        ),
+                        title: title,
+                        subtitle: urlSubtitle?.isEmpty == false ? urlSubtitle : nil,
+                        subtitleIsMonospaced: step.type == .readUrlContent,
+                        showsChevron: true,
+                        minHeight: PocketIonSpacing.streamCardMinHeight
                     )
-                        .font(.system(size: 13, design: step.type == .readUrlContent ? .monospaced : .default))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(2)
-                    Spacer()
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(AntigravityTheme.surfaceCard)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             case .errorMessage:
                 ErrorMessageStepCardView(step: step, store: store)
@@ -2576,45 +2629,32 @@ public struct CascadeStepCellView: View {
                 // active approvals are always owned by the bottom dock above the composer.
                 let isDockedLiveApproval = shouldAnimateLive
                 if isDockedLiveApproval {
-                    let activityTitle: String = {
-                        if isQuestionGate {
-                            if let q = waitingReq.askQuestion?.question.trimmingCharacters(in: .whitespacesAndNewlines),
-                               !q.isEmpty {
-                                return q
-                            }
-                            if let summary = waitingReq.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
-                               !summary.isEmpty {
-                                return summary
-                            }
-                            return lang.t("Agent asked a clarifying question", "Agent 提出了一个确认问题")
-                        }
-                        if let desc = waitingReq.permission?.actionDescription?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !desc.isEmpty {
-                            return desc
-                        }
-                        if let summary = step.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !summary.isEmpty {
-                            return summary
-                        }
-                        return lang.t("Action pending approval", "等待操作审批")
-                    }()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(activityTitle)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(2)
+                    // Board 034 / 035 Warm-Amber Waiting Divider Line above Docked Approval
+                    HStack(spacing: PocketIonSpacing.s10) {
+                        Rectangle()
+                            .fill(PocketIonAccentSlot.amber.swatchColor.opacity(0.28))
+                            .frame(height: 1)
                         Text(
                             isQuestionGate
-                                ? lang.t("Waiting for your answer.", "等待你的回答。")
-                                : lang.t("Waiting for user input.", "等待你的确认。")
+                                ? lang.t("Waiting for your answer below", "请在下方回答问题")
+                                : lang.t("Waiting for your approval below", "请在下方审批此操作")
                         )
-                            .font(.system(size: 13))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .fixedSize()
+                        Rectangle()
+                            .fill(PocketIonAccentSlot.amber.swatchColor.opacity(0.28))
+                            .frame(height: 1)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, PocketIonSpacing.s6)
                     .accessibilityIdentifier("row-step-waiting-status-\(step.stepIndex)")
                 } else {
-                    StepInlineApprovalCardView(store: store, step: step, requested: waitingReq)
+                    StepInlineApprovalCardView(
+                        store: store,
+                        step: step,
+                        requested: waitingReq,
+                        presentationStyle: .inlineCard
+                    )
                 }
             }
         }
@@ -2789,71 +2829,80 @@ private struct ErrorMessageStepCardView: View {
     private var terminalErrorCardBody: some View {
         let canExpand = presentation.hasExpandableContent
 
-        return VStack(alignment: .leading, spacing: 8) {
-            Button {
-                guard canExpand else { return }
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isDetailExpanded.toggle()
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .top, spacing: 7) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            // Board 078 Calm Coral-Rimmed Error Card (`r=18`, `surfaceCard`, trailing plain `Retry`)
+            HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
+                Button {
+                    guard canExpand else { return }
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isDetailExpanded.toggle()
+                    }
+                } label: {
+                    HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusError)
-                            .padding(.top, 2)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                            .padding(.top, 1)
 
-                        Text(displayHeadline)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(isDetailExpanded ? nil : 2)
-                            .truncationMode(.tail)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(displayHeadline)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .lineLimit(isDetailExpanded ? nil : 2)
+                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
 
-                        Spacer(minLength: 4)
-
-                        HStack(spacing: 5) {
-                            if let code = rawErrorCode {
-                                Text(code)
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(AntigravityTheme.statusError)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(AntigravityTheme.statusError.opacity(0.14), in: Capsule())
-                            }
-                            if canExpand {
-                                Image(systemName: isDetailExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: 10.5, weight: .semibold))
+                            if let reason = shortReason {
+                                Text(reason)
+                                    .font(.system(size: 12))
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    .padding(.top, 2)
+                                    .lineLimit(isDetailExpanded ? nil : 2)
+                                    .truncationMode(.tail)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                    }
 
-                    if let reason = shortReason {
-                        Text(reason)
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(isDetailExpanded ? nil : 1)
-                            .truncationMode(.tail)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, 20)
+                        Spacer(minLength: PocketIonSpacing.s6)
                     }
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-step-error-toggle-\(step.stepIndex)")
+
+                if canRetryThisError {
+                    Button {
+                        AntigravityHaptics.selection()
+                        store.retryErrorTurn(forErrorStepIndex: step.stepIndex)
+                    } label: {
+                        Text(lang.t("Retry", "重试"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .padding(.horizontal, PocketIonSpacing.s6)
+                            .frame(minHeight: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("btn-step-error-retry-\(step.stepIndex)")
+                } else if canExpand {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isDetailExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isDetailExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("btn-step-error-toggle-\(step.stepIndex)")
 
             if isDetailExpanded {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
                     Rectangle()
-                        .fill(AntigravityTheme.subtleDivider)
-                        .frame(height: 0.75)
+                        .fill(AntigravityTheme.glassHairline)
+                        .frame(height: 1)
 
                     if let errId = errorIdLabel {
                         Text("Error ID: \(errId)")
@@ -2869,67 +2918,38 @@ private struct ErrorMessageStepCardView: View {
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
+                                .padding(PocketIonSpacing.s8)
                         }
                         .frame(maxHeight: 200)
                         .background(
                             AntigravityTheme.surfaceCodeBlock,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(AntigravityTheme.glassHairline, lineWidth: 0.75)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
                         )
+                    }
+
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        copyDebugInfoButton
+                        Spacer(minLength: 0)
                     }
                 }
                 .accessibilityIdentifier("panel-step-error-details-\(step.stepIndex)")
             }
-
-            HStack(spacing: 8) {
-                copyDebugInfoButton
-
-                Spacer(minLength: 4)
-
-                if canRetryThisError {
-                    Button {
-                        store.retryErrorTurn(forErrorStepIndex: step.stepIndex)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(lang.t("Retry", "重试"))
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5.5)
-                        .background(AntigravityTheme.accentCobaltCTA, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(Color.white.opacity(0.14), lineWidth: 0.75)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-step-error-retry-\(step.stepIndex)")
-                }
-            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
+        .padding(.leading, PocketIonSpacing.s16)
+        .padding(.trailing, PocketIonSpacing.s14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(AntigravityTheme.surfaceErrorCardTint)
-                )
-        )
+        .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(AntigravityTheme.borderErrorCard, lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(PocketIonAccentSlot.coral.swatchColor.opacity(0.30), lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("step-error-\(step.stepIndex)")
     }

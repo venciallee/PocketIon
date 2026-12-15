@@ -14,16 +14,18 @@ public enum MarkdownRenderVariant: Sendable, Equatable {
 
     var baseFontSize: CGFloat {
         switch self {
-        case .assistant: return 15.5
+        case .assistant: return 15.0
         case .userBubble: return 15.0
         case .thought: return 13.0
-        case .blockquote: return 14.5
+        case .blockquote: return 14.0
         }
     }
 
     var textColor: Color {
         switch self {
-        case .assistant, .userBubble:
+        case .assistant:
+            return AntigravityTheme.inkLabel
+        case .userBubble:
             return AntigravityTheme.inkReading
         case .thought:
             return AntigravityTheme.inkSecondary
@@ -324,7 +326,7 @@ internal struct AntigravityMarkdownBlocksView: View {
 
         case .heading(_, let level, let inlines):
             let size = headingFontSize(for: level)
-            let weight: Font.Weight = level <= 2 ? .bold : .semibold
+            let weight: Font.Weight = level <= 3 ? .bold : .semibold
             let color = level <= 4 ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel
             RichMarkdownInlineBlockView(
                 inlines: inlines,
@@ -432,9 +434,9 @@ internal struct AntigravityMarkdownBlocksView: View {
 
     private func headingFontSize(for level: Int) -> CGFloat {
         switch level {
-        case 1: return variant == .thought ? 15.5 : 19.5
-        case 2: return variant == .thought ? 14.5 : 17.5
-        case 3: return variant == .thought ? 14.0 : 16.0
+        case 1: return variant == .thought ? 15.5 : 20.0
+        case 2: return variant == .thought ? 14.5 : 18.0
+        case 3: return variant == .thought ? 14.0 : 17.0
         case 4: return variant == .thought ? 13.5 : 15.2
         default: return variant == .thought ? 13.0 : 14.5
         }
@@ -683,7 +685,11 @@ internal enum MarkdownInlineBuilder {
                 let label = alt.isEmpty ? MarkdownLinkFormatting.shortFileBadge(src) : alt
                 output.append(makeSegment("🖼 \(label)", style: imgStyle, baseSize: baseSize, defaultColor: defaultColor))
             case .footnoteRef(let label):
-                output.append(makeSegment("[\(label)]", style: style, baseSize: max(10, baseSize - 3), defaultColor: AntigravityTheme.accentPeriwinkle))
+                var fnSeg = AttributedString(label)
+                fnSeg.swiftUI.font = .system(size: max(10, baseSize * 0.72), weight: .semibold)
+                fnSeg.swiftUI.foregroundColor = PocketIonAccentSlot.ionBlue.textColor
+                fnSeg.swiftUI.baselineOffset = baseSize * 0.28
+                output.append(fnSeg)
             }
         }
     }
