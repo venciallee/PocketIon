@@ -27,8 +27,8 @@ public struct AntigravityTactileButtonStyle: ButtonStyle {
 /// Version-adaptive modal sheet presentation modifier:
 /// - **iOS 26+ (`Liquid Glass`)**: Preserves Apple's native floating inset Liquid Glass sheet
 ///   background at partial detents (which automatically transitions to opaque at `.large`).
-/// - **iOS 18–25 / Reduce Transparency**: Applies clean rounded sheet geometry with an adaptive
-///   frosted or solid fallback surface.
+/// - **iOS 18–25 / Reduce Transparency**: Applies clean rounded sheet geometry (`PocketIonRadii.sheet`)
+///   with an adaptive frosted or solid fallback surface.
 public struct AntigravityAdaptiveSheetModifier: ViewModifier {
     @Environment(\.antigravityDesignProfile) private var profile
 
@@ -41,7 +41,7 @@ public struct AntigravityAdaptiveSheetModifier: ViewModifier {
 
     public init(
         detents: Set<PresentationDetent>,
-        cornerRadius: CGFloat = AntigravityTheme.sheetCornerRadiusPt,
+        cornerRadius: CGFloat = PocketIonRadii.sheet,
         dragIndicator: Visibility = .visible,
         fallbackBackground: Color = AntigravityTheme.surfaceSheet,
         disableDuoVerticalBar: Bool = true,
@@ -81,11 +81,11 @@ public struct AntigravityAdaptiveSheetModifier: ViewModifier {
 }
 
 public extension View {
-    /// Applies PocketAntigravity's version-adaptive native sheet styling (Liquid Glass on iOS 26+,
+    /// Applies PocketIon's version-adaptive native sheet styling (Liquid Glass on iOS 26+,
     /// frosted translucent sheet on iOS 18–25, solid surface when Reduce Transparency is enabled).
     func antigravityAdaptiveSheet(
         detents: Set<PresentationDetent> = [.medium, .large],
-        cornerRadius: CGFloat = AntigravityTheme.sheetCornerRadiusPt,
+        cornerRadius: CGFloat = PocketIonRadii.sheet,
         dragIndicator: Visibility = .visible,
         fallbackBackground: Color = AntigravityTheme.surfaceSheet,
         disableDuoVerticalBar: Bool = true,
@@ -153,7 +153,7 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
         options: [Option],
         selected: Option,
         minItemHeight: CGFloat = 34,
-        trackBackground: Color = AntigravityTheme.surfaceObsidian,
+        trackBackground: Color = AntigravityTheme.surfaceSegmentedTrack,
         cornerRadius: CGFloat = 13,
         label: @escaping (Option) -> String,
         accessibilityId: @escaping (Option) -> String,
@@ -170,7 +170,7 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
     }
 
     public var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: PocketIonSpacing.xxs) {
             ForEach(options, id: \.self) { option in
                 let isSelected = (option == selected)
                 Button {
@@ -181,7 +181,8 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                     }
                 } label: {
                     Text(label(option))
-                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                        .pocketIonFont(isSelected ? .chrome : .secondary, maxPointSize: 16)
+                        .fontWeight(isSelected ? .semibold : .regular)
                         .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -204,11 +205,37 @@ public struct AntigravitySegmentedPill<Option: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(PocketIonSpacing.xxs)
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(trackBackground)
         )
+    }
+}
+
+/// Semantic tone for floating top notice / toast banners.
+public enum PocketIonNoticeTone: Sendable, Equatable {
+    case warning
+    case error
+    case info
+    case success
+
+    public var accentSlot: PocketIonAccentSlot {
+        switch self {
+        case .warning: return .amber
+        case .error: return .coral
+        case .info: return .ionBlue
+        case .success: return .emerald
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.octagon.fill"
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        }
     }
 }
 
@@ -229,45 +256,70 @@ public struct AntigravityTopNoticeBanner: View {
 
     public var message: String
     public var revision: UInt64
+    public var tone: PocketIonNoticeTone
     public var autoDismissSeconds: Double
     public var dismissAccessibilityLabel: String
+    public var actionTitle: String?
+    public var onAction: (() -> Void)?
     public var onDismiss: () -> Void
     public var onAutoDismiss: (UInt64) -> Void
 
     public init(
         message: String,
         revision: UInt64,
+        tone: PocketIonNoticeTone = .warning,
         autoDismissSeconds: Double = AntigravityTopNoticeBanner.defaultAutoDismissSeconds,
         dismissAccessibilityLabel: String = "Dismiss",
+        actionTitle: String? = nil,
+        onAction: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void,
         onAutoDismiss: ((UInt64) -> Void)? = nil
     ) {
         self.message = message
         self.revision = revision
+        self.tone = tone
         self.autoDismissSeconds = autoDismissSeconds
         self.dismissAccessibilityLabel = dismissAccessibilityLabel
+        self.actionTitle = actionTitle
+        self.onAction = onAction
         self.onDismiss = onDismiss
         self.onAutoDismiss = onAutoDismiss ?? { _ in onDismiss() }
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let borderOpacity: Double = colorScheme == .dark ? 0.42 : 0.48
+        let shape = RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+        let borderOpacity: Double = colorScheme == .dark ? 0.36 : 0.42
+        let slot = tone.accentSlot
 
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: tone.systemImage)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.statusWaiting)
-                .padding(.top, 1)
+                .foregroundStyle(slot.glyphColor)
                 .accessibilityHidden(true)
 
             Text(message)
-                .font(.system(size: 12.5, weight: .medium))
+                .pocketIonFont(.caption, maxPointSize: 16)
+                .fontWeight(.medium)
                 .foregroundStyle(AntigravityTheme.inkReading)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: PocketIonSpacing.xxs)
+
+            if let actionTitle, let onAction {
+                Button {
+                    AntigravityHaptics.selection()
+                    onAction()
+                } label: {
+                    Text(actionTitle)
+                        .pocketIonFont(.eyebrow, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .padding(.horizontal, PocketIonSpacing.md)
+                        .frame(height: 30)
+                        .background(Capsule().fill(AntigravityTheme.surfaceWell))
+                }
+                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.84))
+            }
 
             Button {
                 AntigravityHaptics.softImpact()
@@ -283,12 +335,12 @@ public struct AntigravityTopNoticeBanner: View {
             .accessibilityLabel(dismissAccessibilityLabel)
             .accessibilityIdentifier("btn-dismiss-compat-notice")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, PocketIonSpacing.md)
         .padding(.vertical, 10)
         .antigravitySurface(.floatingChrome, in: shape)
         .overlay(
             shape
-                .strokeBorder(AntigravityTheme.statusWaiting.opacity(borderOpacity), lineWidth: 1)
+                .strokeBorder(slot.swatchColor.opacity(borderOpacity), lineWidth: 1)
         )
         .offset(y: dragOffsetY)
         .gesture(
@@ -329,11 +381,14 @@ public struct AntigravityTopNoticeBanner: View {
     }
 }
 
-// MARK: - PocketIon Unified Icon Standard (iOS 26 Liquid Glass Tinted Capsule)
+public typealias PocketIonTopNoticeBanner = AntigravityTopNoticeBanner
+
+// MARK: - PocketIon Unified Icon Standard (iOS 26 Liquid Glass Tinted Capsule — Board 001 & 002)
 
 /// Closed 7-slot semantic tone set for PocketIon's standard `34×28pt` Liquid Glass capsule icon badges.
-/// Follows the 85/8/7 Neutral + Ion Blue + 6-Hue Point-Accent Palette across Obsidian Dark and Ion Porcelain Light.
-public enum AntigravityIconTone: Sendable, Equatable {
+/// Bridges 1:1 to Stage 1 `PocketIonAccentSlot` while preserving all legacy v1 case names
+/// (`.indigo` → `.violet`, `.teal` → `.cyan`, `.obsidian` → `.neutral`).
+public enum AntigravityIconTone: Sendable, Equatable, Hashable {
     case emerald
     case indigo
     case teal
@@ -342,22 +397,54 @@ public enum AntigravityIconTone: Sendable, Equatable {
     case ionBlue
     case obsidian
 
-    public var tintColor: Color {
-        switch self {
-        case .emerald: return AntigravityTheme.statusDone
-        case .indigo: return AntigravityTheme.capsuleIndigo
-        case .teal: return AntigravityTheme.capsuleTeal
-        case .amber: return AntigravityTheme.statusWaiting
-        case .coral: return AntigravityTheme.statusError
-        case .ionBlue: return AntigravityTheme.accentPeriwinkle
-        case .obsidian: return AntigravityTheme.inkReading
+    /// v2 Board 001 canonical aliases (Violet replaces Indigo; Cyan replaces Teal; Neutral replaces Obsidian).
+    public static let violet: AntigravityIconTone = .indigo
+    public static let cyan: AntigravityIconTone = .teal
+    public static let neutral: AntigravityIconTone = .obsidian
+
+    /// Converts from Stage 1 `PocketIonAccentSlot`.
+    public init(slot: PocketIonAccentSlot) {
+        switch slot {
+        case .emerald: self = .emerald
+        case .ionBlue: self = .ionBlue
+        case .violet: self = .indigo
+        case .cyan: self = .teal
+        case .amber: self = .amber
+        case .coral: self = .coral
+        case .neutral: self = .obsidian
         }
+    }
+
+    /// Underlying Stage 1 `PocketIonAccentSlot` SSOT.
+    public var accentSlot: PocketIonAccentSlot {
+        switch self {
+        case .emerald: return .emerald
+        case .indigo: return .violet
+        case .teal: return .cyan
+        case .amber: return .amber
+        case .coral: return .coral
+        case .ionBlue: return .ionBlue
+        case .obsidian: return .neutral
+        }
+    }
+
+    /// WCAG AA ≥ 4.5:1 foreground color for icon glyphs and badge labels.
+    public var tintColor: Color {
+        accentSlot.glyphColor
+    }
+
+    /// Graphic swatch color for capsule gradient fill and crystal rim border.
+    public var swatchColor: Color {
+        accentSlot.swatchColor
     }
 }
 
-/// PocketIon standard `34×28pt` iOS 26 Liquid Glass Tinted Capsule icon carrier.
-/// Uses a translucent vertical glass tint + crystal rim + top specular highlight with zero offscreen shadow overhead
-/// (extension-safe; compiled into App, Live Activity, and Share targets).
+/// PocketIon standard `34×28pt` iOS 26 Liquid Glass Tinted Capsule icon carrier (Board 002).
+///
+/// Consumes Stage 1 `PocketIonAccentSlot` & `PocketIonMetrics.IconBadge` SSOT with translucent
+/// vertical glass tint (`24% → 12%` dark / `16% → 8%` light), `1pt` crystal rim (`30%` dark / `26%` light),
+/// subtle top specular highlight (`white 20%` dark / `85%` light), and zero offscreen shadow overhead.
+/// Extension-safe (compiled into App, Live Activity, and Share targets).
 public struct AntigravityIconBadge<Content: View>: View {
     public let tone: AntigravityIconTone
     private let content: Content
@@ -372,55 +459,52 @@ public struct AntigravityIconBadge<Content: View>: View {
         self.content = content()
     }
 
-    public var body: some View {
-        let isDark = (colorScheme == .dark)
-        let hue = tone.tintColor
-        let topFill: Color = {
-            if tone == .obsidian {
-                return isDark ? Color.white.opacity(0.15) : AntigravityTheme.inkReading.opacity(0.11)
-            }
-            return hue.opacity(isDark ? 0.24 : 0.22)
-        }()
-        let bottomFill: Color = {
-            if tone == .obsidian {
-                return isDark ? Color.white.opacity(0.07) : AntigravityTheme.inkReading.opacity(0.06)
-            }
-            return hue.opacity(isDark ? 0.13 : 0.14)
-        }()
-        let rimColor: Color = {
-            if tone == .obsidian {
-                return isDark ? Color.white.opacity(0.16) : AntigravityTheme.inkReading.opacity(0.12)
-            }
-            return hue.opacity(isDark ? 0.28 : 0.24)
-        }()
+    public init(
+        slot: PocketIonAccentSlot,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.tone = AntigravityIconTone(slot: slot)
+        self.content = content()
+    }
 
+    public var body: some View {
+        let slot = tone.accentSlot
         ZStack {
             Capsule()
                 .fill(
                     LinearGradient(
-                        colors: [topFill, bottomFill],
+                        colors: [
+                            slot.badgeTopFill(for: colorScheme),
+                            slot.badgeBottomFill(for: colorScheme)
+                        ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 )
             Capsule()
-                .strokeBorder(rimColor, lineWidth: 1)
+                .strokeBorder(
+                    slot.badgeBorderColor(for: colorScheme),
+                    lineWidth: PocketIonMetrics.IconBadge.borderLineWidth
+                )
             Capsule()
-                .inset(by: 0.75)
+                .inset(by: PocketIonMetrics.IconBadge.specularInset)
                 .strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(isDark ? 0.20 : 0.72),
+                            slot.badgeSpecularTopColor(for: colorScheme),
                             Color.white.opacity(0.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.75
+                    lineWidth: PocketIonMetrics.IconBadge.specularLineWidth
                 )
             content
         }
-        .frame(width: 34, height: 28)
+        .frame(
+            width: PocketIonMetrics.IconBadge.width,
+            height: PocketIonMetrics.IconBadge.height
+        )
     }
 }
 
@@ -429,7 +513,7 @@ public extension AntigravityIconBadge where Content == AnyView {
     init(
         systemName: String,
         tone: AntigravityIconTone,
-        symbolSize: CGFloat = 15,
+        symbolSize: CGFloat = PocketIonMetrics.IconBadge.glyphSize,
         symbolWeight: Font.Weight = .semibold
     ) {
         self.init(tone: tone) {
@@ -440,4 +524,21 @@ public extension AntigravityIconBadge where Content == AnyView {
             )
         }
     }
+
+    /// Stage 1 `PocketIonAccentSlot` convenience initializer for `34×28pt` SF Symbol badges.
+    init(
+        systemName: String,
+        slot: PocketIonAccentSlot,
+        symbolSize: CGFloat = PocketIonMetrics.IconBadge.glyphSize,
+        symbolWeight: Font.Weight = .semibold
+    ) {
+        self.init(
+            systemName: systemName,
+            tone: AntigravityIconTone(slot: slot),
+            symbolSize: symbolSize,
+            symbolWeight: symbolWeight
+        )
+    }
 }
+
+public typealias PocketIonIconBadge = AntigravityIconBadge

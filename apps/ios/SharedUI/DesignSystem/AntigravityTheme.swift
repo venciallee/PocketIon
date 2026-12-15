@@ -3,17 +3,22 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Adaptive Light & Dark semantic design tokens aligned 1:1 with the PocketIon Pure Obsidian Brand System.
+/// Adaptive Light & Dark semantic design tokens aligned 1:1 with the PocketIon v2 Obsidian × Porcelain Design System
+/// (`001_v2_Tokens_对比度修正_7_槽位`, `002_v2_Components_三段式输入框_玻璃嵌套`, `005_v2_行间距规范`).
 ///
-/// - **Dark Mode (Pure Volcanic Obsidian Dark, B−R ≤ +3)**: Canvas `#090A0D`, Neutral Carbon Cards `#131416`,
-///   Carbon User Bubble `#18191B`, Monochrome Porcelain CTA `#F4F5F6`, Ion Blue Accent `#8EB4FF`,
-///   Warm Amber Approval `#F2B866`, Emerald Diff Addition `#6FD8A6`, Coral Deletion `#F07167`.
-/// - **Light Mode (Ion Porcelain)**: Canvas `#F3F5FA`, Pure White Cards `#FFFFFF`, Obsidian Ink `#0B0E17`,
-///   Ion Cobalt Accent `#255CE6`, Rich Amber Approval `#B86E00`, Deep Emerald `#198754`, Crisp Coral `#CF372E` (all WCAG AA >= 4.5:1).
+/// All raw color hexes, radii, and spacing live in `PocketIonPalette` / `PocketIonRadii` / `PocketIonSpacing` /
+/// `PocketIonMetrics` (`PocketIonTokens.swift`) so future theme tweaks happen in ONE place.
+///
+/// - **Dark Mode (Obsidian)**: Canvas `#08090A`, Drawer/Sheet `#0E0F11`, Card `#131416`, Bubble `#18191B`,
+///   Well `#1D1E20`, Code `#0B0C0E`, Ink `#F4F5F6`, Body `#D4D6DA`, Secondary `#8B8D93`, Muted `#808288`.
+/// - **Light Mode (Porcelain)**: Canvas `#F4F5F7`, Drawer/Sheet `#F9FAFB`, Card `#FFFFFF`, Bubble `#ECEEF1`,
+///   Well `#EEF0F3`, Code `#F6F7F9`, Ink `#0C0D10`, Body `#2A2C31`, Secondary `#55585F`, Muted `#686B72`.
+/// - **7 Closed Accent Slots**: Emerald, Ion Blue, Violet, Cyan, Amber, Coral, Neutral — every text color ≥ 4.5:1 WCAG AA.
+/// - **Extension-Safe**: Zero `UIApplication.shared` references (compiles cleanly in App, Live Activity, and Share targets).
 public enum AntigravityTheme {
     // MARK: - Dynamic Color Builders
 
-    public struct RGB: Sendable {
+    public struct RGB: Sendable, Equatable, Hashable {
         public let r: Double
         public let g: Double
         public let b: Double
@@ -60,134 +65,231 @@ public enum AntigravityTheme {
         #endif
     }
 
-    // MARK: - Surfaces (Pure Volcanic Obsidian Dark #090A0D / Ion Porcelain Light #F3F5FA)
-    public static let canvasObsidian = dynamicColor(dark: RGB(0x090A0D), light: RGB(0xF3F5FA))
-    public static let surfaceObsidian = dynamicColor(dark: RGB(0x0E0F11), light: RGB(0xEAEFF8))
-    public static let surfaceCard = dynamicColor(dark: RGB(0x131416), light: RGB(0xFFFFFF))
-    public static let surfaceSheet = dynamicColor(dark: RGB(0x111214), light: RGB(0xF6F8FC))
-    public static let surfacePill = dynamicColor(dark: RGB(0x18191B), light: RGB(0xE6ECF7))
-    public static let surfaceSubtleBox = dynamicColor(dark: RGB(0x17181A), light: RGB(0xECF0F8))
-    public static let surfaceGlassTab = dynamicColor(dark: RGB(0x151618), light: RGB(0xFFFFFF))
-    public static let surfaceElevated = dynamicColor(dark: RGB(0x1B1C1E), light: RGB(0xE4EAF6))
-    public static let surfaceSheetGroup = dynamicColor(dark: RGB(0x1B1C1E), light: RGB(0xFFFFFF))
-    public static let surfacePopover = dynamicColor(dark: RGB(0x222325), light: RGB(0xFFFFFF))
-    public static let surfaceActiveTabSlot = dynamicColor(dark: RGB(0x27282A), light: RGB(0xDFE7F5))
-    /// Machined obsidian top/bottom vertical micro-gradient & directional silver specular rim tokens.
-    public static let composerSurfaceTop = dynamicColor(dark: RGB(0x161719), light: RGB(0xFFFFFF))
-    public static let composerSurfaceBottom = dynamicColor(dark: RGB(0x111214), light: RGB(0xFBFCFE))
+    // MARK: - v2 Core Neutral Surfaces (Board 001 — Obsidian Dark × Porcelain Light)
+
+    /// Page root canvas (`#08090A` dark / `#F4F5F7` light).
+    public static let canvasObsidian = dynamicColor(dark: PocketIonPalette.canvasDark, light: PocketIonPalette.canvasLight)
+    /// Drawer & sheet base surface (`#0E0F11` dark / `#F9FAFB` light).
+    public static let surfaceObsidian = dynamicColor(dark: PocketIonPalette.drawerSheetDark, light: PocketIonPalette.drawerSheetLight)
+    /// Grouped content card (`#131416` dark / `#FFFFFF` light).
+    public static let surfaceCard = dynamicColor(dark: PocketIonPalette.cardDark, light: PocketIonPalette.cardLight)
+    /// Modal sheet base (`#0E0F11` dark / `#F9FAFB` light).
+    public static let surfaceSheet = dynamicColor(dark: PocketIonPalette.drawerSheetDark, light: PocketIonPalette.drawerSheetLight)
+    /// User message bubble & selected row surface (`#18191B` dark / `#ECEEF1` light).
+    public static let surfaceBubble = dynamicColor(dark: PocketIonPalette.bubbleDark, light: PocketIonPalette.bubbleLight)
+    /// Neutral chip, Deny, and stop-button well (`#1D1E20` dark / `#EEF0F3` light).
+    public static let surfaceWell = dynamicColor(dark: PocketIonPalette.wellDark, light: PocketIonPalette.wellLight)
+    /// Command & inline code block surface (`#0B0C0E` dark / `#F6F7F9` light).
+    public static let surfaceCode = dynamicColor(dark: PocketIonPalette.codeDark, light: PocketIonPalette.codeLight)
+
+    // Backward-compatible surface aliases mapped 1:1 to v2 tiers
+    public static let surfacePill = surfaceBubble
+    public static let surfaceSubtleBox = surfaceBubble
+    public static let surfaceGlassTab = surfaceCard
+    public static let surfaceElevated = surfaceWell
+    public static let surfaceSheetGroup = surfaceCard
+    public static let surfacePopover = dynamicColor(dark: PocketIonPalette.selectedModelCardDark, light: PocketIonPalette.cardLight)
+    public static let surfaceActiveTabSlot = dynamicColor(dark: RGB(0x27282A), light: PocketIonPalette.cardLight)
+    public static let surfaceFloatingSheet = dynamicColor(
+        dark: PocketIonPalette.floatingSheetDark,
+        light: PocketIonPalette.floatingSheetLight
+    )
+
+    // MARK: - Floating Glass Control & Hairline Tokens (Board 002 & Board 005)
+
+    public static let composerSurfaceTop = dynamicColor(
+        dark: PocketIonPalette.glassFillTopDark,
+        light: PocketIonPalette.glassFillTopLight
+    )
+    public static let composerSurfaceBottom = dynamicColor(
+        dark: PocketIonPalette.glassFillBottomDark,
+        light: PocketIonPalette.glassFillBottomLight
+    )
     public static let specularRimTop = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.14),
-        light: RGB(white: 0.0, alpha: 0.08)
+        dark: PocketIonPalette.glassSpecularTopDark,
+        light: PocketIonPalette.glassSpecularTopLight
     )
     public static let specularRimBottom = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.03),
-        light: RGB(white: 0.0, alpha: 0.11)
+        dark: RGB(white: 1.0, alpha: 0.04),
+        light: RGB(0x0C0D10, alpha: 0.08)
     )
     public static let specularRimFocusTop = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.24),
-        light: RGB(white: 0.0, alpha: 0.22)
+        dark: RGB(white: 1.0, alpha: 0.26),
+        light: RGB(0x0C0D10, alpha: 0.20)
     )
     public static let specularRimFocusBottom = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.045),
-        light: RGB(white: 0.0, alpha: 0.15)
+        dark: RGB(white: 1.0, alpha: 0.06),
+        light: RGB(0x0C0D10, alpha: 0.14)
     )
+    /// `.glassProminent` & `.glass` button surface tokens (`v2-ds-standard`).
+    public static let glassProminentTop = dynamicColor(
+        dark: PocketIonPalette.glassProminentTopDark,
+        light: PocketIonPalette.glassProminentTopLight
+    )
+    public static let glassProminentBottom = dynamicColor(
+        dark: PocketIonPalette.glassProminentBottomDark,
+        light: PocketIonPalette.glassProminentBottomLight
+    )
+    public static let glassProminentBorder = dynamicColor(
+        dark: PocketIonPalette.glassProminentBorderDark,
+        light: PocketIonPalette.glassProminentBorderLight
+    )
+    public static let glassButtonFill = dynamicColor(
+        dark: PocketIonPalette.glassButtonFillDark,
+        light: PocketIonPalette.glassButtonFillLight
+    )
+    public static let glassButtonBorder = dynamicColor(
+        dark: PocketIonPalette.glassButtonBorderDark,
+        light: PocketIonPalette.glassButtonBorderLight
+    )
+    public static let glassButtonSpecular = dynamicColor(
+        dark: PocketIonPalette.glassButtonSpecularDark,
+        light: PocketIonPalette.glassButtonSpecularLight
+    )
+    /// Standard 1pt hairline border on cards, capsules, and list dividers (`rgba(255,255,255,0.09)` dark / `rgba(12,13,16,0.10)` light).
     public static let glassHairline = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.08),
-        light: RGB(white: 0.0, alpha: 0.09)
+        dark: PocketIonPalette.hairlineDark,
+        light: PocketIonPalette.hairlineLight
     )
     public static let cardBorder = glassHairline
     public static let subtleDivider = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.065),
-        light: RGB(white: 0.0, alpha: 0.08)
+        dark: PocketIonPalette.hairlineDark,
+        light: PocketIonPalette.hairlineLight
+    )
+    public static let glassControlBorder = dynamicColor(
+        dark: PocketIonPalette.glassBorderDark,
+        light: PocketIonPalette.glassBorderLight
+    )
+    /// Glass-on-glass attachment chip fill & border inside floating composer (Board 002).
+    public static let attachmentChipFill = dynamicColor(
+        dark: PocketIonPalette.chipFillDark,
+        light: PocketIonPalette.chipFillLight
+    )
+    public static let attachmentChipBorder = dynamicColor(
+        dark: PocketIonPalette.chipBorderDark,
+        light: PocketIonPalette.chipBorderLight
     )
 
-    // MARK: - Brand Accents (Adaptive Dark & Light)
-    /// Primary Ion Blue / Ion Cobalt CTA (`#8EB4FF` dark / `#255CE6` light) used on CTAs, FABs, selected borders, and checkboxes.
-    public static let accentPeriwinkle = dynamicColor(dark: RGB(0x8EB4FF), light: RGB(0x255CE6))
+    // MARK: - Brand Accents & Closed 7-Slot Palette (Board 001 & Board 002)
+
+    /// Slot 2 — Ion Blue (`#8EB4FF` dark / `#255CE6` light): Running agent, progress, Auto, `@mentions`.
+    public static let accentPeriwinkle = PocketIonAccentSlot.ionBlue.swatchColor
     public static let accentPrimary = accentPeriwinkle
     public static let accentSecondary = dynamicColor(dark: RGB(0x7AA5FF), light: RGB(0x3268EC))
-    /// Deep rich cobalt CTA fill (`#2B63D9` dark / `#2050CC` light) for crisp white-label action pills
-    /// (such as error card `Retry`) on tinted alert surfaces where bright periwinkle looks too pale.
+    /// Deep rich cobalt CTA fill for white-label retry/alert pills.
     public static let accentCobaltCTA = dynamicColor(dark: RGB(0x2B63D9), light: RGB(0x2050CC))
-    /// Soft semantic capsule icon hues (WCAG AA on tinted 12-14% capsules in Obsidian Dark & Porcelain Light).
-    public static let capsuleIndigo = dynamicColor(dark: RGB(0xA5B4FC), light: RGB(0x4F46E5))
-    public static let capsuleTeal = dynamicColor(dark: RGB(0x5EEAD4), light: RGB(0x0D9488))
-    /// Subtle coral surface wash & border for compact terminal error cards (red accent without heavy muddiness).
+
+    /// Slot 3 — Violet (`#B794F6` dark / `#7C3AED` light): Plans, rules, merged (replaces v1 Indigo).
+    public static let capsuleViolet = PocketIonAccentSlot.violet.swatchColor
+    public static let capsuleVioletText = PocketIonAccentSlot.violet.textColor
+    /// Backward-compatible alias mapped to v2 Violet.
+    public static let capsuleIndigo = capsuleViolet
+
+    /// Slot 4 — Cyan (`#5FD4E8` dark / `#0E7490` light): Plugins, skills, MCP (replaces v1 Teal).
+    public static let capsuleCyan = PocketIonAccentSlot.cyan.swatchColor
+    public static let capsuleCyanText = PocketIonAccentSlot.cyan.textColor
+    /// Backward-compatible alias mapped to v2 Cyan.
+    public static let capsuleTeal = capsuleCyan
+
+    /// Slot 7 — Neutral (`#E8EAEE` dark / `#161B26` light): Settings, folders, brand mark.
+    public static let capsuleNeutral = PocketIonAccentSlot.neutral.swatchColor
+
+    /// Switch ON accent (`#34C77B` per Board 002).
+    public static let switchOn = PocketIonPalette.switchOnGreen.swiftUIColor
+
+    /// Subtle coral surface wash & border for compact terminal error cards & destructive `Delete` pills.
     public static let surfaceErrorCardTint = dynamicColor(
-        dark: RGB(0xF07167, alpha: 0.085),
-        light: RGB(0xCF372E, alpha: 0.055)
+        dark: RGB(0xF07167, alpha: 0.12),
+        light: RGB(0xCF372E, alpha: 0.12)
     )
     public static let borderErrorCard = dynamicColor(
         dark: RGB(0xF07167, alpha: 0.28),
         light: RGB(0xCF372E, alpha: 0.24)
     )
-    /// High-contrast ink inside filled primary buttons (`#090D16` on bright dark-mode Ion Blue, `#FFFFFF` on rich light-mode Ion Cobalt).
-    public static let inkOnPrimaryCTA = dynamicColor(dark: RGB(0x090D16), light: RGB(0xFFFFFF))
-    /// High-contrast ink inside filled Amber approval CTA buttons.
-    public static let inkOnAmberCTA = dynamicColor(dark: RGB(0x090D16), light: RGB(0xFFFFFF))
-    /// Active inverted filter pill background & foreground (`#0B0E17` Obsidian Ink anchor in Light Mode).
-    public static let pillActiveBackground = dynamicColor(dark: RGB(0xFFFFFF), light: RGB(0x0B0E17))
-    public static let pillActiveForeground = dynamicColor(dark: RGB(0x090D16), light: RGB(0xFFFFFF))
+
+    /// High-contrast ink inside filled Ion Blue buttons.
+    public static let inkOnPrimaryCTA = dynamicColor(dark: PocketIonPalette.canvasDark, light: RGB(0xFFFFFF))
+    /// High-contrast ink inside filled Amber badges/chips (note: v2 Board 001 reserves Amber as signal, not primary CTA fill).
+    public static let inkOnAmberCTA = dynamicColor(dark: PocketIonPalette.canvasDark, light: RGB(0xFFFFFF))
+
+    /// Active inverted filter pill background & foreground.
+    public static let pillActiveBackground = dynamicColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.inkLight)
+    public static let pillActiveForeground = dynamicColor(dark: PocketIonPalette.canvasDark, light: RGB(0xFFFFFF))
     public static let pillActiveWhite = pillActiveBackground
-    /// Pure Obsidian Monochrome primary CTA anchor (Porcelain White `#F4F5F6` on Dark, Obsidian Ink `#0B0E17` on Light).
-    public static let monochromeCTABackground = dynamicColor(dark: RGB(0xF4F5F6), light: RGB(0x0B0E17))
-    public static let monochromeCTAForeground = dynamicColor(dark: RGB(0x08090A), light: RGB(0xFFFFFF))
 
-    // MARK: - Semantic Status Palette
-    /// Running (`运行中`) — Ion Blue (`#7DA7FF` dark / `#255CE6` light)
-    public static let statusRunning = dynamicColor(dark: RGB(0x7DA7FF), light: RGB(0x255CE6))
-    /// Needs You / Waiting Approval (`等你处理`) — Warm Amber (`#F2B866` dark / `#B86E00` light)
-    public static let statusWaiting = dynamicColor(dark: RGB(0xF2B866), light: RGB(0xB86E00))
-    /// Done / Diff Additions (`完成`) — Emerald (`#6FD8A6` dark / `#198754` light)
-    public static let statusDone = dynamicColor(dark: RGB(0x6FD8A6), light: RGB(0x198754))
-    /// Merged Pull Request (`已合入`) — GitHub Purple (`#A371F7` dark / `#8250DF` light)
-    public static let statusMerged = dynamicColor(dark: RGB(0xA371F7), light: RGB(0x8250DF))
-    /// Deletions / Destructive — Coral Red (`#F07167` dark / `#CF372E` light)
-    public static let statusError = dynamicColor(dark: RGB(0xF07167), light: RGB(0xCF372E))
+    /// v2 Primary Monochrome CTA anchor (Porcelain `#F4F5F6` on Dark `#08090A`; Ink `#0C0D10` on Light `#FFFFFF`).
+    public static let monochromeCTABackground = dynamicColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.inkLight)
+    public static let monochromeCTAForeground = dynamicColor(dark: PocketIonPalette.canvasDark, light: RGB(0xFFFFFF))
 
-    // MARK: - Ink & Chrome Text Hierarchy
-    public static let inkReading = dynamicColor(dark: RGB(0xF4F5F6), light: RGB(0x0B0E17))
-    public static let inkLabel = dynamicColor(dark: RGB(0xD2D4D8), light: RGB(0x222836))
-    public static let inkSecondary = dynamicColor(dark: RGB(0x8B8D93), light: RGB(0x525B6E))
-    public static let inkMuted = dynamicColor(dark: RGB(0x606268), light: RGB(0x6E778C))
-    public static let textPrimary = dynamicColor(dark: RGB(0xF4F5F6), light: RGB(0x0B0E17))
-    public static let textBody = dynamicColor(dark: RGB(0xD4D6DA), light: RGB(0x252B39))
-    public static let textSecondary = dynamicColor(dark: RGB(0x8B8D93), light: RGB(0x525B6E))
-    public static let textMuted = dynamicColor(dark: RGB(0x72747A), light: RGB(0x667085))
+    // MARK: - Semantic Status Palette (Board 001 — Swatch & WCAG AA Text Variants)
+
+    /// Running — Ion Blue (`#8EB4FF` dark / `#255CE6` light).
+    public static let statusRunning = PocketIonAccentSlot.ionBlue.swatchColor
+    public static let statusRunningText = PocketIonAccentSlot.ionBlue.textColor
+
+    /// Needs you / Waiting Approval — Warm Amber (`#F2B866` dark / `#C27A0E` light swatch; `#8F5600` light text).
+    public static let statusWaiting = PocketIonAccentSlot.amber.swatchColor
+    public static let statusWaitingText = PocketIonAccentSlot.amber.textColor
+
+    /// Done / Online / Diff Additions — Emerald (`#6FD8A6` dark / `#198754` light swatch; `#157347` light text).
+    public static let statusDone = PocketIonAccentSlot.emerald.swatchColor
+    public static let statusDoneText = PocketIonAccentSlot.emerald.textColor
+
+    /// Merged / Plans / Rules — Violet (`#B794F6` dark / `#7C3AED` light; `#C4A9F8` dark glyph).
+    public static let statusMerged = PocketIonAccentSlot.violet.swatchColor
+    public static let statusMergedText = PocketIonAccentSlot.violet.textColor
+
+    /// Stop / Error / Deletions — Coral (`#F07167` dark / `#CF372E` light swatch; `#F48A81` dark / `#C2352C` light text).
+    public static let statusError = PocketIonAccentSlot.coral.swatchColor
+    public static let statusErrorText = PocketIonAccentSlot.coral.textColor
+
+    // MARK: - Ink & Chrome Text Hierarchy (Board 001 — All WCAG AA ≥ 4.5:1)
+
+    /// Primary ink (`#F4F5F6` dark / `#0C0D10` light — 18:1 contrast).
+    public static let inkReading = dynamicColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.inkLight)
+    /// Reading body ink (`#D4D6DA` dark / `#2A2C31` light).
+    public static let inkLabel = dynamicColor(dark: PocketIonPalette.bodyDark, light: PocketIonPalette.bodyLight)
+    /// Secondary ink (`#8B8D93` dark / `#55585F` light — 5.6:1 / 6.5:1).
+    public static let inkSecondary = dynamicColor(dark: PocketIonPalette.secondaryDark, light: PocketIonPalette.secondaryLight)
+    /// Contrast-fixed muted ink (`#808288` dark / `#686B72` light — ≥ 4.5:1 WCAG AA).
+    public static let inkMuted = dynamicColor(dark: PocketIonPalette.mutedDark, light: PocketIonPalette.mutedLight)
+
+    public static let textPrimary = inkReading
+    public static let textBody = inkLabel
+    public static let textSecondary = inkSecondary
+    public static let textMuted = inkMuted
 
     // MARK: - Extended Adaptive Component Tokens
-    public static let surfaceSelectionTint = dynamicColor(dark: RGB(0x1B1C1E), light: RGB(0xE8F0FF))
-    /// Translucent selection wash for rows/tiles inside grouped sheet cards so selected and sibling cards share one cohesive surface family.
+
+    public static let surfaceSelectionTint = surfaceBubble
     public static let surfaceSheetSelectionWash = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.065),
         light: RGB(0x255CE6, alpha: 0.09)
     )
-    /// Elevated neutral chip/badge/icon-well fill inside grouped sheet cards and popovers (always lighter than dark cards, never inverted darker).
     public static let surfaceSheetChip = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.07),
-        light: RGB(white: 0.0, alpha: 0.055)
+        light: RGB(0x0C0D10, alpha: 0.055)
     )
-    /// Recessed track & elevated active pill tokens for inline segmented controls inside cards/sheets.
     public static let surfaceSegmentedTrack = dynamicColor(
         dark: RGB(white: 0.0, alpha: 0.30),
-        light: RGB(white: 0.0, alpha: 0.06)
+        light: RGB(0x0C0D10, alpha: 0.06)
     )
-    public static let surfaceSegmentedSelection = dynamicColor(dark: RGB(0x27282A), light: RGB(0xFFFFFF))
-    /// Focused floating card surface & subtle rim for active selections sitting directly on a sheet canvas.
-    public static let surfaceSheetFloatingCard = dynamicColor(dark: RGB(0x1C1D1F), light: RGB(0xFFFFFF))
+    public static let surfaceSegmentedSelection = dynamicColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.cardLight)
+    public static let surfaceSheetFloatingCard = dynamicColor(
+        dark: PocketIonPalette.selectedModelCardDark,
+        light: PocketIonPalette.selectedModelCardLight
+    )
     public static let borderSheetFloatingCard = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.11),
-        light: RGB(white: 0.0, alpha: 0.07)
+        dark: RGB(white: 1.0, alpha: 0.14),
+        light: PocketIonPalette.hairlineLight
     )
-    /// Subtle low-contrast tile fill for compact secondary metrics (e.g., 2-column quota cards) on sheets.
     public static let surfaceSheetMutedTile = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.045),
-        light: RGB(white: 0.0, alpha: 0.04)
+        light: RGB(0x0C0D10, alpha: 0.04)
     )
-    /// Flat single-layer thinking-effort / preset segmented strip tokens inside focused floating cards.
     public static let surfaceEffortTrack = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.055),
-        light: RGB(white: 0.0, alpha: 0.05)
+        dark: RGB(white: 0.0, alpha: 0.32),
+        light: RGB(0x0C0D10, alpha: 0.05)
     )
     public static let surfaceEffortSelection = dynamicColor(
         dark: RGB(0x8EB4FF, alpha: 0.20),
@@ -198,16 +300,32 @@ public enum AntigravityTheme {
         light: RGB(0x255CE6, alpha: 0.28)
     )
     public static let inkEffortSelection = dynamicColor(dark: RGB(0xC6DCFF), light: RGB(0x1B49C2))
-    /// Unfilled track for horizontal quota progress bars inside sheets (clearly elevated above `surfaceSheet`).
-    public static let surfaceProgressTrack = dynamicColor(dark: RGB(0x242527), light: RGB(0xD4DDF0))
+
+    /// Unfilled track for step progress bars & quota bars (`#242527` dark / `#E1E3E8` light per Board 002).
+    public static let surfaceProgressTrack = dynamicColor(
+        dark: PocketIonPalette.progressTrackDark,
+        light: PocketIonPalette.progressTrackLight
+    )
+    public static let ringTrack = surfaceProgressTrack
+
+    /// Brand open-ring spinner stroke & track (Board 002 & Board 154).
+    public static let brandRingStroke = dynamicColor(
+        dark: PocketIonPalette.brandRingStrokeDark,
+        light: PocketIonPalette.brandRingStrokeLight
+    )
+    public static let brandRingTrack = dynamicColor(
+        dark: PocketIonPalette.brandRingTrackDark,
+        light: PocketIonPalette.brandRingTrackLight
+    )
+
     public static let surfaceAmberTint = dynamicColor(
         dark: RGB(0xF2B866, alpha: 0.14),
-        light: RGB(0xB86E00, alpha: 0.10)
+        light: RGB(0xC27A0E, alpha: 0.10)
     )
-    public static let surfaceCodeBlock = dynamicColor(dark: RGB(0x0C0D0F), light: RGB(0xEEF2F9))
-    public static let surfaceInlineCode = dynamicColor(dark: RGB(0x1A1B1D), light: RGB(0xE6ECF7))
+    public static let surfaceCodeBlock = surfaceCode
+    public static let surfaceInlineCode = dynamicColor(dark: PocketIonPalette.bubbleDark, light: PocketIonPalette.wellLight)
     public static let inkInlineCode = dynamicColor(dark: RGB(0xE2E4E9), light: RGB(0x1B44A6))
-    public static let surfaceKbd = dynamicColor(dark: RGB(0x202123), light: RGB(0xEAEFF8))
+    public static let surfaceKbd = surfaceWell
     public static let inkMarkHighlight = dynamicColor(dark: RGB(0xFFF3D6), light: RGB(0x4A3000))
     public static let surfaceMarkHighlight = dynamicColor(
         dark: RGB(0xF2B866, alpha: 0.26),
@@ -221,9 +339,13 @@ public enum AntigravityTheme {
         dark: RGB(0xF07167, alpha: 0.14),
         light: RGB(0xCF372E, alpha: 0.12)
     )
-    public static let ringTrack = dynamicColor(dark: RGB(0x242527), light: RGB(0xD8DDE8))
     public static let sheetHandle = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.24),
+        light: RGB(0x0C0D10, alpha: 0.18)
+    )
+    /// Modal sheet scrim overlay (`0.35` dark / `0.18` light per Motion 01).
+    public static let sheetScrimOverlay = dynamicColor(
+        dark: RGB(white: 0.0, alpha: 0.35),
         light: RGB(white: 0.0, alpha: 0.18)
     )
     public static let scrimOverlay = dynamicColor(
@@ -231,55 +353,57 @@ public enum AntigravityTheme {
         light: RGB(white: 0.0, alpha: 0.28)
     )
     public static let glassShadow = dynamicColor(
-        dark: RGB(white: 0.0, alpha: 0.42),
-        light: RGB(white: 0.0, alpha: 0.10)
+        dark: PocketIonPalette.glassShadowDark,
+        light: PocketIonPalette.glassShadowLight
     )
-    public static let surfaceInput = dynamicColor(dark: RGB(0x121315), light: RGB(0xFFFFFF))
-    public static let surfaceBadge = dynamicColor(dark: RGB(0x1D1E20), light: RGB(0xE6ECF6))
-    /// Sleek carbon-circle + matte coral-red square Stop button tokens.
-    public static let composerStopBackground = dynamicColor(dark: RGB(0x1D1E20), light: RGB(0xEAEFF7))
-    public static let composerStopIcon = dynamicColor(dark: RGB(0xE5534B), light: RGB(0xCF372E))
-    public static let composerOuterRim = dynamicColor(
-        dark: RGB(white: 1.0, alpha: 0.055),
-        light: RGB(white: 0.0, alpha: 0.06)
-    )
-    public static let composerUserBubble = dynamicColor(dark: RGB(0x18191B), light: RGB(0xE9EDF5))
+    public static let surfaceInput = dynamicColor(dark: PocketIonPalette.cardDark, light: PocketIonPalette.cardLight)
+    public static let surfaceBadge = surfaceWell
+    /// Stop button well & coral square inside 3-part composer (Board 002).
+    public static let composerStopBackground = surfaceWell
+    public static let composerStopIcon = statusError
+    public static let composerOuterRim = glassControlBorder
+    public static let composerUserBubble = surfaceBubble
 
     // MARK: - Syntax Highlighting Palette (Dark & Light)
-    public static let syntaxComment = dynamicColor(dark: RGB(0x6E768A), light: RGB(0x6A737D))
-    public static let syntaxKeyword = dynamicColor(dark: RGB(0xC594F6), light: RGB(0x8238C8))
-    public static let syntaxString = dynamicColor(dark: RGB(0x7CD6A2), light: RGB(0x177A4A))
-    public static let syntaxNumber = dynamicColor(dark: RGB(0xF2B866), light: RGB(0xB35C00))
-    public static let syntaxType = dynamicColor(dark: RGB(0x8EB4FF), light: RGB(0x1E52CC))
-    public static let syntaxFunction = dynamicColor(dark: RGB(0x7CC7FF), light: RGB(0x0969DA))
-    public static let syntaxProperty = dynamicColor(dark: RGB(0xE6A4B4), light: RGB(0xA6294F))
+
+    public static let syntaxComment = dynamicColor(dark: RGB(0x808288), light: RGB(0x686B72))
+    public static let syntaxKeyword = dynamicColor(dark: PocketIonPalette.violetDarkGlyph, light: PocketIonPalette.violetLight)
+    public static let syntaxString = dynamicColor(dark: PocketIonPalette.emeraldDark, light: PocketIonPalette.emeraldLightText)
+    public static let syntaxNumber = dynamicColor(dark: PocketIonPalette.amberDark, light: PocketIonPalette.amberLightText)
+    public static let syntaxType = dynamicColor(dark: PocketIonPalette.ionBlueDark, light: PocketIonPalette.ionBlueLight)
+    public static let syntaxFunction = dynamicColor(dark: PocketIonPalette.cyanDark, light: PocketIonPalette.cyanLight)
+    public static let syntaxProperty = dynamicColor(dark: PocketIonPalette.coralDarkGlyph, light: PocketIonPalette.coralLightText)
     public static let syntaxPlain = inkLabel
 
     // MARK: - UIKit Dynamic Bridge Helpers (for UINavigationController / TextKit 2 / Share Extension)
+
     #if canImport(UIKit)
     public static var canvasObsidianUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0x090A0D), light: RGB(0xF3F5FA))
+        dynamicUIColor(dark: PocketIonPalette.canvasDark, light: PocketIonPalette.canvasLight)
     }
     public static var accentPeriwinkleUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0x8EB4FF), light: RGB(0x255CE6))
+        dynamicUIColor(dark: PocketIonPalette.ionBlueDark, light: PocketIonPalette.ionBlueLight)
     }
     public static var inkReadingUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0xF4F5F6), light: RGB(0x0B0E17))
+        dynamicUIColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.inkLight)
+    }
+    public static var inkSecondaryUIColor: UIColor {
+        dynamicUIColor(dark: PocketIonPalette.secondaryDark, light: PocketIonPalette.secondaryLight)
     }
     public static var inkInlineCodeUIColor: UIColor {
         dynamicUIColor(dark: RGB(0xE2E4E9), light: RGB(0x1B44A6))
     }
     public static var surfaceInlineCodeUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0x1A1B1D), light: RGB(0xE6ECF7))
+        dynamicUIColor(dark: PocketIonPalette.bubbleDark, light: PocketIonPalette.wellLight)
     }
     public static var borderInlineCodeUIColor: UIColor {
-        dynamicUIColor(dark: RGB(white: 1.0, alpha: 0.08), light: RGB(white: 0.0, alpha: 0.08))
+        dynamicUIColor(dark: PocketIonPalette.hairlineDark, light: PocketIonPalette.hairlineLight)
     }
     public static var surfaceKbdUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0x202123), light: RGB(0xEAEFF8))
+        dynamicUIColor(dark: PocketIonPalette.wellDark, light: PocketIonPalette.wellLight)
     }
     public static var inkKbdUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0xF4F5F6), light: RGB(0x0B0E17))
+        dynamicUIColor(dark: PocketIonPalette.inkDark, light: PocketIonPalette.inkLight)
     }
     public static var inkMarkHighlightUIColor: UIColor {
         dynamicUIColor(dark: RGB(0xFFF3D6), light: RGB(0x4A3000))
@@ -288,44 +412,51 @@ public enum AntigravityTheme {
         dynamicUIColor(dark: RGB(0xF2B866, alpha: 0.26), light: RGB(0xFFE082, alpha: 0.55))
     }
     public static var statusWaitingUIColor: UIColor {
-        dynamicUIColor(dark: RGB(0xF2B866), light: RGB(0xB86E00))
+        dynamicUIColor(dark: PocketIonPalette.amberDark, light: PocketIonPalette.amberLightText)
     }
     public static var subtleBorderUIColor: UIColor {
-        dynamicUIColor(dark: RGB(white: 1.0, alpha: 0.14), light: RGB(white: 0.0, alpha: 0.14))
+        dynamicUIColor(dark: PocketIonPalette.hairlineDark, light: PocketIonPalette.hairlineLight)
     }
     #endif
 
-    // MARK: - HIG Geometry Invariants
-    public static let minTouchTargetPt: CGFloat = 44.0
-    public static let cardCornerRadiusPt: CGFloat = 18.0
-    public static let sheetCornerRadiusPt: CGFloat = 28.0
-    public static let floatingTabBarCornerRadiusPt: CGFloat = 30.0
+    // MARK: - HIG Geometry Invariants (Delegated to PocketIonRadii / PocketIonMetrics)
+
+    public static let minTouchTargetPt: CGFloat = PocketIonMetrics.minTouchTargetPt
+    public static let cardCornerRadiusPt: CGFloat = PocketIonRadii.card
+    public static let sheetCornerRadiusPt: CGFloat = PocketIonRadii.sheet
+    public static let floatingSheetCornerRadiusPt: CGFloat = PocketIonRadii.floatingSheet
+    public static let composerCornerRadiusPt: CGFloat = PocketIonRadii.composer
+    public static let chipCornerRadiusPt: CGFloat = PocketIonRadii.chip
+    public static let floatingTabBarCornerRadiusPt: CGFloat = PocketIonRadii.floatingTabBar
     public static let fabDiameterPt: CGFloat = 56.0
 
-    // MARK: - 5-Tier Semantic Typography
-    public enum TypographyTier {
+    // MARK: - Semantic Typography (Backward-Compatible Bridge to PocketIonTypography)
+
+    public enum TypographyTier: Sendable, Equatable {
         case largeTitle
+        case headline
         case reading
         case evidence
         case process
         case metadata
+        case eyebrow
         case chrome
 
-        public var font: Font {
+        public var v2Style: PocketIonTypography.Style {
             switch self {
-            case .largeTitle:
-                return .system(size: 32, weight: .bold, design: .default)
-            case .reading:
-                return .system(size: 16, weight: .regular, design: .default)
-            case .evidence:
-                return .system(size: 16, weight: .semibold, design: .default)
-            case .process:
-                return .system(size: 14, weight: .regular, design: .default)
-            case .metadata:
-                return .system(size: 13, weight: .medium, design: .monospaced)
-            case .chrome:
-                return .system(size: 14, weight: .semibold, design: .default)
+            case .largeTitle: return .largeTitle
+            case .headline: return .headline
+            case .reading: return .subhead
+            case .evidence: return .calloutSemibold
+            case .process: return .footnote
+            case .metadata: return .mono
+            case .eyebrow: return .footnoteSemibold
+            case .chrome: return .chrome
             }
+        }
+
+        public var font: Font {
+            v2Style.fixedFont
         }
     }
 }
