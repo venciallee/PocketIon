@@ -1,12 +1,15 @@
 import SwiftUI
 import AntigravityData
 
-/// State `UE02_DISPLAY_OPTIONS`: Display Options & Sort Conversations Popover Sheet.
-/// Matches `/home/antigravity/iOS_·_Display_Options.png` 1:1.
+/// State `UE02_DISPLAY_OPTIONS` (Board 022): Display Options modal sheet.
+/// Uses PocketIon v2 glass-nested sheet controls, neutral 40pt header pills,
+/// native-style segmented pills (`Group by`, `Sort by`), and Emerald (`#34C77B`) toggles.
 public struct DisplayOptionsSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isPresentedAsNativeSheet: Bool
     public var onDismiss: (() -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public typealias GroupByOption = DisplayGroupBy
     public typealias ConversationSortField = AntigravityData.ConversationSortField
@@ -19,13 +22,11 @@ public struct DisplayOptionsSheetView: View {
 
         public func localizedTitle(for language: AppLanguage) -> String {
             switch self {
-            case .newestFirst: return language.t("Newest First", "最新优先")
-            case .oldestFirst: return language.t("Oldest First", "最早优先")
+            case .newestFirst: return language.t("Newest", "最新优先")
+            case .oldestFirst: return language.t("Oldest", "最早优先")
             }
         }
     }
-
-    @State private var isSortPopoverPresented: Bool
 
     public init(
         store: AntigravitySessionStore,
@@ -36,9 +37,7 @@ public struct DisplayOptionsSheetView: View {
         self.store = store
         self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
         self.onDismiss = onDismiss
-        _isSortPopoverPresented = State(
-            initialValue: initialSortPopoverPresented ?? (store.isVerificationMode && store.isSortPopoverPresented)
-        )
+        _ = initialSortPopoverPresented
     }
 
     private var lang: AppLanguage {
@@ -53,6 +52,7 @@ public struct DisplayOptionsSheetView: View {
         Binding(
             get: { store.displayOptions.autoPinOnMessage },
             set: { newValue in
+                AntigravityHaptics.selection()
                 store.updateDisplayOptions { $0.autoPinOnMessage = newValue }
             }
         )
@@ -62,6 +62,7 @@ public struct DisplayOptionsSheetView: View {
         Binding(
             get: { store.displayOptions.archivedOnly },
             set: { newValue in
+                AntigravityHaptics.selection()
                 store.updateDisplayOptions { $0.archivedOnly = newValue }
             }
         )
@@ -77,22 +78,26 @@ public struct DisplayOptionsSheetView: View {
 
     private func localizedFilterScope(_ raw: String) -> String {
         switch raw {
-        case "All conversations": return lang.t("All conversations", "全部对话")
+        case "All conversations": return lang.t("All", "全部")
         case "Active only": return lang.t("Active only", "仅进行中")
         default: return raw
         }
     }
 
-
-    private func setSortPopoverPresented(_ presented: Bool) {
-        if store.isVerificationMode {
-            isSortPopoverPresented = presented
-        } else {
-            withAnimation(.easeOut(duration: 0.16)) {
-                isSortPopoverPresented = presented
-            }
+    private func compactSortFieldLabel(_ field: ConversationSortField) -> String {
+        switch field {
+        case .lastUpdated: return lang.t("Updated", "最近更新")
+        case .dateCreated: return lang.t("Created", "创建时间")
+        case .title: return lang.t("Title", "标题")
         }
-        store.isSortPopoverPresented = presented
+    }
+
+    private func compactGroupByLabel(_ option: GroupByOption) -> String {
+        switch option {
+        case .project: return lang.t("Project", "项目")
+        case .host: return lang.t("Host", "主机")
+        case .none: return lang.t("None", "不分组")
+        }
     }
 
     public var body: some View {
@@ -101,94 +106,47 @@ public struct DisplayOptionsSheetView: View {
                 nativeLiquidGlassSheetBody
             } else {
                 ZStack(alignment: .bottom) {
-                    // Dimmed Sidebar Projects backdrop matching UE02 reference composition (`ios-display-options.png`)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(lang.t("Projects", "项目"))
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary.opacity(0.45))
-                            .padding(.leading, 18)
-                            .padding(.top, 56)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(
-                        ZStack {
-                            AntigravityTheme.canvasObsidian
-                            AntigravityTheme.scrimOverlay
-                        }
+                    AntigravityTheme.canvasObsidian
+                        .overlay(AntigravityTheme.sheetScrimOverlay)
                         .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { onDismiss?() }
+
+                    VStack(spacing: PocketIonSpacing.s12) {
+                        Capsule()
+                            .fill(AntigravityTheme.sheetHandle)
+                            .frame(width: 36, height: 5)
+                            .padding(.top, PocketIonSpacing.s10)
+
+                        sheetHeaderBar
+
+                        sheetSectionsContent
+                            .padding(.horizontal, PocketIonSpacing.s16)
+                            .padding(.bottom, PocketIonSpacing.s24)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: PocketIonRadii.sheet,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: PocketIonRadii.sheet,
+                            style: .continuous
+                        )
+                        .fill(AntigravityTheme.surfaceSheet)
                     )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if isSortPopoverPresented {
-                            setSortPopoverPresented(false)
-                        } else {
-                            onDismiss?()
-                        }
-                    }
-
-                    // Bottom Sheet Surface
-                    ZStack(alignment: .topTrailing) {
-                        VStack(spacing: 12) {
-                            Capsule()
-                                .fill(AntigravityTheme.sheetHandle)
-                                .frame(width: 38, height: 5)
-                                .padding(.top, 10)
-
-                            sheetHeaderBar
-
-                            VStack(spacing: 12) {
-                                groupingAndSortingCard
-                                filterAndDisplayCard
-                                togglesCard
-                                markAllAsReadCard
-                            }
-                            .padding(.horizontal, 16)
-
-                            Spacer(minLength: 10)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .background(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 28,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: 28,
-                                style: .continuous
-                            )
-                            .fill(AntigravityTheme.surfaceSheet)
+                    .overlay(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: PocketIonRadii.sheet,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: PocketIonRadii.sheet,
+                            style: .continuous
                         )
-                        .overlay(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 28,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: 28,
-                                style: .continuous
-                            )
-                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                        )
-
-                        // Transparent full-sheet dismiss scrim + floating Sort Popover Menu anchored below "Sort Conversations"
-                        if isSortPopoverPresented {
-                            Color.black.opacity(0.001)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    setSortPopoverPresented(false)
-                                }
-                                .accessibilityIdentifier("sort-popover-dismiss-scrim")
-
-                            sortPopoverMenu
-                                .padding(.top, 180)
-                                .padding(.trailing, 24)
-                                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
-                        }
-                    }
-                    .padding(.top, 108)
+                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                    )
                     .ignoresSafeArea(edges: .bottom)
                 }
-                .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
             }
         }
         .onDisappear {
@@ -199,390 +157,231 @@ public struct DisplayOptionsSheetView: View {
     }
 
     private var nativeLiquidGlassSheetBody: some View {
-        ZStack(alignment: .topTrailing) {
-            VStack(spacing: 0) {
-                sheetHeaderBar
-                    .padding(.top, 16)
-                    .padding(.bottom, 10)
+        VStack(spacing: 0) {
+            sheetHeaderBar
+                .padding(.top, PocketIonSpacing.s14)
+                .padding(.bottom, PocketIonSpacing.s12)
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 14) {
-                        groupingAndSortingCard
-                        filterAndDisplayCard
-                        togglesCard
-                        markAllAsReadCard
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 28)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .antigravitySoftVerticalScrollEdges()
+            ScrollView(.vertical, showsIndicators: false) {
+                sheetSectionsContent
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s4)
+                    .padding(.bottom, PocketIonSpacing.s28)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-            if isSortPopoverPresented {
-                Color.black.opacity(0.001)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        setSortPopoverPresented(false)
-                    }
-                    .accessibilityIdentifier("sort-popover-dismiss-scrim")
-
-                sortPopoverMenu
-                    .padding(.top, 168)
-                    .padding(.trailing, 20)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
-            }
+            .antigravitySoftVerticalScrollEdges()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
     }
 
-    // MARK: - Header Bar (Reset / Display Options / Done)
+    // MARK: - Header Bar (Board 022: neutral 40pt glass-nested Reset & Done pills)
 
     private var sheetHeaderBar: some View {
-        ZStack {
-            Text(lang.t("Display Options", "显示选项"))
-                .font(.system(size: 17.5, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.textPrimary)
-
-            AntigravityGlassEffectGroup(spacing: 8) {
-                HStack {
-                    if isPresentedAsNativeSheet {
-                        AntigravityGlassCapsuleButton(
-                            title: lang.t("Reset", "重置"),
-                            foregroundColor: AntigravityTheme.textSecondary,
-                            accessibilityIdentifier: "sheet-reset-btn"
-                        ) {
-                            setSortPopoverPresented(false)
-                            store.resetDisplayOptions()
-                        }
-                    } else {
-                        Button {
-                            setSortPopoverPresented(false)
-                            store.resetDisplayOptions()
-                        } label: {
-                            Text(lang.t("Reset", "重置"))
-                                .font(.system(size: 16.5, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
-                                .frame(minWidth: 56, minHeight: AntigravityTheme.minTouchTargetPt, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("sheet-reset-btn")
-                    }
-
-                    Spacer()
-
-                    if isPresentedAsNativeSheet {
-                        AntigravityGlassCapsuleButton(
-                            title: lang.t("Done", "完成"),
-                            foregroundColor: AntigravityTheme.accentPeriwinkle,
-                            accessibilityIdentifier: "sheet-done-btn"
-                        ) {
-                            setSortPopoverPresented(false)
-                            onDismiss?()
-                        }
-                    } else {
-                        Button {
-                            setSortPopoverPresented(false)
-                            onDismiss?()
-                        } label: {
-                            Text(lang.t("Done", "完成"))
-                                .font(.system(size: 16.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                .frame(minWidth: 56, minHeight: AntigravityTheme.minTouchTargetPt, alignment: .trailing)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("sheet-done-btn")
-                    }
+        PocketIonSheetHeaderBar(
+            title: lang.t("Display options", "显示选项"),
+            horizontalPadding: PocketIonSpacing.s16,
+            leading: {
+                PocketIonSheetNestedPillButton(
+                    lang.t("Reset", "重置"),
+                    foregroundColor: AntigravityTheme.inkSecondary,
+                    height: 40,
+                    accessibilityIdentifier: "sheet-reset-btn"
+                ) {
+                    store.resetDisplayOptions()
+                }
+            },
+            trailing: {
+                PocketIonSheetNestedPillButton(
+                    lang.t("Done", "完成"),
+                    foregroundColor: AntigravityTheme.inkReading,
+                    height: 40,
+                    accessibilityIdentifier: "sheet-done-btn"
+                ) {
+                    onDismiss?()
                 }
             }
-        }
-        .padding(.horizontal, 16)
+        )
     }
 
-    // MARK: - Card 1: Group By / Sort Conversations / Sort Projects
+    // MARK: - Sections
 
-    private var groupingAndSortingCard: some View {
-        VStack(spacing: 0) {
-            Button {
-                let all = GroupByOption.allCases
-                if let idx = all.firstIndex(of: store.displayOptions.groupBy) {
-                    let next = all[(idx + 1) % all.count]
+    private var sheetSectionsContent: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                PocketIonSectionEyebrow(lang.t("Group by", "分组方式"))
+
+                segmentedControl(
+                    options: GroupByOption.allCases,
+                    selected: store.displayOptions.groupBy,
+                    label: { compactGroupByLabel($0) },
+                    accessibilityId: { "group-opt-\($0.rawValue.lowercased())" }
+                ) { next in
                     store.updateDisplayOptions { $0.groupBy = next }
                 }
-            } label: {
-                HStack {
-                    Text(lang.t("Group By", "分组方式"))
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Text(store.displayOptions.groupBy.localizedTitle(for: lang))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+                .accessibilityIdentifier("row-group-by")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("row-group-by")
 
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
-
-            Button {
-                setSortPopoverPresented(!isSortPopoverPresented)
-            } label: {
-                HStack {
-                    Text(lang.t("Sort Conversations", "对话排序"))
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Text(store.displayOptions.sortBy.localizedTitle(for: lang))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                PocketIonSectionEyebrow(lang.t("Sort by", "排序方式")) {
+                    Button {
+                        AntigravityHaptics.selection()
+                        store.updateDisplayOptions { $0.newestFirst.toggle() }
+                    } label: {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            Image(systemName: store.displayOptions.newestFirst ? "arrow.down" : "arrow.up")
+                                .font(.system(size: PocketIonMetrics.IconSize.inline - 2, weight: .semibold))
+                            Text(currentSortDirection.localizedTitle(for: lang))
+                                .pocketIonFont(.caption1, maxPointSize: 14)
+                        }
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .padding(.horizontal, PocketIonSpacing.s10)
+                        .frame(height: 28)
+                        .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+                        .contentShape(Capsule())
                     }
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.80))
+                    .accessibilityIdentifier(store.displayOptions.newestFirst ? "sort-dir-newest" : "sort-dir-oldest")
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
-                .background(isSortPopoverPresented ? AntigravityTheme.textPrimary.opacity(0.05) : Color.clear)
-                .contentShape(Rectangle())
+
+                segmentedControl(
+                    options: ConversationSortField.allCases,
+                    selected: store.displayOptions.sortBy,
+                    label: { compactSortFieldLabel($0) },
+                    accessibilityId: { "sort-opt-\($0.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))" }
+                ) { next in
+                    store.updateDisplayOptions { $0.sortBy = next }
+                }
+                .accessibilityIdentifier("row-sort-conversations")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("row-sort-conversations")
 
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                PocketIonSectionEyebrow(lang.t("Options", "选项"))
 
-            Button {
-                let nextOrder = (store.displayOptions.sortProjectsOrder == "Custom Order") ? "Alphabetical" : "Custom Order"
-                store.updateDisplayOptions { $0.sortProjectsOrder = nextOrder }
-            } label: {
-                HStack {
-                    Text(lang.t("Sort Projects", "项目排序"))
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Text(localizedSortProjectsOrder(store.displayOptions.sortProjectsOrder))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
+                PocketIonSheetNestedCard {
+                    PocketIonListRow(
+                        leading: .badge(systemName: "pin.fill", slot: .neutral),
+                        title: lang.t("Auto pin", "自动置顶"),
+                        subtitle: lang.t("Pin when you send a message", "发送消息后自动置顶")
+                    ) {
+                        Toggle("", isOn: autoPinBinding)
+                            .labelsHidden()
+                            .tint(AntigravityTheme.switchOn)
+                            .accessibilityIdentifier("toggle-auto-pin")
                     }
+
+                    PocketIonInsetDivider()
+
+                    PocketIonListRow(
+                        leading: .badge(systemName: "archivebox.fill", slot: .neutral),
+                        title: lang.t("Archived only", "仅显示已归档"),
+                        subtitle: lang.t("Show archived conversations", "只展示已归档的对话")
+                    ) {
+                        Toggle("", isOn: archivedOnlyBinding)
+                            .labelsHidden()
+                            .tint(AntigravityTheme.switchOn)
+                            .accessibilityIdentifier("toggle-archived-only")
+                    }
+
+                    PocketIonInsetDivider()
+
+                    Button {
+                        AntigravityHaptics.selection()
+                        let nextOrder = (store.displayOptions.sortProjectsOrder == "Custom Order")
+                            ? "Alphabetical"
+                            : "Custom Order"
+                        store.updateDisplayOptions { $0.sortProjectsOrder = nextOrder }
+                    } label: {
+                        PocketIonListRow(
+                            leading: .badge(systemName: "arrow.up.arrow.down", slot: .neutral),
+                            title: lang.t("Sort projects", "项目排序"),
+                            trailingValue: localizedSortProjectsOrder(store.displayOptions.sortProjectsOrder),
+                            showsChevron: true
+                        )
+                    }
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                    .accessibilityIdentifier("row-sort-projects")
+
+                    PocketIonInsetDivider()
+
+                    Button {
+                        AntigravityHaptics.selection()
+                        let nextFilter = (store.displayOptions.filterScopeLabel == "All conversations")
+                            ? "Active only"
+                            : "All conversations"
+                        store.updateDisplayOptions { $0.filterScopeLabel = nextFilter }
+                    } label: {
+                        PocketIonListRow(
+                            leading: .badge(systemName: "line.3.horizontal.decrease", slot: .neutral),
+                            title: lang.t("Filter", "筛选"),
+                            trailingValue: localizedFilterScope(store.displayOptions.filterScopeLabel),
+                            showsChevron: true
+                        )
+                    }
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                    .accessibilityIdentifier("row-filter-scope")
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("row-sort-projects")
+
+            PocketIonSheetNestedCard {
+                Button {
+                    AntigravityHaptics.selection()
+                    store.markAllConversationsAsRead()
+                } label: {
+                    PocketIonListRow(
+                        leading: .badge(systemName: "checkmark.circle.fill", slot: .emerald),
+                        title: lang.t("Mark all as read", "全部标为已读"),
+                        trailingValue: lang.t("\(store.unreadCount) unread", "\(store.unreadCount) 条未读")
+                    )
+                }
+                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
+                .accessibilityIdentifier("btn-mark-all-read")
+            }
         }
-        .antigravityGlassSheetCard(cornerRadius: 18)
     }
 
-    // MARK: - Card 2: Filter / Display
+    // MARK: - Glass-Nested Segmented Control (Board 022)
 
-    private var filterAndDisplayCard: some View {
-        VStack(spacing: 0) {
-            Button {
-                let nextFilter = (store.displayOptions.filterScopeLabel == "All conversations")
-                    ? "Active only"
-                    : "All conversations"
-                store.updateDisplayOptions { $0.filterScopeLabel = nextFilter }
-            } label: {
-                HStack {
-                    Text(lang.t("Filter", "筛选"))
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Text(localizedFilterScope(store.displayOptions.filterScopeLabel))
-                            .font(.system(size: 15.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.textMuted)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("row-filter-scope")
-        }
-        .antigravityGlassSheetCard(cornerRadius: 18)
-    }
-
-    // MARK: - Card 3: Auto Pin & Archived Only Toggles
-
-    private var togglesCard: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
+    private func segmentedControl<Option: Hashable>(
+        options: [Option],
+        selected: Option,
+        label: @escaping (Option) -> String,
+        accessibilityId: @escaping (Option) -> String,
+        onSelect: @escaping (Option) -> Void
+    ) -> some View {
+        HStack(spacing: PocketIonSpacing.s4) {
+            ForEach(options, id: \.self) { option in
+                let isSelected = (option == selected)
                 Button {
-                    store.updateDisplayOptions { $0.autoPinOnMessage.toggle() }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(lang.t("Auto Pin", "自动置顶"))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textPrimary)
-                        Text(lang.t("Pin a conversation when you message it", "发送消息后自动置顶该对话"))
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .lineLimit(1)
+                    guard !isSelected else { return }
+                    AntigravityHaptics.selection()
+                    withAnimation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion)) {
+                        onSelect(option)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                    .contentShape(Rectangle())
+                } label: {
+                    Text(label(option))
+                        .pocketIonFont(.chrome, maxPointSize: 16)
+                        .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(AntigravityTheme.surfaceBubble)
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(AntigravityTheme.glassControlBorder, lineWidth: 1)
+                                    )
+                            }
+                        }
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("toggle-auto-pin")
-
-                Spacer()
-
-                Toggle("", isOn: autoPinBinding)
-                    .labelsHidden()
-                    .tint(AntigravityTheme.accentPeriwinkle)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 60)
-
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
-
-            HStack(spacing: 12) {
-                Button {
-                    store.updateDisplayOptions { $0.archivedOnly.toggle() }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(lang.t("Archived Only", "仅显示已归档"))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textPrimary)
-                        Text(lang.t("Show only archived conversations", "只展示已归档的对话"))
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("toggle-archived-only")
-
-                Spacer()
-
-                Toggle("", isOn: archivedOnlyBinding)
-                    .labelsHidden()
-                    .tint(AntigravityTheme.accentPeriwinkle)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 60)
-        }
-        .antigravityGlassSheetCard(cornerRadius: 18)
-    }
-
-    // MARK: - Card 4: Mark All as Read
-
-    private var markAllAsReadCard: some View {
-        Button {
-            store.markAllConversationsAsRead()
-        } label: {
-            HStack {
-                Text(lang.t("Mark All as Read", "全部标为已读"))
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                Spacer()
-                Text(lang.t("\(store.unreadCount) unread", "\(store.unreadCount) 条未读"))
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 52)
-            .antigravityGlassSheetCard(cornerRadius: 18)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("btn-mark-all-read")
-    }
-
-    // MARK: - Sort Popover Menu
-
-    private var sortPopoverMenu: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(ConversationSortField.allCases.enumerated()), id: \.element.id) { index, field in
-                Button {
-                    store.updateDisplayOptions { $0.sortBy = field }
-                    setSortPopoverPresented(false)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(store.displayOptions.sortBy == field ? AntigravityTheme.textPrimary : Color.clear)
-                            .frame(width: 16)
-                        Text(field.localizedTitle(for: lang))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textPrimary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("sort-opt-\(field.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))")
-
-                if index < ConversationSortField.allCases.count - 1 {
-                    Divider()
-                        .overlay(AntigravityTheme.subtleDivider)
-                }
-            }
-
-            Rectangle()
-                .fill(AntigravityTheme.surfaceElevated)
-                .frame(height: 7)
-
-            ForEach(Array(SortOrderDirection.allCases.enumerated()), id: \.element.id) { index, direction in
-                Button {
-                    store.updateDisplayOptions { $0.newestFirst = (direction == .newestFirst) }
-                    setSortPopoverPresented(false)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(currentSortDirection == direction ? AntigravityTheme.textPrimary : Color.clear)
-                            .frame(width: 16)
-                        Text(direction.localizedTitle(for: lang))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textPrimary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(direction == .newestFirst ? "sort-dir-newest" : "sort-dir-oldest")
-
-                if index < SortOrderDirection.allCases.count - 1 {
-                    Divider()
-                        .overlay(AntigravityTheme.subtleDivider)
-                }
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier(accessibilityId(option))
             }
         }
-        .frame(width: 236)
-        .antigravityLiquidGlassPopover(cornerRadius: 20)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sort-popover-menu")
+        .padding(PocketIonSpacing.s4)
+        .pocketIonGlassNestedSurface(.sheetNestedGroup, in: Capsule())
     }
 }

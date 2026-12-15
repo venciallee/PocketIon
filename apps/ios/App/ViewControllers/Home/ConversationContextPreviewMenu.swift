@@ -4,9 +4,162 @@ import AntigravityData
 import UIKit
 #endif
 
-/// State `UE03_CONTEXT_MENU_PIN`: Long-Press Rich Context Preview Menu & Swipe Pin/Archive Shortcut.
-/// Aligned with Antigravity Browser's sidebar conversation context menu (`Rename`, `Pin This Conversation`,
-/// `Pin Entire Project`, `Mark Unread`, `Copy >`, `Stop`, `Archive`, `Delete`).
+/// Builds a client-side Markdown summary for a conversation without issuing additional RPCs.
+enum ConversationSummaryExportBuilder {
+    @MainActor
+    static func markdown(
+        for summary: CascadeSummary?,
+        fallbackTitle: String,
+        projectName: String?,
+        language: AppLanguage,
+        store: AntigravitySessionStore
+    ) -> String {
+        let title = summary.map { store.displayTitle(for: $0) } ?? fallbackTitle
+        var lines: [String] = ["# \(title)"]
+
+        var meta: [String] = []
+        if let projectName, !projectName.isEmpty {
+            meta.append(language.t("Project: \(projectName)", "项目：\(projectName)"))
+        }
+        if let summary {
+            let statusText: String = {
+                switch summary.status {
+                case .waiting: return language.t("Needs you", "待你处理")
+                case .inProgress, .pending: return language.t("Running", "运行中")
+                case .done: return language.t("Done", "已完成")
+                case .error: return language.t("Error", "出错")
+                default: return language.t("Idle", "空闲")
+                }
+            }()
+            meta.append(language.t("Status: \(statusText)", "状态：\(statusText)"))
+            if !summary.modelLabel.isEmpty {
+                meta.append(language.t("Model: \(summary.modelLabel)", "模型：\(summary.modelLabel)"))
+            }
+            if !summary.branchName.isEmpty {
+                meta.append(language.t("Branch: `\(summary.branchName)`", "分支：`\(summary.branchName)`"))
+            }
+            if summary.totalAdditions > 0 || summary.totalDeletions > 0 {
+                meta.append(language.t("Diff: +\(summary.totalAdditions) -\(summary.totalDeletions)", "变更：+\(summary.totalAdditions) -\(summary.totalDeletions)"))
+            }
+        }
+        if !meta.isEmpty {
+            lines.append("")
+            lines.append(meta.joined(separator: " · "))
+        }
+
+        if let summary {
+            if let pending = summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pending.isEmpty {
+                lines.append("")
+                lines.append("## \(language.t("Pending Action", "待确认操作"))")
+                lines.append(pending)
+            }
+            if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                lines.append("")
+                lines.append("## \(language.t("Latest Summary", "最新摘要"))")
+                lines.append(preview)
+            } else if !summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines.append("")
+                lines.append(summary.statusSubtitle)
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    #if canImport(UIKit)
+    @MainActor
+    static func presentShareSheet(markdown: String) {
+        guard let windowScene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let rootVC = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+            ?? windowScene.windows.first?.rootViewController else {
+            UIPasteboard.general.string = markdown
+            return
+        }
+        var presenter = rootVC
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        let activity = UIActivityViewController(activityItems: [markdown], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(
+                x: presenter.view.bounds.midX,
+                y: presenter.view.bounds.midY,
+                width: 1,
+                height: 1
+            )
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(activity, animated: true)
+    }
+    #endif
+}
+
+/// Reusable Board 023 Conversation Context Preview Card (`r=24pt`, `surfaceCard`,
+/// `34×28` leading brand monochrome mark + status dot, `16pt semibold` title,
+/// `13pt` metadata subtitle, and concise body excerpt).
+struct ConversationContextPreviewCardView: View {
+    let title: String
+    let metadataLine: String
+    let excerpt: String?
+    let statusDotColor: Color?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+            HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
+                AntigravityBrandMonochromeMark(
+                    tint: AntigravityTheme.inkReading,
+                    size: 22,
+                    statusDotColor: statusDotColor
+                )
+                .frame(
+                    width: PocketIonSpacing.rowLeadSlotWidth,
+                    height: PocketIonSpacing.rowLeadSlotHeight,
+                    alignment: .center
+                )
+
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                    Text(title)
+                        .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(2)
+
+                    if !metadataLine.isEmpty {
+                        Text(metadataLine)
+                            .pocketIonFont(.footnote, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let excerpt, !excerpt.isEmpty {
+                Text(excerpt)
+                    .pocketIonFont(.subhead, maxPointSize: 18)
+                    .lineSpacing(3)
+                    .foregroundStyle(AntigravityTheme.inkLabel)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(PocketIonSpacing.s16)
+        .background(
+            RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous)
+                .fill(AntigravityTheme.surfaceCard)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: PocketIonRadii.menu, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+        )
+        .accessibilityIdentifier("context-preview-card")
+    }
+}
+
+/// State `UE03_CONTEXT_MENU_PIN` (Board 023): Long-Press Rich Context Preview & Glass Action Menu.
 public struct ConversationContextPreviewMenu: View {
     @Bindable public var store: AntigravitySessionStore
     public var targetCascadeId: String
@@ -14,9 +167,7 @@ public struct ConversationContextPreviewMenu: View {
 
     @State private var isRenameAlertPresented: Bool = false
     @State private var renameDraftTitle: String = ""
-    @State private var isDeleteAlertPresented: Bool = false
-    @State private var swipeTargetPinned: Bool = false
-    @State private var swipeTargetArchived: Bool = false
+    @State private var isDeleteConfirmPresented: Bool = false
 
     public init(
         store: AntigravitySessionStore,
@@ -40,13 +191,11 @@ public struct ConversationContextPreviewMenu: View {
         if let summary = targetSummary {
             return store.displayTitle(for: summary)
         }
-        return "Fix flaky TestSettlementBatch"
+        return lang.t("Conversation", "对话")
     }
 
     private var targetProject: ProjectWorkspace? {
-        guard let summary = targetSummary else {
-            return store.projects.first(where: { $0.id == "ledger-svc" })
-        }
+        guard let summary = targetSummary else { return nil }
         let summaryIsCloud = store.isSummaryCloudRuntime(summary)
         return store.projects.first(where: { proj in
             !proj.isNoProject
@@ -57,11 +206,6 @@ public struct ConversationContextPreviewMenu: View {
 
     private var isPinned: Bool {
         targetSummary?.isPinned ?? false
-    }
-
-    private var isProjectPinned: Bool {
-        guard let proj = targetProject else { return false }
-        return store.isProjectPinned(proj.id)
     }
 
     private var isUnread: Bool {
@@ -77,43 +221,100 @@ public struct ConversationContextPreviewMenu: View {
         return status == .inProgress || status == .pending || status == .waiting
     }
 
-    private func copyText(_ value: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        #if canImport(UIKit)
-        UIPasteboard.general.string = trimmed
-        #endif
+    private var previewStatusDotColor: Color? {
+        guard let summary = targetSummary else { return nil }
+        switch summary.status {
+        case .waiting:
+            return PocketIonAccentSlot.amber.swatchColor
+        case .inProgress, .pending:
+            return PocketIonAccentSlot.ionBlue.swatchColor
+        case .error:
+            return PocketIonAccentSlot.coral.swatchColor
+        default:
+            return summary.isUnread ? PocketIonAccentSlot.emerald.swatchColor : nil
+        }
+    }
+
+    private var previewMetadataLine: String {
+        var parts: [String] = []
+        if let project = targetProject {
+            parts.append(project.name)
+        } else if let slug = targetSummary?.projectSlug,
+                  !slug.isEmpty,
+                  !AntigravityCloudDetector.isExplicitNoProjectSelection(slug) {
+            parts.append(slug)
+        }
+        if let summary = targetSummary {
+            switch summary.status {
+            case .waiting:
+                parts.append(lang.t("Needs you", "待你处理"))
+            case .inProgress, .pending:
+                parts.append(lang.t("Running", "运行中"))
+            case .error:
+                parts.append(lang.t("Error", "出错"))
+            default:
+                if !summary.modelLabel.isEmpty {
+                    parts.append(summary.modelLabel)
+                }
+            }
+            let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
+            if !rel.isEmpty {
+                parts.append(rel)
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var previewExcerpt: String? {
+        guard let summary = targetSummary else { return nil }
+        if let preview = summary.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !preview.isEmpty {
+            return preview
+        }
+        if let pending = summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !pending.isEmpty {
+            return pending
+        }
+        let subtitle = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return subtitle.isEmpty ? nil : subtitle
+    }
+
+    private var exportMarkdown: String {
+        ConversationSummaryExportBuilder.markdown(
+            for: targetSummary,
+            fallbackTitle: targetTitle,
+            projectName: targetProject?.name,
+            language: lang,
+            store: store
+        )
     }
 
     public var body: some View {
         ZStack(alignment: .topLeading) {
-            // Soft ambient blurred glow matching UE03 backdrop
-            AntigravityTheme.canvasObsidian
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(AntigravityTheme.sheetScrimOverlay)
                 .ignoresSafeArea()
-                .overlay(alignment: .topLeading) {
-                    Ellipse()
-                        .fill(AntigravityTheme.glassHairline)
-                        .frame(width: 140, height: 42)
-                        .blur(radius: 20)
-                        .offset(x: 20, y: 58)
+                .contentShape(Rectangle())
+                .onTapGesture { onDismiss?() }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                    ConversationContextPreviewCardView(
+                        title: targetTitle,
+                        metadataLine: previewMetadataLine,
+                        excerpt: previewExcerpt,
+                        statusDotColor: previewStatusDotColor
+                    )
+
+                    contextActionMenuCard
                 }
-
-            VStack(alignment: .leading, spacing: 12) {
-                Spacer()
-                    .frame(height: 36)
-
-                richPreviewCard
-
-                contextActionMenuCard
-
-                swipeShortcutPreviewSection
-
-                Spacer(minLength: 8)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s24)
+                .padding(.bottom, PocketIonSpacing.s24)
             }
-            .padding(.horizontal, 16)
         }
-        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-        .alert(lang.t("Rename Conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
+        .alert(lang.t("Rename conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
             TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
             Button(lang.t("Cancel", "取消"), role: .cancel) {}
             Button(lang.t("Save", "保存")) {
@@ -125,122 +326,42 @@ public struct ConversationContextPreviewMenu: View {
             }
             .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert(lang.t("Delete Conversation?", "删除此会话？"), isPresented: $isDeleteAlertPresented) {
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
-            Button(lang.t("Delete", "删除"), role: .destructive) {
+        .pocketIonConfirmDialog(
+            isPresented: $isDeleteConfirmPresented,
+            title: lang.t("Delete conversation?", "删除此会话？"),
+            message: lang.t(
+                "\"\(targetTitle)\" will be permanently deleted.",
+                "“\(targetTitle)”将被永久删除，无法恢复。"
+            ),
+            confirmTitle: lang.t("Delete", "删除"),
+            confirmRole: .destructive,
+            cancelTitle: lang.t("Cancel", "取消"),
+            onConfirm: {
                 store.deleteCascade(targetCascadeId)
                 onDismiss?()
             }
-        } message: {
-            Text(
-                lang.t(
-                    "\"\(targetTitle)\" will be permanently deleted.",
-                    "“\(targetTitle)”将被永久删除，无法恢复。"
-                )
-            )
-        }
+        )
     }
 
-    // MARK: - 1. Rich Long-Press Preview Card
-
-    private var richPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(AntigravityTheme.statusWaiting.opacity(0.22))
-                        .frame(width: 20, height: 20)
-                    Circle()
-                        .fill(AntigravityTheme.statusWaiting)
-                        .frame(width: 9.5, height: 9.5)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(targetTitle)
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                    Text("ledger-svc · Gemini 4 Neon · 8m")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                }
-
-                Spacer()
-            }
-
-            Text("The flake comes from a shared fake clock across parallel subtests in settlement_test.go. I wrote a plan to isolate it per test — review it before I change anything?")
-                .font(.system(size: 15, weight: .regular))
-                .lineSpacing(3.5)
-                .foregroundStyle(AntigravityTheme.textBody)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button {
-                    onDismiss?()
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textBody)
-                        Text(lang.t("Implementation Plan", "实施计划"))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textPrimary)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-                    .background(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(AntigravityTheme.surfaceBadge)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chip-implementation-plan")
-
-                Button {
-                    onDismiss?()
-                } label: {
-                    Text(lang.t("Awaiting review", "等待审查"))
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.statusWaiting)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(AntigravityTheme.surfaceAmberTint)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.24), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chip-awaiting-review")
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
-        .accessibilityIdentifier("context-preview-card")
-    }
-
-    // MARK: - 2. Antigravity Browser-Aligned Context Menu
+    // MARK: - Board 023 Floating Glass Context Menu (250pt, r=22pt, 46pt rows, trailing icons)
 
     private var contextActionMenuCard: some View {
-        let hasNamedProject = targetProject != nil
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            menuRowButton(
+                title: isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶"),
+                symbol: isPinned ? "pin.slash" : "pin",
+                isDestructive: false,
+                accessibilityId: "menu-action-pin"
+            ) {
+                store.togglePinCascade(targetCascadeId)
+                onDismiss?()
+            }
+
+            hairline
+
             menuRowButton(
                 title: lang.t("Rename", "重命名"),
                 symbol: "pencil",
-                isHighlighted: false,
                 isDestructive: false,
                 accessibilityId: "menu-action-rename"
             ) {
@@ -248,110 +369,58 @@ public struct ConversationContextPreviewMenu: View {
                 isRenameAlertPresented = true
             }
 
-            Divider().overlay(AntigravityTheme.subtleDivider)
+            hairline
 
             menuRowButton(
-                title: hasNamedProject
-                    ? (isPinned ? lang.t("Unpin This Conversation", "取消置顶此会话") : lang.t("Pin This Conversation", "置顶此会话"))
-                    : (isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶")),
-                symbol: isPinned ? "pin.slash" : "pin",
-                isHighlighted: true,
-                isDestructive: false,
-                accessibilityId: "menu-action-pin"
-            ) {
-                store.togglePinCascade(targetCascadeId)
-            }
-
-            if let proj = targetProject {
-                Divider().overlay(AntigravityTheme.subtleDivider)
-
-                menuRowButton(
-                    title: isProjectPinned ? lang.t("Unpin Project", "取消置顶项目") : lang.t("Pin Entire Project", "置顶整个项目"),
-                    symbol: isProjectPinned ? "pin.slash" : "pin",
-                    isHighlighted: false,
-                    isDestructive: false,
-                    accessibilityId: "menu-action-pin-project"
-                ) {
-                    store.toggleProjectPinnedPersisted(proj.id)
-                }
-            }
-
-            Divider().overlay(AntigravityTheme.subtleDivider)
-
-            menuRowButton(
-                title: isUnread ? lang.t("Mark Read", "标为已读") : lang.t("Mark Unread", "标为未读"),
+                title: isUnread ? lang.t("Mark as read", "标为已读") : lang.t("Mark as unread", "标为未读"),
                 symbol: "circle.inset.filled",
-                isHighlighted: false,
                 isDestructive: false,
                 accessibilityId: "menu-action-unread"
             ) {
                 store.toggleUnreadCascade(targetCascadeId)
+                onDismiss?()
             }
 
-            Rectangle()
-                .fill(AntigravityTheme.surfaceElevated)
-                .frame(height: 6)
+            hairline
 
-            Menu {
-                Button {
-                    copyText(targetTitle)
-                    onDismiss?()
-                } label: {
-                    Label(lang.t("Conversation Name", "会话名称"), systemImage: "text.quote")
-                }
-                Button {
-                    copyText(targetCascadeId)
-                    onDismiss?()
-                } label: {
-                    Label(lang.t("Conversation ID", "会话 ID"), systemImage: "number")
-                }
-                if let proj = targetProject {
-                    Button {
-                        copyText(proj.name)
-                        onDismiss?()
-                    } label: {
-                        Label(lang.t("Project Name", "项目名称"), systemImage: "folder")
-                    }
-                }
-            } label: {
-                HStack {
-                    Text(lang.t("Copy", "复制"))
-                        .font(.system(size: 15.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
+            ShareLink(item: exportMarkdown) {
+                HStack(spacing: PocketIonSpacing.s12) {
+                    Text(lang.t("Export summary", "导出摘要"))
+                        .pocketIonFont(.callout, maxPointSize: 19)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
                     Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: PocketIonMetrics.IconSize.row - 2, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 42)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .frame(minHeight: 46)
                 .contentShape(Rectangle())
             }
-            .accessibilityIdentifier("menu-action-copy")
-
-            Rectangle()
-                .fill(AntigravityTheme.surfaceElevated)
-                .frame(height: 6)
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
+            .accessibilityIdentifier("menu-action-export")
 
             if isActive {
+                hairline
+
                 menuRowButton(
                     title: lang.t("Stop", "停止"),
                     symbol: "stop.circle",
-                    isHighlighted: false,
                     isDestructive: false,
                     accessibilityId: "menu-action-stop"
                 ) {
                     store.stopCascadeStreaming(targetCascadeId)
                     onDismiss?()
                 }
-
-                Divider().overlay(AntigravityTheme.subtleDivider)
             }
+
+            hairline
 
             menuRowButton(
                 title: isArchived ? lang.t("Unarchive", "取消归档") : lang.t("Archive", "归档"),
                 symbol: isArchived ? "tray.and.arrow.up" : "archivebox",
-                isHighlighted: false,
                 isDestructive: false,
                 accessibilityId: "menu-action-archive"
             ) {
@@ -359,112 +428,60 @@ public struct ConversationContextPreviewMenu: View {
                 onDismiss?()
             }
 
-            Divider().overlay(AntigravityTheme.subtleDivider)
+            hairline
 
             menuRowButton(
                 title: lang.t("Delete", "删除"),
                 symbol: "trash",
-                isHighlighted: false,
                 isDestructive: true,
                 accessibilityId: "menu-action-delete"
             ) {
-                isDeleteAlertPresented = true
+                isDeleteConfirmPresented = true
             }
         }
-        .frame(width: 268)
-        .antigravityLiquidGlassPopover(cornerRadius: 20)
+        .frame(width: 250)
+        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.popover)
+    }
+
+    private var hairline: some View {
+        Rectangle()
+            .fill(AntigravityTheme.subtleDivider)
+            .frame(height: 0.5)
+            .accessibilityHidden(true)
     }
 
     private func menuRowButton(
         title: String,
         symbol: String,
-        isHighlighted: Bool,
         isDestructive: Bool,
         accessibilityId: String,
         action: @escaping () -> Void
     ) -> some View {
-        let fg = isDestructive ? AntigravityTheme.statusError : AntigravityTheme.textPrimary
-        return Button(action: action) {
-            HStack {
+        let fg = isDestructive ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkReading
+        return Button {
+            if isDestructive {
+                AntigravityHaptics.softImpact()
+            } else {
+                AntigravityHaptics.selection()
+            }
+            action()
+        } label: {
+            HStack(spacing: PocketIonSpacing.s12) {
                 Text(title)
-                    .font(.system(size: 15.5, weight: .regular))
+                    .pocketIonFont(.callout, maxPointSize: 19)
                     .foregroundStyle(fg)
                     .lineLimit(1)
                 Spacer()
                 Image(systemName: symbol)
-                    .font(.system(size: 14.5, weight: .medium))
+                    .font(.system(size: PocketIonMetrics.IconSize.row - 2, weight: .medium))
                     .foregroundStyle(fg)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 42)
-            .background(isHighlighted ? AntigravityTheme.textPrimary.opacity(0.06) : Color.clear)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .frame(minHeight: 46)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.78))
         .accessibilityIdentifier(accessibilityId)
-    }
-
-    // MARK: - 3. Swipe Shortcut Row Preview
-
-    private var swipeShortcutPreviewSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(lang.t("SWIPE SHORTCUT", "滑动快捷操作"))
-                .font(.system(size: 11.5, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(AntigravityTheme.textMuted)
-
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Upgrade to Go 1.25")
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                        .lineLimit(1)
-                    Text(swipeTargetArchived ? lang.t("Archived · 4h", "已归档 · 4小时前") : AppLocalizationFormatter.localizeRelativeTime("4h", language: lang))
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textMuted)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-
-                Button {
-                    swipeTargetPinned.toggle()
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "pin")
-                            .font(.system(size: 14.5, weight: .semibold))
-                        Text(swipeTargetPinned ? lang.t("Pinned", "已置顶") : lang.t("Pin", "置顶"))
-                            .font(.system(size: 13, weight: .bold))
-                    }
-                    .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                    .frame(width: 78, height: 66)
-                    .background(AntigravityTheme.accentPeriwinkle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("swipe-action-pin")
-
-                Button {
-                    swipeTargetArchived.toggle()
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "archivebox")
-                            .font(.system(size: 14.5, weight: .medium))
-                        Text(lang.t("Archive", "归档"))
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                    .foregroundStyle(AntigravityTheme.textPrimary)
-                    .frame(width: 78, height: 66)
-                    .background(AntigravityTheme.surfaceActiveTabSlot)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("swipe-action-archive")
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-        }
-        .padding(.top, 2)
     }
 }
