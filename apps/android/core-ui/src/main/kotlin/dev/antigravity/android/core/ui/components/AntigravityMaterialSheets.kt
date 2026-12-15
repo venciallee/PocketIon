@@ -2,7 +2,7 @@ package dev.antigravity.android.core.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,40 +33,48 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import kotlinx.coroutines.launch
 
 /**
- * Material Design 3 Modal Bottom Sheet overlay container following M3 tonal surface hierarchy:
- * - Scrim using M3 scrim opacity with tap-to-dismiss and optional custom scrim action
- * - `surfaceContainerLow` sheet container with `28dp` top corners (`BottomSheetDefaults.ExpandedShape`)
- * - Official M3 [BottomSheetDefaults.DragHandle] with interactive swipe-down-to-dismiss gesture
- * - Built-in system [BackHandler] dismissal, navigation bar & IME inset handling
- * - Renders inside the caller's composition root so both live devices and Compose/Roborazzi UI
- *   tests observe unified bounds and semantics cleanly.
+ * Material Design 3 Expressive Modal Bottom Sheet overlay container following PocketIon v2 tokens
+ * (Board 001, Board 002, Board 153, `v2-ds-standard`):
+ * - Tonal surface ([AntigravityExtendedColors.surfaceSheetContainer]) + 1dp hairline border with
+ *   `shadowElevation = 0.dp` by default (zero offscreen shadow overdraw per Perf Guardrails)
+ * - Single-source adaptive top corner radius (`28dp` Android 12–16, `24dp` Android 10–11)
+ * - Centered drag handle with velocity-preserving swipe-to-dismiss (`> 600dp/s` or `>= 40%` drag)
+ * - Board 153 motion: expressive spring / emphasized-decelerate entry, scrim fade (`250ms`), and
+ *   instant / `150ms` cross-fade under Android Remove Animations / Reduce Motion
+ * - Built-in system [BackHandler], navigation bar, and IME inset handling
+ * - Renders inside the caller's composition root so live devices and Compose/Roborazzi UI tests
+ *   observe unified bounds and semantics cleanly.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,26 +86,59 @@ fun AntigravityMaterialSheetContainer(
     onScrimClick: (() -> Unit)? = null,
     enableBackHandler: Boolean = true,
     showDragHandle: Boolean = true,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    containerColor: Color = LocalAntigravityColors.current.surfaceSheetContainer,
     shadowElevation: Dp = 0.dp,
     backdrop: (@Composable BoxScope.() -> Unit)? = null,
+    showBorder: Boolean = true,
+    animated: Boolean = true,
+    scrimColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val profile = style.profile
+    val metrics = style.metrics
+    val spacing = style.spacing
+    val glass = style.glass
+    val reducedMotion = style.reducedMotion
+
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    val minDismissThresholdPx = with(density) { (metrics.minTouchTarget + spacing.s40).toPx() }
+    val dismissVelocityPxPerSec = with(density) { AntigravityMotion.Sheet.DISMISS_VELOCITY_DP_PER_SEC.dp.toPx() }
+    val fallbackSlideDistancePx = with(density) { (spacing.s48 * 6).toPx() }
+
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    val enterProgress = remember { Animatable(if (animated) 0f else 1f) }
+    val scrimProgress = remember { Animatable(if (animated) 0f else 1f) }
+
+    LaunchedEffect(animated, reducedMotion) {
+        if (!animated) {
+            enterProgress.snapTo(1f)
+            scrimProgress.snapTo(1f)
+        } else {
+            launch {
+                scrimProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = AntigravityMotion.Sheet.scrimSpec(reducedMotion),
+                )
+            }
+            enterProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = AntigravityMotion.Sheet.enterSpec(profile, reducedMotion),
+            )
+        }
+    }
 
     BackHandler(enabled = enableBackHandler) {
         onDismiss()
     }
 
-    val scrimColor = if (colors.isDark) {
-        Color.Black.copy(alpha = 0.54f)
-    } else {
-        BottomSheetDefaults.ScrimColor
-    }
+    val resolvedScrimColor = scrimColor ?: glass.sheetScrimColor
+    val sheetRadius = profile.sheetCornerRadius
+    val sheetShape = RoundedCornerShape(topStart = sheetRadius, topEnd = sheetRadius)
+    val sheetBorder = if (showBorder) BorderStroke(metrics.dividerThickness, colors.cardBorder) else null
 
     Box(modifier = modifier.fillMaxSize()) {
         backdrop?.invoke(this)
@@ -104,10 +147,16 @@ fun AntigravityMaterialSheetContainer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val dragFraction = (dragOffsetY.value / (dismissThresholdPx * 3f)).coerceIn(0f, 0.7f)
-                    alpha = 1f - dragFraction
+                    val threshold = if (sheetHeightPx > 0f) {
+                        (sheetHeightPx * AntigravityMotion.Sheet.DISMISS_FRACTION_THRESHOLD)
+                            .coerceAtLeast(minDismissThresholdPx)
+                    } else {
+                        minDismissThresholdPx
+                    }
+                    val dragFraction = (dragOffsetY.value / (threshold * 2.5f)).coerceIn(0f, 0.7f)
+                    alpha = (scrimProgress.value * (1f - dragFraction)).coerceIn(0f, 1f)
                 }
-                .background(scrimColor)
+                .background(resolvedScrimColor)
                 .then(if (scrimTestTag != null) Modifier.testTag(scrimTestTag) else Modifier)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -120,10 +169,24 @@ fun AntigravityMaterialSheetContainer(
             modifier = sheetModifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .graphicsLayer { translationY = dragOffsetY.value },
-            shape = BottomSheetDefaults.ExpandedShape,
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        sheetHeightPx = size.height.toFloat()
+                    }
+                }
+                .graphicsLayer {
+                    if (reducedMotion) {
+                        alpha = enterProgress.value.coerceIn(0f, 1f)
+                        translationY = dragOffsetY.value
+                    } else {
+                        val travelPx = if (sheetHeightPx > 0f) sheetHeightPx else fallbackSlideDistancePx
+                        translationY = (1f - enterProgress.value) * travelPx + dragOffsetY.value
+                    }
+                },
+            shape = sheetShape,
             color = containerColor,
-            tonalElevation = 1.dp,
+            border = sheetBorder,
+            tonalElevation = 0.dp,
             shadowElevation = shadowElevation,
         ) {
             Column(
@@ -136,6 +199,7 @@ fun AntigravityMaterialSheetContainer(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = spacing.s32)
                             .draggable(
                                 orientation = Orientation.Vertical,
                                 state = rememberDraggableState { delta ->
@@ -145,22 +209,36 @@ fun AntigravityMaterialSheetContainer(
                                     }
                                 },
                                 onDragStopped = { velocity ->
-                                    if (dragOffsetY.value > dismissThresholdPx || velocity > 900f) {
+                                    val threshold = if (sheetHeightPx > 0f) {
+                                        (sheetHeightPx * AntigravityMotion.Sheet.DISMISS_FRACTION_THRESHOLD)
+                                            .coerceAtLeast(minDismissThresholdPx)
+                                    } else {
+                                        minDismissThresholdPx
+                                    }
+                                    if (dragOffsetY.value > threshold || velocity > dismissVelocityPxPerSec) {
                                         onDismiss()
                                     } else {
                                         scope.launch {
                                             dragOffsetY.animateTo(
                                                 targetValue = 0f,
-                                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
+                                                initialVelocity = velocity,
+                                                animationSpec = AntigravityMotion.Springs.defaultSpatial(
+                                                    reducedMotion = reducedMotion,
+                                                ),
                                             )
                                         }
                                     }
                                 },
-                            ),
+                            )
+                            .padding(top = spacing.s12, bottom = spacing.s8),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BottomSheetDefaults.DragHandle(
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        Box(
+                            modifier = Modifier
+                                .width(metrics.sheetHandleWidth)
+                                .height(metrics.sheetHandleHeight)
+                                .clip(RoundedCornerShape(style.radii.full))
+                                .background(colors.sheetHandle),
                         )
                     }
                 }
@@ -171,22 +249,25 @@ fun AntigravityMaterialSheetContainer(
 }
 
 /**
- * Material Design 3 Elevated Popup / Menu container (`surfaceContainerHigh`, soft tonal elevation,
- * zero heavy outer stroke) used by anchored menus, slash command autocomplete, and sort dropdowns.
+ * Material Design 3 Elevated Popup / Menu container (`surfacePopover`, 1dp hairline border,
+ * zero heavy blur on Android 10–11) used by anchored menus, slash command autocomplete, and sort dropdowns.
  */
 @Composable
 fun AntigravityMaterialElevatedPopupSurface(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    tonalElevation: Dp = 3.dp,
-    shadowElevation: Dp = 6.dp,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.popover,
+    containerColor: Color = LocalAntigravityColors.current.surfacePopover,
+    tonalElevation: Dp = 0.dp,
+    shadowElevation: Dp = if (LocalPocketIonStyle.current.profile.supportsSurfaceBlur) 6.dp else 4.dp,
+    borderColor: Color = LocalAntigravityColors.current.cardBorder,
     content: @Composable () -> Unit,
 ) {
+    val style = LocalPocketIonStyle.current
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
+        border = BorderStroke(style.metrics.dividerThickness, borderColor),
         tonalElevation = tonalElevation,
         shadowElevation = shadowElevation,
         content = content,
@@ -194,27 +275,30 @@ fun AntigravityMaterialElevatedPopupSurface(
 }
 
 /**
- * Material Design 3 Tonal Section Card (`surfaceContainer`, `20dp` radius, zero hard border)
+ * Material Design 3 Tonal Section Card (`surfaceSheetGroup`, `20dp` Android radius, crisp hairline rim)
  * designed for grouped rows inside M3 bottom sheets.
  */
 @Composable
 fun AntigravityMaterialSheetGroupCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 20.dp,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.card,
+    containerColor: Color = LocalAntigravityColors.current.surfaceSheetGroup,
+    borderColor: Color = LocalAntigravityColors.current.cardBorder,
     content: @Composable () -> Unit,
 ) {
+    val style = LocalPocketIonStyle.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
-        tonalElevation = 1.dp,
+        border = BorderStroke(style.metrics.dividerThickness, borderColor),
+        tonalElevation = 0.dp,
         content = content,
     )
 }
 
 /**
- * Authentic Material Design 3 `56dp` Pill Search Bar (`CircleShape`, `surfaceContainerHighest`,
+ * Authentic Material Design 3 `56dp` Pill Search Bar (`CircleShape`, `surfaceWell` / `surfacePopover`,
  * leading back/search affordance, clear icon button, `48dp` touch targets).
  */
 @Composable
@@ -227,42 +311,51 @@ fun AntigravityMaterialSearchBarPill(
     onBackClick: (() -> Unit)? = null,
     onSubmit: (() -> Unit)? = null,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val metrics = style.metrics
+    val icons = style.iconSizes
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp),
+            .defaultMinSize(minHeight = metrics.buttonMediumHeight),
         shape = CircleShape,
-        color = colorScheme.surfaceContainerHighest,
-        tonalElevation = 2.dp,
+        color = colors.surfacePopover,
+        border = BorderStroke(metrics.dividerThickness, colors.cardBorder),
+        tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = if (onBackClick != null) 4.dp else 16.dp, end = 6.dp),
+                .padding(
+                    start = if (onBackClick != null) spacing.s4 else spacing.s16,
+                    end = spacing.s6,
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
             if (onBackClick != null) {
                 IconButton(
                     onClick = onBackClick,
                     modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
+                        .size(metrics.minTouchTarget)
                         .testTag("btn-close-search"),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = tr("Close search", "关闭搜索"),
-                        tint = colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp),
+                        tint = colors.inkReading,
+                        modifier = Modifier.size(icons.composer),
                     )
                 }
             } else {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(icons.composer),
                 )
             }
 
@@ -271,22 +364,21 @@ fun AntigravityMaterialSearchBarPill(
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = 14.dp)
+                    .padding(vertical = spacing.s14)
                     .testTag(inputTestTag),
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 16.sp,
-                    color = colorScheme.onSurface,
+                textStyle = style.typography.bodyLarge.copy(
+                    color = colors.inkReading,
                 ),
-                cursorBrush = SolidColor(colorScheme.primary),
+                cursorBrush = SolidColor(colors.accentPeriwinkle),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
                 decorationBox = { innerTextField ->
                     if (query.isEmpty()) {
                         Text(
                             text = placeholder,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                            color = colorScheme.onSurfaceVariant,
+                            style = style.typography.bodyLarge,
+                            color = colors.inkMuted,
                             maxLines = 1,
                         )
                     }
@@ -298,14 +390,14 @@ fun AntigravityMaterialSearchBarPill(
                 IconButton(
                     onClick = { onQueryChange("") },
                     modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
+                        .size(metrics.minTouchTarget)
                         .testTag("btn-clear-search"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = tr("Clear search", "清除搜索内容"),
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(icons.toolbar),
                     )
                 }
             }
