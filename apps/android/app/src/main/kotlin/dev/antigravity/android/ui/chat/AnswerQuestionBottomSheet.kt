@@ -8,7 +8,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,13 +25,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.QuestionAnswer
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,7 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -53,9 +53,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.InteractionDecision
@@ -70,15 +74,46 @@ private data class ModalQuestionStep(
     val isMultiSelect: Boolean,
 )
 
+internal data class ParsedQuestionOption(
+    val rawOption: String,
+    val title: String,
+    val subtitle: String?,
+    val isRecommended: Boolean,
+)
+
+internal fun parseQuestionOptionPresentation(raw: String): ParsedQuestionOption {
+    val trimmed = raw.trim()
+    val recommendedPattern = Regex("""\s*\(recommended\)\s*""", RegexOption.IGNORE_CASE)
+    val isRecommended = recommendedPattern.containsMatchIn(trimmed)
+    val cleaned = trimmed.replace(recommendedPattern, " ").replace(Regex("\\s{2,}"), " ").trim()
+
+    val (title, subtitle) = when {
+        cleaned.contains('\n') -> {
+            val parts = cleaned.split('\n', limit = 2)
+            parts[0].trim() to parts[1].trim().takeIf { it.isNotEmpty() }
+        }
+        cleaned.contains(" — ") -> {
+            val parts = cleaned.split(" — ", limit = 2)
+            parts[0].trim() to parts[1].trim().takeIf { it.isNotEmpty() }
+        }
+        else -> cleaned to null
+    }
+    return ParsedQuestionOption(
+        rawOption = raw,
+        title = title.ifEmpty { raw },
+        subtitle = subtitle,
+        isRecommended = isRecommended,
+    )
+}
+
 /**
- * Native Material 3 Expressive modal bottom sheet for live `ASK_QUESTION` / `ELICITATION` gates,
- * keeping chat context visible without pushing a separate full-screen route.
- *
- * Mirrors iOS's Liquid Glass Question sheet:
- * - Compact header (badge + close `✕`, no full-page navigation bar)
- * - Multi-step pills and `Back` button shown only when more than 1 question exists
- * - Single-select radio / multi-select checkbox rows with tactile press feedback
- * - Single unified write-in input with leading Edit icon (no microphone button)
+ * Board 062 — Native Material 3 Expressive modal bottom sheet for live `ASK_QUESTION` /
+ * `ELICITATION` gates:
+ * - Violet 40×40dp leading icon box + `"Question pending"` + `"Choose one · or write your own"`
+ * - 19sp SemiBold prompt + optional description
+ * - r16 option cards with Ion Blue filled radio (dark inner dot) / checkbox, Emerald `Recommended` badge
+ * - 1.5dp dashed-border `"Something else…"` write-in card
+ * - Full-width monochrome `Submit` / `Next` CTA
  */
 @Composable
 internal fun AnswerQuestionBottomSheet(
@@ -88,7 +123,8 @@ internal fun AnswerQuestionBottomSheet(
     onSubmit: (InteractionDecision.AnswerQuestion) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val fallbackQuestionPrompt = tr("Agent needs your input to continue.", "Agent 需要你的确认才能继续。")
     val fallbackTabLabel = tr("1 Question", "1 问题")
 
@@ -143,6 +179,11 @@ internal fun AnswerQuestionBottomSheet(
     val currentSelections = selectedByStep[safeIndex].orEmpty()
     val hasCurrentAnswer = currentSelections.isNotEmpty() || customWriteIn.trim().isNotEmpty()
 
+    val promptSplit = remember(activeStep.prompt) {
+        val parts = activeStep.prompt.split("\n\n", limit = 2)
+        parts[0].trim() to parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     fun submitAllAnswers() {
         val orderedAnswers = buildList {
             for (item in modalSteps) {
@@ -175,39 +216,34 @@ internal fun AnswerQuestionBottomSheet(
         }
     }
 
+    val ionBlue = PocketIonAccentSlot.ION_BLUE.fillColor(colors)
+    val emeraldFill = PocketIonAccentSlot.EMERALD.fillColor(colors)
+    val emeraldText = PocketIonAccentSlot.EMERALD.textColor(colors)
+    val dashedBorderColor = colors.inkMuted.copy(alpha = 0.42f)
+
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         scrimTestTag = "question-sheet-scrim",
-        containerColor = colors.surfaceSheet,
+        containerColor = colors.surfaceSheetContainer,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("answer-question-modal-sheet"),
         ) {
-            // Compact Sheet Header
+            // Board 062 Header: Violet 40×40 box + title/subtitle + 48dp Close
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(top = 4.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.16f else 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QuestionAnswer,
-                        contentDescription = null,
-                        tint = colors.accentPeriwinkle,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                PocketIonLeadingIconBox(
+                    icon = Icons.Rounded.HelpOutline,
+                    slot = PocketIonAccentSlot.VIOLET,
+                )
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -220,23 +256,20 @@ internal fun AnswerQuestionBottomSheet(
                                 "待回答问题 · 第 ${safeIndex + 1}/${modalSteps.size} 题",
                             )
                         } else {
-                            tr("Question Pending", "待回答问题")
+                            tr("Question pending", "待回答问题")
                         },
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
+                        style = style.typography.titleMedium.copy(fontSize = 16.sp),
                         color = colors.inkReading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = if (activeStep.isMultiSelect) {
-                            tr("Select all that apply · Optional note", "可多选 · 可补充说明")
+                            tr("Select all that apply · or write your own", "可多选 · 或自行补充")
                         } else {
-                            tr("Choose one · Optional note", "单选 · 可补充说明")
+                            tr("Choose one · or write your own", "单选 · 或自行补充")
                         },
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        style = style.typography.bodySmall,
                         color = colors.inkSecondary,
                         maxLines = 1,
                     )
@@ -245,14 +278,14 @@ internal fun AnswerQuestionBottomSheet(
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
+                        .size(48.dp)
                         .testTag("btn-close-question-sheet"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = tr("Close", "关闭"),
                         tint = colors.inkSecondary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -261,9 +294,9 @@ internal fun AnswerQuestionBottomSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -279,8 +312,9 @@ internal fun AnswerQuestionBottomSheet(
                             val isDone = selectedByStep[item.index].orEmpty().isNotEmpty() && !isActive
                             Surface(
                                 onClick = { currentStepIndex = item.index },
-                                shape = RoundedCornerShape(100.dp),
-                                color = if (isActive) colors.pillActiveBackground else colors.surfaceBadge,
+                                shape = CircleShape,
+                                color = if (isActive) colors.monochromeCtaBackground else colors.surfaceWell,
+                                shadowElevation = 0.dp,
                                 modifier = Modifier.testTag("q-step-${item.index + 1}"),
                             ) {
                                 Row(
@@ -293,16 +327,15 @@ internal fun AnswerQuestionBottomSheet(
                                             imageVector = Icons.Rounded.Check,
                                             contentDescription = null,
                                             tint = colors.statusDone,
-                                            modifier = Modifier.size(12.dp),
+                                            modifier = Modifier.size(13.dp),
                                         )
                                     }
                                     Text(
                                         text = item.pillLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontSize = 12.5.sp,
-                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                        style = style.typography.labelMedium.copy(
+                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                                         ),
-                                        color = if (isActive) colors.pillActiveForeground else colors.inkSecondary,
+                                        color = if (isActive) colors.monochromeCtaForeground else colors.inkSecondary,
                                         maxLines = 1,
                                     )
                                 }
@@ -311,20 +344,32 @@ internal fun AnswerQuestionBottomSheet(
                     }
                 }
 
-                Text(
-                    text = activeStep.prompt,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        lineHeight = 23.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = colors.inkReading,
-                )
+                // 19sp SemiBold Prompt + optional description
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = promptSplit.first,
+                        style = style.typography.headline.copy(
+                            fontSize = 19.sp,
+                            lineHeight = 25.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = colors.inkReading,
+                    )
+                    promptSplit.second?.let { sub ->
+                        Text(
+                            text = sub,
+                            style = style.typography.secondary,
+                            color = colors.inkSecondary,
+                        )
+                    }
+                }
 
+                // Option Cards (r16, Ion Blue filled radio w/ dark center dot, Emerald Recommended badge)
                 if (activeStep.options.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         activeStep.options.forEachIndexed { optionIdx, option ->
                             val isSelected = option in currentSelections
+                            val parsed = remember(option) { parseQuestionOptionPresentation(option) }
                             val rowInteraction = remember { MutableInteractionSource() }
                             Surface(
                                 onClick = {
@@ -340,38 +385,39 @@ internal fun AnswerQuestionBottomSheet(
                                     selectedByStep[safeIndex] = updated
                                 },
                                 interactionSource = rowInteraction,
-                                shape = RoundedCornerShape(15.dp),
-                                color = if (isSelected) colors.surfaceSelectionTint else colors.surfaceSheetGroup,
+                                shape = RoundedCornerShape(style.radii.card),
+                                color = if (isSelected) ionBlue.copy(alpha = 0.10f) else colors.surfaceElevated,
                                 border = BorderStroke(
                                     width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) colors.accentPeriwinkle else colors.cardBorder,
+                                    color = if (isSelected) ionBlue else colors.cardBorder,
                                 ),
+                                shadowElevation = 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
+                                    .defaultMinSize(minHeight = 52.dp)
                                     .antigravityTactilePress(rowInteraction)
                                     .testTag("q-opt-live-$safeIndex-$optionIdx"),
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(horizontal = 14.dp, vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     if (activeStep.isMultiSelect) {
                                         Box(
                                             modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(RoundedCornerShape(7.dp))
+                                                .size(20.dp)
+                                                .clip(RoundedCornerShape(6.dp))
                                                 .then(
                                                     if (isSelected) {
-                                                        Modifier.background(colors.accentPeriwinkle)
+                                                        Modifier.background(ionBlue)
                                                     } else {
                                                         Modifier.border(
                                                             width = 1.5.dp,
-                                                            color = colors.inkSecondary.copy(alpha = 0.45f),
-                                                            shape = RoundedCornerShape(7.dp),
+                                                            color = colors.inkMuted.copy(alpha = 0.55f),
+                                                            shape = RoundedCornerShape(6.dp),
                                                         )
                                                     },
                                                 ),
@@ -381,63 +427,113 @@ internal fun AnswerQuestionBottomSheet(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Check,
                                                     contentDescription = null,
-                                                    tint = colors.inkOnPrimaryCta,
-                                                    modifier = Modifier.size(13.dp),
+                                                    tint = colors.canvasObsidian,
+                                                    modifier = Modifier.size(14.dp),
                                                 )
                                             }
                                         }
                                     } else {
+                                        // Board 062: Ion Blue filled circle with dark inner dot when selected
                                         Box(
                                             modifier = Modifier
                                                 .size(20.dp)
-                                                .border(
-                                                    width = if (isSelected) 1.75.dp else 1.5.dp,
-                                                    color = if (isSelected) {
-                                                        colors.accentPeriwinkle
+                                                .clip(CircleShape)
+                                                .then(
+                                                    if (isSelected) {
+                                                        Modifier.background(ionBlue)
                                                     } else {
-                                                        colors.inkSecondary.copy(alpha = 0.45f)
+                                                        Modifier.border(
+                                                            width = 1.5.dp,
+                                                            color = colors.inkMuted.copy(alpha = 0.55f),
+                                                            shape = CircleShape,
+                                                        )
                                                     },
-                                                    shape = CircleShape,
                                                 ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (isSelected) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(10.dp)
+                                                        .size(7.dp)
                                                         .clip(CircleShape)
-                                                        .background(colors.accentPeriwinkle),
+                                                        .background(colors.canvasObsidian),
                                                 )
                                             }
                                         }
                                     }
 
-                                    Text(
-                                        text = option,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 14.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        ),
-                                        color = colors.inkReading,
+                                    Column(
                                         modifier = Modifier.weight(1f),
-                                    )
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = parsed.title,
+                                                style = style.typography.titleSmall.copy(
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                ),
+                                                color = colors.inkReading,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (parsed.isRecommended) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = emeraldFill.copy(alpha = 0.14f),
+                                                    shadowElevation = 0.dp,
+                                                ) {
+                                                    Text(
+                                                        text = tr("Recommended", "推荐"),
+                                                        style = style.typography.bodySmall.copy(
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                        ),
+                                                        color = emeraldText,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        parsed.subtitle?.let { sub ->
+                                            Text(
+                                                text = sub,
+                                                style = style.typography.bodySmall,
+                                                color = colors.inkSecondary,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Single unified write-in input with leading edit icon (no mic button)
-                Surface(
-                    shape = RoundedCornerShape(15.dp),
-                    color = colors.surfaceSheetGroup,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    modifier = Modifier.fillMaxWidth(),
+                // Board 062: 1.5dp dashed-border "Something else…" write-in box
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(style.radii.card))
+                        .background(colors.surfaceObsidian)
+                        .drawBehind {
+                            val strokePx = 1.5.dp.toPx()
+                            val cornerPx = style.radii.card.toPx()
+                            drawRoundRect(
+                                color = if (customWriteIn.isNotBlank()) ionBlue else dashedBorderColor,
+                                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                style = Stroke(
+                                    width = strokePx,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+                                ),
+                            )
+                        },
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = 50.dp)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -448,7 +544,7 @@ internal fun AnswerQuestionBottomSheet(
                             tint = colors.inkSecondary,
                             modifier = Modifier.size(16.dp),
                         )
-                        val placeholder = tr("Something else...", "其他补充...")
+                        val placeholder = tr("Something else…", "其他补充…")
                         BasicTextField(
                             value = customWriteIn,
                             onValueChange = { customWriteIn = it },
@@ -456,11 +552,11 @@ internal fun AnswerQuestionBottomSheet(
                                 .weight(1f)
                                 .testTag("q-input-something-else"),
                             maxLines = 3,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 15.sp,
+                            textStyle = style.typography.body.copy(
+                                fontSize = 14.5.sp,
                                 color = colors.inkReading,
                             ),
-                            cursorBrush = SolidColor(colors.accentPeriwinkle),
+                            cursorBrush = SolidColor(colors.inkReading),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(
                                 onSend = { handlePrimaryAction() },
@@ -469,7 +565,7 @@ internal fun AnswerQuestionBottomSheet(
                                 if (customWriteIn.isEmpty()) {
                                     Text(
                                         text = placeholder,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                        style = style.typography.body.copy(fontSize = 14.5.sp),
                                         color = colors.inkMuted,
                                     )
                                 }
@@ -480,65 +576,34 @@ internal fun AnswerQuestionBottomSheet(
                 }
             }
 
-            HorizontalDivider(color = colors.subtleDivider, thickness = 1.dp)
+            HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
 
-            // Footer Action Row
+            // Monochrome Footer Action Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isMultiStep && safeIndex > 0) {
-                    Surface(
+                    PocketIonSecondaryButton(
+                        text = tr("Back", "上一步"),
                         onClick = { currentStepIndex = (safeIndex - 1).coerceAtLeast(0) },
-                        shape = RoundedCornerShape(100.dp),
-                        color = colors.surfaceBadge,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 84.dp, minHeight = 46.dp)
-                            .testTag("q-btn-back"),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("Back", "上一步"),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = colors.inkReading,
-                            )
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = { handlePrimaryAction() },
-                    enabled = hasCurrentAnswer,
-                    shape = RoundedCornerShape(100.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentPeriwinkle,
-                        contentColor = colors.inkOnPrimaryCta,
-                        disabledContainerColor = colors.surfaceBadge,
-                        disabledContentColor = colors.inkMuted,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 46.dp)
-                        .testTag("q-btn-next"),
-                ) {
-                    Text(
-                        text = if (isLastStep) tr("Submit", "提交回答") else tr("Next", "下一步"),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
+                        size = PocketIonButtonSize.REGULAR_48,
+                        modifier = Modifier.testTag("q-btn-back"),
                     )
                 }
+
+                PocketIonPrimaryButton(
+                    text = if (isLastStep) tr("Submit", "提交回答") else tr("Next", "下一步"),
+                    onClick = { handlePrimaryAction() },
+                    enabled = hasCurrentAnswer,
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("q-btn-next"),
+                )
             }
         }
     }

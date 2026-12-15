@@ -1,5 +1,10 @@
 package dev.antigravity.android.core.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.LruCache
@@ -17,12 +22,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,14 +39,18 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.ZoomOutMap
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +62,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,38 +70,41 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.StepMediaAttachment
-import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -113,6 +128,7 @@ data class ImagePreviewItem(
     val thumbnailBase64Data: String? = null,
     val binaryData: ByteArray? = null,
     val uri: String? = null,
+    val sourceStepNumber: Int? = null,
 ) {
     companion object {
         fun fromComposerChip(chip: ComposerAttachmentChip): ImagePreviewItem = ImagePreviewItem(
@@ -128,13 +144,17 @@ data class ImagePreviewItem(
             },
         )
 
-        fun fromStepMedia(media: StepMediaAttachment): ImagePreviewItem = ImagePreviewItem(
+        fun fromStepMedia(
+            media: StepMediaAttachment,
+            sourceStepNumber: Int? = null,
+        ): ImagePreviewItem = ImagePreviewItem(
             id = media.id,
             title = media.label,
             mimeType = media.mimeType,
             inlineBase64Data = media.inlineBase64Data,
             thumbnailBase64Data = media.thumbnailBase64Data,
             uri = media.uri,
+            sourceStepNumber = sourceStepNumber,
         )
     }
 }
@@ -482,7 +502,9 @@ fun StepMediaThumbnailTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val resolveEmbed = LocalEmbedResourceResolver.current
     val previewItem = remember(media) { ImagePreviewItem.fromStepMedia(media) }
     val syncBitmap = remember(media.id, media.thumbnailBase64Data, media.inlineBase64Data, media.uri) {
@@ -524,7 +546,7 @@ fun StepMediaThumbnailTile(
             .testTag("step-media-thumb-${media.id}"),
         shape = RoundedCornerShape(cornerRadius),
         color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
+        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),
@@ -539,26 +561,22 @@ fun StepMediaThumbnailTile(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else if (isLoading) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    color = colors.accentPeriwinkle,
-                    modifier = Modifier.size(20.dp),
-                )
+                PocketIonBrandRingSpinner(size = style.iconSizes.row)
             } else {
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    modifier = Modifier.padding(horizontal = spacing.s8),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s4),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Image,
                         contentDescription = media.label,
-                        tint = colors.accentPeriwinkle,
-                        modifier = Modifier.size(20.dp),
+                        tint = PocketIonAccentSlot.ION_BLUE.textColor(colors),
+                        modifier = Modifier.size(style.iconSizes.toolbar),
                     )
                     Text(
                         text = media.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        style = style.typography.labelSmall,
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -569,6 +587,13 @@ fun StepMediaThumbnailTile(
     }
 }
 
+/**
+ * PocketIon v2 inline Markdown image card (Board 085):
+ * - `#1B1C1E` (`surfaceElevated`) `r16` card with `8dp` inset, inner `r12` image, and
+ *   `"<filename> · tap to zoom"` footer caption.
+ * - Loading state renders a `70dp` `surfaceWell` `r12` tile with centered `PocketIonBrandRingSpinner`
+ *   and `"Loading <filename>…"`.
+ */
 @Composable
 internal fun MarkdownInlineImageCard(
     id: String,
@@ -577,7 +602,10 @@ internal fun MarkdownInlineImageCard(
     onFallbackClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
     val resolveEmbed = LocalEmbedResourceResolver.current
     val previewItem = remember(id, src, caption) {
         ImagePreviewItem(
@@ -627,24 +655,25 @@ internal fun MarkdownInlineImageCard(
         )
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        val bmp = loadedBitmap
-        when {
-            bmp != null -> {
-                val interactionSource = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = { showFullScreen = true },
-                    interactionSource = interactionSource,
+    val bmp = loadedBitmap
+    when {
+        bmp != null -> {
+            val interactionSource = remember { MutableInteractionSource() }
+            Surface(
+                onClick = { showFullScreen = true },
+                interactionSource = interactionSource,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.98f)
+                    .testTag("markdown-image-thumb-$id"),
+                shape = RoundedCornerShape(radii.lg16),
+                color = colors.surfaceElevated,
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .antigravityTactilePress(interactionSource = interactionSource, pressedScale = 0.98f)
-                        .testTag("markdown-image-thumb-$id"),
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surfaceCard,
-                    border = BorderStroke(1.dp, colors.cardBorder),
+                        .padding(spacing.s8),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
                 ) {
                     Image(
                         bitmap = bmp,
@@ -652,88 +681,110 @@ internal fun MarkdownInlineImageCard(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 260.dp),
+                            .heightIn(min = 120.dp, max = 260.dp)
+                            .clip(RoundedCornerShape(radii.md12))
+                            .background(colors.surfaceWell),
+                    )
+                    val footerLabel = if (caption.isNotBlank()) {
+                        tr("$caption · tap to zoom", "$caption · 点击缩放")
+                    } else {
+                        tr("Tap to zoom", "点击缩放")
+                    }
+                    Text(
+                        text = footerLabel,
+                        style = style.typography.bodySmall,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = spacing.s4),
                     )
                 }
             }
-            isLoading -> {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surfaceCard,
-                    border = BorderStroke(1.dp, colors.cardBorder),
+        }
+        isLoading -> {
+            Surface(
+                modifier = modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(radii.lg16),
+                color = colors.surfaceElevated,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(spacing.s8),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 18.dp),
+                            .height(70.dp)
+                            .clip(RoundedCornerShape(radii.md12))
+                            .background(colors.surfaceWell)
+                            .padding(horizontal = spacing.s14),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8, Alignment.CenterHorizontally),
                     ) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = colors.accentPeriwinkle,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
                         Text(
-                            text = tr("Loading image…", "正在加载图片…"),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = if (caption.isNotBlank()) {
+                                tr("Loading $caption…", "正在加载 $caption…")
+                            } else {
+                                tr("Loading image…", "正在加载图片…")
+                            },
+                            style = style.typography.secondary,
                             color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-            }
-            else -> {
-                AntigravitySurfaceCard(
-                    containerColor = colors.surfaceSubtleBox,
-                    cornerRadius = 14.dp,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                    onClick = onFallbackClick,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Image,
-                            contentDescription = tr("Image", "图片"),
-                            tint = colors.accentPeriwinkle,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = caption,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.inkReading,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = src,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                 }
             }
         }
-
-        if (bmp != null && caption.isNotBlank()) {
-            Text(
-                text = caption,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.inkSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        else -> {
+            AntigravitySurfaceCard(
+                modifier = modifier.fillMaxWidth(),
+                containerColor = colors.surfaceElevated,
+                borderColor = Color.Transparent,
+                cornerRadius = radii.lg16,
+                contentPadding = PaddingValues(spacing.s12),
+                onClick = onFallbackClick,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+                ) {
+                    PocketIonLeadingIconBox(
+                        icon = Icons.Rounded.Image,
+                        slot = PocketIonAccentSlot.ION_BLUE,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = caption.ifBlank { tr("Image", "图片") },
+                            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.inkReading,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = src,
+                            style = style.typography.bodySmall,
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
+/**
+ * PocketIon v2 full-screen image lightbox (Board 064):
+ * - Pure black `#000000` canvas with vertical swipe-down-to-close gesture & smooth background fade.
+ * - Top `64dp` M3 app bar (`←` Back | filename | Share | More `⋮`).
+ * - Centered bottom caption with live pixel dimensions (`W × H`), optional step attribution,
+ *   gesture hint (`pinch to zoom, swipe down to close`), and `7dp` pager dots for multi-image sets.
+ */
 @Composable
 fun FullScreenImagePreviewDialog(
     items: List<ImagePreviewItem>,
@@ -741,8 +792,13 @@ fun FullScreenImagePreviewDialog(
     onDismiss: () -> Unit,
 ) {
     if (items.isEmpty()) return
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val safeInitial = initialIndex.coerceIn(0, items.lastIndex)
     val resolveEmbed = LocalEmbedResourceResolver.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -755,10 +811,22 @@ fun FullScreenImagePreviewDialog(
             val pagerState = rememberPagerState(initialPage = safeInitial) { items.size }
             val activeItem = items.getOrNull(pagerState.currentPage) ?: items.first()
 
+            var activeBitmapSize by remember(pagerState.currentPage) { mutableStateOf<IntSize?>(null) }
+            var activeLoadedBitmap by remember(pagerState.currentPage) { mutableStateOf<ImageBitmap?>(null) }
+            var resetZoomNonce by remember(pagerState.currentPage) { mutableIntStateOf(0) }
+            var reloadNonce by remember(pagerState.currentPage) { mutableIntStateOf(0) }
+            var showMoreMenu by remember { mutableStateOf(false) }
+            var dragDismissFraction by remember { mutableFloatStateOf(0f) }
+
+            val bgAlpha = (1f - dragDismissFraction * 0.55f).coerceIn(0.35f, 1f)
+            val lightboxInk = Color.White
+            val lightboxSecondary = Color.White.copy(alpha = 0.62f)
+            val lightboxMutedDot = Color.White.copy(alpha = 0.44f)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
+                    .background(Color.Black.copy(alpha = bgAlpha))
                     .testTag("image-preview-lightbox"),
             ) {
                 if (items.size > 1) {
@@ -768,88 +836,288 @@ fun FullScreenImagePreviewDialog(
                             .fillMaxSize()
                             .testTag("image-preview-pager"),
                     ) { page ->
+                        val isCurrent = pagerState.currentPage == page
                         ZoomableImagePreviewPage(
                             item = items[page],
-                            isActivePage = pagerState.currentPage == page,
+                            isActivePage = isCurrent,
+                            externalResetZoomNonce = if (isCurrent) resetZoomNonce else 0,
+                            externalReloadNonce = if (isCurrent) reloadNonce else 0,
+                            onBitmapAvailable = { bmp ->
+                                if (isCurrent) {
+                                    activeLoadedBitmap = bmp
+                                    activeBitmapSize = bmp?.let { IntSize(it.width, it.height) }
+                                }
+                            },
+                            onVerticalDismissDrag = { fraction ->
+                                if (isCurrent) dragDismissFraction = fraction
+                            },
+                            onSwipeDownDismiss = onDismiss,
                         )
                     }
                 } else {
                     ZoomableImagePreviewPage(
                         item = items.first(),
                         isActivePage = true,
+                        externalResetZoomNonce = resetZoomNonce,
+                        externalReloadNonce = reloadNonce,
+                        onBitmapAvailable = { bmp ->
+                            activeLoadedBitmap = bmp
+                            activeBitmapSize = bmp?.let { IntSize(it.width, it.height) }
+                        },
+                        onVerticalDismissDrag = { fraction -> dragDismissFraction = fraction },
+                        onSwipeDownDismiss = onDismiss,
                     )
                 }
 
-                // Floating Top Chrome
+                // Top App Bar (`64dp`: Back | filename | Share | More)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .height(style.metrics.minTouchTarget + spacing.s16)
+                        .padding(horizontal = spacing.s4)
                         .align(Alignment.TopCenter),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = Color(0xCC18181B),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier.weight(1f, fill = false),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    PocketIonTopBarIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = tr("Close preview", "关闭预览"),
+                        onClick = onDismiss,
+                        tint = lightboxInk,
+                        iconSize = style.iconSizes.androidBar,
+                        modifier = Modifier.testTag("image-preview-close"),
+                    )
+
+                    Text(
+                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
+                        style = style.typography.titleLarge.copy(
+                            fontSize = style.typography.headline.fontSize,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        color = lightboxInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = spacing.s4)
+                            .testTag("image-preview-title"),
+                    )
+
+                    PocketIonTopBarIconButton(
+                        icon = Icons.Rounded.Share,
+                        contentDescription = tr("Share image", "分享图片"),
+                        enabled = activeLoadedBitmap != null || activeItem.binaryData != null,
+                        tint = lightboxInk,
+                        iconSize = style.iconSizes.composer,
+                        onClick = {
+                            val bmp = activeLoadedBitmap
+                            val rawBytes = activeItem.binaryData
+                            val fileName = activeItem.title.ifBlank { "image.png" }
+                            scope.launch {
+                                shareImagePreview(
+                                    context = context,
+                                    bitmap = bmp,
+                                    rawBytes = rawBytes,
+                                    fileName = fileName,
+                                    mimeType = activeItem.mimeType,
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("image-preview-share"),
+                    )
+
+                    Box {
+                        PocketIonTopBarIconButton(
+                            icon = Icons.Rounded.MoreVert,
+                            contentDescription = tr("More options", "更多选项"),
+                            tint = lightboxInk,
+                            iconSize = style.iconSizes.composer,
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier.testTag("image-preview-more"),
+                        )
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                            containerColor = colors.surfacePopover,
+                            shape = RoundedCornerShape(style.radii.lg16),
+                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                         ) {
-                            Text(
-                                text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("image-preview-title"),
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr("Reset zoom", "重置缩放"),
+                                        style = style.typography.bodyMedium,
+                                        color = colors.inkReading,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ZoomOutMap,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.row),
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    resetZoomNonce += 1
+                                },
                             )
-                            if (items.size > 1) {
-                                Text(
-                                    text = "${pagerState.currentPage + 1} / ${items.size}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    modifier = Modifier.testTag("image-preview-counter"),
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr("Copy filename", "复制文件名"),
+                                        style = style.typography.bodyMedium,
+                                        color = colors.inkReading,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.row),
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    mgr?.setPrimaryClip(
+                                        ClipData.newPlainText("Image", activeItem.title.ifBlank { activeItem.uri.orEmpty() }),
+                                    )
+                                },
+                            )
+                            if (!activeItem.uri.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Reload full image", "重新加载原图"),
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkReading,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.row),
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        reloadNonce += 1
+                                    },
                                 )
                             }
                         }
                     }
+                }
 
-                    Spacer(modifier = Modifier.weight(1f))
+                // Bottom Centered Caption + Dimensions + Pager Dots (Board 064)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = spacing.s16, vertical = spacing.s24),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(spacing.s6),
+                ) {
+                    Text(
+                        text = activeItem.title.ifBlank { tr("Image Preview", "图片预览") },
+                        style = style.typography.bodyEmphasis,
+                        color = lightboxInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
 
-                    val closeInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = onDismiss,
-                        interactionSource = closeInteraction,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .antigravityTactilePress(interactionSource = closeInteraction, pressedScale = 0.92f)
-                            .testTag("image-preview-close"),
-                        shape = CircleShape,
-                        color = Color(0xCC18181B),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.2f)),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = tr("Close preview", "关闭预览"),
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
+                    val metaParts = buildList {
+                        activeBitmapSize?.let { sz ->
+                            if (sz.width > 0 && sz.height > 0) {
+                                add("${sz.width} × ${sz.height}")
+                            }
+                        }
+                        activeItem.sourceStepNumber?.takeIf { it > 0 }?.let { stepNum ->
+                            add(tr("from step $stepNum", "来自第 $stepNum 步"))
+                        }
+                        add(tr("pinch to zoom, swipe down to close", "双指缩放，下滑关闭"))
+                    }
+                    Text(
+                        text = metaParts.joinToString(" · "),
+                        style = style.typography.secondary,
+                        color = lightboxSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (items.size > 1) {
+                        Row(
+                            modifier = Modifier.padding(top = spacing.s4),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(spacing.s6)) {
+                                items.indices.forEach { dotIdx ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (dotIdx == pagerState.currentPage) lightboxInk else lightboxMutedDot,
+                                            ),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${items.size}",
+                                style = style.typography.monoCompact,
+                                color = lightboxSecondary,
+                                modifier = Modifier.testTag("image-preview-counter"),
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private suspend fun shareImagePreview(
+    context: Context,
+    bitmap: ImageBitmap?,
+    rawBytes: ByteArray?,
+    fileName: String,
+    mimeType: String,
+) {
+    val bytes = withContext(Dispatchers.IO) {
+        if (rawBytes != null && rawBytes.isNotEmpty()) {
+            rawBytes
+        } else if (bitmap != null) {
+            runCatching {
+                val out = ByteArrayOutputStream()
+                bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
+                out.toByteArray()
+            }.getOrNull()
+        } else {
+            null
+        }
+    } ?: return
+
+    runCatching {
+        val safeName = if (fileName.contains('.')) fileName else "$fileName.png"
+        val file = withContext(Dispatchers.IO) {
+            ArtifactPreviewFileProvider.writeShareableFile(context, safeName, bytes)
+        }
+        val uri = FileProvider.getUriForFile(context, ArtifactPreviewFileProvider.authority(context), file)
+        val shareIntent = Intent(Intent.ACTION_SEND)
+            .setType(mimeType.ifBlank { "image/*" })
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(Intent.createChooser(shareIntent, fileName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
@@ -863,9 +1131,19 @@ private enum class ImagePreviewLoadPhase {
 private fun ZoomableImagePreviewPage(
     item: ImagePreviewItem,
     isActivePage: Boolean = true,
+    externalResetZoomNonce: Int = 0,
+    externalReloadNonce: Int = 0,
+    onBitmapAvailable: (ImageBitmap?) -> Unit = {},
+    onVerticalDismissDrag: (Float) -> Unit = {},
+    onSwipeDownDismiss: () -> Unit = {},
 ) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 140.dp.toPx() }
     val resolveEmbed = LocalEmbedResourceResolver.current
-    val designProfile = LocalAntigravityDesignProfile.current
+    val designProfile = style.profile
     val hasFetchableSource = !item.uri.isNullOrBlank()
 
     val syncFullBitmap = remember(item.id, item.uri, item.inlineBase64Data, item.binaryData) {
@@ -895,9 +1173,14 @@ private fun ZoomableImagePreviewPage(
         mutableIntStateOf(0)
     }
 
-    // When the user swipes onto a page whose full-resolution image is not loaded yet
-    // (e.g. a previous prefetch failed transiently), automatically re-seed from cache
-    // or trigger a fresh load.
+    LaunchedEffect(externalReloadNonce) {
+        if (externalReloadNonce > 0 && hasFetchableSource) {
+            fullBitmap = null
+            loadPhase = ImagePreviewLoadPhase.LOADING
+            reloadNonce += 1
+        }
+    }
+
     LaunchedEffect(isActivePage) {
         if (!isActivePage) return@LaunchedEffect
         if (fullBitmap == null) {
@@ -947,13 +1230,24 @@ private fun ZoomableImagePreviewPage(
         }
     }
 
+    val displayBitmap = fullBitmap ?: thumbnailBitmap
+    LaunchedEffect(isActivePage, displayBitmap) {
+        if (isActivePage) {
+            onBitmapAvailable(displayBitmap)
+        }
+    }
+
     var targetScale by remember(item.id) { mutableFloatStateOf(1f) }
     var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
+    var dismissDragY by remember(item.id) { mutableFloatStateOf(0f) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(isActivePage) {
-        if (!isActivePage) {
+
+    LaunchedEffect(isActivePage, externalResetZoomNonce) {
+        if (!isActivePage || externalResetZoomNonce > 0) {
             targetScale = 1f
             offset = Offset.Zero
+            dismissDragY = 0f
+            onVerticalDismissDrag(0f)
         }
     }
     val animatedScale by animateFloatAsState(
@@ -961,6 +1255,14 @@ private fun ZoomableImagePreviewPage(
         animationSpec = AntigravityMotion.pressScaleSpring(designProfile),
         label = "imagePreviewZoomScale",
     )
+    val animatedDismissY by animateFloatAsState(
+        targetValue = dismissDragY,
+        animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
+        label = "imagePreviewDismissDragY",
+    )
+
+    val overlayPillBg = Color.Black.copy(alpha = 0.78f)
+    val overlayBorder = Color.White.copy(alpha = 0.16f)
 
     Box(
         modifier = Modifier
@@ -981,6 +1283,7 @@ private fun ZoomableImagePreviewPage(
             .pointerInput(item.id) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    var verticalDismissActive = false
                     do {
                         val event = awaitPointerEvent()
                         val pressedCount = event.changes.count { it.pressed }
@@ -989,6 +1292,9 @@ private fun ZoomableImagePreviewPage(
 
                         val isMultiTouchPinch = pressedCount >= 2 && zoomChange != 1f
                         if (isMultiTouchPinch || (pressedCount >= 2 && targetScale > 1.02f)) {
+                            verticalDismissActive = false
+                            dismissDragY = 0f
+                            onVerticalDismissDrag(0f)
                             val nextScale = (targetScale * zoomChange).coerceIn(1f, 4f)
                             targetScale = nextScale
                             if (nextScale <= 1.02f) {
@@ -1019,15 +1325,33 @@ private fun ZoomableImagePreviewPage(
                                     if (change.positionChanged()) change.consume()
                                 }
                             }
+                        } else if (targetScale <= 1.02f && pressedCount == 1 && panChange != Offset.Zero) {
+                            // Swipe-down-to-close at 1x zoom while leaving horizontal swipes for HorizontalPager
+                            val mostlyVerticalDown = panChange.y > 0f && abs(panChange.y) > abs(panChange.x) * 1.2f
+                            if (verticalDismissActive || mostlyVerticalDown) {
+                                verticalDismissActive = true
+                                val nextY = (dismissDragY + panChange.y).coerceAtLeast(0f)
+                                dismissDragY = nextY
+                                onVerticalDismissDrag((nextY / (dismissThresholdPx * 1.4f)).coerceIn(0f, 1f))
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            }
                         }
-                        // At 1x zoom with 1 finger, do not consume pointer events so HorizontalPager
-                        // receives horizontal swipes directly and switches images seamlessly.
                     } while (event.changes.any { it.pressed })
+
+                    if (verticalDismissActive) {
+                        if (dismissDragY >= dismissThresholdPx) {
+                            onSwipeDownDismiss()
+                        } else {
+                            dismissDragY = 0f
+                            onVerticalDismissDrag(0f)
+                        }
+                    }
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
-        val displayBitmap = fullBitmap ?: thumbnailBitmap
         val isShowingThumbnailOnly = fullBitmap == null && thumbnailBitmap != null
         when {
             displayBitmap != null -> {
@@ -1037,67 +1361,69 @@ private fun ZoomableImagePreviewPage(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(vertical = 56.dp)
+                        .padding(top = 64.dp, bottom = 104.dp)
                         .graphicsLayer {
                             scaleX = animatedScale
                             scaleY = animatedScale
                             translationX = offset.x
-                            translationY = offset.y
+                            translationY = offset.y + animatedDismissY
                         }
                         .testTag(if (isShowingThumbnailOnly) "image-preview-thumbnail" else "image-preview-full"),
                 )
 
                 if (isShowingThumbnailOnly && loadPhase == ImagePreviewLoadPhase.LOADING) {
                     Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = Color(0xCC18181B),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
+                        shape = RoundedCornerShape(style.radii.capsule),
+                        color = overlayPillBg,
+                        border = BorderStroke(style.metrics.dividerThickness, overlayBorder),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 42.dp)
+                            .navigationBarsPadding()
+                            .padding(bottom = 112.dp)
                             .testTag("image-preview-loading"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = spacing.s14, vertical = spacing.s8),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp),
+                            PocketIonBrandRingSpinner(
+                                size = style.metrics.progressRingInlineSize,
+                                tint = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.22f),
                             )
                             Text(
                                 text = tr("Loading full image…", "正在加载原图…"),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = style.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.92f),
                             )
                         }
                     }
                 } else if (isShowingThumbnailOnly && loadPhase == ImagePreviewLoadPhase.FAILED && hasFetchableSource) {
                     Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = Color(0xCC18181B),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.16f)),
+                        shape = RoundedCornerShape(style.radii.capsule),
+                        color = overlayPillBg,
+                        border = BorderStroke(style.metrics.dividerThickness, overlayBorder),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 42.dp)
+                            .navigationBarsPadding()
+                            .padding(bottom = 112.dp)
                             .testTag("image-preview-error"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            modifier = Modifier.padding(start = spacing.s14, end = spacing.s8, top = spacing.s6, bottom = spacing.s6),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.WarningAmber,
                                 contentDescription = null,
-                                tint = Color(0xFFF59E0B),
-                                modifier = Modifier.size(15.dp),
+                                tint = PocketIonAccentSlot.AMBER.fillColor(colors),
+                                modifier = Modifier.size(style.iconSizes.badge),
                             )
                             Text(
                                 text = tr("Full image unavailable", "原图加载失败"),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = style.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.9f),
                             )
                             Surface(
@@ -1105,24 +1431,24 @@ private fun ZoomableImagePreviewPage(
                                     loadPhase = ImagePreviewLoadPhase.LOADING
                                     reloadNonce += 1
                                 },
-                                shape = RoundedCornerShape(100.dp),
+                                shape = RoundedCornerShape(style.radii.capsule),
                                 color = Color.White.copy(alpha = 0.18f),
                                 modifier = Modifier.testTag("image-preview-retry"),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = spacing.s10, vertical = spacing.s4),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(13.dp),
+                                        modifier = Modifier.size(style.iconSizes.inline),
                                     )
                                     Text(
                                         text = tr("Retry", "重试"),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        style = style.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = Color.White,
                                     )
                                 }
@@ -1133,24 +1459,24 @@ private fun ZoomableImagePreviewPage(
             }
             loadPhase == ImagePreviewLoadPhase.LOADING -> {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xCC18181B),
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                    shape = RoundedCornerShape(style.radii.lg16),
+                    color = overlayPillBg,
+                    border = BorderStroke(style.metrics.dividerThickness, overlayBorder),
                     modifier = Modifier.testTag("image-preview-loading"),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
+                        modifier = Modifier.padding(horizontal = spacing.s24, vertical = spacing.s16),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
                     ) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(26.dp),
+                        PocketIonBrandRingSpinner(
+                            size = style.metrics.progressRingHeroSize,
+                            tint = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.22f),
                         )
                         Text(
                             text = tr("Loading image…", "正在加载图片…"),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = style.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.82f),
                         )
                     }
@@ -1159,27 +1485,27 @@ private fun ZoomableImagePreviewPage(
             else -> {
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = 24.dp)
+                        .padding(horizontal = spacing.s24)
                         .testTag("image-preview-error"),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s10),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.BrokenImage,
                         contentDescription = null,
                         tint = Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(style.spacing.s32),
                     )
                     Text(
                         text = tr("Failed to load image", "图片加载失败"),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = style.typography.bodyEmphasis,
                         color = Color.White.copy(alpha = 0.92f),
                         textAlign = TextAlign.Center,
                     )
                     if (item.title.isNotBlank()) {
                         Text(
                             text = item.title,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            style = style.typography.mono12,
                             color = Color.White.copy(alpha = 0.6f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -1192,7 +1518,7 @@ private fun ZoomableImagePreviewPage(
                         } else {
                             tr("Image data is unavailable.", "图片数据不可用。")
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = style.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.58f),
                         textAlign = TextAlign.Center,
                     )
@@ -1204,28 +1530,28 @@ private fun ZoomableImagePreviewPage(
                                 reloadNonce += 1
                             },
                             interactionSource = retryInteraction,
-                            shape = RoundedCornerShape(100.dp),
+                            shape = RoundedCornerShape(style.radii.capsule),
                             color = Color.White.copy(alpha = 0.16f),
-                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.24f)),
+                            border = BorderStroke(style.metrics.dividerThickness, Color.White.copy(alpha = 0.24f)),
                             modifier = Modifier
-                                .padding(top = 4.dp)
+                                .padding(top = spacing.s4)
                                 .antigravityTactilePress(interactionSource = retryInteraction, pressedScale = 0.94f)
                                 .testTag("image-preview-retry"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = spacing.s16, vertical = spacing.s10),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(style.iconSizes.row),
                                 )
                                 Text(
                                     text = tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = Color.White,
                                 )
                             }
