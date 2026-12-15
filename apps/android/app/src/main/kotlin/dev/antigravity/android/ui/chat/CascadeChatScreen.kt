@@ -1820,6 +1820,29 @@ fun CascadeChatScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
+                                        text = tr("Sync Latest Messages", "同步最新消息"),
+                                        color = colors.inkReading,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    isHeaderMoreMenuExpanded = false
+                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRetryLoadSteps()
+                                },
+                                modifier = Modifier.testTag("chat-menu-sync-latest"),
+                            )
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
                                         text = tr("Rename", "重命名"),
                                         color = colors.inkReading,
                                     )

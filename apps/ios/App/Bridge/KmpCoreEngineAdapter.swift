@@ -700,7 +700,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                         activeHostIsOnline: activeHost?.isOnline ?? false,
                         isCloudRelay: isRelay,
                         availableRelayInstances: connState.availableRelayInstances.map(KmpModelConverters.toSwiftRelayInstance),
-                        lastPingLatencyMs: connState.lastPingLatencyMs.map { Int($0.int32Value) }
+                        lastPingLatencyMs: connState.lastPingLatencyMs.map { Int($0.int32Value) },
+                        connectGeneration: connState.connectGeneration
                     )
                     if snapshot != lastYielded {
                         lastYielded = snapshot
@@ -713,6 +714,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 task.cancel()
             }
         }
+    }
+
+    public var currentConnectGeneration: Int64 {
+        coordinator.currentConnectGeneration()
     }
 
     public var isSummaryStreamHealthy: Bool {
@@ -1203,6 +1208,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     #else
     public static func makeDefault() -> (any AntigravityKmpEnginePort)? { nil }
     public var engineName: String { "Unavailable" }
+    public var currentConnectGeneration: Int64 { 0 }
+
     public var isSummaryStreamHealthy: Bool { false }
     public var isUsingShortPollingFallback: Bool { false }
     public var connectionDiagnosticsReport: String { "" }

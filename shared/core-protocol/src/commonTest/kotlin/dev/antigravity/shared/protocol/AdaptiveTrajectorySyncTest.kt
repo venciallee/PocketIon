@@ -7422,6 +7422,42 @@ class AdaptiveTrajectorySyncTest {
             assertEquals(0, fullSteps.first().stepIndex)
             assertEquals(122, fullSteps.last().stepIndex)
             assertTrue(0 in mutex.withLock { requestedOffsets.toList() })
+
+            // 4. Stale knownStepCount regression: Desktop grew to 220 steps while summary still reports 120.
+            //    Requesting tailOffset = 72 legitimately returns 148 steps (72..219) because wire request has no endIndex.
+            //    Client must NOT falsely trigger serverIgnoredOffset, re-index to 0..147, or poison stepOffsetIgnoredHosts.
+            mutex.withLock {
+                serverStepCount = 220
+                requestedOffsets.clear()
+            }
+            val grownTail = client.fetchAllTrajectorySteps(
+                cascadeId = cid,
+                knownStepCount = 120,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                existingSteps = emptyList(),
+                preferTailOnly = true,
+            )
+            assertEquals(148, grownTail.size)
+            assertEquals(72, grownTail.first().stepIndex, "Tail slice must preserve true offset 72 instead of re-indexing to 0")
+            assertEquals(219, grownTail.last().stepIndex, "Tail slice must include latest step #219")
+            assertEquals("Assistant step #219", grownTail.last().plannerResponse?.response)
+            assertEquals(listOf(72), mutex.withLock { requestedOffsets.toList() })
+
+            // Verify stepOffsetIgnoredHosts was NOT poisoned: next tail-only open on another long chat still uses offset > 0.
+            mutex.withLock { requestedOffsets.clear() }
+            val secondTail = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-tail-second-check",
+                knownStepCount = 220,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                existingSteps = emptyList(),
+                preferTailOnly = true,
+            )
+            assertEquals(48, secondTail.size)
+            assertEquals(172, secondTail.first().stepIndex)
+            assertEquals(219, secondTail.last().stepIndex)
+            assertEquals(listOf(172), mutex.withLock { requestedOffsets.toList() })
         }
     }
 }

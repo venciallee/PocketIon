@@ -277,6 +277,7 @@ public class CascadeChatDomainStore(
     private var nextTimelineRevision: Long = 0L
     private var activePeekHydrationJob: Job? = null
     private val syncedMarkersByCascadeId = MutableStateFlow<Map<String, SyncedTrajectoryMarker>>(emptyMap())
+    private val cacheRevalidationWatermarkEpochMs = MutableStateFlow(0L)
     private val pendingOptimisticTurnsByCascadeId =
         MutableStateFlow<Map<String, List<PendingOptimisticUserTurn>>>(emptyMap())
     private val confirmedServerStepsByCascadeId =
@@ -1400,12 +1401,13 @@ public class CascadeChatDomainStore(
     }
 
     /**
-     * Marks all in-session trajectory markers stale for Stale-While-Revalidate (SWR) without
-     * discarding cached messages. Called on app foreground resume so the next entry into any
-     * cached conversation paints in 0ms while silently running a lightweight incremental delta
-     * check against the server.
+     * Marks all in-session and disk-cached trajectory entries stale for Stale-While-Revalidate (SWR)
+     * without discarding cached messages. Called on app foreground resume and cold disk hydration so
+     * the next entry into any cached conversation paints in 0ms while running a lightweight incremental
+     * delta / tail check against the live server.
      */
     public fun markAllFreshnessStaleForRevalidation() {
+        cacheRevalidationWatermarkEpochMs.value = currentTimeMillis().coerceAtLeast(1L)
         syncedMarkersByCascadeId.update { prev ->
             if (prev.isEmpty()) {
                 prev
@@ -1742,7 +1744,7 @@ public class CascadeChatDomainStore(
         saveStepsToDisk(cascadeId, persisted)
         if (!hasPendingOptimisticUserTurn(cascadeId)) {
             val nextMarker = SyncedTrajectoryMarker(
-                stepCount = canonical.size,
+                stepCount = CascadeStep.coveredStepExtent(canonical),
                 summaryUpdatedAtEpochMs = summaryUpdatedAtEpochMs,
             )
             syncedMarkersByCascadeId.update { it + (cascadeId to nextMarker) }
@@ -1761,6 +1763,7 @@ public class CascadeChatDomainStore(
         bypassIdleCache: Boolean = false,
         preferTailOnly: Boolean = true,
         showLatestSyncIndicator: Boolean = false,
+        hasIncompleteSummarySync: Boolean = false,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
         onPartialStatus: (suspend (CortexStepStatus?, Int?) -> Unit)? = null,
     ): List<CascadeStep> {
@@ -1839,8 +1842,13 @@ public class CascadeChatDomainStore(
                     summaryUpdatedAtEpochMs > 0L &&
                     marker.summaryUpdatedAtEpochMs >= summaryUpdatedAtEpochMs)
         val hasUnansweredUserTurn = CascadeStep.hasUnansweredLatestUserTurn(existingSteps)
+        val revalidationWatermarkMs = cacheRevalidationWatermarkEpochMs.value
+        val passesRevalidationWatermark = revalidationWatermarkMs <= 0L ||
+            (marker != null && marker.validatedAtEpochMs >= revalidationWatermarkMs)
         if (!forceRefresh &&
             !bypassIdleCache &&
+            !hasIncompleteSummarySync &&
+            passesRevalidationWatermark &&
             existingSteps.isNotEmpty() &&
             !CascadeStep.hasSuspiciousStepOrdering(existingSteps) &&
             hasOriginOrHydratedTail &&
@@ -1891,7 +1899,14 @@ public class CascadeChatDomainStore(
                 !isActiveSummary &&
                 !hasActiveOrPendingSteps(existingSteps) &&
                 !hasPendingOptimistic)
-        if (needsHistoryBackfillIndicator || showLatestSyncIndicator) {
+        val shouldShowStaleRevalidationPill = showLatestSyncIndicator || (
+            existingSteps.isNotEmpty() &&
+                !needsHistoryBackfillIndicator &&
+                !hasPendingOptimistic &&
+                !isActiveSummary &&
+                !hasActiveOrPendingSteps(existingSteps)
+            )
+        if (needsHistoryBackfillIndicator || shouldShowStaleRevalidationPill) {
             _state.update {
                 if (it.activeCascadeId == cascadeId) {
                     val keepFailedSendError = it.lastFailedSendByCascadeId.containsKey(cascadeId)
@@ -1899,7 +1914,7 @@ public class CascadeChatDomainStore(
                         existingSteps.any { s -> s.isWaitingForUser }
                     it.copy(
                         isLoadingSteps = if (needsHistoryBackfillIndicator) true else it.isLoadingSteps,
-                        isSyncingLatestSteps = if (showLatestSyncIndicator) true else it.isSyncingLatestSteps,
+                        isSyncingLatestSteps = if (shouldShowStaleRevalidationPill) true else it.isSyncingLatestSteps,
                         stepLoadErrorText = if (keepFailedSendError || keepFailedApprovalError) it.stepLoadErrorText else null,
                     )
                 } else {
@@ -1960,7 +1975,8 @@ public class CascadeChatDomainStore(
                 } else {
                     emptyList()
                 }
-                val remoteAdvanced = mergedSteps.size > existingSteps.size ||
+                val remoteAdvanced = CascadeStep.coveredStepExtent(mergedSteps) > CascadeStep.coveredStepExtent(existingSteps) ||
+                    mergedSteps.size > existingSteps.size ||
                     (hasPendingOptimistic && !hasPendingOptimisticUserTurn(cascadeId))
                 if (mergedSteps.isNotEmpty()) {
                     if (mergedSteps != latestStored) {
@@ -3596,20 +3612,24 @@ public class CascadeChatDomainStore(
         val firstIncomingIdx = canonicalIncoming.first().stepIndex
         val firstExistingIdx = canonicalExisting.first().stepIndex
         val lastExistingIdx = canonicalExisting.last().stepIndex
+        val incomingExtent = CascadeStep.coveredStepExtent(canonicalIncoming)
+        val effectiveUpperBound = if (totalLengthHint != null && totalLengthHint >= 0) {
+            maxOf(totalLengthHint, incomingExtent)
+        } else {
+            null
+        }
         val isSparseOrPartialUpdate = firstIncomingIdx > 0 ||
-            (!isSnapshotComplete && totalLengthHint != null && canonicalIncoming.size < totalLengthHint)
+            (!isSnapshotComplete && effectiveUpperBound != null && incomingExtent < effectiveUpperBound)
         val hasContiguousPrefix = !isSnapshotComplete || firstIncomingIdx <= lastExistingIdx + 1
         val baseMerged: List<CascadeStep> = if (isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx && hasContiguousPrefix) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + canonicalIncoming.size)
             for (step in canonicalExisting) {
-                if (totalLengthHint == null || totalLengthHint < 0 || step.stepIndex < totalLengthHint) {
+                if (effectiveUpperBound == null || step.stepIndex < effectiveUpperBound) {
                     byIndex[step.stepIndex] = step
                 }
             }
             for (step in canonicalIncoming) {
-                if (totalLengthHint == null || totalLengthHint < 0 || step.stepIndex < totalLengthHint) {
-                    byIndex[step.stepIndex] = step
-                }
+                byIndex[step.stepIndex] = step
             }
             byIndex.values.sortedBy { it.stepIndex }
         } else {

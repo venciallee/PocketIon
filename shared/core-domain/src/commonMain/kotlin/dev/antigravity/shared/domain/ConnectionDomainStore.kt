@@ -72,6 +72,7 @@ public data class ConnectionState(
     public val nextReconnectAtEpochMs: Long? = null,
     public val isDemoMode: Boolean = false,
     public val recentDiagnosticEvents: List<ConnectionDiagnosticEvent> = emptyList(),
+    public val connectGeneration: Long = 0L,
 ) {
     /**
      * `true` when at least one paired local Desktop host (Mac/PC) is currently reachable.
@@ -423,6 +424,7 @@ public class ConnectionDomainStore(
     private var reconnectAttempt: Int = 0
     private var isMonitoringNetwork: Boolean = false
     private var previousNetworkStatus: NetworkReachabilityStatus? = null
+    @kotlin.concurrent.Volatile
     private var connectGeneration: Long = 0L
     private var isOptimisticInitialPairing: Boolean = false
     public var handshakeHardTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS
@@ -454,6 +456,8 @@ public class ConnectionDomainStore(
     public suspend fun activeClient(): AntigravityKmpRpcClient? = clientMutex.withLock { currentClient }
 
     public fun hasActiveBackendClient(): Boolean = hasActiveClientFlag
+
+    public fun currentConnectGeneration(): Long = connectGeneration
 
     internal fun currentReconnectAttempt(): Int = reconnectAttempt
 
@@ -766,6 +770,7 @@ public class ConnectionDomainStore(
                 errorText = null,
                 statusText = "Handshaking with ${hostPart.ifEmpty { trimmed }}...",
                 lifecyclePhase = ConnectionLifecyclePhase.Connecting,
+                connectGeneration = generation,
             )
         }
 
@@ -821,6 +826,7 @@ public class ConnectionDomainStore(
                     activeHost = verifiedHost,
                     knownHosts = updatedHosts,
                     lastPingLatencyMs = handshake.latencyMs,
+                    connectGeneration = generation,
                 )
             }
             handshake
@@ -979,6 +985,7 @@ public class ConnectionDomainStore(
                 errorText = null,
                 statusText = "Connecting · $cleanInitialHostName...",
                 lifecyclePhase = ConnectionLifecyclePhase.Connecting,
+                connectGeneration = generation,
             )
         }
 
@@ -1163,6 +1170,7 @@ public class ConnectionDomainStore(
                     availableRelayInstances = handshake.availableRelayInstances,
                     activeAuthUser = finalAuthUser,
                     lastPingLatencyMs = handshake.latencyMs,
+                    connectGeneration = generation,
                 )
             }
             handshake.copy(resolvedRelayApiKey = finalApiKey)

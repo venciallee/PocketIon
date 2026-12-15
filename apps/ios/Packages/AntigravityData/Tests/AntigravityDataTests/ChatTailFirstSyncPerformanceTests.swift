@@ -800,4 +800,146 @@ final class ChatTailFirstSyncPerformanceTests: XCTestCase {
             "Deferred background grace expiration must never suspend networking once the app is already in foreground"
         )
     }
+
+    @MainActor
+    func testStaleConnectGenerationSnapshotDoesNotFlipOnlineHostOffline() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isConnectingToBackend = false
+        store.activeHost = RemoteHostInstance(
+            instanceId: "inst-gen-guard",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/inst-gen-guard")!,
+            isOnline: true
+        )
+        store.hosts = [store.activeHost]
+        store.minAcceptedKmpConnectGeneration = 2
+
+        // 1. Delayed buffered offline snapshot from earlier generation (gen 1 < minAccepted 2) must be discarded.
+        store.applyKmpConnectionStateSnapshot(
+            KmpConnectionStateSnapshot(
+                hasPairedBackend: true,
+                isConnected: false,
+                isCloudOnline: false,
+                isConnecting: false,
+                activeHostInstanceId: "inst-gen-guard",
+                activeHostName: "demo-mac",
+                activeHostIsOnline: false,
+                isCloudRelay: true,
+                connectGeneration: 1
+            )
+        )
+        XCTAssertTrue(store.isLiveBackendConnected, "Stale connectGeneration snapshot must not flip host offline")
+        XCTAssertTrue(store.activeHost.isOnline, "Stale connectGeneration snapshot must keep activeHost online")
+
+        // 2. Delayed buffered isConnecting=true snapshot from the same generation (gen 2) after handshake succeeded is ignored.
+        store.applyKmpConnectionStateSnapshot(
+            KmpConnectionStateSnapshot(
+                hasPairedBackend: true,
+                isConnected: false,
+                isCloudOnline: false,
+                isConnecting: true,
+                activeHostInstanceId: "inst-gen-guard",
+                activeHostName: "demo-mac",
+                activeHostIsOnline: false,
+                isCloudRelay: true,
+                connectGeneration: 2
+            )
+        )
+        XCTAssertTrue(store.isLiveBackendConnected)
+        XCTAssertTrue(store.activeHost.isOnline)
+
+        // 3. Genuine post-connect offline snapshot from current generation (gen 2, isConnecting=false) IS honored.
+        store.applyKmpConnectionStateSnapshot(
+            KmpConnectionStateSnapshot(
+                hasPairedBackend: true,
+                isConnected: false,
+                isCloudOnline: false,
+                isConnecting: false,
+                activeHostInstanceId: "inst-gen-guard",
+                activeHostName: "demo-mac",
+                activeHostIsOnline: false,
+                isCloudRelay: true,
+                connectGeneration: 2
+            )
+        )
+        XCTAssertFalse(store.isLiveBackendConnected, "Current-generation offline transition must still be honored")
+        XCTAssertFalse(store.activeHost.isOnline)
+    }
+
+    @MainActor
+    func testColdCacheWatermarkInvalidatesUnvisitedChatAndMergePreservesTailDespiteStaleTotalHint() {
+        let cid = "cas-ios-watermark-and-tail"
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.isVerificationMode = false
+        let cachedSteps = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Hello"),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Stale completed reply")
+            )
+        ]
+        let summary = CascadeSummary(
+            cascadeId: cid,
+            title: "Stale Chat",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo",
+            status: .done,
+            stepCount: 2,
+            hasResolvedTitle: true
+        )
+
+        // Mark stale before cid was ever loaded into stepsByCascadeId or syncedStepsMarkerByCascadeId.
+        store.markAllStepCachesStaleForRevalidation()
+        XCTAssertFalse(
+            store.isIdleCachedTrajectoryFresh(cascadeId: cid, cachedSteps: cachedSteps, summary: summary),
+            "Unvisited disk-cached chat must bypass 0-RTT after revalidation watermark is set"
+        )
+
+        // Once validated after watermark, 0-RTT is eligible again unless summary sync is incomplete.
+        store.stepCacheValidatedAtByCascadeId[cid] = Date().addingTimeInterval(1)
+        XCTAssertTrue(
+            store.isIdleCachedTrajectoryFresh(cascadeId: cid, cachedSteps: cachedSteps, summary: summary)
+        )
+        store.hasIncompleteSummarySync = true
+        XCTAssertFalse(
+            store.isIdleCachedTrajectoryFresh(cascadeId: cid, cachedSteps: cachedSteps, summary: summary),
+            "Incomplete summary sync must disable 0-RTT idle cache fast-path"
+        )
+
+        // Merging incoming tail [200..247] with buggy totalLengthHint == 48 must NEVER drop steps >= 48.
+        let existingTail = (190..<210).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Old #\(idx)")
+            )
+        }
+        let incomingTail = (200..<248).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "New #\(idx)")
+            )
+        }
+        let merged = AntigravitySessionStore.mergeIncomingStepsPreservingCachedPrefix(
+            existing: existingTail,
+            incoming: incomingTail,
+            totalLengthHint: incomingTail.count,
+            isSnapshotComplete: false
+        )
+        XCTAssertEqual(merged.first?.stepIndex, 190)
+        XCTAssertEqual(merged.last?.stepIndex, 247, "Stale totalLengthHint == 48 must never truncate tail steps [200..247]")
+        XCTAssertEqual(merged.count, 58)
+    }
 }

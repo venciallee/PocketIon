@@ -1398,6 +1398,12 @@ public final class AntigravitySessionStore {
 
     @ObservationIgnored internal var syncedStepsMarkerByCascadeId: [String: (stepCount: Int, updatedAt: Date)] = [:]
     @ObservationIgnored internal var stepCacheValidatedAtByCascadeId: [String: Date] = [:]
+    /// Watermark updated on cold-start disk cache hydration and foreground resume so even unvisited
+    /// disk-cached conversations cannot bypass SWR revalidation via 0-RTT.
+    @ObservationIgnored internal var cacheRevalidationWatermarkAt: Date? = nil
+    /// Minimum accepted KMP connectGeneration after a live handshake completes, preventing stale
+    /// buffered pre-handshake AsyncStream snapshots from flipping a newly-online host offline.
+    @ObservationIgnored internal var minAcceptedKmpConnectGeneration: Int64 = 0
     internal var stepCacheSoftTtlSeconds: TimeInterval = 120.0
     @ObservationIgnored internal var pendingOptimisticTurnsByCascadeId: [String: [PendingOptimisticUserTurn]] = [:]
     @ObservationIgnored internal var confirmedServerStepsByCascadeId: [String: [CascadeStep]] = [:]
@@ -1916,6 +1922,17 @@ public final class AntigravitySessionStore {
               !isSwitchingHost else {
             return
         }
+        if snapshot.connectGeneration > 0 && snapshot.connectGeneration < minAcceptedKmpConnectGeneration {
+            return
+        }
+        if snapshot.connectGeneration > 0,
+           snapshot.connectGeneration == minAcceptedKmpConnectGeneration,
+           snapshot.isConnecting,
+           !isConnectingToBackend,
+           isLiveBackendConnected,
+           activeHost.isOnline {
+            return
+        }
         // Progressive handshake feedback: even while `isConnectingToBackend` is still true (waiting
         // on initial workspace/summary sync), immediately apply the real resolved hostname & relay
         // roster as soon as KMP's `ListInstances` completes (~1 RTT) so the top pill never sits on
@@ -2278,7 +2295,10 @@ public final class AntigravitySessionStore {
         }) {
             let withinOptimistic = (self.optimisticActiveUntilByCascadeId[cid].map { $0 > Date() } ?? false)
             var summaryDidMutate = false
-            let nextStepCount = max(self.summaries[sumIdx].stepCount, max(update.totalLength ?? 0, currentSteps.count))
+            let nextStepCount = max(
+                self.summaries[sumIdx].stepCount,
+                max(update.totalLength ?? 0, CascadeStep.coveredStepExtent(in: currentSteps))
+            )
             if nextStepCount != self.summaries[sumIdx].stepCount {
                 self.summaries[sumIdx].stepCount = nextStepCount
                 self.summaries[sumIdx].currentStepIndex = max(1, nextStepCount)
@@ -2374,7 +2394,7 @@ public final class AntigravitySessionStore {
             )
             let synthCloud = self.resolveEffectiveCloudRuntime(for: cid)
             let derivedTitle = CascadeSummaryTitleResolver.deriveTitle(from: currentSteps)
-            let stepCount = max(update.totalLength ?? 0, currentSteps.count)
+            let stepCount = max(update.totalLength ?? 0, CascadeStep.coveredStepExtent(in: currentSteps))
             let fallbackProj = self.selectedProject
             let synth = CascadeSummary(
                 cascadeId: cid,

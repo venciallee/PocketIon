@@ -437,9 +437,17 @@ extension AntigravitySessionStore {
             persistPairedHostLaunchHint(from: saved)
             isOptimisticInitialPairing = false
         }
+        if !summaries.isEmpty || !stepsByCascadeId.isEmpty {
+            cacheRevalidationWatermarkAt = Date()
+        }
         hasPairedBackend = true
         isLiveBackendConnected = false
         isInitialSessionCheckComplete = true
+        if savedCredentials != nil {
+            // Hold isConnectingToBackend=true across the async KMP init handoff so an early
+            // .active scenePhase callback cannot fire a racing restoreSavedBackendSession().
+            isConnectingToBackend = true
+        }
         connectionLifecyclePhase = savedCredentials != nil ? .connecting : .offlineBackoff(attempt: 0, nextRetrySeconds: 3)
         connectionStatusText = savedCredentials != nil
             ? "Connecting · \(activeHost.hostname)..."
@@ -3600,6 +3608,12 @@ extension AntigravitySessionStore {
         nextReconnectAt = nil
         lastBackendActivityAt = Date()
         lastStreamReopenAttemptAt = .distantPast
+        if let engine = kmpEngine {
+            let gen = engine.currentConnectGeneration
+            if gen > minAcceptedKmpConnectGeneration {
+                minAcceptedKmpConnectGeneration = gen
+            }
+        }
         isDeviceNetworkReachable = true
         isOptimisticInitialPairing = false
         hasPairedBackend = true

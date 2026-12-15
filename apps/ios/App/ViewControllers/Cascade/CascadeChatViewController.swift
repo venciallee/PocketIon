@@ -3130,6 +3130,17 @@ public struct CascadeChatViewController: View {
         let isArchived = store.activeSummary?.isArchived ?? false
 
         Button {
+            AntigravityHaptics.selection()
+            guard !targetCascadeId.isEmpty else { return }
+            Task {
+                await store.refreshStepsForCascade(targetCascadeId)
+            }
+        } label: {
+            Label(lang.t("Sync Latest Messages", "同步最新消息"), systemImage: "arrow.clockwise")
+        }
+        .accessibilityIdentifier("chat-menu-sync-latest")
+
+        Button {
             renameDraftTitle = navTitle
             isRenameAlertPresented = true
         } label: {

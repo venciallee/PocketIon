@@ -696,6 +696,21 @@ extension AntigravitySessionStore {
                     return
                 }
                 if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(authErr) {
+                    let isRelayAlreadyOnline = activeHost.channel == .cloudRelay
+                        && isLiveBackendConnected
+                        && activeHost.isOnline
+                    if isRelayAlreadyOnline && consecutiveSyncFailures == 0 {
+                        consecutiveSyncFailures += 1
+                        recordConnectionDiagnostic(
+                            code: "sync-unregistered-soft-defer",
+                            detail: "Deferring offline flip on 1-shot INSTANCE_NOT_REGISTERED during sync"
+                        )
+                        Task { [weak self] in
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                            await self?.performLightweightHeartbeatTick(allowFullReconciliation: false)
+                        }
+                        return
+                    }
                     markLocalHostOffline(
                         instanceUuid: activeHost.instanceId,
                         hostname: activeHost.hostname,
@@ -721,6 +736,21 @@ extension AntigravitySessionStore {
             } catch {
                 guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }
                 if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+                    let isRelayAlreadyOnline = activeHost.channel == .cloudRelay
+                        && isLiveBackendConnected
+                        && activeHost.isOnline
+                    if isRelayAlreadyOnline && consecutiveSyncFailures == 0 {
+                        consecutiveSyncFailures += 1
+                        recordConnectionDiagnostic(
+                            code: "sync-unregistered-soft-defer",
+                            detail: "Deferring offline flip on 1-shot INSTANCE_NOT_REGISTERED during sync"
+                        )
+                        Task { [weak self] in
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                            await self?.performLightweightHeartbeatTick(allowFullReconciliation: false)
+                        }
+                        return
+                    }
                     markLocalHostOffline(
                         instanceUuid: activeHost.instanceId,
                         hostname: activeHost.hostname,
@@ -846,7 +876,7 @@ extension AntigravitySessionStore {
                     let listReportsReachable = federated.availableRelayInstances.contains { inst in
                         (inst.uuid == targetId || inst.name == targetName) && inst.status.isReachable
                     }
-                    if listReportsReachable {
+                    if listReportsReachable || (isLiveBackendConnected && activeHost.isOnline && consecutiveSyncFailures == 0) {
                         consecutiveSyncFailures += 1
                         let threshold = ConnectionPowerPolicy.offlineFailureThreshold(
                             channel: activeHost.channel,
@@ -856,6 +886,16 @@ extension AntigravitySessionStore {
                             )
                         )
                         if consecutiveSyncFailures < threshold {
+                            if !listReportsReachable {
+                                recordConnectionDiagnostic(
+                                    code: "sync-empty-local-soft-defer",
+                                    detail: "Deferring offline flip on 1-shot empty local host sync"
+                                )
+                                Task { [weak self] in
+                                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                                    await self?.performLightweightHeartbeatTick(allowFullReconciliation: false)
+                                }
+                            }
                             return
                         }
                     }
