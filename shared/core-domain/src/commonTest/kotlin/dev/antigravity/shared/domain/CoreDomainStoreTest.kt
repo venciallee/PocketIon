@@ -10736,6 +10736,196 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testTransient504SendQueuesWithoutMarkingHostOfflineAndStartsLiveStream() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-send-504-1"
+            val cid = "cascade-send-504-1"
+            val validKey = "AIzaSyDummyKeyForSend504RecoveryTest01234"
+            val wsPayload = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/demo"}]}"""
+            val wsB64 = ByteString.of(*wsPayload.encodeToByteArray()).base64()
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val body = runCatching { req.body.toByteArray().decodeToString() }.getOrDefault("")
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["demo-mac","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && body.contains("SendUserCascadeMessage") -> respond(
+                        content = "Gateway Timeout",
+                        status = HttpStatusCode.GatewayTimeout,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                    path.endsWith("/ProxyCommand") -> respond(
+                        content = """["$wsB64",[["content-type","application/json"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                    resolvedInstanceUuid = hostUuid,
+                    relayApiKey = validKey,
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                coordinator.chatStore.setActiveCascade(cid, markLoadingIfEmpty = false)
+                assertTrue(coordinator.connectionState.value.activeHost?.isOnline == true)
+
+                val outcome = coordinator.sendMessage(
+                    cascadeId = cid,
+                    message = "Check gateway timeout handling",
+                    workspaceUri = "file:///Users/dev/demo",
+                    instanceUuidOverride = hostUuid,
+                )
+
+                assertFalse(outcome.dispatchedLive)
+                assertTrue(outcome.queuedInOutbox)
+                assertFalse(
+                    outcome.hostOfflineDetected,
+                    "Single transient HTTP 504 on send must not immediately flag the host offline",
+                )
+                assertTrue(
+                    coordinator.connectionState.value.activeHost?.isOnline == true,
+                    "Healthy host must remain online after single 504 send timeout",
+                )
+                assertEquals(
+                    cid,
+                    coordinator.activeLiveChatStreamCascadeId,
+                    "Live chat stream + watchdog must stay attached so server-accepted turns still surface Working",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun testSendOnNewDraftStartsLiveStreamEvenWhenNoPriorStreamActive() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "host-new-draft-stream-1"
+            val allocatedCid = "srv-allocated-cascade-1"
+            val validKey = "AIzaSyDummyKeyForNewDraftLiveStreamTest12"
+            val wsPayload = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/demo"}]}"""
+            val wsB64 = ByteString.of(*wsPayload.encodeToByteArray()).base64()
+            val startPayload = """{"cascadeId":"$allocatedCid"}"""
+            val startB64 = ByteString.of(*startPayload.encodeToByteArray()).base64()
+            val emptyB64 = ByteString.of(*"{}".encodeToByteArray()).base64()
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val body = runCatching { req.body.toByteArray().decodeToString() }.getOrDefault("")
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["demo-mac","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && body.contains("StartCascade") -> respond(
+                        content = """["$startB64",[["content-type","application/json"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && body.contains("SendUserCascadeMessage") -> respond(
+                        content = """["$emptyB64",[["content-type","application/json"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> respond(
+                        content = """["$wsB64",[["content-type","application/json"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                    resolvedInstanceUuid = hostUuid,
+                    relayApiKey = validKey,
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                val draftId = coordinator.createLocalDraftConversation(
+                    workspaceUri = "file:///Users/dev/demo",
+                    projectSlug = "demo",
+                    title = "Fresh Draft",
+                )
+                coordinator.chatStore.setActiveCascade(draftId, markLoadingIfEmpty = false)
+                assertEquals(null, coordinator.activeLiveChatStreamCascadeId)
+
+                val outcome = coordinator.sendMessage(
+                    cascadeId = draftId,
+                    message = "Start working right away",
+                    workspaceUri = "file:///Users/dev/demo",
+                    isOptimisticDraft = true,
+                    instanceUuidOverride = hostUuid,
+                )
+
+                assertTrue(outcome.dispatchedLive)
+                assertEquals(allocatedCid, outcome.resolvedCascadeId)
+                assertEquals(
+                    allocatedCid,
+                    coordinator.activeLiveChatStreamCascadeId,
+                    "Sending on a fresh draft must immediately attach live stream + watchdog even when fast send finishes before 1.2s",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 

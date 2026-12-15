@@ -98,9 +98,55 @@ public struct EarlierHistoryLoadFailure: Equatable, Sendable {
 }
 
 public enum ChatEarlierServerHistoryAutoLoadPolicy {
+    /// Idle settle delay before silently preloading one preceding page on entering a long tail-hydrated chat.
+    public static let idlePreloadDelayNanoseconds: UInt64 = 1_200_000_000
+
     /// Preload distance from the top edge (in points) before the top pill enters the viewport.
     public static func preloadThreshold(viewportHeight: Double) -> Double {
         max(320.0, viewportHeight * 0.65)
+    }
+
+    /// Returns `true` when entering a long tail-hydrated chat should silently buffer one earlier
+    /// server history page in memory during post-entry idle (zero scroll jump, once per open).
+    public static func shouldIdlePreload(
+        hasSettledInitialScroll: Bool,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        firstStepIndex: Int,
+        isCascadeStreaming: Bool,
+        isLoadingSteps: Bool,
+        isLoadingEarlierServerHistory: Bool,
+        isLoadingOlderMessages: Bool,
+        isPullRefreshing: Bool,
+        isAwaitingHistoricalPrefix: Bool,
+        isNetworkReachable: Bool,
+        isLowPowerMode: Bool,
+        isVerificationMode: Bool,
+        isCloudSession: Bool,
+        hasAlreadyIdlePreloaded: Bool,
+        failedBeforeStepIndex: Int?
+    ) -> Bool {
+        guard hasSettledInitialScroll,
+              !hasAlreadyIdlePreloaded,
+              hiddenPrefixCount == 0,
+              hasUnloadedServerHistoryPrefix,
+              firstStepIndex > 0,
+              !isCascadeStreaming,
+              !isLoadingSteps,
+              !isLoadingEarlierServerHistory,
+              !isLoadingOlderMessages,
+              !isPullRefreshing,
+              !isAwaitingHistoricalPrefix,
+              isNetworkReachable,
+              !isLowPowerMode,
+              !isVerificationMode,
+              !isCloudSession else {
+            return false
+        }
+        if let failedIdx = failedBeforeStepIndex, failedIdx == firstStepIndex {
+            return false
+        }
+        return true
     }
 
     public static func shouldAutoLoad(
@@ -3271,6 +3317,22 @@ extension AntigravitySessionStore {
                         }
                     }
                     if didFailFetch && summaryIsCloud && self.activeHost.channel == .cloudRelay {
+                        if !Task.isCancelled,
+                           !self.isNetworkingSuspended,
+                           self.isDeviceNetworkReachable,
+                           !self.isCloudReauthRequired,
+                           let engine = self.kmpEngine,
+                           engine.supportsNativeLiveChatStream {
+                            let isViewingNow = (self.activeRoute == .cascadeChat(cascadeId) && self.activeCascadeId == cascadeId)
+                            let withinOptimisticNow = (self.optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
+                            if isViewingNow || withinOptimisticNow || self.activeStepSyncPollsUntilIdle {
+                                engine.startLiveChatStream(
+                                    cascadeId: cascadeId,
+                                    isCloud: summaryIsCloud,
+                                    instanceUuidOverride: originUuid
+                                )
+                            }
+                        }
                         break
                     }
                     if !self.activeStepSyncPollsUntilIdle { break }
@@ -3439,10 +3501,14 @@ extension AntigravitySessionStore {
     }
 
     /// Loads one preceding history page (or falls back to full history when remaining prefix fits
-    /// in one page / on Cloud) when the user scrolls near the top or taps retry in a tail-hydrated chat.
-    public func loadFullHistoryForCascade(_ cascadeId: String) {
+    /// in one page / on Cloud) when the user scrolls near the top, taps retry, or enters a long
+    /// tail-hydrated chat idle (`silentBackgroundPreload = true`).
+    public func loadFullHistoryForCascade(
+        _ cascadeId: String,
+        silentBackgroundPreload: Bool = false
+    ) {
         guard !cascadeId.isEmpty else { return }
-        if earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
+        if !silentBackgroundPreload && earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
             earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
         }
         let existingSteps = stepsByCascadeId[cascadeId] ?? []
@@ -3456,6 +3522,9 @@ extension AntigravitySessionStore {
               let engine = kmpEngine,
               !isNetworkingSuspended,
               isDeviceNetworkReachable else {
+            if silentBackgroundPreload {
+                return
+            }
             syncStepsForCascade(
                 cascadeId,
                 pollUntilIdle: true,
@@ -3468,6 +3537,9 @@ extension AntigravitySessionStore {
             }
             return
         }
+        if silentBackgroundPreload && (stepPollingTask != nil || loadingEarlierHistoryCascadeId != nil) {
+            return
+        }
 
         stepPollingTask?.cancel()
         stepPollingTask = nil
@@ -3478,7 +3550,9 @@ extension AntigravitySessionStore {
         isSleepingBetweenStepPolls = false
         stepSyncGeneration &+= 1
         let generation = stepSyncGeneration
-        isLoadingSteps = true
+        if !silentBackgroundPreload {
+            isLoadingSteps = true
+        }
         let knownCount = max(summary?.stepCount ?? 0, CascadeStep.coveredStepExtent(in: existingSteps))
         let originUuid = resolveLiveRelayTargetUuid(
             rawUuid: summary?.originInstanceUuid,
@@ -3488,8 +3562,9 @@ extension AntigravitySessionStore {
         stepPollingTask = Task { [weak self] in
             defer {
                 if let self, self.stepSyncGeneration == generation {
-                    if self.activeCascadeId == cascadeId
-                        || AntigravityCloudDetector.matchesCascadeIdentifier(self.activeCascadeId, cascadeId) {
+                    if !silentBackgroundPreload,
+                       (self.activeCascadeId == cascadeId
+                        || AntigravityCloudDetector.matchesCascadeIdentifier(self.activeCascadeId, cascadeId)) {
                         self.isLoadingSteps = false
                     }
                     self.stepPollingTask = nil
@@ -3513,10 +3588,12 @@ extension AntigravitySessionStore {
                 )
                 guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
                 guard !fetchedSteps.isEmpty else {
-                    self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                        beforeStepIndex: firstStepIndex,
-                        message: "No earlier messages returned."
-                    )
+                    if !silentBackgroundPreload {
+                        self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                            beforeStepIndex: firstStepIndex,
+                            message: "No earlier messages returned."
+                        )
+                    }
                     return
                 }
                 let currentCached = self.stepsByCascadeId[cascadeId] ?? []
@@ -3542,10 +3619,12 @@ extension AntigravitySessionStore {
                     remoteSteps: mergeResult.1
                 )
                 if (effective.first?.stepIndex ?? firstStepIndex) >= firstStepIndex {
-                    self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                        beforeStepIndex: firstStepIndex,
-                        message: "No earlier messages returned."
-                    )
+                    if !silentBackgroundPreload {
+                        self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                            beforeStepIndex: firstStepIndex,
+                            message: "No earlier messages returned."
+                        )
+                    }
                 } else if self.earlierHistoryLoadFailureByCascadeId[cascadeId] != nil {
                     self.earlierHistoryLoadFailureByCascadeId.removeValue(forKey: cascadeId)
                 }
@@ -3574,11 +3653,13 @@ extension AntigravitySessionStore {
                 return
             } catch {
                 guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
-                let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
-                self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
-                    beforeStepIndex: firstStepIndex,
-                    message: formatted
-                )
+                if !silentBackgroundPreload {
+                    let formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                    self.earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                        beforeStepIndex: firstStepIndex,
+                        message: formatted
+                    )
+                }
             }
         }
     }

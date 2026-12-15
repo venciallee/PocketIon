@@ -31,10 +31,20 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
     var summaryStreamProvider: (@Sendable () -> AsyncStream<[CascadeSummary]>)? = nil
     var earlierPageHandler: (@Sendable (String, Int, Int) throws -> [CascadeStep])? = nil
     var binaryDeltaHandler: (@Sendable (String, Int) -> [CascadeStep])? = nil
+    var syncStepsHandler: (@Sendable (String) throws -> [CascadeStep])? = nil
+    var supportsNativeLiveChatStreamFlag: Bool = false
+    private let liveStreamLock = NSLock()
+    private var startedLiveStreamIdsStorage: [String] = []
+
+    var startedLiveStreamIds: [String] {
+        liveStreamLock.lock()
+        defer { liveStreamLock.unlock() }
+        return startedLiveStreamIdsStorage
+    }
 
     var engineName: String { "MockPagedHistoryEngine" }
     var hasActiveBackendClient: Bool { true }
-    var supportsNativeLiveChatStream: Bool { false }
+    var supportsNativeLiveChatStream: Bool { supportsNativeLiveChatStreamFlag }
 
     func connectDirectLan(
         endpointURLString: String,
@@ -89,6 +99,9 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
         instanceUuidOverride: String?
     ) async throws -> [CascadeStep] {
         await recorder.recordSyncSteps(cascadeId: cascadeId)
+        if let syncStepsHandler {
+            return try syncStepsHandler(cascadeId)
+        }
         return []
     }
 
@@ -132,7 +145,11 @@ private final class PagedHistoryMockKmpEngine: AntigravityKmpEnginePort, @unchec
         requireRemoteRefresh: Bool
     ) async throws -> [CascadeStep] { [] }
 
-    func startLiveChatStream(cascadeId: String, isCloud: Bool, instanceUuidOverride: String?) {}
+    func startLiveChatStream(cascadeId: String, isCloud: Bool, instanceUuidOverride: String?) {
+        liveStreamLock.lock()
+        startedLiveStreamIdsStorage.append(cascadeId)
+        liveStreamLock.unlock()
+    }
     func stopLiveChatStream() {}
     func liveChatUpdatesStream() -> AsyncStream<KmpLiveChatUpdate> { AsyncStream { $0.finish() } }
     func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "" }
@@ -745,5 +762,224 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(store.loadingEarlierHistoryCascadeId == nil)
         #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 172)
+    }
+
+    @Test
+    func idlePreloadPolicyGuardsStreamingLowPowerCloudAndAlreadyPreloaded() {
+        #expect(
+            ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isCascadeStreaming: false,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                isLowPowerMode: false,
+                isVerificationMode: false,
+                isCloudSession: false,
+                hasAlreadyIdlePreloaded: false,
+                failedBeforeStepIndex: nil
+            )
+        )
+
+        // Streaming chat -> defer idle preload so it never competes with active turn.
+        #expect(
+            !ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isCascadeStreaming: true,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                isLowPowerMode: false,
+                isVerificationMode: false,
+                isCloudSession: false,
+                hasAlreadyIdlePreloaded: false,
+                failedBeforeStepIndex: nil
+            )
+        )
+
+        // Low Power Mode or already preloaded once -> skip.
+        #expect(
+            !ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isCascadeStreaming: false,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                isLowPowerMode: true,
+                isVerificationMode: false,
+                isCloudSession: false,
+                hasAlreadyIdlePreloaded: false,
+                failedBeforeStepIndex: nil
+            )
+        )
+        #expect(
+            !ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+                hasSettledInitialScroll: true,
+                hiddenPrefixCount: 0,
+                hasUnloadedServerHistoryPrefix: true,
+                firstStepIndex: 252,
+                isCascadeStreaming: false,
+                isLoadingSteps: false,
+                isLoadingEarlierServerHistory: false,
+                isLoadingOlderMessages: false,
+                isPullRefreshing: false,
+                isAwaitingHistoricalPrefix: false,
+                isNetworkReachable: true,
+                isLowPowerMode: false,
+                isVerificationMode: false,
+                isCloudSession: false,
+                hasAlreadyIdlePreloaded: true,
+                failedBeforeStepIndex: nil
+            )
+        )
+    }
+
+    @Test
+    @MainActor
+    func silentBackgroundPreloadDoesNotFlashLoadingOrRecordFailurePill() async {
+        let host = RemoteHostInstance(
+            instanceId: "host-silent-preload-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-silent-preload-1")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        let cid = "cascade-silent-preload-1"
+        let tailSteps = (252..<300).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                plannerResponse: PlannerResponsePayload(response: "Tail #\(idx)")
+            )
+        }
+        engine.earlierPageHandler = { _, _, _ in
+            throw AntigravityRPCError.httpError(statusCode: 504, body: "Transient timeout")
+        }
+
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isVerificationMode = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Silent Preload Chat",
+                projectSlug: "demo",
+                workspaceUri: "file:///Users/dev/demo",
+                status: .done,
+                stepCount: 300,
+                updatedAt: Date(timeIntervalSince1970: 1_750_000_500),
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname
+            )
+        ]
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = tailSteps
+        store.confirmedServerStepsByCascadeId[cid] = tailSteps
+
+        // Transient failure during silent preload must not flash `isLoadingSteps` or record a red retry pill.
+        store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
+        #expect(!store.isLoadingSteps)
+        await store.stepPollingTask?.value
+        #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
+        #expect(!store.isLoadingSteps)
+
+        // Successful silent preload buffers steps 172..251 without flashing `isLoadingSteps`.
+        engine.earlierPageHandler = { cascadeId, beforeIdx, pageSize in
+            let start = max(0, beforeIdx - pageSize)
+            return (start..<300).map { idx in
+                CascadeStep(
+                    cascadeId: cascadeId,
+                    stepIndex: idx,
+                    type: .plannerResponse,
+                    status: .done,
+                    createdAt: Date(timeIntervalSince1970: 1_750_000_000 + Double(idx)),
+                    plannerResponse: PlannerResponsePayload(response: "Step #\(idx)")
+                )
+            }
+        }
+        store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
+        #expect(!store.isLoadingSteps)
+        await store.stepPollingTask?.value
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 172)
+    }
+
+    @Test
+    @MainActor
+    func cloudSyncFailureStillHandsOffToNativeLiveChatStreamAndPreservesOptimisticWindow() async {
+        #expect(AntigravitySessionStore.optimisticSendWindow(isCloud: true) == 150)
+        #expect(AntigravitySessionStore.optimisticSendWindow(isCloud: false) == 90)
+
+        let host = RemoteHostInstance(
+            instanceId: "host-cloud-handoff-1",
+            hostname: "Demo Mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/host-cloud-handoff-1")!,
+            isOnline: true
+        )
+        let engine = PagedHistoryMockKmpEngine()
+        engine.supportsNativeLiveChatStreamFlag = true
+        engine.syncStepsHandler = { _ in
+            throw AntigravityRPCError.httpError(statusCode: 504, body: "Transient cloud relay timeout")
+        }
+
+        let cid = "cloud-cascade-handoff-1"
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            kmpEngine: engine,
+            createInitialRPCClient: false
+        )
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        store.isCloudOnline = true
+        store.knownCloudCascadeIds.insert(cid)
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Cloud Chat",
+                projectSlug: "demo",
+                workspaceUri: "cloud://demo",
+                status: .inProgress,
+                stepCount: 2,
+                updatedAt: Date(),
+                isCloud: true
+            )
+        ]
+        store.activeCascadeId = cid
+        store.activeRoute = .cascadeChat(cid)
+        store.optimisticActiveUntilByCascadeId[cid] = Date().addingTimeInterval(
+            AntigravitySessionStore.optimisticSendWindow(isCloud: true)
+        )
+
+        store.syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
+        await store.stepPollingTask?.value
+
+        #expect(engine.startedLiveStreamIds.contains(cid))
     }
 }

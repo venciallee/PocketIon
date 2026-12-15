@@ -4,6 +4,7 @@ import dev.antigravity.android.ui.chat.expandOlderChatTailWindow
 import dev.antigravity.android.ui.chat.resolveChatTailWindow
 import dev.antigravity.android.ui.chat.resolveChatTopPrependAnchorId
 import dev.antigravity.android.ui.chat.shouldAutoLoadEarlierServerHistory
+import dev.antigravity.android.ui.chat.shouldIdlePreloadEarlierServerHistory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -326,6 +327,94 @@ class ChatTailWindowPolicyTest {
                 newContentIds = afterServerPrepend,
                 visibleOrderedContentIds = listOf("user-1", "group-1"),
                 isAutoScrollPinnedToBottom = true,
+            ),
+        )
+    }
+
+    @Test
+    fun idlePreloadEarlierServerHistoryGuardsStreamingLowPowerCloudAndRepeat() {
+        assertTrue(
+            shouldIdlePreloadEarlierServerHistory(
+                hasSettledInitialScroll = true,
+                hiddenPrefixCount = 0,
+                hasUnloadedServerHistoryPrefix = true,
+                firstStepIndex = 252,
+                isCascadeStreaming = false,
+                isLoadingSteps = false,
+                isLoadingEarlierServerHistory = false,
+                isLoadingOlderMessages = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isNetworkReachable = true,
+                isLowPowerMode = false,
+                isVerificationMode = false,
+                isCloudSession = false,
+                hasAlreadyIdlePreloaded = false,
+                failedBeforeStepIndex = null,
+            ),
+        )
+
+        // Streaming turn -> skip idle background preload.
+        assertFalse(
+            shouldIdlePreloadEarlierServerHistory(
+                hasSettledInitialScroll = true,
+                hiddenPrefixCount = 0,
+                hasUnloadedServerHistoryPrefix = true,
+                firstStepIndex = 252,
+                isCascadeStreaming = true,
+                isLoadingSteps = false,
+                isLoadingEarlierServerHistory = false,
+                isLoadingOlderMessages = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isNetworkReachable = true,
+                isLowPowerMode = false,
+                isVerificationMode = false,
+                isCloudSession = false,
+                hasAlreadyIdlePreloaded = false,
+                failedBeforeStepIndex = null,
+            ),
+        )
+
+        // Low Power Mode, Cloud session, or already preloaded once -> skip.
+        assertFalse(
+            shouldIdlePreloadEarlierServerHistory(
+                hasSettledInitialScroll = true,
+                hiddenPrefixCount = 0,
+                hasUnloadedServerHistoryPrefix = true,
+                firstStepIndex = 252,
+                isCascadeStreaming = false,
+                isLoadingSteps = false,
+                isLoadingEarlierServerHistory = false,
+                isLoadingOlderMessages = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isNetworkReachable = true,
+                isLowPowerMode = true,
+                isVerificationMode = false,
+                isCloudSession = false,
+                hasAlreadyIdlePreloaded = false,
+                failedBeforeStepIndex = null,
+            ),
+        )
+        assertFalse(
+            shouldIdlePreloadEarlierServerHistory(
+                hasSettledInitialScroll = true,
+                hiddenPrefixCount = 0,
+                hasUnloadedServerHistoryPrefix = true,
+                firstStepIndex = 252,
+                isCascadeStreaming = false,
+                isLoadingSteps = false,
+                isLoadingEarlierServerHistory = false,
+                isLoadingOlderMessages = false,
+                isPullRefreshing = false,
+                isAwaitingHistoricalPrefix = false,
+                isNetworkReachable = true,
+                isLowPowerMode = false,
+                isVerificationMode = false,
+                isCloudSession = false,
+                hasAlreadyIdlePreloaded = true,
+                failedBeforeStepIndex = null,
             ),
         )
     }

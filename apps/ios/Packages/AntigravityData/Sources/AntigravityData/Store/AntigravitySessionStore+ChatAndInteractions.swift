@@ -499,7 +499,7 @@ extension AntigravitySessionStore {
 
         if shouldSendLive && !cid.isEmpty {
             let expiryWindow: TimeInterval = summaryIsCloud ? 180 : 120
-            let optimisticWindow: TimeInterval = summaryIsCloud ? 150 : 60
+            let optimisticWindow = Self.optimisticSendWindow(isCloud: summaryIsCloud)
             recentlyCreatedCascadeExpiryById[cid] = Date().addingTimeInterval(expiryWindow)
             optimisticActiveUntilByCascadeId[cid] = Date().addingTimeInterval(optimisticWindow)
             if summaryIsCloud {
@@ -726,8 +726,10 @@ extension AntigravitySessionStore {
                     if let self, !targetCascadeId.isEmpty {
                         self.lastFailedSendByCascadeId.removeValue(forKey: targetCascadeId)
                         self.syncedStepsMarkerByCascadeId.removeValue(forKey: targetCascadeId)
-                        self.recentlyCreatedCascadeExpiryById[targetCascadeId] = Date().addingTimeInterval(120)
-                        self.optimisticActiveUntilByCascadeId[targetCascadeId] = Date().addingTimeInterval(60)
+                        self.recentlyCreatedCascadeExpiryById[targetCascadeId] = Date().addingTimeInterval(summaryIsCloud ? 180 : 120)
+                        self.optimisticActiveUntilByCascadeId[targetCascadeId] = Date().addingTimeInterval(
+                            Self.optimisticSendWindow(isCloud: summaryIsCloud)
+                        )
                         if summaryIsCloud {
                             self.knownCloudCascadeIds.insert(targetCascadeId)
                         }
@@ -802,7 +804,9 @@ extension AntigravitySessionStore {
 
                     if let self, !targetCascadeId.isEmpty {
                         self.syncedStepsMarkerByCascadeId.removeValue(forKey: targetCascadeId)
-                        self.optimisticActiveUntilByCascadeId[targetCascadeId] = Date().addingTimeInterval(45)
+                        self.optimisticActiveUntilByCascadeId[targetCascadeId] = Date().addingTimeInterval(
+                            Self.optimisticSendWindow(isCloud: summaryIsCloud)
+                        )
                     }
 
                     if !directCloudAtomicSent {
@@ -1022,14 +1026,18 @@ extension AntigravitySessionStore {
                             self.summaries[sumIdx].statusSubtitle = "Queued · Retrying…"
                             self.scheduleDebouncedHostProjectionPersist(for: self.summaries[sumIdx])
                         }
-                        if self.activeHost.channel != .cloudRelay {
-                            self.markBackendOffline(error: error)
-                        } else if !summaryIsCloud {
-                            self.markLocalHostOffline(
-                                instanceUuid: summaryOriginUuid,
-                                hostname: currentSummary?.originHostName,
-                                error: error
-                            )
+                        let isConfirmedImmediateOffline = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error)
+                            || ConnectionPowerPolicy.offlineFailureThreshold(channel: self.activeHost.channel, error: error) <= 1
+                        if isConfirmedImmediateOffline {
+                            if self.activeHost.channel != .cloudRelay {
+                                self.markBackendOffline(error: error)
+                            } else if !summaryIsCloud {
+                                self.markLocalHostOffline(
+                                    instanceUuid: summaryOriginUuid,
+                                    hostname: currentSummary?.originHostName,
+                                    error: error
+                                )
+                            }
                         }
                         self.schedulePendingOutboxAutoReplay()
                     } else {
@@ -1063,6 +1071,11 @@ extension AntigravitySessionStore {
             }
         }
         return true
+    }
+
+    /// Unified optimistic running-status window after a user turn is dispatched (never shrunk on Cloud).
+    internal static func optimisticSendWindow(isCloud: Bool) -> TimeInterval {
+        isCloud ? 150 : 90
     }
 
     /// Retries the most recent failed live message send for `cascadeId` without duplicating its user bubble
@@ -1529,7 +1542,10 @@ extension AntigravitySessionStore {
                 }
                 if !activeCascadeId.isEmpty && !activeCascadeId.hasPrefix("cas-") {
                     syncedStepsMarkerByCascadeId.removeValue(forKey: activeCascadeId)
-                    optimisticActiveUntilByCascadeId[activeCascadeId] = Date().addingTimeInterval(60)
+                    let activeIsCloud = resolveEffectiveCloudRuntime(for: activeCascadeId)
+                    optimisticActiveUntilByCascadeId[activeCascadeId] = Date().addingTimeInterval(
+                        Self.optimisticSendWindow(isCloud: activeIsCloud)
+                    )
                     syncStepsForCascade(activeCascadeId, pollUntilIdle: true, forceRefresh: true)
                 }
             }
@@ -1898,8 +1914,10 @@ extension AntigravitySessionStore {
                 }
                 if !targetCascadeId.isEmpty {
                     syncedStepsMarkerByCascadeId.removeValue(forKey: targetCascadeId)
-                    recentlyCreatedCascadeExpiryById[targetCascadeId] = Date().addingTimeInterval(120)
-                    optimisticActiveUntilByCascadeId[targetCascadeId] = Date().addingTimeInterval(60)
+                    recentlyCreatedCascadeExpiryById[targetCascadeId] = Date().addingTimeInterval(summaryIsCloud ? 180 : 120)
+                    optimisticActiveUntilByCascadeId[targetCascadeId] = Date().addingTimeInterval(
+                        Self.optimisticSendWindow(isCloud: summaryIsCloud)
+                    )
                     if summaryIsCloud {
                         knownCloudCascadeIds.insert(targetCascadeId)
                     }

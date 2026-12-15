@@ -2603,13 +2603,15 @@ public class CascadeChatDomainStore(
                     )
                 )
                 refreshOutboxCount()
+                val isConfirmedNoReachableRelay = e is AntigravityRpcError.HttpError &&
+                    e.statusCode == 503 &&
+                    e.body.contains("no reachable", ignoreCase = true)
                 SendMessageOutcome(
                     resolvedCascadeId = targetCascadeId,
                     dispatchedLive = false,
                     queuedInOutbox = true,
                     errorMessage = formattedError,
-                    hostOfflineDetected = isInstanceUnregistered ||
-                        (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504)),
+                    hostOfflineDetected = isInstanceUnregistered || isConfirmedNoReachableRelay,
                 )
             } else {
                 projectionStorage.removeOutbox(currentOutboxEntry.id)
