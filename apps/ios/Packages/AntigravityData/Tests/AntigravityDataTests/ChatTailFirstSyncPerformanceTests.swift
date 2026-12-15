@@ -942,4 +942,86 @@ final class ChatTailFirstSyncPerformanceTests: XCTestCase {
         XCTAssertEqual(merged.last?.stepIndex, 247, "Stale totalLengthHint == 48 must never truncate tail steps [200..247]")
         XCTAssertEqual(merged.count, 58)
     }
+
+    @MainActor
+    func testLocalProjectionStorePersistsHydratedTailAndPreservesExistingFullPrefix() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pocketion-tail-disk-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let cidTailOnly = "cas-ios-tail-disk-persist"
+        let cidPreserveFull = "cas-ios-tail-preserves-full-prefix"
+        let projection = LocalProjectionStore(storageDirectory: tempRoot)
+
+        // 1. Live tail-hydrated conversation (`first.stepIndex == 72`, 48 renderable steps) must persist to disk
+        //    so a cold-started app paints immediately without a 6s blank loading screen.
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        defer { store.suspendNetworkingForBackground() }
+        store.isVerificationMode = false
+        store.activeCascadeId = cidTailOnly
+        let hydratedTail = (72..<120).map { idx in
+            CascadeStep(
+                cascadeId: cidTailOnly,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Tail step #\(idx)")
+            )
+        }
+        XCTAssertTrue(CascadeStep.isHydratedTailSlice(in: hydratedTail))
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cidTailOnly,
+                steps: hydratedTail,
+                totalLength: 120,
+                runStatus: "CASCADE_RUN_STATUS_IDLE",
+                isSnapshotComplete: true
+            )
+        )
+        await store.waitForPendingStepsPersistenceForTesting(for: cidTailOnly)
+
+        let coldReader = LocalProjectionStore(storageDirectory: tempRoot)
+        let persistedTail = await coldReader.loadProjectedSteps(cascadeId: cidTailOnly)
+        XCTAssertEqual(persistedTail.count, 48, "Hydrated tail slice must persist to disk for 0ms cold reopen")
+        XCTAssertEqual(persistedTail.first?.stepIndex, 72)
+        XCTAssertEqual(persistedTail.last?.stepIndex, 119)
+
+        // 2. Saving a newer hydrated tail slice `[72..125]` over an existing full `0..119` disk history
+        //    must preserve the earlier `0..71` prefix rather than truncating disk history.
+        let fullHistory = (0..<120).map { idx in
+            CascadeStep(
+                cascadeId: cidPreserveFull,
+                stepIndex: idx,
+                type: idx == 0 ? .userInput : .plannerResponse,
+                status: .done,
+                userInput: idx == 0 ? "Original prompt" : nil,
+                plannerResponse: idx == 0 ? nil : PlannerResponsePayload(response: "Full reply #\(idx)")
+            )
+        }
+        await projection.saveProjectedSteps(fullHistory, for: cidPreserveFull)
+
+        let newerTail = (72..<126).map { idx in
+            CascadeStep(
+                cascadeId: cidPreserveFull,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Updated tail #\(idx)")
+            )
+        }
+        await projection.saveProjectedSteps(newerTail, for: cidPreserveFull)
+
+        let coldReaderFull = LocalProjectionStore(storageDirectory: tempRoot)
+        let stitchedDisk = await coldReaderFull.loadProjectedSteps(cascadeId: cidPreserveFull)
+        XCTAssertEqual(stitchedDisk.count, 126, "Persisting a tail slice must preserve existing 0..71 disk prefix")
+        XCTAssertEqual(stitchedDisk.first?.stepIndex, 0)
+        XCTAssertEqual(stitchedDisk.first?.userInput, "Original prompt")
+        XCTAssertEqual(stitchedDisk.last?.stepIndex, 125)
+        XCTAssertEqual(stitchedDisk.last?.plannerResponse?.response, "Updated tail #125")
+    }
 }

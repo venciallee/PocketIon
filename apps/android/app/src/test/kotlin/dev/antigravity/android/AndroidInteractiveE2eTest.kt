@@ -8119,8 +8119,8 @@ class AndroidInteractiveE2eTest {
         val homePermBounds = composeRule.onNodeWithTag("btn-permissions-preset").getUnclippedBoundsInRoot()
 
         assertTrue(
-            "Home input tap zone should be >= 26dp tall, got ${homeInputBounds.bottom - homeInputBounds.top}",
-            (homeInputBounds.bottom - homeInputBounds.top) >= 26.dp,
+            "Home input tap zone should be >= 38dp tall, got ${homeInputBounds.bottom - homeInputBounds.top}",
+            (homeInputBounds.bottom - homeInputBounds.top) >= 38.dp,
         )
         assertTrue(
             "Home model selector must stay cleanly separated below input zone: modelTop=${homeModelBounds.top}, inputBottom=${homeInputBounds.bottom}",
@@ -8130,6 +8130,13 @@ class AndroidInteractiveE2eTest {
             "Home model selector must wrap content rather than stretch across empty toolbar space: modelRight=${homeModelBounds.right}, permLeft=${homePermBounds.left}",
             (homePermBounds.left - homeModelBounds.right) > 20.dp,
         )
+
+        // Tapping outer top padding of Home composer shell focuses input without hijacking toolbar buttons
+        composeRule.onNodeWithTag("home-composer-shell").performTouchInput {
+            click(Offset(centerX, 2f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home-composer-input").assertIsFocused()
 
         // Intentional tap on Home model selector still opens the model sheet
         composeRule.onNodeWithTag("btn-model-picker").performClick()
@@ -8151,8 +8158,8 @@ class AndroidInteractiveE2eTest {
         val chatPermBounds = composeRule.onNodeWithTag("composer-pill-permissions").getUnclippedBoundsInRoot()
 
         assertTrue(
-            "Chat input tap zone should be >= 26dp tall, got ${chatInputBounds.bottom - chatInputBounds.top}",
-            (chatInputBounds.bottom - chatInputBounds.top) >= 26.dp,
+            "Chat input tap zone should be >= 38dp tall, got ${chatInputBounds.bottom - chatInputBounds.top}",
+            (chatInputBounds.bottom - chatInputBounds.top) >= 38.dp,
         )
         assertTrue(
             "Chat model selector must stay cleanly separated below input zone: modelTop=${chatModelBounds.top}, inputBottom=${chatInputBounds.bottom}",
@@ -8167,6 +8174,53 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-pill-model").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
+
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun collapsedChatComposerShellEdgeTapFocusesAndExpandsInput() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.chat.CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenPermissionsPreset = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Collapsed capsule keeps a generous >= 38dp BasicTextField inside the 50dp shell
+        composeRule.onNodeWithTag("composer-text-input").assertIsNotFocused()
+        val collapsedInputBounds = composeRule.onNodeWithTag("composer-text-input").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Collapsed Chat input tap zone should be >= 38dp tall, got ${collapsedInputBounds.bottom - collapsedInputBounds.top}",
+            (collapsedInputBounds.bottom - collapsedInputBounds.top) >= 38.dp,
+        )
+
+        // Tapping the top outer edge/padding of the collapsed capsule focuses input & expands toolbar
+        composeRule.onNodeWithTag("chat-composer-shell").performTouchInput {
+            click(Offset(centerX, 2f))
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("composer-text-input").assertIsFocused()
+        composeRule.onNodeWithTag("composer-pill-model").assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }

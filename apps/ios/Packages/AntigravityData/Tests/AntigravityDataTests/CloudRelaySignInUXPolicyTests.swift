@@ -306,4 +306,118 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
             )
         )
     }
+
+    func testAutoRetryGateRestartsStalledPreVpnProvisionalLoadWithoutDisruptingCommittedForm() {
+        let wifiOnlySig = CloudRelaySignInUXPolicy.networkPathSignature(
+            isSatisfied: true,
+            usesWifi: true,
+            usesCellular: false,
+            usesWired: false,
+            usesOther: false,
+            interfaceNames: ["en0"],
+            gatewayDescriptions: ["192.168.1.1:0"]
+        )
+        let wifiPlusVpnSig = CloudRelaySignInUXPolicy.networkPathSignature(
+            isSatisfied: true,
+            usesWifi: true,
+            usesCellular: false,
+            usesWired: false,
+            usesOther: true,
+            interfaceNames: ["en0", "utun4"],
+            gatewayDescriptions: ["198.18.0.1:0"]
+        )
+        let wifiGatewaySwitchedSig = CloudRelaySignInUXPolicy.networkPathSignature(
+            isSatisfied: true,
+            usesWifi: true,
+            usesCellular: false,
+            usesWired: false,
+            usesOther: false,
+            interfaceNames: ["en0"],
+            gatewayDescriptions: ["10.0.0.1:0"]
+        )
+        XCTAssertNotEqual(wifiOnlySig, wifiPlusVpnSig)
+        XCTAssertNotEqual(wifiOnlySig, wifiGatewaySwitchedSig)
+
+        var gate = CloudRelaySignInUXPolicy.AutoRetryGate()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 1. Initial pre-VPN snapshot observed while initial provisional navigation is stalled
+        XCTAssertFalse(
+            gate.shouldAutoRetryOnNetworkPathUpdate(
+                isSatisfied: true,
+                signature: wifiOnlySig,
+                hasActiveError: false,
+                isLoading: true,
+                isStalledProvisionalLoad: true,
+                didCompleteCapture: false,
+                isReadyForAutoCapture: true,
+                now: t0
+            )
+        )
+
+        // 2. VPN connects while WebView is still hanging on the pre-VPN provisional socket (no error yet):
+        //    must immediately trigger a restart instead of waiting for the 15s stall watchdog.
+        gate.recordAppWillResignActive()
+        XCTAssertTrue(
+            gate.shouldAutoRetryOnNetworkPathUpdate(
+                isSatisfied: true,
+                signature: wifiPlusVpnSig,
+                hasActiveError: false,
+                isLoading: true,
+                isStalledProvisionalLoad: true,
+                didCompleteCapture: false,
+                isReadyForAutoCapture: true,
+                now: t0.addingTimeInterval(0.4)
+            )
+        )
+        // Simultaneous didBecomeActive within cooldown is coalesced
+        XCTAssertFalse(
+            gate.shouldAutoRetryOnDidBecomeActive(
+                hasActiveError: false,
+                isLoading: true,
+                isStalledProvisionalLoad: true,
+                didCompleteCapture: false,
+                isReadyForAutoCapture: true,
+                now: t0.addingTimeInterval(0.6)
+            )
+        )
+
+        // 3. Proxy-only VPN (no NWPath signature change): returning from VPN app restarts stalled initial load
+        gate.recordAppWillResignActive()
+        XCTAssertTrue(
+            gate.shouldAutoRetryOnDidBecomeActive(
+                hasActiveError: false,
+                isLoading: true,
+                isStalledProvisionalLoad: true,
+                didCompleteCapture: false,
+                isReadyForAutoCapture: true,
+                now: t0.addingTimeInterval(3.0)
+            )
+        )
+
+        // 4. Once a page has committed (e.g. user is entering credentials / 2FA), never reload even on VPN/resume
+        gate.recordAppWillResignActive()
+        XCTAssertFalse(
+            gate.shouldAutoRetryOnNetworkPathUpdate(
+                isSatisfied: true,
+                signature: wifiGatewaySwitchedSig,
+                hasActiveError: false,
+                isLoading: true,
+                isStalledProvisionalLoad: false,
+                didCompleteCapture: false,
+                isReadyForAutoCapture: true,
+                now: t0.addingTimeInterval(6.0)
+            )
+        )
+        XCTAssertFalse(
+            gate.shouldAutoRetryOnDidBecomeActive(
+                hasActiveError: false,
+                isLoading: false,
+                isStalledProvisionalLoad: false,
+                didCompleteCapture: false,
+                isReadyForAutoCapture: true,
+                now: t0.addingTimeInterval(6.2)
+            )
+        )
+    }
 }

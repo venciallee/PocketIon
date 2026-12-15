@@ -569,6 +569,10 @@ private struct CloudRelayWebViewRepresentable: UIViewControllerRepresentable {
         }
     }
 
+    static func dismantleUIViewController(_ uiViewController: CloudRelayWebAuthViewController, coordinator: Coordinator) {
+        uiViewController.releaseInteractiveSignInTokenIfNeeded()
+    }
+
     final class Coordinator {
         var appLanguage: AppLanguage
         var reloadTrigger: Int
@@ -923,6 +927,8 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
 
     private var webView: WKWebView!
     private var didCompleteCapture = false
+    private var hasCommittedPage = false
+    private var hasAcquiredInteractiveSignInToken = false
     private var isObservingCookieStore = false
     private var isObservingAppLifecycle = false
     private var isReadyForAutoCapture = false
@@ -963,8 +969,26 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         fatalError("init(coder:) has not been implemented")
     }
 
+    func acquireInteractiveSignInTokenIfNeeded() {
+        guard !hasAcquiredInteractiveSignInToken else { return }
+        hasAcquiredInteractiveSignInToken = true
+        CloudRelayCookieExtractor.markWebKitSessionActive()
+        AntigravitySessionStore.beginGlobalInteractiveCloudSignInPresentation()
+        CloudRelayHeadlessSessionRenewer.shared.beginInteractiveSignIn()
+    }
+
+    func releaseInteractiveSignInTokenIfNeeded() {
+        guard hasAcquiredInteractiveSignInToken else { return }
+        hasAcquiredInteractiveSignInToken = false
+        CloudRelayHeadlessSessionRenewer.shared.endInteractiveSignIn()
+        AntigravitySessionStore.endGlobalInteractiveCloudSignInPresentation()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Register interactive sign-in synchronously before WebKit starts navigating so any
+        // concurrent cold-start/foreground headless renewal is cancelled immediately with zero race window.
+        acquireInteractiveSignInTokenIfNeeded()
         view.backgroundColor = AntigravityTheme.canvasObsidianUIColor
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -1067,21 +1091,26 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
 
     func reloadCurrentOrInitialPage() {
         autoRetryGate.resetAfterManualActionOrSuccess()
-        performReload()
+        performReload(bypassCache: true)
     }
 
-    private func makeNavigationRequest(for url: URL) -> URLRequest {
-        URLRequest(
+    private func makeNavigationRequest(for url: URL, bypassCache: Bool = false) -> URLRequest {
+        var request = URLRequest(
             url: url,
-            cachePolicy: .useProtocolCachePolicy,
+            cachePolicy: bypassCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
             timeoutInterval: CloudRelaySignInUXPolicy.navigationRequestTimeoutSeconds
         )
+        if bypassCache {
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        }
+        return request
     }
 
-    private func loadURL(_ url: URL) {
+    private func loadURL(_ url: URL, bypassCache: Bool = false) {
         didTerminateWebContent = false
         startProvisionalLoadTimeoutWatchdog(forHost: url.host ?? initialURL.host)
-        webView?.load(makeNavigationRequest(for: url))
+        webView?.load(makeNavigationRequest(for: url, bypassCache: bypassCache))
     }
 
     private func startProvisionalLoadTimeoutWatchdog(forHost host: String?) {
@@ -1113,19 +1142,21 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         pendingLoadTimeoutTask = nil
     }
 
-    private func performReload() {
+    private func performReload(bypassCache: Bool = true) {
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
         lastLoadErrorSnapshot = nil
         lastLoadErrorText = nil
         didTerminateWebContent = false
         cancelPendingFallbackTimer()
+        // Abort any stalled pre-VPN provisional socket immediately before issuing a fresh request.
+        webView?.stopLoading()
         if let current = webView?.url,
            let scheme = current.scheme?.lowercased(),
            (scheme == "https" || scheme == "http") {
-            loadURL(current)
+            loadURL(current, bypassCache: bypassCache)
         } else {
-            loadURL(initialURL)
+            loadURL(initialURL, bypassCache: bypassCache)
         }
     }
 
@@ -1137,6 +1168,7 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         lastLoadErrorSnapshot = nil
         lastLoadErrorText = nil
         didTerminateWebContent = false
+        hasCommittedPage = false
         didCompleteCapture = false
         verifiedApiServiceKey = nil
         fallbackRelayApiKey = nil
@@ -1183,8 +1215,15 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { [weak self] path in
                 let isSatisfied = (path.status == .satisfied)
-                let ifaceNames = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
-                let signature = "\(isSatisfied):\(ifaceNames)"
+                let signature = CloudRelaySignInUXPolicy.networkPathSignature(
+                    isSatisfied: isSatisfied,
+                    usesWifi: path.usesInterfaceType(.wifi),
+                    usesCellular: path.usesInterfaceType(.cellular),
+                    usesWired: path.usesInterfaceType(.wiredEthernet),
+                    usesOther: path.usesInterfaceType(.other),
+                    interfaceNames: path.availableInterfaces.map(\.name),
+                    gatewayDescriptions: path.gateways.map { "\($0)" }
+                )
                 Task { @MainActor [weak self] in
                     self?.handleNetworkPathUpdate(isSatisfied: isSatisfied, signature: signature)
                 }
@@ -1221,9 +1260,12 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
 
     @objc private func handleAppDidBecomeActive() {
         guard webView != nil else { return }
+        let isLoading = webView.isLoading
+        let isStalledProvisionalLoad = isLoading && !hasCommittedPage
         if autoRetryGate.shouldAutoRetryOnDidBecomeActive(
             hasActiveError: lastLoadErrorText != nil,
-            isLoading: webView.isLoading,
+            isLoading: isLoading,
+            isStalledProvisionalLoad: isStalledProvisionalLoad,
             didCompleteCapture: didCompleteCapture,
             isReadyForAutoCapture: isReadyForAutoCapture
         ) {
@@ -1233,11 +1275,14 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
 
     private func handleNetworkPathUpdate(isSatisfied: Bool, signature: String) {
         guard webView != nil else { return }
+        let isLoading = webView.isLoading
+        let isStalledProvisionalLoad = isLoading && !hasCommittedPage
         if autoRetryGate.shouldAutoRetryOnNetworkPathUpdate(
             isSatisfied: isSatisfied,
             signature: signature,
             hasActiveError: lastLoadErrorText != nil,
-            isLoading: webView.isLoading,
+            isLoading: isLoading,
+            isStalledProvisionalLoad: isStalledProvisionalLoad,
             didCompleteCapture: didCompleteCapture,
             isReadyForAutoCapture: isReadyForAutoCapture
         ) {
@@ -1253,13 +1298,17 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
                   !Task.isCancelled,
                   !self.didCompleteCapture,
                   self.isReadyForAutoCapture,
-                  self.lastLoadErrorText != nil,
-                  !(self.webView?.isLoading ?? false) else {
+                  let wv = self.webView else {
+                return
+            }
+            let canRetryFailedLoad = (self.lastLoadErrorText != nil) && !wv.isLoading
+            let canRestartStalledInitialLoad = !self.hasCommittedPage && wv.isLoading
+            guard canRetryFailedLoad || canRestartStalledInitialLoad else {
                 return
             }
             self.pendingAutoRetryTask = nil
-            Self.log("Auto-retrying WebView load after recovery (\(reason))")
-            self.performReload()
+            Self.log("Auto-retrying WebView load after recovery (\(reason), stalledProvisional=\(canRestartStalledInitialLoad))")
+            self.performReload(bypassCache: true)
         }
     }
 
@@ -1349,11 +1398,15 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        hasCommittedPage = true
+        pendingAutoRetryTask?.cancel()
+        pendingAutoRetryTask = nil
         cancelProvisionalLoadTimeoutWatchdog()
         Self.log("WebView didCommit host=\(webView.url?.host ?? "unknown")")
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        hasCommittedPage = true
         pendingAutoRetryTask?.cancel()
         pendingAutoRetryTask = nil
         cancelProvisionalLoadTimeoutWatchdog()

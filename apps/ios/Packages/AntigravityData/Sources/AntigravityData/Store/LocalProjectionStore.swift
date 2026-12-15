@@ -707,8 +707,22 @@ public actor LocalProjectionStore {
     }
 
     public func saveProjectedSteps(_ steps: [CascadeStep], for cascadeId: String) {
-        recordInMemoryStepCache(steps, for: cascadeId)
-        let diskSteps: [CascadeStep] = steps.map { step in
+        // Guard against downgrading an existing 0..N full history (or earlier paged prefix) on disk
+        // when persisting a server-hydrated tail slice (`first.stepIndex > 0`).
+        let effectiveSteps: [CascadeStep]
+        if let incomingFirstIdx = steps.first?.stepIndex, incomingFirstIdx > 0 {
+            let existing = cachedStepsByCascade[cascadeId] ?? loadProjectedSteps(cascadeId: cascadeId)
+            if let existingFirstIdx = existing.first?.stepIndex, existingFirstIdx < incomingFirstIdx {
+                let preservedPrefix = existing.filter { $0.stepIndex < incomingFirstIdx }
+                effectiveSteps = preservedPrefix.isEmpty ? steps : (preservedPrefix + steps)
+            } else {
+                effectiveSteps = steps
+            }
+        } else {
+            effectiveSteps = steps
+        }
+        recordInMemoryStepCache(effectiveSteps, for: cascadeId)
+        let diskSteps: [CascadeStep] = effectiveSteps.map { step in
             guard !step.isQueuedInOutbox, !step.attachedMedia.isEmpty else { return step }
             let compacted = step.attachedMedia.map { $0.compactedForDiskCache() }
             if compacted == step.attachedMedia { return step }

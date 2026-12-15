@@ -1793,7 +1793,16 @@ fun AgentsHomeScreen(
                                     width = 1.dp,
                                     brush = Brush.verticalGradient(listOf(homeRimTop, homeRimBottom)),
                                     shape = homeComposerShape,
-                                ),
+                                )
+                                .pointerInput(voiceController.isVoiceSessionUiActive) {
+                                    detectTapGestures {
+                                        if (!voiceController.isVoiceSessionUiActive) {
+                                            runCatching { homeInputFocusRequester.requestFocus() }
+                                            keyboardController?.show()
+                                        }
+                                    }
+                                }
+                                .testTag("home-composer-shell"),
                         ) {
                             Column(
                                 modifier = Modifier
@@ -1896,7 +1905,7 @@ fun AgentsHomeScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(homeEditHighlightBg)
                                         .padding(horizontal = 2.dp, vertical = 2.dp)
-                                        .defaultMinSize(minHeight = 28.dp)
+                                        .defaultMinSize(minHeight = 42.dp)
                                         .focusRequester(homeInputFocusRequester)
                                         .onFocusChanged { isHomeInputFocused = it.isFocused }
                                         .testTag("home-composer-input"),
@@ -1908,20 +1917,30 @@ fun AgentsHomeScreen(
                                     visualTransformation = homeSlashVisual,
                                     cursorBrush = SolidColor(colors.inkReading),
                                     decorationBox = { inner ->
-                                        if (draftText.isEmpty()) {
-                                            Text(
-                                                text = when {
-                                                    voiceController.isStarting ->
-                                                        tr("Starting microphone…", "正在启动麦克风…")
-                                                    voiceController.isRecording || voiceController.isFinishingForSend ->
-                                                        tr("Listening…", "正在聆听…")
-                                                    else -> placeholderCopy
-                                                },
-                                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                                                color = colors.inkMuted,
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 42.dp),
+                                            contentAlignment = Alignment.TopStart,
+                                        ) {
+                                            if (draftText.isEmpty()) {
+                                                Text(
+                                                    text = when {
+                                                        voiceController.isStarting ->
+                                                            tr("Starting microphone…", "正在启动麦克风…")
+                                                        voiceController.isRecording || voiceController.isFinishingForSend ->
+                                                            tr("Listening…", "正在聆听…")
+                                                        else -> placeholderCopy
+                                                    },
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        fontSize = 16.sp,
+                                                        lineHeight = 22.sp,
+                                                    ),
+                                                    color = colors.inkMuted,
+                                                )
+                                            }
+                                            inner()
                                         }
-                                        inner()
                                     },
                                 )
 
@@ -3805,6 +3824,11 @@ fun AgentsSidebarDrawerContent(
             } else {
                 unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
             }
+        // Keep at most one loading indicator visible in the drawer:
+        // - Pull-to-refresh owns its own top orb spinner.
+        // - Empty initial load shows the centered `Loading conversations...` state without duplicating `Syncing` in the header.
+        // - Populated background sync shows the subtle inline `Syncing` badge next to `Projects`.
+        val showHeaderSyncingBadge = isDrawerSyncing && hasAnyVisibleDrawerContent && !isPullRefreshing
 
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,
@@ -3887,7 +3911,7 @@ fun AgentsSidebarDrawerContent(
                             DrawerProjectsSectionHeader(
                                 groupBy = entry.groupBy,
                                 isSticky = false,
-                                isDrawerSyncing = isDrawerSyncing,
+                                isDrawerSyncing = showHeaderSyncingBadge,
                                 onOpenDisplayOptions = onOpenDisplayOptions,
                                 onOpenNewProject = onOpenNewProject,
                                 modifier = Modifier.onSizeChanged { size ->
@@ -4089,28 +4113,30 @@ fun AgentsSidebarDrawerContent(
                     }
                 }
                 if (isDrawerSyncing && !hasAnyVisibleDrawerContent) {
-                    item(key = "sidebar-loading-state") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 36.dp)
-                                .testTag("sidebar-loading-state"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.2.dp,
-                                color = colors.accentPeriwinkle,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Text(
-                                text = tr("Loading conversations...", "正在加载对话..."),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = colors.inkSecondary,
-                            )
+                    if (!isPullRefreshing) {
+                        item(key = "sidebar-loading-state") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp)
+                                    .testTag("sidebar-loading-state"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.2.dp,
+                                    color = colors.accentPeriwinkle,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = tr("Loading conversations...", "正在加载对话..."),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = colors.inkSecondary,
+                                )
+                            }
                         }
                     }
                 } else if (!hasAnyVisibleDrawerContent && (displayOptions.archivedOnly || displayOptions.filterScopeLabel != "All conversations")) {
@@ -4169,7 +4195,7 @@ fun AgentsSidebarDrawerContent(
                 isRecentsCollapsed = isRecentsCollapsed,
                 isStatusFiltered = isStatusFiltered,
                 onClearStatusFilter = { activeStatusFilter = null },
-                isDrawerSyncing = isDrawerSyncing,
+                isDrawerSyncing = showHeaderSyncingBadge,
                 coordinator = coordinator,
                 onOpenDisplayOptions = onOpenDisplayOptions,
                 onOpenNewProject = onOpenNewProject,

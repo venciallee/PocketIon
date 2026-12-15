@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.selection.selectable
@@ -166,6 +167,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -9545,14 +9547,23 @@ private fun ChatComposerCard(
                 brush = Brush.verticalGradient(listOf(rimTopColor, rimBottomColor)),
                 shape = shellShape,
             )
-            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+            .pointerInput(isCollapsedVoiceOnly) {
+                detectTapGestures {
+                    if (!isCollapsedVoiceOnly) {
+                        runCatching { inputFocusRequester.requestFocus() }
+                        keyboardController?.show()
+                    }
+                }
+            }
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+            .testTag("chat-composer-shell"),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
                     horizontal = if (isComposerExpanded) 13.dp else 8.dp,
-                    vertical = if (isComposerExpanded) 10.dp else 6.dp,
+                    vertical = if (isComposerExpanded) 10.dp else 5.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(if (isComposerExpanded) 8.dp else 0.dp),
         ) {
@@ -9632,7 +9643,7 @@ private fun ChatComposerCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = if (isComposerExpanded) 28.dp else 38.dp),
+                    .defaultMinSize(minHeight = 40.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (isComposerExpanded) 0.dp else 6.dp),
             ) {
@@ -9683,29 +9694,9 @@ private fun ChatComposerCard(
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .background(editHighlightBg)
-                        .padding(horizontal = 2.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .padding(horizontal = 2.dp, vertical = if (isComposerExpanded) 2.dp else 0.dp),
+                    contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                 ) {
-                    if (draftText.isEmpty() && !isCollapsedVoiceOnly) {
-                        Text(
-                            text = when {
-                                isVoiceStarting ->
-                                    tr("Starting microphone…", "正在启动麦克风…")
-                                isVoiceRecording || isVoiceFinishing ->
-                                    tr("Listening…", "正在聆听…")
-                                isMidTurnStreaming && defaultMidTurnIsSteer ->
-                                    tr("Steer the agent…", "输入引导指令…")
-                                isMidTurnStreaming ->
-                                    tr("Queue a message…", "输入排队消息…")
-                                else ->
-                                    tr("Ask anything…", "输入任何问题…")
-                            },
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                            color = colors.inkMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                     val chatSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
                     val chatSlashVisual = remember(chatSlashPalette) {
                         SlashCommandHighlightVisualTransformation(
@@ -9726,11 +9717,44 @@ private fun ChatComposerCard(
                         maxLines = 5,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 26.dp)
+                            .defaultMinSize(minHeight = 40.dp)
                             .alpha(if (isCollapsedVoiceOnly) 0f else 1f)
                             .focusRequester(inputFocusRequester)
                             .onFocusChanged { isInputFocused = it.isFocused }
                             .testTag("composer-text-input"),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 40.dp),
+                                contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
+                            ) {
+                                if (draftText.isEmpty() && !isCollapsedVoiceOnly) {
+                                    Text(
+                                        text = when {
+                                            isVoiceStarting ->
+                                                tr("Starting microphone…", "正在启动麦克风…")
+                                            isVoiceRecording || isVoiceFinishing ->
+                                                tr("Listening…", "正在聆听…")
+                                            isMidTurnStreaming && defaultMidTurnIsSteer ->
+                                                tr("Steer the agent…", "输入引导指令…")
+                                            isMidTurnStreaming ->
+                                                tr("Queue a message…", "输入排队消息…")
+                                            else ->
+                                                tr("Ask anything…", "输入任何问题…")
+                                        },
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 16.sp,
+                                            lineHeight = 22.sp,
+                                        ),
+                                        color = colors.inkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
                     )
                     if (isCollapsedVoiceOnly) {
                         VoiceWaveformStrip(

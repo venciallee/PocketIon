@@ -3065,6 +3065,8 @@ extension AntigravityRPCClient {
             didAttemptProtobuf = true
             let hostKey = capabilityHostKey(for: targetUuid)
             var tailFastPainted = false
+            var tailHitTrajectoryNotFound = false
+            var tailHitTimeout = false
 
             let tailMinSteps = (channel == .cloudRelay) ? (preferTailOnly ? 60 : 50) : 80
             let tailWindow = (channel == .cloudRelay) ? (preferTailOnly ? 48 : 32) : 48
@@ -3139,12 +3141,15 @@ extension AntigravityRPCClient {
                         if preferTailOnly
                             && channel == .cloudRelay
                             && tailSteps.contains(where: \.hasRenderableChatContent) {
+                            // Keep critical WAITING/ERROR wire repair, but never stall Cloud Relay
+                            // tail-first initial opens on a blocking 2s verbose JSON download for
+                            // non-critical CODE_ACTION diffs (loaded on demand when tapped).
                             let repairedTail = await repairUnrecognizedWireInteractionsIfNeeded(
                                 tailSteps,
                                 cascadeId: cascadeId,
                                 instanceUuidOverride: targetUuid,
                                 allowCrossHostFailover: false,
-                                allowNonCriticalRepair: allowNonCriticalRepair
+                                allowNonCriticalRepair: false
                             )
                             return SingleInstanceFetchOutcome(steps: repairedTail)
                         }
@@ -3156,57 +3161,66 @@ extension AntigravityRPCClient {
                 } catch {
                     if Self.isBinaryProtobufUnsupportedError(error) {
                         recordBinaryProtobufStepsUnsupported(for: targetUuid)
+                    } else if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
+                        // Jump straight to LoadTrajectory wake instead of repeating a doomed 0..N fetch.
+                        lastError = error
+                        tailHitTrajectoryNotFound = true
+                    } else if Self.isTransportTimeoutError(error) {
+                        lastError = error
+                        tailHitTimeout = true
                     }
                 }
             }
 
             if !isBinaryProtobufStepsUnsupported(for: targetUuid) {
-                var shouldWakeAndRetryProto = false
+                var shouldWakeAndRetryProto = tailHitTrajectoryNotFound
                 let p1Start = Date()
-                do {
-                    let protoSteps = try await fetchTrajectoryStepsProtobuf(
-                        cascadeId: cascadeId,
-                        startIndex: 0,
-                        endIndex: knownStepCount,
-                        instanceUuidOverride: targetUuid,
-                        allowCrossHostFailover: false,
-                        allowNonCriticalRepair: allowNonCriticalRepair,
-                        onDecodedBeforeRepair: onPartialSteps
-                    )
-                    if !protoSteps.isEmpty {
-                        wokenInstanceCascadeKeys.insert(wakeKey)
+                if !tailHitTrajectoryNotFound && !tailHitTimeout {
+                    do {
+                        let protoSteps = try await fetchTrajectoryStepsProtobuf(
+                            cascadeId: cascadeId,
+                            startIndex: 0,
+                            endIndex: knownStepCount,
+                            instanceUuidOverride: targetUuid,
+                            allowCrossHostFailover: false,
+                            allowNonCriticalRepair: allowNonCriticalRepair,
+                            onDecodedBeforeRepair: onPartialSteps
+                        )
+                        if !protoSteps.isEmpty {
+                            wokenInstanceCascadeKeys.insert(wakeKey)
+                            if !isBackgroundPreload {
+                                let p1Ms = Int(Date().timeIntervalSince(p1Start) * 1000)
+                                Self.logStepSyncDiagnostic(
+                                    "StepSync Path1(proto) OK cid=\(cidTag) target=\(targetTag) steps=\(protoSteps.count) t=\(p1Ms)ms"
+                                )
+                            }
+                            return SingleInstanceFetchOutcome(steps: protoSteps)
+                        }
+                        if !tailFastPainted {
+                            // Evict stale wake cache when Desktop returned 0 steps (e.g. after daemon
+                            // restart, trajectory eviction, or VPN flap) so foreground opens always wake.
+                            let wasAlreadyWoken = wokenInstanceCascadeKeys.remove(wakeKey) != nil
+                            shouldWakeAndRetryProto = knownStepCount > 0 || !isBackgroundPreload || !wasAlreadyWoken
+                        }
+                    } catch let AntigravityRPCError.unauthorized(msg) {
+                        throw AntigravityRPCError.unauthorized(msg)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        if Self.isBinaryProtobufUnsupportedError(error) {
+                            recordBinaryProtobufStepsUnsupported(for: targetUuid)
+                        } else {
+                            lastError = error
+                            if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
+                                shouldWakeAndRetryProto = true
+                            }
+                        }
                         if !isBackgroundPreload {
                             let p1Ms = Int(Date().timeIntervalSince(p1Start) * 1000)
                             Self.logStepSyncDiagnostic(
-                                "StepSync Path1(proto) OK cid=\(cidTag) target=\(targetTag) steps=\(protoSteps.count) t=\(p1Ms)ms"
+                                "StepSync Path1(proto) fail cid=\(cidTag) target=\(targetTag) err=\(String(error.localizedDescription.prefix(120))) t=\(p1Ms)ms"
                             )
                         }
-                        return SingleInstanceFetchOutcome(steps: protoSteps)
-                    }
-                    if !tailFastPainted {
-                        // Evict stale wake cache when Desktop returned 0 steps (e.g. after daemon
-                        // restart, trajectory eviction, or VPN flap) so foreground opens always wake.
-                        let wasAlreadyWoken = wokenInstanceCascadeKeys.remove(wakeKey) != nil
-                        shouldWakeAndRetryProto = knownStepCount > 0 || !isBackgroundPreload || !wasAlreadyWoken
-                    }
-                } catch let AntigravityRPCError.unauthorized(msg) {
-                    throw AntigravityRPCError.unauthorized(msg)
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    if Self.isBinaryProtobufUnsupportedError(error) {
-                        recordBinaryProtobufStepsUnsupported(for: targetUuid)
-                    } else {
-                        lastError = error
-                        if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
-                            shouldWakeAndRetryProto = true
-                        }
-                    }
-                    if !isBackgroundPreload {
-                        let p1Ms = Int(Date().timeIntervalSince(p1Start) * 1000)
-                        Self.logStepSyncDiagnostic(
-                            "StepSync Path1(proto) fail cid=\(cidTag) target=\(targetTag) err=\(String(error.localizedDescription.prefix(120))) t=\(p1Ms)ms"
-                        )
                     }
                 }
 
@@ -3227,21 +3241,104 @@ extension AntigravityRPCClient {
                         // Best-effort wake; skip redundant proto retry when LoadTrajectory confirmed 404.
                     }
                     if !loadTrajectoryConfirmedNotFound {
-                        do {
-                            var retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
-                                cascadeId: cascadeId,
-                                startIndex: 0,
-                                endIndex: knownStepCount,
-                                instanceUuidOverride: targetUuid,
-                                allowCrossHostFailover: false,
-                                allowNonCriticalRepair: allowNonCriticalRepair,
-                                onDecodedBeforeRepair: onPartialSteps
-                            )
-                            if retryProtoSteps.isEmpty && !isBackgroundPreload && postWakeSettleDelayNanoseconds > 0 {
-                                // Desktop may still be hydrating the trajectory asynchronously from SQLite/disk
-                                // right after LoadTrajectory returns 200 OK; settle briefly once before giving up.
-                                try await Task.sleep(nanoseconds: postWakeSettleDelayNanoseconds)
-                                retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
+                        let useTailAfterWake = shouldAttemptTailFirst
+                            && preferTailOnly
+                            && channel == .cloudRelay
+                            && !stepOffsetIgnoredHosts.contains(hostKey)
+                        if useTailAfterWake {
+                            let postWakeTailOffset = max(0, knownStepCount - tailWindow)
+                            let postWakeTailStart = Date()
+                            do {
+                                var postWakeTail = try await fetchTrajectoryStepsProtobuf(
+                                    cascadeId: cascadeId,
+                                    startIndex: postWakeTailOffset,
+                                    endIndex: knownStepCount,
+                                    instanceUuidOverride: targetUuid,
+                                    allowCrossHostFailover: false,
+                                    allowNonCriticalRepair: false,
+                                    repairUnknownSteps: false
+                                )
+                                if postWakeTail.isEmpty && !isBackgroundPreload && postWakeSettleDelayNanoseconds > 0 {
+                                    try await Task.sleep(nanoseconds: postWakeSettleDelayNanoseconds)
+                                    postWakeTail = try await fetchTrajectoryStepsProtobuf(
+                                        cascadeId: cascadeId,
+                                        startIndex: postWakeTailOffset,
+                                        endIndex: knownStepCount,
+                                        instanceUuidOverride: targetUuid,
+                                        allowCrossHostFailover: false,
+                                        allowNonCriticalRepair: false,
+                                        repairUnknownSteps: false
+                                    )
+                                }
+                                if !postWakeTail.isEmpty {
+                                    let serverIgnoredOffset: Bool = {
+                                        guard postWakeTailOffset > 0 else { return false }
+                                        if let existingFirstStep, let firstTail = postWakeTail.first {
+                                            return postWakeTail.count >= max(existingStepsCount, postWakeTailOffset + 1)
+                                                && Self.isStepAnchorMatch(cached: existingFirstStep, remote: firstTail)
+                                        }
+                                        return (postWakeTail.first?.type == .userInput && postWakeTail.count > tailWindow)
+                                            || (postWakeTail.count == knownStepCount && postWakeTail.count > tailWindow + 4)
+                                    }()
+                                    if serverIgnoredOffset {
+                                        stepOffsetIgnoredHosts.insert(hostKey)
+                                        wokenInstanceCascadeKeys.insert(wakeKey)
+                                        let normalized = postWakeTail.enumerated().map { idx, step -> CascadeStep in
+                                            if step.stepIndex == idx { return step }
+                                            var copy = step
+                                            copy.stepIndex = idx
+                                            return copy
+                                        }
+                                        if let onPartialSteps {
+                                            await onPartialSteps(normalized)
+                                        }
+                                        let repaired = await repairUnrecognizedWireInteractionsIfNeeded(
+                                            normalized,
+                                            cascadeId: cascadeId,
+                                            instanceUuidOverride: targetUuid,
+                                            allowCrossHostFailover: false,
+                                            allowNonCriticalRepair: false
+                                        )
+                                        return SingleInstanceFetchOutcome(steps: repaired)
+                                    }
+                                    tailFastPainted = true
+                                    cachedTailSteps = postWakeTail
+                                    wokenInstanceCascadeKeys.insert(wakeKey)
+                                    if !isBackgroundPreload {
+                                        let tailMs = Int(Date().timeIntervalSince(postWakeTailStart) * 1000)
+                                        Self.logStepSyncDiagnostic(
+                                            "StepSync Path1(postWakeTailProto) OK cid=\(cidTag) target=\(targetTag) steps=\(postWakeTail.count) offset=\(postWakeTailOffset) t=\(tailMs)ms"
+                                        )
+                                    }
+                                    if let onPartialSteps {
+                                        await onPartialSteps(postWakeTail)
+                                    }
+                                    if postWakeTail.contains(where: \.hasRenderableChatContent) {
+                                        let repairedTail = await repairUnrecognizedWireInteractionsIfNeeded(
+                                            postWakeTail,
+                                            cascadeId: cascadeId,
+                                            instanceUuidOverride: targetUuid,
+                                            allowCrossHostFailover: false,
+                                            allowNonCriticalRepair: false
+                                        )
+                                        return SingleInstanceFetchOutcome(steps: repairedTail)
+                                    }
+                                }
+                            } catch let AntigravityRPCError.unauthorized(msg) {
+                                throw AntigravityRPCError.unauthorized(msg)
+                            } catch is CancellationError {
+                                throw CancellationError()
+                            } catch {
+                                if Self.isBinaryProtobufUnsupportedError(error) {
+                                    recordBinaryProtobufStepsUnsupported(for: targetUuid)
+                                } else {
+                                    lastError = error
+                                }
+                            }
+                        }
+                        if !isBinaryProtobufStepsUnsupported(for: targetUuid) {
+                            do {
+                                var retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
                                     cascadeId: cascadeId,
                                     startIndex: 0,
                                     endIndex: knownStepCount,
@@ -3250,20 +3347,34 @@ extension AntigravityRPCClient {
                                     allowNonCriticalRepair: allowNonCriticalRepair,
                                     onDecodedBeforeRepair: onPartialSteps
                                 )
-                            }
-                            if !retryProtoSteps.isEmpty {
-                                wokenInstanceCascadeKeys.insert(wakeKey)
-                                return SingleInstanceFetchOutcome(steps: retryProtoSteps)
-                            }
-                        } catch let AntigravityRPCError.unauthorized(msg) {
-                            throw AntigravityRPCError.unauthorized(msg)
-                        } catch is CancellationError {
-                            throw CancellationError()
-                        } catch {
-                            if Self.isBinaryProtobufUnsupportedError(error) {
-                                recordBinaryProtobufStepsUnsupported(for: targetUuid)
-                            } else {
-                                lastError = error
+                                if retryProtoSteps.isEmpty && !useTailAfterWake && !isBackgroundPreload && postWakeSettleDelayNanoseconds > 0 {
+                                    // Desktop may still be hydrating the trajectory asynchronously from SQLite/disk
+                                    // right after LoadTrajectory returns 200 OK; settle briefly once before giving up.
+                                    try await Task.sleep(nanoseconds: postWakeSettleDelayNanoseconds)
+                                    retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
+                                        cascadeId: cascadeId,
+                                        startIndex: 0,
+                                        endIndex: knownStepCount,
+                                        instanceUuidOverride: targetUuid,
+                                        allowCrossHostFailover: false,
+                                        allowNonCriticalRepair: allowNonCriticalRepair,
+                                        onDecodedBeforeRepair: onPartialSteps
+                                    )
+                                }
+                                if !retryProtoSteps.isEmpty {
+                                    wokenInstanceCascadeKeys.insert(wakeKey)
+                                    return SingleInstanceFetchOutcome(steps: retryProtoSteps)
+                                }
+                            } catch let AntigravityRPCError.unauthorized(msg) {
+                                throw AntigravityRPCError.unauthorized(msg)
+                            } catch is CancellationError {
+                                throw CancellationError()
+                            } catch {
+                                if Self.isBinaryProtobufUnsupportedError(error) {
+                                    recordBinaryProtobufStepsUnsupported(for: targetUuid)
+                                } else {
+                                    lastError = error
+                                }
                             }
                         }
                     }

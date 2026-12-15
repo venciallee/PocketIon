@@ -9055,12 +9055,15 @@ public class AntigravityKmpRpcClient(
                             channel == RemoteConnectionChannel.CLOUD_RELAY &&
                             tailSteps.any { it.hasRenderableChatContent }
                         ) {
+                            // Keep critical WAITING/ERROR wire repair, but never stall Cloud Relay
+                            // tail-first initial opens on a blocking 2s verbose JSON download for
+                            // non-critical CODE_ACTION diffs (loaded on demand when tapped).
                             val repairedTail = repairUnrecognizedWireStepsIfNeeded(
                                 steps = tailSteps,
                                 cascadeId = cascadeId,
                                 instanceUuidOverride = targetUuid,
                                 allowCrossHostFailover = false,
-                                allowNonCriticalRepair = allowNonCriticalRepair,
+                                allowNonCriticalRepair = false,
                             )
                             return SingleInstanceFetchOutcome(repairedTail)
                         }
@@ -9156,21 +9159,97 @@ public class AntigravityKmpRpcClient(
                         // Best-effort wake; skip redundant proto retry when LoadTrajectory confirmed 404.
                     }
                     if (!loadTrajectoryConfirmedNotFound) {
-                        try {
-                            var retryProtoSteps = fetchTrajectoryStepsProtobuf(
-                                cascadeId = cascadeId,
-                                startIndex = 0,
-                                endIndex = knownStepCount,
-                                instanceUuidOverride = targetUuid,
-                                allowCrossHostFailover = false,
-                                allowNonCriticalRepair = allowNonCriticalRepair,
-                                onDecodedBeforeRepair = onPartialSteps,
-                            )
-                            if (retryProtoSteps.isEmpty() && !isBackgroundPreload && postWakeSettleDelayMs > 0L) {
-                                // Desktop may still be hydrating the trajectory asynchronously from SQLite/disk
-                                // right after LoadTrajectory returns 200 OK; settle briefly once before giving up.
-                                delay(postWakeSettleDelayMs)
-                                retryProtoSteps = fetchTrajectoryStepsProtobuf(
+                        val useTailAfterWake = shouldAttemptTailFirst &&
+                            preferTailOnly &&
+                            channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                            !offsetIgnored
+                        if (useTailAfterWake) {
+                            val postWakeTailOffset = max(0, knownStepCount - tailWindow)
+                            val postWakeTailStartMs = currentTimeMillis()
+                            try {
+                                var postWakeTail = fetchTrajectoryStepsProtobuf(
+                                    cascadeId = cascadeId,
+                                    startIndex = postWakeTailOffset,
+                                    endIndex = knownStepCount,
+                                    instanceUuidOverride = targetUuid,
+                                    allowCrossHostFailover = false,
+                                    allowNonCriticalRepair = false,
+                                    repairUnknownSteps = false,
+                                )
+                                if (postWakeTail.isEmpty() && !isBackgroundPreload && postWakeSettleDelayMs > 0L) {
+                                    delay(postWakeSettleDelayMs)
+                                    postWakeTail = fetchTrajectoryStepsProtobuf(
+                                        cascadeId = cascadeId,
+                                        startIndex = postWakeTailOffset,
+                                        endIndex = knownStepCount,
+                                        instanceUuidOverride = targetUuid,
+                                        allowCrossHostFailover = false,
+                                        allowNonCriticalRepair = false,
+                                        repairUnknownSteps = false,
+                                    )
+                                }
+                                if (postWakeTail.isNotEmpty()) {
+                                    val serverIgnoredOffset = postWakeTailOffset > 0 && when {
+                                        existingFirstStep != null ->
+                                            postWakeTail.size >= maxOf(existingStepsCount, postWakeTailOffset + 1) &&
+                                                isStepAnchorMatch(existingFirstStep, postWakeTail.first())
+                                        else ->
+                                            (postWakeTail.first().type == CortexStepType.USER_INPUT && postWakeTail.size > tailWindow) ||
+                                                (postWakeTail.size == knownStepCount && postWakeTail.size > tailWindow + 4)
+                                    }
+                                    if (serverIgnoredOffset) {
+                                        stateMutex.withLock {
+                                            stepOffsetIgnoredHosts.add(hostKey)
+                                            wokenInstanceCascadeKeys.add(wakeKey)
+                                        }
+                                        val normalized = postWakeTail.mapIndexed { idx, step ->
+                                            if (step.stepIndex == idx) step else step.copy(stepIndex = idx)
+                                        }
+                                        onPartialSteps?.invoke(normalized)
+                                        val repaired = repairUnrecognizedWireStepsIfNeeded(
+                                            steps = normalized,
+                                            cascadeId = cascadeId,
+                                            instanceUuidOverride = targetUuid,
+                                            allowCrossHostFailover = false,
+                                            allowNonCriticalRepair = false,
+                                        )
+                                        return SingleInstanceFetchOutcome(repaired)
+                                    }
+                                    tailFastPainted = true
+                                    cachedTailSteps = postWakeTail
+                                    stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
+                                    if (!isBackgroundPreload) {
+                                        logStepSyncDiag(
+                                            "StepSync Path1(postWakeTailProto) OK cid=$cidTag target=$targetTag steps=${postWakeTail.size} offset=$postWakeTailOffset t=${currentTimeMillis() - postWakeTailStartMs}ms"
+                                        )
+                                    }
+                                    onPartialSteps?.invoke(postWakeTail)
+                                    if (postWakeTail.any { it.hasRenderableChatContent }) {
+                                        val repairedTail = repairUnrecognizedWireStepsIfNeeded(
+                                            steps = postWakeTail,
+                                            cascadeId = cascadeId,
+                                            instanceUuidOverride = targetUuid,
+                                            allowCrossHostFailover = false,
+                                            allowNonCriticalRepair = false,
+                                        )
+                                        return SingleInstanceFetchOutcome(repairedTail)
+                                    }
+                                }
+                            } catch (e: AntigravityRpcError.Unauthorized) {
+                                throw e
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                if (isBinaryProtobufUnsupportedError(e)) {
+                                    recordBinaryProtobufStepsUnsupported(targetUuid)
+                                } else {
+                                    lastError = e
+                                }
+                            }
+                        }
+                        if (!isBinaryProtobufStepsUnsupported(targetUuid)) {
+                            try {
+                                var retryProtoSteps = fetchTrajectoryStepsProtobuf(
                                     cascadeId = cascadeId,
                                     startIndex = 0,
                                     endIndex = knownStepCount,
@@ -9179,20 +9258,34 @@ public class AntigravityKmpRpcClient(
                                     allowNonCriticalRepair = allowNonCriticalRepair,
                                     onDecodedBeforeRepair = onPartialSteps,
                                 )
-                            }
-                            if (retryProtoSteps.isNotEmpty()) {
-                                stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
-                                return SingleInstanceFetchOutcome(retryProtoSteps)
-                            }
-                        } catch (e: AntigravityRpcError.Unauthorized) {
-                            throw e
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Throwable) {
-                            if (isBinaryProtobufUnsupportedError(e)) {
-                                recordBinaryProtobufStepsUnsupported(targetUuid)
-                            } else {
-                                lastError = e
+                                if (retryProtoSteps.isEmpty() && !useTailAfterWake && !isBackgroundPreload && postWakeSettleDelayMs > 0L) {
+                                    // Desktop may still be hydrating the trajectory asynchronously from SQLite/disk
+                                    // right after LoadTrajectory returns 200 OK; settle briefly once before giving up.
+                                    delay(postWakeSettleDelayMs)
+                                    retryProtoSteps = fetchTrajectoryStepsProtobuf(
+                                        cascadeId = cascadeId,
+                                        startIndex = 0,
+                                        endIndex = knownStepCount,
+                                        instanceUuidOverride = targetUuid,
+                                        allowCrossHostFailover = false,
+                                        allowNonCriticalRepair = allowNonCriticalRepair,
+                                        onDecodedBeforeRepair = onPartialSteps,
+                                    )
+                                }
+                                if (retryProtoSteps.isNotEmpty()) {
+                                    stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
+                                    return SingleInstanceFetchOutcome(retryProtoSteps)
+                                }
+                            } catch (e: AntigravityRpcError.Unauthorized) {
+                                throw e
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                if (isBinaryProtobufUnsupportedError(e)) {
+                                    recordBinaryProtobufStepsUnsupported(targetUuid)
+                                } else {
+                                    lastError = e
+                                }
                             }
                         }
                     }

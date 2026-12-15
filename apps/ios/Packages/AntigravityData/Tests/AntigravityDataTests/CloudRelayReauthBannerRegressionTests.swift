@@ -730,6 +730,21 @@ final class CloudRelayReauthBannerRegressionTests: XCTestCase {
             1,
             "Offline recovery probes and background reconnects must never spawn headless renewals while Sign-In/reauth is active"
         )
+
+        // 3. Even after the interactive Sign-In sheet closes (e.g. user dismissed a stuck sheet,
+        //    connected VPN, and returned to the app), foreground resume with rpcClient == nil while
+        //    isCloudReauthRequired == true must NOT re-launch a 12s cold-start headless renewal.
+        store.endInteractiveCloudSignInPresentation()
+        store.rpcClient = nil
+        store.isNetworkingSuspended = true
+        await store.resumeNetworkingFromForeground()
+        let renewalsAfterForegroundResume = await renewCounter.value()
+        XCTAssertEqual(
+            renewalsAfterForegroundResume,
+            1,
+            "Foreground resume must not relaunch headless renewal when Cloud Relay reauth is already required"
+        )
+        store.beginInteractiveCloudSignInPresentation()
     }
 
     func testSwift400ApiKeyRecoveryAndTransient500RetryDuringLogin() async throws {
