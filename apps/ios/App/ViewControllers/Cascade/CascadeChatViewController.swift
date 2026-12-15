@@ -979,6 +979,135 @@ public struct CascadeChatViewController: View {
             }
         }
     }
+
+    private func buildTimelineEntries(
+        renderedRows: [CascadeTimelineRow],
+        firstRenderedRowId: String?,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleStepIds: Set<String>,
+        lastItemShowsActiveProgress: Bool,
+        subagentWaitings: [CascadeStep],
+        inlineSubagentWaitings: [CascadeStep]
+    ) -> [ChatTimelineEntry] {
+        var entries: [ChatTimelineEntry] = []
+        entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
+        let earlierHistoryFailure = activeEarlierHistoryFailure
+        let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps
+        if hiddenPrefixCount > 0 {
+            entries.append(.loadEarlier(hiddenCount: hiddenPrefixCount))
+        } else if hasUnloadedServerHistoryPrefix,
+                  let firstStepIdx = store.activeSteps.first?.stepIndex,
+                  firstStepIdx > 0 {
+            entries.append(
+                .loadEarlierServerHistory(
+                    earlierCount: firstStepIdx,
+                    isLoading: isLoadingEarlierServer,
+                    errorMessage: earlierHistoryFailure?.message
+                )
+            )
+        }
+        for row in renderedRows {
+            let isFirstRow = (row.id == firstRenderedRowId)
+            switch row {
+            case .singleStep(let step, let isTrailingItem):
+                entries.append(
+                    .singleStep(
+                        step: step,
+                        isTrailingItem: isTrailingItem,
+                        isFirstRow: isFirstRow,
+                        feedback: store.feedbackKind(for: step),
+                        isTargetHostOnline: isCurrentTargetHostOnline,
+                        isCloudConversation: isActiveSessionCloud,
+                        hasWorkspace: activeWorkspaceHasUri,
+                        latestConversationalStepIndex: latestConversationalStepIndex,
+                        lastUserStepIndex: lastUserStepIndex,
+                        isForkingConversation: store.isForkingConversation,
+                        showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id)
+                    )
+                )
+            case .evidenceGroupHeader(
+                let groupId,
+                let stepCount,
+                let hasActiveStep,
+                let metadata,
+                let isExpanded,
+                let isTrailingItem
+            ):
+                entries.append(
+                    .evidenceGroupHeader(
+                        groupId: groupId,
+                        stepCount: stepCount,
+                        hasActiveStep: hasActiveStep,
+                        metadata: metadata,
+                        isExpanded: isExpanded,
+                        isTrailingItem: isTrailingItem,
+                        isFirstRow: isFirstRow,
+                        isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
+                        isActivelyStreamingTrailing: isTrailingItem && store.isCascadeStreaming
+                    )
+                )
+            case .evidenceStepRow(let groupId, let step, let position):
+                entries.append(
+                    .evidenceStepRow(
+                        groupId: groupId,
+                        step: step,
+                        position: position,
+                        isTerminalExpanded: store.expandedTerminalStepIds.contains(step.id)
+                    )
+                )
+            }
+        }
+        if store.isCascadeStreaming && !lastItemShowsActiveProgress {
+            entries.append(.workingIndicator(isFirstRow: renderedRows.isEmpty, isAnimated: shouldAnimateLive))
+        }
+        if !subagentWaitings.isEmpty {
+            entries.append(.subagentBlockedHeader(count: subagentWaitings.count))
+            for subStep in inlineSubagentWaitings {
+                entries.append(.subagentWaiting(subStep))
+            }
+        }
+        return entries
+    }
+
+    private func computeTimelineRenderFingerprint(
+        allDisplayItemsCount: Int,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        renderedRowsCount: Int,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleCount: Int,
+        inlineSubagentWaitingsCount: Int
+    ) -> Int {
+        var hasher = Hasher()
+        hasher.combine(store.displayItemsRevisionByCascadeId[store.activeCascadeId] ?? 0)
+        hasher.combine(store.timelineInteractionRevision)
+        hasher.combine(allDisplayItemsCount)
+        hasher.combine(hiddenPrefixCount)
+        hasher.combine(hasUnloadedServerHistoryPrefix)
+        hasher.combine(hasUnloadedServerHistoryPrefix && (isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps))
+        hasher.combine(activeEarlierHistoryFailure?.message)
+        hasher.combine(renderedRowsCount)
+        hasher.combine(store.isCascadeStreaming)
+        hasher.combine(isCurrentTargetHostOnline)
+        hasher.combine(isActiveSessionCloud)
+        hasher.combine(activeWorkspaceHasUri)
+        hasher.combine(latestConversationalStepIndex)
+        hasher.combine(lastUserStepIndex)
+        hasher.combine(store.isForkingConversation)
+        hasher.combine(assistantFooterEligibleCount)
+        hasher.combine(store.expandedEvidenceGroupIds.count)
+        hasher.combine(store.expandedStepPlanGroupIds.count)
+        hasher.combine(store.expandedTerminalStepIds.count)
+        hasher.combine(store.stepFeedbackByStepId.count)
+        hasher.combine(inlineSubagentWaitingsCount)
+        return hasher.finalize()
+    }
     #endif
 
     private var activeWorkspaceHasUri: Bool {
@@ -1175,111 +1304,30 @@ public struct CascadeChatViewController: View {
                                 let inlineSubagentWaitings = subagentWaitings.filter {
                                     $0.waitingInteractionKey != dockedWaitingKey && $0.effectiveRequestedInteraction != nil
                                 }
-                                let timelineEntries: [ChatTimelineEntry] = {
-                                    var entries: [ChatTimelineEntry] = []
-                                    entries.reserveCapacity(renderedRows.count + inlineSubagentWaitings.count + 3)
-                                    let earlierHistoryFailure = activeEarlierHistoryFailure
-                                    let isLoadingEarlierServer = isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps
-                                    if hiddenPrefixCount > 0 {
-                                        entries.append(.loadEarlier(hiddenCount: hiddenPrefixCount))
-                                    } else if hasUnloadedServerHistoryPrefix,
-                                              let firstStepIdx = store.activeSteps.first?.stepIndex,
-                                              firstStepIdx > 0 {
-                                        entries.append(
-                                            .loadEarlierServerHistory(
-                                                earlierCount: firstStepIdx,
-                                                isLoading: isLoadingEarlierServer,
-                                                errorMessage: earlierHistoryFailure?.message
-                                            )
-                                        )
-                                    }
-                                    for row in renderedRows {
-                                        let isFirstRow = (row.id == firstRenderedRowId)
-                                        switch row {
-                                        case .singleStep(let step, let isTrailingItem):
-                                            entries.append(
-                                                .singleStep(
-                                                    step: step,
-                                                    isTrailingItem: isTrailingItem,
-                                                    isFirstRow: isFirstRow,
-                                                    feedback: store.feedbackKind(for: step),
-                                                    isTargetHostOnline: isCurrentTargetHostOnline,
-                                                    isCloudConversation: isActiveSessionCloud,
-                                                    hasWorkspace: activeWorkspaceHasUri,
-                                                    latestConversationalStepIndex: latestConversationalStepIndex,
-                                                    lastUserStepIndex: lastUserStepIndex,
-                                                    isForkingConversation: store.isForkingConversation,
-                                                    showAssistantFooter: assistantFooterEligibleStepIds.contains(step.id)
-                                                )
-                                            )
-                                        case .evidenceGroupHeader(
-                                            let groupId,
-                                            let stepCount,
-                                            let hasActiveStep,
-                                            let metadata,
-                                            let isExpanded,
-                                            let isTrailingItem
-                                        ):
-                                            entries.append(
-                                                .evidenceGroupHeader(
-                                                    groupId: groupId,
-                                                    stepCount: stepCount,
-                                                    hasActiveStep: hasActiveStep,
-                                                    metadata: metadata,
-                                                    isExpanded: isExpanded,
-                                                    isTrailingItem: isTrailingItem,
-                                                    isFirstRow: isFirstRow,
-                                                    isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
-                                                    isActivelyStreamingTrailing: isTrailingItem && store.isCascadeStreaming
-                                                )
-                                            )
-                                        case .evidenceStepRow(let groupId, let step, let position):
-                                            entries.append(
-                                                .evidenceStepRow(
-                                                    groupId: groupId,
-                                                    step: step,
-                                                    position: position,
-                                                    isTerminalExpanded: store.expandedTerminalStepIds.contains(step.id)
-                                                )
-                                            )
-                                        }
-                                    }
-                                    if store.isCascadeStreaming && !lastItemShowsActiveProgress {
-                                        entries.append(.workingIndicator(isFirstRow: renderedRows.isEmpty, isAnimated: shouldAnimateLive))
-                                    }
-                                    if !subagentWaitings.isEmpty {
-                                        entries.append(.subagentBlockedHeader(count: subagentWaitings.count))
-                                        for subStep in inlineSubagentWaitings {
-                                            entries.append(.subagentWaiting(subStep))
-                                        }
-                                    }
-                                    return entries
-                                }()
-                                let timelineRenderFingerprint: Int = {
-                                    var hasher = Hasher()
-                                    hasher.combine(store.displayItemsRevisionByCascadeId[store.activeCascadeId] ?? 0)
-                                    hasher.combine(store.timelineInteractionRevision)
-                                    hasher.combine(allDisplayItems.count)
-                                    hasher.combine(hiddenPrefixCount)
-                                    hasher.combine(hasUnloadedServerHistoryPrefix)
-                                    hasher.combine(hasUnloadedServerHistoryPrefix && (isLoadingEarlierServerHistoryForActiveCascade || store.isLoadingSteps))
-                                    hasher.combine(activeEarlierHistoryFailure?.message)
-                                    hasher.combine(renderedRows.count)
-                                    hasher.combine(store.isCascadeStreaming)
-                                    hasher.combine(isCurrentTargetHostOnline)
-                                    hasher.combine(isActiveSessionCloud)
-                                    hasher.combine(activeWorkspaceHasUri)
-                                    hasher.combine(latestConversationalStepIndex)
-                                    hasher.combine(lastUserStepIndex)
-                                    hasher.combine(store.isForkingConversation)
-                                    hasher.combine(assistantFooterEligibleStepIds.count)
-                                    hasher.combine(store.expandedEvidenceGroupIds.count)
-                                    hasher.combine(store.expandedStepPlanGroupIds.count)
-                                    hasher.combine(store.expandedTerminalStepIds.count)
-                                    hasher.combine(store.stepFeedbackByStepId.count)
-                                    hasher.combine(inlineSubagentWaitings.count)
-                                    return hasher.finalize()
-                                }()
+                                let timelineEntries = buildTimelineEntries(
+                                    renderedRows: renderedRows,
+                                    firstRenderedRowId: firstRenderedRowId,
+                                    hiddenPrefixCount: hiddenPrefixCount,
+                                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                    isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+                                    latestConversationalStepIndex: latestConversationalStepIndex,
+                                    lastUserStepIndex: lastUserStepIndex,
+                                    assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+                                    lastItemShowsActiveProgress: lastItemShowsActiveProgress,
+                                    subagentWaitings: subagentWaitings,
+                                    inlineSubagentWaitings: inlineSubagentWaitings
+                                )
+                                let timelineRenderFingerprint = computeTimelineRenderFingerprint(
+                                    allDisplayItemsCount: allDisplayItems.count,
+                                    hiddenPrefixCount: hiddenPrefixCount,
+                                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                    renderedRowsCount: renderedRows.count,
+                                    isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+                                    latestConversationalStepIndex: latestConversationalStepIndex,
+                                    lastUserStepIndex: lastUserStepIndex,
+                                    assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
+                                    inlineSubagentWaitingsCount: inlineSubagentWaitings.count
+                                )
                                 ChatTimelineCollectionView(
                                     cascadeId: store.activeCascadeId,
                                     entries: timelineEntries,
