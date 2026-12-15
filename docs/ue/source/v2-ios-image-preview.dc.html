@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PocketIon v2 · Image preview</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:inherit}
+input,textarea{font:inherit;color:inherit}
+a{color:inherit}a:hover{opacity:.85}
+@keyframes ion-spin{to{transform:rotate(360deg)}}
+@keyframes ion-breathe{0%{stroke-dasharray:5 60}50%{stroke-dasharray:24 60}100%{stroke-dasharray:5 60}}
+.ion-arc{animation:ion-spin 1.1s linear infinite;transform-origin:50% 50%}
+.ion-arc circle.arc{animation:ion-breathe 1.4s cubic-bezier(.45,0,.25,1) infinite}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #08090A; color: #F4F5F6; font-family: Inter, system-ui, -apple-system, sans-serif; font-size: 15px; line-height: 1.38; -webkit-font-smoothing: antialiased">
+<div style="position: absolute; inset: 0; background: #000"></div><div role="img" aria-label="Screenshot: p99 latency histogram" style="position: absolute; left: 0; right: 0; top: 230px; height: 330px; background: #F4F5F7; display: flex; flex-direction: column; padding: 18px; box-sizing: border-box; gap: 10px">
+      <span style="font-size: 13px; font-weight: 700; color: #0C0D10">p99 latency · /transfers · 2000 rps</span><div style="flex: 1; display: flex; align-items: flex-end; gap: 6px; border-bottom: 1px solid #C9CCD2; padding: 0 6px"><span style="flex: 1; height: 18%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 30%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 46%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 62%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 74%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 66%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 92%; border-radius: 3px 3px 0 0; background: #8EB4FF"></span><span style="flex: 1; height: 58%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 40%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 26%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span><span style="flex: 1; height: 14%; border-radius: 3px 3px 0 0; background: #C9CCD2"></span></div></div><div style="position: absolute; left: 12px; right: 12px; top: 56px; display: flex; justify-content: space-between"><button aria-label="Close" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; color: #F4F5F6; text-decoration: none; flex: none; box-sizing: border-box; background: linear-gradient(180deg, rgba(255,255,255,0.1), rgba(255,255,255,0.04)); backdrop-filter: blur(22px) saturate(185%); -webkit-backdrop-filter: blur(22px) saturate(185%); border: 1px solid rgba(255,255,255,0.13); box-shadow: inset 0 1px 0 rgba(255,255,255,0.20), 0 4px 14px rgba(0,0,0,0.22); "><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button><span style="display: flex; gap: 8px"><button aria-label="Share" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; color: #F4F5F6; text-decoration: none; flex: none; box-sizing: border-box; background: linear-gradient(180deg, rgba(255,255,255,0.1), rgba(255,255,255,0.04)); backdrop-filter: blur(22px) saturate(185%); -webkit-backdrop-filter: blur(22px) saturate(185%); border: 1px solid rgba(255,255,255,0.13); box-shadow: inset 0 1px 0 rgba(255,255,255,0.20), 0 4px 14px rgba(0,0,0,0.22); "><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11M8 7.5l4-4 4 4"/><path d="M7 11H6a1.5 1.5 0 0 0-1.5 1.5v6A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-6A1.5 1.5 0 0 0 18 11h-1"/></svg></button><button aria-label="More" style="width: 44px; height: 44px; border-radius: 22px; display: flex; align-items: center; justify-content: center; color: #F4F5F6; text-decoration: none; flex: none; box-sizing: border-box; background: linear-gradient(180deg, rgba(255,255,255,0.1), rgba(255,255,255,0.04)); backdrop-filter: blur(22px) saturate(185%); -webkit-backdrop-filter: blur(22px) saturate(185%); border: 1px solid rgba(255,255,255,0.13); box-shadow: inset 0 1px 0 rgba(255,255,255,0.20), 0 4px 14px rgba(0,0,0,0.22); "><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18.5" cy="12" r="1.8"/></svg></button></span></div><div style="position: absolute; left: 16px; right: 16px; bottom: 40px; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center"><span style="font-size: 15px; font-weight: 600">load-test-p99.png</span><span style="font-size: 13px; color: #8B8D93">1284 × 720 · from step 5 · pinch to zoom, swipe down to close</span><span style="display: flex; gap: 6px; margin-top: 8px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: #F4F5F6; flex: none; display: inline-block"></span><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: #808288; flex: none; display: inline-block"></span><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: #808288; flex: none; display: inline-block"></span></span></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

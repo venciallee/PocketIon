@@ -28,8 +28,8 @@
     {
       "id": "UE01_AGENTS_HOME",
       "title": "New Conversation Home (Material 3 Greeting, Needs Approval Card & Composer)",
-      "androidReferencePng": "docs/ue/android/and-new.png",
-      "iosReferencePng": "docs/ue/ios/Main.png",
+      "androidReferencePng": "docs/ue/android/v2-and-home.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-home.png",
       "composeScreen": "AgentsHomeScreen",
       "requiredTestTags": [
         "btn-open-sidebar",
@@ -48,8 +48,8 @@
     {
       "id": "UE02_DISPLAY_OPTIONS",
       "title": "Display Options & Sort Bottom Sheet",
-      "androidReferencePng": "docs/ue/android/and-display-options.png",
-      "iosReferencePng": "docs/ue/ios/ios-display-options.png",
+      "androidReferencePng": "docs/ue/android/v2-and-display-options.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-display-options.png",
       "composeScreen": "DisplayOptionsSheet",
       "requiredTestTags": [
         "sheet-reset-btn",
@@ -64,8 +64,8 @@
     {
       "id": "UE03_CONTEXT_MENU_PIN",
       "title": "Long-Press Conversation Action Bottom Sheet",
-      "androidReferencePng": "docs/ue/android/and-context-menu.png",
-      "iosReferencePng": "docs/ue/ios/ios-pin-menu.png",
+      "androidReferencePng": "docs/ue/android/v2-and-context-menu.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-context-menu.png",
       "composeScreen": "ConversationContextSheet",
       "requiredTestTags": [
         "context-preview-card",
@@ -81,8 +81,8 @@
     {
       "id": "UE05_CREATE_PROJECT",
       "title": "Create New Project Full-Screen Dialog",
-      "androidReferencePng": "docs/ue/android/and-new-project.png",
-      "iosReferencePng": "docs/ue/ios/ios-new-project.png",
+      "androidReferencePng": "docs/ue/android/v2-and-create-project.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-create-project.png",
       "composeScreen": "CreateProjectDialog",
       "requiredTestTags": [
         "btn-cancel-project",
@@ -98,8 +98,8 @@
     {
       "id": "UE06_AUTOMATIONS",
       "title": "Automations (Filter Chips, Create with Prompt & Overflow Menu)",
-      "androidReferencePng": "docs/ue/android/and-automations.png",
-      "iosReferencePng": "docs/ue/ios/ios-automations.png",
+      "androidReferencePng": "docs/ue/android/v2-and-automations.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-automations.png",
       "composeScreen": "AutomationsScreen",
       "requiredTestTags": [
         "btn-open-sidebar",
@@ -115,8 +115,8 @@
     {
       "id": "UE07_CHAT_AND_COMPOSER",
       "title": "Cascade Chat, 7-Segment Task Card, Biometric Gate & PC-Aligned Composer",
-      "androidReferencePng": "docs/ue/android/and-chat.png",
-      "iosReferencePng": "docs/ue/ios/ios-chat.png",
+      "androidReferencePng": "docs/ue/android/v2-and-chat.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-chat.png",
       "composeScreen": "CascadeChatScreen",
       "requiredTestTags": [
         "chat-diff-pill",
@@ -134,8 +134,8 @@
     {
       "id": "UE08_ADD_CONTEXT",
       "title": "Add Context Anchored Menu (Files, Folder, Mentions, Actions, Drive)",
-      "androidReferencePng": "docs/ue/android/and-add-context.png",
-      "iosReferencePng": "docs/ue/ios/ios-add-context.png",
+      "androidReferencePng": "docs/ue/android/v2-and-add-context.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-sheet-context.png",
       "composeScreen": "AddContextSheet",
       "requiredTestTags": [
         "add-context-menu",
@@ -149,8 +149,8 @@
     {
       "id": "UE09_MODEL_AND_MODE",
       "title": "Model, Orchestrator, 4-Level Thinking Effort & Usage Quota Sheet",
-      "androidReferencePng": "docs/ue/android/and-model.png",
-      "iosReferencePng": "docs/ue/ios/ios-model.png",
+      "androidReferencePng": "docs/ue/android/v2-and-model.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-sheet-model.png",
       "composeScreen": "ModelAndModeSheet",
       "requiredTestTags": [
         "btn-model-done",
@@ -170,8 +170,8 @@
     {
       "id": "UE10_STRUCTURED_QUESTION",
       "title": "Interactive /plan Interview Multi-Step Multi-Select Question Card",
-      "androidReferencePng": "docs/ue/android/and-ask.png",
-      "iosReferencePng": "docs/ue/ios/ios-ask.png",
+      "androidReferencePng": "docs/ue/android/v2-and-ask-question.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-ask-question.png",
       "composeScreen": "StructuredQuestionScreen",
       "requiredTestTags": [
         "q-step-progress",
@@ -186,8 +186,8 @@
     {
       "id": "UE11_PLAN_REVIEW",
       "title": "Implementation Plan Review & Selection Commenting",
-      "androidReferencePng": "docs/ue/android/and-plan-review.png",
-      "iosReferencePng": "docs/ue/ios/ios-plan-review.png",
+      "androidReferencePng": "docs/ue/android/v2-and-plan-review.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-plan-review.png",
       "composeScreen": "ImplementationPlanReviewScreen",
       "requiredTestTags": [
         "plan-comments-badge",
@@ -201,8 +201,8 @@
     {
       "id": "UE12_TURN_DIFF_REVIEW",
       "title": "Changed Files & Unified Diff with On-Demand Line Comments",
-      "androidReferencePng": "docs/ue/android/and-diff.png",
-      "iosReferencePng": "docs/ue/ios/ios-diff.png",
+      "androidReferencePng": "docs/ue/android/v2-and-diff-review.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-diff-review.png",
       "composeScreen": "TurnDiffReviewScreen",
       "requiredTestTags": [
         "diff-summary-pill",
@@ -215,8 +215,8 @@
     {
       "id": "UE13_LIVE_ACTIVITY_SPEC",
       "title": "Android 16 Live Update Notification Shade (ProgressStyle, Biometric Approval & Multi-Agent)",
-      "androidReferencePng": "docs/ue/android/and-live-update.png",
-      "iosReferencePng": "docs/ue/ios/live-activity.png",
+      "androidReferencePng": "docs/ue/android/v2-and-live-updates.png",
+      "iosReferencePng": "docs/ue/system/v2-live-activity.png",
       "composeScreen": "AndroidLiveUpdatesSpecGallery",
       "requiredTestTags": [
         "lu-card-running",
@@ -237,50 +237,50 @@
     {
       "id": "UE01B_SIDEBAR_DRAWER",
       "title": "Material 3 Modal Navigation Drawer (Aligned with PC Sidebar)",
-      "androidReferencePng": "docs/ue/android/and-home.png",
-      "iosReferencePng": "docs/ue/ios/ios-drawer.png",
+      "androidReferencePng": "docs/ue/android/v2-and-drawer.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-drawer.png",
       "composeScreen": "AgentsSidebarDrawerContent"
     },
     {
       "id": "UE06B_AUTOMATION_DETAIL",
       "title": "Automation Detail & Recent Runs History",
-      "androidReferencePng": "docs/ue/android/and-automation-detail.png",
-      "iosReferencePng": "docs/ue/ios/ios-automation-detail.png",
+      "androidReferencePng": "docs/ue/android/v2-and-automation-detail.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-automation-detail.png",
       "composeScreen": "AutomationDetailScreen"
     },
     {
       "id": "UE06C_AUTOMATION_EDIT",
       "title": "Edit Automation Full-Screen Dialog",
-      "androidReferencePng": "docs/ue/android/and-automation-edit.png",
-      "iosReferencePng": "docs/ue/ios/ios-automation-edit.png",
+      "androidReferencePng": "docs/ue/android/v2-and-automation-edit.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-automation-edit.png",
       "composeScreen": "AutomationEditDialog"
     },
     {
       "id": "UE07B_PERMISSIONS_PRESET",
       "title": "Per-Conversation Permissions Preset Menu",
-      "androidReferencePng": "docs/ue/android/and-preset.png",
-      "iosReferencePng": "docs/ue/ios/ios-preset.png",
+      "androidReferencePng": "docs/ue/android/v2-and-permissions.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-sheet-permissions.png",
       "composeScreen": "PermissionsPresetOverlay"
     },
     {
       "id": "UE08B_SLASH_MENU",
       "title": "/ Actions & Skills Overlay",
-      "androidReferencePng": "docs/ue/android/and-slash.png",
-      "iosReferencePng": "docs/ue/ios/ios-slash.png",
+      "androidReferencePng": "docs/ue/android/v2-and-slash.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-slash.png",
       "composeScreen": "SlashCommandOverlay"
     },
     {
       "id": "UE14_RULES_AND_SKILLS",
       "title": "Project Rules & Skills (Lightweight Customizations & Plugin Switches)",
-      "androidReferencePng": "docs/ue/android/and-customizations.png",
-      "iosReferencePng": "docs/ue/ios/ios-customizations.png",
+      "androidReferencePng": "docs/ue/android/v2-and-rules-skills.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-rules-skills.png",
       "composeScreen": "ProjectRulesAndSkillsScreen"
     },
     {
       "id": "UE15_SETTINGS",
       "title": "Settings (Connection, Hosts, Appearance, Theme, Dynamic Color, Language)",
-      "androidReferencePng": "docs/ue/android/and-settings.png",
-      "iosReferencePng": "docs/ue/ios/ios-settings.png",
+      "androidReferencePng": "docs/ue/android/v2-and-settings.png",
+      "iosReferencePng": "docs/ue/ios/v2-ios-settings.png",
       "composeScreen": "SettingsAndCustomizationsScreen"
     }
   ]

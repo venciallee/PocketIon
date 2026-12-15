@@ -29,7 +29,7 @@
     {
       "id": "UE01_AGENTS_HOME",
       "title": "New Conversation Home (PC-Aligned Greeting, Needs Approval Banner & Composer)",
-      "referenceUEImage": "docs/ue/ios/Main.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-home.png",
       "swiftController": "AgentsHomeViewController",
       "claimId": "CLAIM-01",
       "requiredSelectors": [
@@ -49,7 +49,7 @@
     {
       "id": "UE02_DISPLAY_OPTIONS",
       "title": "Display Options & Sort Popover Sheet",
-      "referenceUEImage": "docs/ue/ios/ios-display-options.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-display-options.png",
       "swiftController": "DisplayOptionsSheetView",
       "claimId": "CLAIM-02",
       "requiredSelectors": [
@@ -66,7 +66,7 @@
     {
       "id": "UE03_CONTEXT_MENU_PIN",
       "title": "Long-Press Context Preview Menu & Swipe Pin/Archive",
-      "referenceUEImage": "docs/ue/ios/ios-pin-menu.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-context-menu.png",
       "swiftController": "ConversationContextPreviewMenu",
       "claimId": "CLAIM-03",
       "requiredSelectors": [
@@ -83,7 +83,7 @@
     {
       "id": "UE05_CREATE_PROJECT",
       "title": "Create New Project (MacBook Pro / Cloud + GitHub / Drive)",
-      "referenceUEImage": "docs/ue/ios/ios-new-project.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-create-project.png",
       "swiftController": "CreateProjectSheetView",
       "claimId": "CLAIM-05",
       "requiredSelectors": [
@@ -100,7 +100,7 @@
     {
       "id": "UE06_AUTOMATIONS",
       "title": "Automations (Scheduled, Always On, Paused — Sidebar Navigated)",
-      "referenceUEImage": "docs/ue/ios/ios-automations.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-automations.png",
       "swiftController": "AutomationsViewController",
       "claimId": "CLAIM-06",
       "requiredSelectors": [
@@ -117,7 +117,7 @@
     {
       "id": "UE07_CHAT_AND_COMPOSER",
       "title": "Message List, 7-Segment Task Card, Face ID Command Gate & PC-Aligned Composer",
-      "referenceUEImage": "docs/ue/ios/ios-chat.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-chat.png",
       "swiftController": "CascadeChatViewController",
       "claimId": "CLAIM-07",
       "requiredSelectors": [
@@ -139,7 +139,7 @@
     {
       "id": "UE08_ADD_CONTEXT",
       "title": "Add Context Menu (Files, Folder, Mentions, Actions, Drive)",
-      "referenceUEImage": "docs/ue/ios/ios-add-context.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-sheet-context.png",
       "swiftController": "AddContextSheetView",
       "claimId": "CLAIM-08",
       "requiredSelectors": [
@@ -154,7 +154,7 @@
     {
       "id": "UE09_MODEL_AND_MODE",
       "title": "Model, Orchestrator, 4-Level Thinking Effort & Usage Quota Sheet",
-      "referenceUEImage": "docs/ue/ios/ios-model.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-sheet-model.png",
       "swiftController": "ModelAndModeSheetView",
       "claimId": "CLAIM-09",
       "requiredSelectors": [
@@ -175,7 +175,7 @@
     {
       "id": "UE10_STRUCTURED_QUESTION",
       "title": "Interactive /plan Interview Multi-Step Multi-Select Question Card",
-      "referenceUEImage": "docs/ue/ios/ios-ask.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-ask-question.png",
       "swiftController": "StructuredQuestionCardView",
       "claimId": "CLAIM-10",
       "requiredSelectors": [
@@ -194,7 +194,7 @@
     {
       "id": "UE11_PLAN_REVIEW",
       "title": "Implementation Plan Review & Inline Selection Commenting",
-      "referenceUEImage": "docs/ue/ios/ios-plan-review.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-plan-review.png",
       "swiftController": "ImplementationPlanReviewViewController",
       "claimId": "CLAIM-11",
       "requiredSelectors": [
@@ -209,7 +209,7 @@
     {
       "id": "UE12_TURN_DIFF_REVIEW",
       "title": "Changed Files & Unified Diff with On-Demand Line Comments",
-      "referenceUEImage": "docs/ue/ios/ios-diff.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-diff-review.png",
       "swiftController": "TurnDiffReviewViewController",
       "claimId": "CLAIM-12",
       "requiredSelectors": [
@@ -228,7 +228,7 @@
     {
       "id": "UE13_LIVE_ACTIVITY_SPEC",
       "title": "Dynamic Island (Compact / Minimal / Expanded) & Lock Screen Multi-Agent Spec",
-      "referenceUEImage": "docs/ue/ios/live-activity.png",
+      "referenceUEImage": "docs/ue/system/v2-live-activity.png",
       "swiftController": "AntigravityLiveActivityWidget",
       "claimId": "CLAIM-13",
       "viewportOverridePt": { "width": 800, "height": 500 },
@@ -247,43 +247,43 @@
     {
       "id": "UE01B_SIDEBAR_DRAWER",
       "title": "PC-Aligned Sidebar Drawer (New Conversation, Automations, Customizations, Pinned, Projects, Settings)",
-      "referenceUEImage": "docs/ue/ios/ios-drawer.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-drawer.png",
       "swiftController": "AgentsSidebarDrawerView"
     },
     {
       "id": "UE06B_AUTOMATION_DETAIL",
       "title": "Automation Detail & Recent Runs History",
-      "referenceUEImage": "docs/ue/ios/ios-automation-detail.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-automation-detail.png",
       "swiftController": "AutomationDetailView"
     },
     {
       "id": "UE06C_AUTOMATION_EDIT",
       "title": "Edit Schedule & Prompt Form",
-      "referenceUEImage": "docs/ue/ios/ios-automation-edit.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-automation-edit.png",
       "swiftController": "AutomationEditSheetView"
     },
     {
       "id": "UE07B_PERMISSIONS_PRESET",
       "title": "Per-Conversation Permissions Preset Popover",
-      "referenceUEImage": "docs/ue/ios/ios-preset.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-sheet-permissions.png",
       "swiftController": "PermissionsSheetView"
     },
     {
       "id": "UE08B_SLASH_MENU",
       "title": "/ Actions & Skills Slash Command Overlay",
-      "referenceUEImage": "docs/ue/ios/ios-slash.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-slash.png",
       "swiftController": "ChatComposerView"
     },
     {
       "id": "UE14_RULES_AND_SKILLS",
       "title": "Project Rules & Skills (Lightweight Customizations & Plugin Toggles)",
-      "referenceUEImage": "docs/ue/ios/ios-customizations.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-rules-skills.png",
       "swiftController": "CustomizationsSettingsView"
     },
     {
       "id": "UE15_SETTINGS",
       "title": "Settings (Remote Control, Hosts, Appearance, Theme, Language, Permissions, Notifications)",
-      "referenceUEImage": "docs/ue/ios/ios-settings.png",
+      "referenceUEImage": "docs/ue/ios/v2-ios-settings.png",
       "swiftController": "RemotePairingViewController"
     }
   ],
