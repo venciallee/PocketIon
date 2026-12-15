@@ -1269,7 +1269,422 @@ public struct CascadeChatViewController: View {
             }
         )
     }
+
+    private var staticEsddShowcaseScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 9) {
+                staticRateLimiterShowcaseBody
+                Color.clear
+                    .frame(height: 1)
+                    .id("chat-bottom-anchor")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .antigravityReadableContentWidth()
+        }
+        .id("chat-scroll-esdd")
+        .scrollBounceBehavior(.always, axes: .vertical)
+        .scrollDismissesKeyboard(.interactively)
+        .antigravityTrackBottomOcclusion(
+            isOccluded: Binding(
+                get: { scrollOverlayState.isContentOccludedBelowComposer },
+                set: { scrollOverlayState.isContentOccludedBelowComposer = $0 }
+            ),
+            isUserScrolling: Binding(
+                get: { scrollBookkeeping.isUserScrolling },
+                set: { scrollBookkeeping.isUserScrolling = $0 }
+            )
+        ) { isPinned in
+            scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
+            if store.isAutoScrollPinnedToBottom != isPinned {
+                store.isAutoScrollPinnedToBottom = isPinned
+            }
+            if scrollOverlayState.isPinnedToBottom != isPinned {
+                scrollOverlayState.isPinnedToBottom = isPinned
+            }
+        }
+    }
     #endif
+
+    @ViewBuilder
+    private func chatStatusBannersSection(
+        scrollProxy: ScrollViewProxy,
+        hasDisplayItems: Bool,
+        lastUserStepIndex: Int?
+    ) -> some View {
+        let hasInlineFailed = hasInlineFailedBubble(lastUserStepIndex: lastUserStepIndex)
+        if store.isForkingConversation {
+            let progressText: String = {
+                switch store.forkProgressTarget {
+                case .newWorktree:
+                    return lang.t(
+                        "Creating git worktree for the forked conversation...",
+                        "正在为分叉对话创建 Git Worktree…"
+                    )
+                case .newWorkspace:
+                    return lang.t(
+                        "Creating workspace for the forked conversation...",
+                        "正在为分叉对话创建工作区…"
+                    )
+                default:
+                    return lang.t(
+                        "Creating the forked conversation...",
+                        "正在创建分叉对话…"
+                    )
+                }
+            }()
+            HStack(alignment: .center, spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(AntigravityTheme.accentPeriwinkle)
+                Text(progressText)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(AntigravityTheme.surfaceCard)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
+            .accessibilityIdentifier("chat-fork-progress-banner")
+        }
+
+        if let forkWarning = store.forkWarningBannerText, !forkWarning.isEmpty {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.statusWaiting)
+                Text(forkWarning)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button(lang.t("Dismiss", "关闭")) {
+                    store.dismissForkWarning()
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AntigravityTheme.textSecondary)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-fork-warning-dismiss")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(AntigravityTheme.surfaceCard)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(AntigravityTheme.statusWaiting.opacity(0.4), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 6)
+            .accessibilityIdentifier("chat-fork-warning-banner")
+        }
+
+        let hasInlineDockedApprovalFailure = !isStaticESDDFixtureView
+            && store.pendingWaitingStep.flatMap { store.approvalFailureMessage(for: $0) } != nil
+        let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
+            && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
+        if hasDisplayItems, !hasInlineFailed, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
+            chatInlineErrorBanner(errText: errText)
+        }
+
+        let activeLiveApprovalTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
+            guard !isStaticESDDFixtureView,
+                  activePendingDraft == nil,
+                  !isTurnStopped,
+                  let waitingStep = store.pendingWaitingStep,
+                  let waitingReq = waitingStep.effectiveRequestedInteraction,
+                  waitingReq.kind != .askQuestion,
+                  waitingReq.kind != .elicitation else { return nil }
+            return (waitingStep, waitingReq)
+        }()
+
+        if isStaticESDDFixtureView {
+            waitingStatusStrip(scrollProxy: scrollProxy)
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
+        } else if activePendingDraft == nil,
+                  !isTurnStopped,
+                  activeLiveApprovalTakeover == nil,
+                  let waitingStep = store.pendingWaitingStep,
+                  let waitingReq = waitingStep.effectiveRequestedInteraction,
+                  (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation) {
+            dockedQuestionPromptCard(for: waitingStep, requested: waitingReq)
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder
+    private var chatBottomOverlayDock: some View {
+        let bottomTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
+            guard !isStaticESDDFixtureView,
+                  activePendingDraft == nil,
+                  !isTurnStopped,
+                  let waitingStep = store.pendingWaitingStep,
+                  let waitingReq = waitingStep.effectiveRequestedInteraction,
+                  waitingReq.kind != .askQuestion,
+                  waitingReq.kind != .elicitation else { return nil }
+            return (waitingStep, waitingReq)
+        }()
+
+        if let takeover = bottomTakeover {
+            StepInlineApprovalCardView(
+                store: store,
+                step: takeover.step,
+                requested: takeover.req
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
+            .antigravityReadableContentWidth()
+            .layoutPriority(1)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else {
+            CascadeComposerDockSection(
+                store: store,
+                draftState: draftState,
+                isActiveSessionCloud: isActiveSessionCloud,
+                isSendBlocked: isPendingDraftSendBlocked,
+                persistsDraftToStore: !isStaticESDDFixtureView
+            ) {
+                if let draft = activePendingDraft {
+                    CascadeDraftTargetSelectorBarView(
+                        store: store,
+                        draft: draft,
+                        activeProjectWorkspaceName: activeProjectWorkspace?.name,
+                        activeHostDisplayName: activeHostDisplayName,
+                        isPendingDraftSendBlocked: isPendingDraftSendBlocked
+                    )
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+                    .padding(.bottom, 2)
+                }
+            }
+            .antigravityReadableContentWidth()
+        }
+    }
+
+    private func chatTranscriptScrollReader(
+        allDisplayItems: [CascadeDisplayItem],
+        allItemIds: [String],
+        tailWindow: ChatTailWindowResolution,
+        renderedItems: [CascadeDisplayItem],
+        renderedRows: [CascadeTimelineRow],
+        firstRenderedRowId: String?,
+        trailingDisplayItemId: String?,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleStepIds: Set<String>,
+        isPullToRefreshEnabled: Bool,
+        floatingPill: (title: String, accessibilityId: String)?
+    ) -> some View {
+        ScrollViewReader { scrollProxy in
+            ZStack(alignment: .top) {
+                if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 9) {
+                            emptyOrLoadingSessionCard
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .antigravityReadableContentWidth()
+                        .background(
+                            ChatScrollViewPullToRefreshBridge(
+                                isEnabled: isPullToRefreshEnabled
+                            ) {
+                                await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+                            }
+                        )
+                    }
+                    .scrollBounceBehavior(.always, axes: .vertical)
+                    .scrollDismissesKeyboard(.interactively)
+                } else {
+                    Group {
+                        #if canImport(UIKit)
+                        if !isStaticESDDFixtureView {
+                            liveTimelineCollectionSection(
+                                scrollProxy: scrollProxy,
+                                allDisplayItems: allDisplayItems,
+                                allItemIds: allItemIds,
+                                renderedItems: renderedItems,
+                                renderedRows: renderedRows,
+                                firstRenderedRowId: firstRenderedRowId,
+                                trailingDisplayItemId: trailingDisplayItemId,
+                                hiddenPrefixCount: hiddenPrefixCount,
+                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                                isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+                                latestConversationalStepIndex: latestConversationalStepIndex,
+                                lastUserStepIndex: lastUserStepIndex,
+                                assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+                                isPullToRefreshEnabled: isPullToRefreshEnabled
+                            )
+                        } else {
+                            staticEsddShowcaseScrollView
+                        }
+                        #else
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 9) {
+                                staticRateLimiterShowcaseBody
+                                Color.clear
+                                    .frame(height: 1)
+                                    .id("chat-bottom-anchor")
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .antigravityReadableContentWidth()
+                        }
+                        .id(isStaticESDDFixtureView ? "chat-scroll-esdd" : "chat-scroll-\(store.activeCascadeId)")
+                        #endif
+                    }
+                    .onAppear {
+                        windowStateCascadeId = store.activeCascadeId
+                        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
+                        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
+                        lastTotalDisplayItemCount = allDisplayItems.count
+                        if isStaticESDDFixtureView {
+                            scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+                            DispatchQueue.main.async {
+                                scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+                            }
+                        }
+                    }
+                    .task(id: store.activeCascadeId) {
+                        guard !isStaticESDDFixtureView else { return }
+                        let targetCascadeId = store.activeCascadeId
+                        guard anchoredCascadeId != targetCascadeId else {
+                            if !hasSettledInitialScroll {
+                                hasSettledInitialScroll = true
+                                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
+                            }
+                            return
+                        }
+                        await settleInitialScrollToBottom(
+                            scrollProxy: scrollProxy,
+                            cascadeId: targetCascadeId
+                        )
+                    }
+                    .onChange(of: store.userScrollToBottomNonce) { _, _ in
+                        guard !isStaticESDDFixtureView else { return }
+                        windowStateCascadeId = store.activeCascadeId
+                        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
+                        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
+                        lastTotalDisplayItemCount = allDisplayItems.count
+                        scrollToBottom(
+                            scrollProxy: scrollProxy,
+                            forceSettle: true
+                        )
+                    }
+                    .onChange(of: streamingFollowSignature) { _, _ in
+                        handleStreamingFollowChange(
+                            scrollProxy: scrollProxy,
+                            tailWindow: tailWindow,
+                            allDisplayItemsCount: allDisplayItems.count
+                        )
+                    }
+                    .onDisappear {
+                        scrollBookkeeping.cancelAutoScrollSettle()
+                    }
+                    .onChange(of: store.isCascadeStreaming) { wasStreaming, nowStreaming in
+                        if wasStreaming && !nowStreaming {
+                            store.flushNextQueuedMessageIfIdle()
+                        }
+                    }
+                    .onChange(of: store.isLiveBackendConnected) { _, connected in
+                        if connected && !store.isCascadeStreaming {
+                            store.flushNextQueuedMessageIfIdle()
+                        }
+                    }
+                    .onAppear {
+                        if !store.isCascadeStreaming {
+                            store.flushNextQueuedMessageIfIdle()
+                        }
+                    }
+                    .task(id: offlineReconnectWatchKey) {
+                        await runOfflineReconnectWatch()
+                    }
+                    .task(
+                        id: idleEarlierHistoryTaskKey(
+                            hiddenPrefixCount: hiddenPrefixCount,
+                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+                        )
+                    ) {
+                        await runIdleEarlierHistoryPreload(
+                            hiddenPrefixCount: hiddenPrefixCount,
+                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
+                        )
+                    }
+                }
+            }
+            .overlay(alignment: .top) {
+                ZStack(alignment: .top) {
+                    if let floatingPill {
+                        AntigravityFloatingLoadingPill(
+                            title: floatingPill.title,
+                            isAnimated: shouldAnimateLive
+                        )
+                        .padding(.top, 10)
+                        .allowsHitTesting(false)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .accessibilityIdentifier(floatingPill.accessibilityId)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: floatingPill?.title)
+            }
+            .antigravityDismissKeyboardOnTap(
+                isEnabled: !draftState.isAutocompletePopupVisible
+            )
+            .modifier(
+                CascadeScrollToBottomOverlayHost(
+                    overlayState: scrollOverlayState,
+                    isBaseEligible: isStaticESDDFixtureView || hasSettledInitialScroll,
+                    hasItems: isStaticESDDFixtureView || !allDisplayItems.isEmpty,
+                    accessibilityLabel: lang.t("Scroll to bottom", "滚动到底部"),
+                    isAnimated: shouldAnimateLive
+                ) {
+                    scrollBookkeeping.deferredOlderLoadAction = nil
+                    if isStaticESDDFixtureView {
+                        scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
+                    } else {
+                        scrollToBottom(
+                            scrollProxy: scrollProxy,
+                            forceSettle: true,
+                            preferTrailingAnchor: true
+                        )
+                    }
+                }
+            )
+            .environment(\.antigravityInspectArtifact) { uri in
+                inspectedArtifactURI = uri
+            }
+            .environment(\.antigravityOpenImagePreview) { presentation in
+                imagePreviewPresentation = presentation
+            }
+            .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
+                desktopOnlyLinkNotice = kind
+            }
+
+            chatStatusBannersSection(
+                scrollProxy: scrollProxy,
+                hasDisplayItems: !allDisplayItems.isEmpty,
+                lastUserStepIndex: lastUserStepIndex
+            )
+        }
+    }
 
     private func handleStreamingFollowChange(
         scrollProxy: ScrollViewProxy,
@@ -1575,391 +1990,26 @@ public struct CascadeChatViewController: View {
             // tracks `.scrollDismissesKeyboard(.interactively)` smoothly frame-by-frame.
             ZStack(alignment: .bottom) {
                 AntigravityDuoFoldedOverlayContainer {
-                    ScrollViewReader { scrollProxy in
-                ZStack(alignment: .top) {
-                    if !isStaticESDDFixtureView && allDisplayItems.isEmpty {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 9) {
-                                emptyOrLoadingSessionCard
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .antigravityReadableContentWidth()
-                            .background(
-                                ChatScrollViewPullToRefreshBridge(
-                                    isEnabled: pullToRefreshPolicy.isRefreshControlEnabled
-                                ) {
-                                    await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
-                                }
-                            )
-                        }
-                        .scrollBounceBehavior(.always, axes: .vertical)
-                        .scrollDismissesKeyboard(.interactively)
-                    } else {
-                        Group {
-                            #if canImport(UIKit)
-                            if !isStaticESDDFixtureView {
-                                liveTimelineCollectionSection(
-                                    scrollProxy: scrollProxy,
-                                    allDisplayItems: allDisplayItems,
-                                    allItemIds: allItemIds,
-                                    renderedItems: renderedItems,
-                                    renderedRows: renderedRows,
-                                    firstRenderedRowId: firstRenderedRowId,
-                                    trailingDisplayItemId: trailingDisplayItemId,
-                                    hiddenPrefixCount: hiddenPrefixCount,
-                                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                    isCurrentTargetHostOnline: isCurrentTargetHostOnline,
-                                    latestConversationalStepIndex: latestConversationalStepIndex,
-                                    lastUserStepIndex: lastUserStepIndex,
-                                    assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
-                                    isPullToRefreshEnabled: pullToRefreshPolicy.isRefreshControlEnabled
-                                )
-                            } else {
-                                ScrollView {
-                                    VStack(alignment: .leading, spacing: 9) {
-                                        staticRateLimiterShowcaseBody
-                                        Color.clear
-                                            .frame(height: 1)
-                                            .id("chat-bottom-anchor")
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .antigravityReadableContentWidth()
-                                }
-                                .id("chat-scroll-esdd")
-                                .scrollBounceBehavior(.always, axes: .vertical)
-                                .scrollDismissesKeyboard(.interactively)
-                                .antigravityTrackBottomOcclusion(
-                                    isOccluded: Binding(
-                                        get: { scrollOverlayState.isContentOccludedBelowComposer },
-                                        set: { scrollOverlayState.isContentOccludedBelowComposer = $0 }
-                                    ),
-                                    isUserScrolling: Binding(
-                                        get: { scrollBookkeeping.isUserScrolling },
-                                        set: { scrollBookkeeping.isUserScrolling = $0 }
-                                    )
-                                ) { isPinned in
-                                    scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
-                                    if store.isAutoScrollPinnedToBottom != isPinned {
-                                        store.isAutoScrollPinnedToBottom = isPinned
-                                    }
-                                    if scrollOverlayState.isPinnedToBottom != isPinned {
-                                        scrollOverlayState.isPinnedToBottom = isPinned
-                                    }
-                                }
-                            }
-                            #else
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 9) {
-                                    staticRateLimiterShowcaseBody
-                                    Color.clear
-                                        .frame(height: 1)
-                                        .id("chat-bottom-anchor")
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .antigravityReadableContentWidth()
-                            }
-                            .id(isStaticESDDFixtureView ? "chat-scroll-esdd" : "chat-scroll-\(store.activeCascadeId)")
-                            #endif
-                        }
-                        .onAppear {
-                            windowStateCascadeId = store.activeCascadeId
-                            anchoredTopItemId = tailWindow.nextAnchoredTopItemId
-                            anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
-                            lastTotalDisplayItemCount = allDisplayItems.count
-                            if isStaticESDDFixtureView {
-                                scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-                                DispatchQueue.main.async {
-                                    scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-                                }
-                            }
-                        }
-                        .task(id: store.activeCascadeId) {
-                            guard !isStaticESDDFixtureView else { return }
-                            let targetCascadeId = store.activeCascadeId
-                            guard anchoredCascadeId != targetCascadeId else {
-                                if !hasSettledInitialScroll {
-                                    hasSettledInitialScroll = true
-                                    scrollBookkeeping.hasSettledInitialScrollSnapshot = true
-                                }
-                                return
-                            }
-                            await settleInitialScrollToBottom(
-                                scrollProxy: scrollProxy,
-                                cascadeId: targetCascadeId
-                            )
-                        }
-                        .onChange(of: store.userScrollToBottomNonce) { _, _ in
-                            guard !isStaticESDDFixtureView else { return }
-                            windowStateCascadeId = store.activeCascadeId
-                            anchoredTopItemId = tailWindow.nextAnchoredTopItemId
-                            anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
-                            lastTotalDisplayItemCount = allDisplayItems.count
-                            scrollToBottom(
-                                scrollProxy: scrollProxy,
-                                forceSettle: true
-                            )
-                        }
-                        .onChange(of: streamingFollowSignature) { _, _ in
-                            handleStreamingFollowChange(
-                                scrollProxy: scrollProxy,
-                                tailWindow: tailWindow,
-                                allDisplayItemsCount: allDisplayItems.count
-                            )
-                        }
-                        .onDisappear {
-                            scrollBookkeeping.cancelAutoScrollSettle()
-                        }
-                        .onChange(of: store.isCascadeStreaming) { wasStreaming, nowStreaming in
-                            if wasStreaming && !nowStreaming {
-                                store.flushNextQueuedMessageIfIdle()
-                            }
-                        }
-                        .onChange(of: store.isLiveBackendConnected) { _, connected in
-                            if connected && !store.isCascadeStreaming {
-                                store.flushNextQueuedMessageIfIdle()
-                            }
-                        }
-                        .onAppear {
-                            if !store.isCascadeStreaming {
-                                store.flushNextQueuedMessageIfIdle()
-                            }
-                        }
-                        .task(id: offlineReconnectWatchKey) {
-                            await runOfflineReconnectWatch()
-                        }
-                        .task(
-                            id: idleEarlierHistoryTaskKey(
-                                hiddenPrefixCount: hiddenPrefixCount,
-                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
-                            )
-                        ) {
-                            await runIdleEarlierHistoryPreload(
-                                hiddenPrefixCount: hiddenPrefixCount,
-                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
-                            )
-                        }
-                    }
-
-                }
-                .overlay(alignment: .top) {
-                    ZStack(alignment: .top) {
-                        if let floatingPill {
-                            AntigravityFloatingLoadingPill(
-                                title: floatingPill.title,
-                                isAnimated: shouldAnimateLive
-                            )
-                            .padding(.top, 10)
-                            .allowsHitTesting(false)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                            .accessibilityIdentifier(floatingPill.accessibilityId)
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.2), value: floatingPill?.title)
-                }
-                .antigravityDismissKeyboardOnTap(
-                    isEnabled: !draftState.isAutocompletePopupVisible
-                )
-                .modifier(
-                    CascadeScrollToBottomOverlayHost(
-                        overlayState: scrollOverlayState,
-                        isBaseEligible: isStaticESDDFixtureView || hasSettledInitialScroll,
-                        hasItems: isStaticESDDFixtureView || !allDisplayItems.isEmpty,
-                        accessibilityLabel: lang.t("Scroll to bottom", "滚动到底部"),
-                        isAnimated: shouldAnimateLive
-                    ) {
-                        scrollBookkeeping.deferredOlderLoadAction = nil
-                        if isStaticESDDFixtureView {
-                            scrollProxy.scrollTo("chat-bottom-anchor", anchor: .bottom)
-                        } else {
-                            scrollToBottom(
-                                scrollProxy: scrollProxy,
-                                forceSettle: true,
-                                preferTrailingAnchor: true
-                            )
-                        }
-                    }
-                )
-                .environment(\.antigravityInspectArtifact) { uri in
-                    inspectedArtifactURI = uri
-                }
-                .environment(\.antigravityOpenImagePreview) { presentation in
-                    imagePreviewPresentation = presentation
-                }
-                .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                    desktopOnlyLinkNotice = kind
-                }
-
-                let hasInlineFailed = hasInlineFailedBubble(lastUserStepIndex: lastUserStepIndex)
-                if store.isForkingConversation {
-                    let progressText: String = {
-                        switch store.forkProgressTarget {
-                        case .newWorktree:
-                            return lang.t(
-                                "Creating git worktree for the forked conversation...",
-                                "正在为分叉对话创建 Git Worktree…"
-                            )
-                        case .newWorkspace:
-                            return lang.t(
-                                "Creating workspace for the forked conversation...",
-                                "正在为分叉对话创建工作区…"
-                            )
-                        default:
-                            return lang.t(
-                                "Creating the forked conversation...",
-                                "正在创建分叉对话…"
-                            )
-                        }
-                    }()
-                    HStack(alignment: .center, spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(AntigravityTheme.accentPeriwinkle)
-                        Text(progressText)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(2)
-                        Spacer(minLength: 4)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(AntigravityTheme.surfaceCard)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+                    chatTranscriptScrollReader(
+                        allDisplayItems: allDisplayItems,
+                        allItemIds: allItemIds,
+                        tailWindow: tailWindow,
+                        renderedItems: renderedItems,
+                        renderedRows: renderedRows,
+                        firstRenderedRowId: firstRenderedRowId,
+                        trailingDisplayItemId: trailingDisplayItemId,
+                        hiddenPrefixCount: hiddenPrefixCount,
+                        hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                        isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+                        latestConversationalStepIndex: latestConversationalStepIndex,
+                        lastUserStepIndex: lastUserStepIndex,
+                        assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+                        isPullToRefreshEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
+                        floatingPill: floatingPill
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 6)
-                    .accessibilityIdentifier("chat-fork-progress-banner")
-                }
-
-                if let forkWarning = store.forkWarningBannerText, !forkWarning.isEmpty {
-                    HStack(alignment: .center, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusWaiting)
-                        Text(forkWarning)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(4)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        Button(lang.t("Dismiss", "关闭")) {
-                            store.dismissForkWarning()
-                        }
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("chat-fork-warning-dismiss")
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(AntigravityTheme.surfaceCard)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(AntigravityTheme.statusWaiting.opacity(0.4), lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 6)
-                    .accessibilityIdentifier("chat-fork-warning-banner")
-                }
-
-                let hasInlineDockedApprovalFailure = !isStaticESDDFixtureView
-                    && store.pendingWaitingStep.flatMap { store.approvalFailureMessage(for: $0) } != nil
-                let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
-                    && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
-                if !allDisplayItems.isEmpty, !hasInlineFailed, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
-                    chatInlineErrorBanner(errText: errText)
-                }
-
-                // Above-Composer Approval Dock / Status Strip:
-                // - In static ESDD verification mode: keep legacy status strip for pixel-locked fixtures.
-                // - In live mode: non-question approvals take over the bottom composer dock directly
-                //   (matching Antigravity Browser 2.38.0 `interaction-takeover-card`), reclaiming vertical
-                //   transcript space instead of double-stacking card + full composer.
-                let activeLiveApprovalTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
-                    guard !isStaticESDDFixtureView,
-                          activePendingDraft == nil,
-                          !isTurnStopped,
-                          let waitingStep = store.pendingWaitingStep,
-                          let waitingReq = waitingStep.effectiveRequestedInteraction,
-                          waitingReq.kind != .askQuestion,
-                          waitingReq.kind != .elicitation else { return nil }
-                    return (waitingStep, waitingReq)
-                }()
-
-                if isStaticESDDFixtureView {
-                    waitingStatusStrip(scrollProxy: scrollProxy)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 4)
-                } else if activePendingDraft == nil,
-                          !isTurnStopped,
-                          activeLiveApprovalTakeover == nil,
-                          let waitingStep = store.pendingWaitingStep,
-                          let waitingReq = waitingStep.effectiveRequestedInteraction,
-                          (waitingReq.kind == .askQuestion || waitingReq.kind == .elicitation) {
-                    dockedQuestionPromptCard(for: waitingStep, requested: waitingReq)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 6)
-                        .padding(.bottom, 2)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
                 } overlay: {
-                        // Docked Bottom Area: live approval takeover card (Option A) OR normal Chat Composer.
-                        let bottomTakeover: (step: CascadeStep, req: RequestedInteraction)? = {
-                            guard !isStaticESDDFixtureView,
-                                  activePendingDraft == nil,
-                                  !isTurnStopped,
-                                  let waitingStep = store.pendingWaitingStep,
-                                  let waitingReq = waitingStep.effectiveRequestedInteraction,
-                                  waitingReq.kind != .askQuestion,
-                                  waitingReq.kind != .elicitation else { return nil }
-                            return (waitingStep, waitingReq)
-                        }()
-
-                        if let takeover = bottomTakeover {
-                            StepInlineApprovalCardView(
-                                store: store,
-                                step: takeover.step,
-                                requested: takeover.req
-                            )
-                            .padding(.horizontal, 12)
-                            .padding(.top, 6)
-                            .padding(.bottom, 8)
-                            .antigravityReadableContentWidth()
-                            .layoutPriority(1)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        } else {
-                            // Docked Bottom Composer (isolated in child view so typing never invalidates the message list)
-                            CascadeComposerDockSection(
-                                store: store,
-                                draftState: draftState,
-                                isActiveSessionCloud: isActiveSessionCloud,
-                                isSendBlocked: isPendingDraftSendBlocked,
-                                persistsDraftToStore: !isStaticESDDFixtureView
-                            ) {
-                                if let draft = activePendingDraft {
-                                    CascadeDraftTargetSelectorBarView(
-                                        store: store,
-                                        draft: draft,
-                                        activeProjectWorkspaceName: activeProjectWorkspace?.name,
-                                        activeHostDisplayName: activeHostDisplayName,
-                                        isPendingDraftSendBlocked: isPendingDraftSendBlocked
-                                    )
-                                    .padding(.horizontal, 14)
-                                    .padding(.top, 6)
-                                    .padding(.bottom, 2)
-                                }
-                            }
-                            .antigravityReadableContentWidth()
-                        }
-                    }
+                    chatBottomOverlayDock
+                }
 
                     CascadeAutocompleteOverlay(
                         store: store,
