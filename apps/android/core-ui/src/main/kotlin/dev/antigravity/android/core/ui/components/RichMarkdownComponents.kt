@@ -581,7 +581,8 @@ fun PocketIonMarkdownTableCard(
                     modifier = Modifier
                         .width(totalTableWidth)
                         .background(colors.surfaceWell)
-                        .padding(vertical = 9.dp),
+                        .padding(vertical = 9.dp)
+                        .testTag("markdown-table-header"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     for (col in 0 until columnCount) {
@@ -593,7 +594,8 @@ fun PocketIonMarkdownTableCard(
                             textAlign = align,
                             modifier = Modifier
                                 .width(columnWidths[col])
-                                .padding(horizontal = cellHorizontalPadding),
+                                .padding(horizontal = cellHorizontalPadding)
+                                .testTag("markdown-table-header-cell-$col"),
                         )
                     }
                 }
