@@ -15,7 +15,7 @@ class AntigravityMarkdownParserTest {
             - [/] Active in-progress step
             - [ ] Pending step
         """.trimIndent()
-        val blocks = AntigravityMarkdownParser.parseBlocks(md)
+        val blocks = AntigravityMarkdownParser.parse(md)
         assertEquals(3, blocks.size)
         val done = blocks[0] as MarkdownBlock.ListItem
         val active = blocks[1] as MarkdownBlock.ListItem
