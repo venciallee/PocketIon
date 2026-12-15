@@ -14,7 +14,11 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -309,6 +313,273 @@ class DuplicateSendPreventionTest {
             assertEquals(1, secondReplay)
             assertEquals(listOf<String?>("msg-offline-stable-1"), sentClientIds, "Retry #2 must NOT send a duplicate once server has step 1")
             assertTrue(storage.loadPendingOutbox().isEmpty())
+        }
+    }
+
+    @Test
+    fun ambiguousStartCascadeFailuresPromoteToFailedInsteadOfAutoRetrying() = runTest {
+        withContext(Dispatchers.Default) {
+            val apiKey = "AI" + "zaSyDEDUPEVERIFY000000000000000000000"
+            val uuid = "a1b2c3d4-0001-4000-8000-000000000001-v2"
+            var startCalls = 0
+            var failureMode = "502"
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val unique = req.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$uuid",["demo-mac-main","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && unique == "StartCascade" -> {
+                        startCalls += 1
+                        when (failureMode) {
+                            "502" -> respond(
+                                content = "Bad Gateway",
+                                status = HttpStatusCode.BadGateway,
+                                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                            "504-empty" -> respond(
+                                content = "",
+                                status = HttpStatusCode.GatewayTimeout,
+                                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                            "unregistered" -> respond(
+                                content = """{"error":{"code":400,"message":"INSTANCE_NOT_REGISTERED"}}""",
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                            else -> throw RuntimeException("The network connection was lost.")
+                        }
+                    }
+                    else -> respond(
+                        content = okProxyCommandResponse(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = uuid,
+                hostname = "demo-mac-main",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$uuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=demo_sapisid; SID=demo_sid",
+                relayApiKey = apiKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            val storage = InMemoryProjectionStorage()
+            val chatStore = CascadeChatDomainStore(storage)
+
+            // 1. Ambiguous 502 on StartCascade must NOT queue for 4x background auto-retry
+            failureMode = "502"
+            val draft502 = "cas-50200001"
+            val outcome502 = chatStore.sendMessage(
+                client = client,
+                cascadeId = draft502,
+                message = "poor network 502 prompt",
+                isDeviceNetworkReachable = true,
+                isOptimisticDraft = true,
+            )
+            assertFalse(outcome502.dispatchedLive)
+            assertFalse(outcome502.queuedInOutbox, "502 on StartCascade must not auto-retry and spawn Untitled Conversations")
+            assertTrue(storage.loadPendingOutbox().isEmpty())
+            assertNotNull(chatStore.state.value.lastFailedSendByCascadeId[draft502])
+            assertEquals(1, startCalls)
+
+            // 2. Empty-body 504 on StartCascade must NOT auto-retry
+            failureMode = "504-empty"
+            val draft504 = "cas-50400002"
+            val outcome504 = chatStore.sendMessage(
+                client = client,
+                cascadeId = draft504,
+                message = "poor network 504 prompt",
+                isDeviceNetworkReachable = true,
+                isOptimisticDraft = true,
+            )
+            assertFalse(outcome504.queuedInOutbox, "504 on StartCascade must not auto-retry")
+            assertTrue(storage.loadPendingOutbox().isEmpty())
+            assertEquals(2, startCalls)
+
+            // 3. Mid-flight connection drop on StartCascade must NOT auto-retry
+            failureMode = "drop"
+            val draftDrop = "cas-d0000003"
+            val outcomeDrop = chatStore.sendMessage(
+                client = client,
+                cascadeId = draftDrop,
+                message = "poor network connection lost prompt",
+                isDeviceNetworkReachable = true,
+                isOptimisticDraft = true,
+            )
+            assertFalse(outcomeDrop.queuedInOutbox, "Connection drop on StartCascade must not auto-retry")
+            assertTrue(storage.loadPendingOutbox().isEmpty())
+            assertEquals(3, startCalls)
+
+            // 4. Confirmed pre-execution INSTANCE_NOT_REGISTERED rejection STILL safely queues in outbox
+            failureMode = "unregistered"
+            val draftOffline = "cas-0ff00004"
+            val outcomeUnreg = chatStore.sendMessage(
+                client = client,
+                cascadeId = draftOffline,
+                message = "host offline prompt",
+                isDeviceNetworkReachable = true,
+                isOptimisticDraft = true,
+            )
+            assertTrue(outcomeUnreg.queuedInOutbox, "INSTANCE_NOT_REGISTERED never reached Desktop and must still queue")
+            assertEquals(1, storage.loadPendingOutbox().size)
+        }
+    }
+
+    @Test
+    fun replayPersistsAllocatedCascadeIdBeforeSendFailureAndSerializesConcurrentDraftStarts() = runTest {
+        withContext(Dispatchers.Default) {
+            val apiKey = "AI" + "zaSyDEDUPEVERIFY000000000000000000000"
+            val uuid = "a1b2c3d4-0001-4000-8000-000000000001-v2"
+            val recordLock = Mutex()
+            var startCalls = 0
+            var failFirstSend = true
+            val sentToCascadeIds = mutableListOf<String>()
+            val startEntered = CompletableDeferred<Unit>()
+            val releaseSecondDraftStart = CompletableDeferred<Unit>()
+            var gateNextStart = false
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val unique = req.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$uuid",["demo-mac-main","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && unique == "StartCascade" -> {
+                        val callNum = recordLock.withLock {
+                            startCalls += 1
+                            startCalls
+                        }
+                        val minted = "srv-minted-$callNum"
+                        if (gateNextStart) {
+                            startEntered.complete(Unit)
+                            releaseSecondDraftStart.await()
+                        }
+                        respond(
+                            content = okProxyCommandResponse("""{"cascadeId":"$minted"}"""),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        val inner = extractInnerProxyJson(req.body.toByteArray())
+                        val targetCid = (inner["cascadeId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val shouldFail = recordLock.withLock {
+                            sentToCascadeIds.add(targetCid)
+                            if (failFirstSend) {
+                                failFirstSend = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldFail) {
+                            respond(
+                                content = "Service Unavailable",
+                                status = HttpStatusCode.ServiceUnavailable,
+                                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                        } else {
+                            respond(
+                                content = okProxyCommandResponse(),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond(
+                        content = okProxyCommandResponse(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = uuid,
+                hostname = "demo-mac-main",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$uuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=demo_sapisid; SID=demo_sid",
+                relayApiKey = apiKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            val storage = InMemoryProjectionStorage()
+            val chatStore = CascadeChatDomainStore(storage)
+
+            // 1. Offline draft replay allocates srv-minted-1, then SendUserCascadeMessage fails with 503.
+            //    Allocated cascadeId must persist immediately so Replay #2 reuses srv-minted-1 without a 2nd StartCascade.
+            storage.enqueueOutbox(
+                DurableOutboxEntry(
+                    id = "outbox-draft-replay-1",
+                    cascadeId = "cas-aaaa1111",
+                    kind = OutboxPayloadKind.USER_MESSAGE,
+                    messageText = "first draft prompt",
+                    stepIndex = 0,
+                    isOptimisticDraft = true,
+                    clientMessageId = "msg-draft-1",
+                    wasDispatchedOnline = false,
+                )
+            )
+            val replay1 = chatStore.replayPendingOutbox(client = client)
+            assertEquals(0, replay1)
+            assertEquals(1, startCalls)
+            val pendingAfterReplay1 = storage.loadPendingOutbox()
+            assertEquals(1, pendingAfterReplay1.size)
+            assertEquals("srv-minted-1", pendingAfterReplay1[0].cascadeId)
+            assertFalse(pendingAfterReplay1[0].isOptimisticDraft)
+
+            val replay2 = chatStore.replayPendingOutbox(client = client)
+            assertEquals(1, replay2)
+            assertEquals(1, startCalls, "Replay #2 must reuse persisted srv-minted-1 without calling StartCascade again")
+            assertEquals(listOf("srv-minted-1", "srv-minted-1"), sentToCascadeIds)
+            assertTrue(storage.loadPendingOutbox().isEmpty())
+
+            // 2. Two concurrent sends on the same optimistic draft serialize StartCascade into a single call
+            sentToCascadeIds.clear()
+            gateNextStart = true
+            val sharedDraft = "cas-bbbb2222"
+            val firstSend = async {
+                chatStore.sendMessage(
+                    client = client,
+                    cascadeId = sharedDraft,
+                    message = "concurrent prompt A",
+                    isDeviceNetworkReachable = true,
+                    isOptimisticDraft = true,
+                )
+            }
+            startEntered.await()
+            val secondSend = async {
+                chatStore.sendMessage(
+                    client = client,
+                    cascadeId = sharedDraft,
+                    message = "concurrent prompt B",
+                    isDeviceNetworkReachable = true,
+                    isOptimisticDraft = true,
+                )
+            }
+            releaseSecondDraftStart.complete(Unit)
+            val outA = firstSend.await()
+            val outB = secondSend.await()
+            assertTrue(outA.dispatchedLive)
+            assertTrue(outB.dispatchedLive)
+            assertEquals("srv-minted-2", outA.resolvedCascadeId)
+            assertEquals("srv-minted-2", outB.resolvedCascadeId)
+            assertEquals(2, startCalls, "Concurrent sends on the same draft must call StartCascade only once")
+            assertEquals(listOf("srv-minted-2", "srv-minted-2"), sentToCascadeIds)
         }
     }
 }

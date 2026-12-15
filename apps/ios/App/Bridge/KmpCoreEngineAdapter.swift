@@ -809,6 +809,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     }
 
     public var supportsNativePinSync: Bool { true }
+    public var supportsNativeDurableOutbox: Bool { true }
 
     public func setAutoPinOnMessage(_ enabled: Bool) {
         coordinator.setAutoPinOnMessage(enabled: enabled)

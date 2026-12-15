@@ -285,7 +285,7 @@ extension AntigravitySessionStore {
             selectedWorkspaceUri = draftWorkspaceUri
             activeRoute = .cascadeChat(optimisticId)
         }
-        let skipUpgradeWait = materializedDirectly || skipUpgradeWait
+        _ = skipUpgradeWait
         notifyUserTaskDispatched()
 
         let isBrandNewOptimisticSession = materializedDirectly
@@ -553,7 +553,7 @@ extension AntigravitySessionStore {
                 return
             }
 
-            if let self, !self.isDeviceNetworkReachable {
+            if let self, !self.isDeviceNetworkReachable, engineRef?.supportsNativeDurableOutbox != true {
                 await storeRef.removeFailedSend(cascadeId: cid)
                 await storeRef.enqueueOutbox(outboxEntry)
                 self.optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
@@ -612,12 +612,14 @@ extension AntigravitySessionStore {
             }
 
             var targetCascadeId = cid
-            if !skipUpgradeWait && targetCascadeId.hasPrefix("cas-"),
+            if targetCascadeId.hasPrefix("cas-"),
                let upgraded = self?.migratedCascadeIdByDraftId[targetCascadeId],
                !upgraded.isEmpty, !upgraded.hasPrefix("cas-") {
                 targetCascadeId = upgraded
             }
 
+            var didCallStartCascade = false
+            var didAllocateServerCascade = false
             do {
                 if let engineRef {
                     let isOptimistic = targetCascadeId.isEmpty
@@ -678,7 +680,9 @@ extension AntigravitySessionStore {
                                 self.pendingOutboxCount = max(self.kmpPendingOutboxCount, await storeRef.loadPendingOutbox().count)
                                 if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
                                     self.summaries[sumIdx].status = .pending
-                                    self.summaries[sumIdx].statusSubtitle = "Queued · Retrying…"
+                                    self.summaries[sumIdx].statusSubtitle = self.isDeviceNetworkReachable
+                                        ? "Queued · Retrying…"
+                                        : "Queued · Waiting for network"
                                     self.scheduleDebouncedHostProjectionPersist(for: self.summaries[sumIdx])
                                 }
                                 let shouldMarkOffline = outcome.hostOfflineDetected
@@ -735,10 +739,9 @@ extension AntigravitySessionStore {
                         }
                     }
                 } else if let clientRef {
-                    var didStartCascade = false
                     var directCloudAtomicSent = false
                     if targetCascadeId.isEmpty || targetCascadeId.hasPrefix("cas-") {
-                        didStartCascade = true
+                        didCallStartCascade = true
                         let atomicCreatedId: String? = summaryIsCloud
                             ? try await clientRef.tryStartAndSendDirectCloudCascade(
                                 workspaceUri: workspaceUri,
@@ -765,10 +768,19 @@ extension AntigravitySessionStore {
                                 localProjectId: summaryLocalProjId
                             )
                         }
+                        if !createdId.isEmpty {
+                            didAllocateServerCascade = true
+                        }
                         if let self, !createdId.isEmpty && createdId != targetCascadeId {
                             await preSendPersistTask.value
                             self.migrateCascadeSession(from: targetCascadeId, to: createdId, fallbackSteps: currentSteps)
                             targetCascadeId = createdId
+                            if usesSwiftOutboxForInFlightSend {
+                                var migratedOutbox = outboxEntry
+                                migratedOutbox.cascadeId = createdId
+                                migratedOutbox.isOptimisticDraft = false
+                                await storeRef.updateOutboxEntry(migratedOutbox)
+                            }
                         }
                         if let self,
                            let draftOverride = pendingDraftPermissionOverride,
@@ -846,7 +858,7 @@ extension AntigravitySessionStore {
                             guard ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) else {
                                 throw error
                             }
-                            if didStartCascade {
+                            if didCallStartCascade {
                                 // Brief settle delay in case the newly allocated cascade executor is still registering
                                 try await Task.sleep(nanoseconds: 350_000_000)
                                 try await clientRef.sendUserCascadeMessage(
@@ -867,6 +879,7 @@ extension AntigravitySessionStore {
                             } else if hasNoPriorServerTurns {
                                 // Conversation had 0 prior server-persisted assistant/tool turns (evicted empty draft or prior
                                 // first-send failure): transparently allocate a fresh server cascade and send the message.
+                                didCallStartCascade = true
                                 let atomicFreshId: String? = summaryIsCloud
                                     ? try await clientRef.tryStartAndSendDirectCloudCascade(
                                         workspaceUri: workspaceUri,
@@ -893,10 +906,19 @@ extension AntigravitySessionStore {
                                         localProjectId: summaryLocalProjId
                                     )
                                 }
+                                if !freshId.isEmpty {
+                                    didAllocateServerCascade = true
+                                }
                                 if let self, !freshId.isEmpty && freshId != targetCascadeId {
                                     await preSendPersistTask.value
                                     self.migrateCascadeSession(from: targetCascadeId, to: freshId, fallbackSteps: currentSteps)
                                     targetCascadeId = freshId
+                                    if usesSwiftOutboxForInFlightSend {
+                                        var migratedOutbox = outboxEntry
+                                        migratedOutbox.cascadeId = freshId
+                                        migratedOutbox.isOptimisticDraft = false
+                                        await storeRef.updateOutboxEntry(migratedOutbox)
+                                    }
                                 }
                                 if !directCloudAtomicSent {
                                     try await clientRef.sendUserCascadeMessage(
@@ -976,6 +998,15 @@ extension AntigravitySessionStore {
                             baselineMaxStepIndex: baselineMaxStepIndex,
                             normalizedPrompt: normalizedPrompt
                         )
+                    let shouldQueueThisFailure: Bool = (didCallStartCascade && !didAllocateServerCascade)
+                        ? Self.shouldQueueOptimisticDraftStartFailureInOutbox(
+                            error,
+                            isDeviceNetworkReachable: self.isDeviceNetworkReachable
+                        )
+                        : Self.shouldQueueSendFailureInOutbox(
+                            error,
+                            isDeviceNetworkReachable: self.isDeviceNetworkReachable
+                        )
                     if (stepsAdvanced || confirmedMatchingUser) && !targetCascadeId.isEmpty {
                         await storeRef.removeOutboxEntry(id: outboxEntry.id)
                         self.pendingOutboxCount = await storeRef.loadPendingOutbox().count
@@ -988,10 +1019,8 @@ extension AntigravitySessionStore {
                             cancelInFlight: false
                         )
                     } else if !(summaryIsCloud && self.isDeviceNetworkReachable)
-                        && Self.shouldQueueSendFailureInOutbox(
-                            error,
-                            isDeviceNetworkReachable: self.isDeviceNetworkReachable
-                        ) {
+                        && shouldQueueThisFailure
+                        && (usesSwiftOutboxForInFlightSend || engineRef?.supportsNativeDurableOutbox != true) {
                         if !usesSwiftOutboxForInFlightSend {
                             await storeRef.enqueueOutbox(outboxEntry)
                         }
@@ -1620,6 +1649,15 @@ extension AntigravitySessionStore {
             defer { inFlightSwiftOutboxIds.remove(entry.id) }
 
             var targetCascadeId = entry.cascadeId
+            var persistedEntry = entry
+            if targetCascadeId.hasPrefix("cas-"),
+               let upgraded = migratedCascadeIdByDraftId[targetCascadeId],
+               !upgraded.isEmpty, !upgraded.hasPrefix("cas-") {
+                targetCascadeId = upgraded
+                persistedEntry.cascadeId = upgraded
+                persistedEntry.isOptimisticDraft = false
+                await projectionStore.updateOutboxEntry(persistedEntry)
+            }
             let currentSummary = summaries.first(where: { $0.cascadeId == targetCascadeId })
             let currentSummaryIsCloud = entry.isCloud ?? currentSummary.map { isSummaryCloudRuntime($0) }
             let currentProj = resolveTargetProject(
@@ -1710,7 +1748,7 @@ extension AntigravitySessionStore {
                 }
                 return "msg-\(entry.id.uuidString.lowercased())"
             }()
-            let isOptimistic = entry.isOptimisticDraft
+            let isOptimistic = persistedEntry.isOptimisticDraft
                 || targetCascadeId.isEmpty
                 || (targetCascadeId.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(targetCascadeId))
             let entryBaseline = entry.baselineMaxStepIndex
@@ -1783,6 +1821,8 @@ extension AntigravitySessionStore {
                 }
             }
 
+            var didCallStartCascade = false
+            var didAllocateServerCascade = false
             do {
                 if alreadyCommittedOnServer {
                     // Server already committed this turn (e.g., original send succeeded before response dropped);
@@ -1810,9 +1850,40 @@ extension AntigravitySessionStore {
                     if !resolvedId.isEmpty && resolvedId != targetCascadeId {
                         migrateCascadeSession(from: targetCascadeId, to: resolvedId)
                         targetCascadeId = resolvedId
+                        persistedEntry.cascadeId = resolvedId
+                        persistedEntry.isOptimisticDraft = false
                     }
                     if !outcome.dispatchedLive {
                         if outcome.queuedInOutbox {
+                            if engine.supportsNativeDurableOutbox {
+                                // KMP CascadeChatDomainStore has adopted this entry into its single durable
+                                // outbox and auto-replay loop; delete the Swift shadow entry so subsequent
+                                // replay ticks cannot re-invoke engine.sendMessage and multiply StartCascade.
+                                await projectionStore.removeOutboxEntry(id: entry.id)
+                                let swiftCount = await projectionStore.loadPendingOutbox().count
+                                kmpPendingOutboxCount = max(1, kmpPendingOutboxCount)
+                                pendingOutboxCount = max(swiftCount, kmpPendingOutboxCount)
+                                let detail = outcome.errorMessage ?? "Host is offline"
+                                if retryingOutboxByCascadeId[targetCascadeId] == nil {
+                                    retryingOutboxByCascadeId[targetCascadeId] = KmpOutboxRetryInfo(
+                                        cascadeId: targetCascadeId,
+                                        stepIndex: entry.stepIndex ?? 0,
+                                        attemptCount: entry.retryCount,
+                                        maxAttempts: maxRetries,
+                                        nextRetryAt: Date().addingTimeInterval(delays.first ?? 2.0),
+                                        isRetryingNow: false,
+                                        lastErrorMessage: detail
+                                    )
+                                }
+                                if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                                    summaries[sumIdx].status = .pending
+                                    summaries[sumIdx].statusSubtitle = isDeviceNetworkReachable
+                                        ? "Queued · Retrying…"
+                                        : "Queued · Waiting for network"
+                                    scheduleDebouncedHostProjectionPersist(for: summaries[sumIdx])
+                                }
+                                continue
+                            }
                             throw AntigravityRPCError.httpError(
                                 statusCode: 503,
                                 body: outcome.errorMessage ?? "Host is offline"
@@ -1821,7 +1892,7 @@ extension AntigravitySessionStore {
                         let rawDetail = (outcome.errorMessage ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                         let formatted = rawDetail.isEmpty ? "Message dispatch failed" : rawDetail
                         await promoteSwiftOutboxEntryToFailed(
-                            entry,
+                            persistedEntry,
                             targetCascadeId: targetCascadeId,
                             messageBody: messageBody,
                             reason: formatted,
@@ -1832,7 +1903,8 @@ extension AntigravitySessionStore {
                     }
                 } else if let clientRef = rpcClient {
                     var directCloudAtomicSent = false
-                    if entry.isOptimisticDraft || targetCascadeId.isEmpty || targetCascadeId.hasPrefix("cas-") {
+                    if persistedEntry.isOptimisticDraft || targetCascadeId.isEmpty || targetCascadeId.hasPrefix("cas-") {
+                        didCallStartCascade = true
                         let atomicCreatedId: String? = summaryIsCloud
                             ? try await clientRef.tryStartAndSendDirectCloudCascade(
                                 workspaceUri: workspaceUri,
@@ -1859,9 +1931,17 @@ extension AntigravitySessionStore {
                                 localProjectId: summaryLocalProjId
                             )
                         }
+                        if !createdId.isEmpty {
+                            didAllocateServerCascade = true
+                        }
                         if !createdId.isEmpty && createdId != targetCascadeId {
                             migrateCascadeSession(from: targetCascadeId, to: createdId)
                             targetCascadeId = createdId
+                            // Persist the allocated server cascadeId immediately BEFORE SendUserCascadeMessage
+                            // so cancellation or process kill never replays StartCascade and orphans this conversation.
+                            persistedEntry.cascadeId = createdId
+                            persistedEntry.isOptimisticDraft = false
+                            await projectionStore.updateOutboxEntry(persistedEntry)
                         }
                     }
 
@@ -1926,13 +2006,22 @@ extension AntigravitySessionStore {
             } catch {
                 let nextAttempt = entry.retryCount + 1
                 let formatted = ProtocolCompatibilityEngine.formatUserFacingSendError(error)
+                let shouldQueueThisFailure: Bool = (didCallStartCascade && !didAllocateServerCascade)
+                    ? Self.shouldQueueOptimisticDraftStartFailureInOutbox(
+                        error,
+                        isDeviceNetworkReachable: isDeviceNetworkReachable
+                    )
+                    : Self.shouldQueueSendFailureInOutbox(
+                        error,
+                        isDeviceNetworkReachable: isDeviceNetworkReachable
+                    )
                 let shouldKeepQueued = !promotePersistentFailureToRetry
                     && nextAttempt < maxRetries
-                    && Self.shouldQueueSendFailureInOutbox(error, isDeviceNetworkReachable: isDeviceNetworkReachable)
+                    && shouldQueueThisFailure
                 if shouldKeepQueued {
                     let nextDelay = delays[min(nextAttempt, delays.count - 1)]
                     let nextRetryAt = Date().addingTimeInterval(nextDelay)
-                    var updated = entry
+                    var updated = persistedEntry
                     updated.cascadeId = targetCascadeId
                     updated.isOptimisticDraft = targetCascadeId.isEmpty || Self.isOptimisticLocalDraftId(targetCascadeId)
                     updated.retryCount = nextAttempt
@@ -1952,7 +2041,7 @@ extension AntigravitySessionStore {
                     )
                 } else {
                     await promoteSwiftOutboxEntryToFailed(
-                        entry,
+                        persistedEntry,
                         targetCascadeId: targetCascadeId,
                         messageBody: messageBody,
                         reason: formatted,

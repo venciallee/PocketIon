@@ -61,6 +61,7 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
     nonisolated var engineName: String { "DedupeTestDouble" }
     nonisolated var hasActiveBackendClient: Bool { true }
     nonisolated var isSummaryStreamHealthy: Bool { true }
+    nonisolated let supportsNativeDurableOutbox: Bool
 
     private(set) var sendCalls: [(cascadeId: String, message: String, clientMessageId: String?)] = []
     private var forcedRemoteSteps: [CascadeStep]
@@ -68,10 +69,12 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
 
     init(
         forcedRemoteSteps: [CascadeStep] = [],
-        scriptedOutcomes: [KmpSendMessageResult] = []
+        scriptedOutcomes: [KmpSendMessageResult] = [],
+        supportsNativeDurableOutbox: Bool = false
     ) {
         self.forcedRemoteSteps = forcedRemoteSteps
         self.scriptedOutcomes = scriptedOutcomes
+        self.supportsNativeDurableOutbox = supportsNativeDurableOutbox
     }
 
     func setForcedRemoteSteps(_ steps: [CascadeStep]) {
@@ -504,5 +507,143 @@ final class DuplicateSendPreventionTests: XCTestCase {
         XCTAssertEqual(callsAfterRetry2.count, 1, "Retry #2 must probe server after wasDispatchedOnline flipped true and avoid duplicate send")
         let remainingAfterRetry2 = await projection.loadPendingOutbox()
         XCTAssertTrue(remainingAfterRetry2.isEmpty)
+    }
+
+    @MainActor
+    func testAmbiguousStartCascadeFailuresDoNotAutoQueueAndNativeKmpOutboxPreventsDualAmplification() async throws {
+        // 1. Ambiguous online StartCascade failures must never auto-queue for 4x background retries
+        XCTAssertFalse(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(
+                URLError(.networkConnectionLost),
+                isDeviceNetworkReachable: true
+            )
+        )
+        XCTAssertFalse(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(
+                URLError(.timedOut),
+                isDeviceNetworkReachable: true
+            )
+        )
+        XCTAssertFalse(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(
+                AntigravityRPCError.httpError(statusCode: 502, body: "Bad Gateway"),
+                isDeviceNetworkReachable: true
+            )
+        )
+        XCTAssertFalse(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(
+                AntigravityRPCError.httpError(statusCode: 504, body: ""),
+                isDeviceNetworkReachable: true
+            )
+        )
+        // Confirmed pre-execution rejections (offline, INSTANCE_NOT_REGISTERED, explicit 503) still safely queue
+        XCTAssertTrue(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(
+                URLError(.networkConnectionLost),
+                isDeviceNetworkReachable: false
+            )
+        )
+        XCTAssertTrue(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(
+                AntigravityRPCError.httpError(statusCode: 400, body: "INSTANCE_NOT_REGISTERED"),
+                isDeviceNetworkReachable: true
+            )
+        )
+        XCTAssertTrue(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(
+                AntigravityRPCError.httpError(statusCode: 503, body: "Selected Antigravity Desktop host is offline"),
+                isDeviceNetworkReachable: true
+            )
+        )
+
+        // 2. When KMP owns the durable outbox (`supportsNativeDurableOutbox == true`):
+        //    (a) Offline send delegates to KMP without creating a duplicate Swift outbox entry.
+        //    (b) Replaying a legacy Swift outbox entry that KMP adopts (`queuedInOutbox == true`) removes
+        //        the Swift shadow entry immediately so subsequent replay ticks cannot multiply StartCascade.
+        let engine = DedupeTestKmpEngineDouble(
+            scriptedOutcomes: [
+                KmpSendMessageResult(
+                    resolvedCascadeId: "cas-0ff10001",
+                    dispatchedLive: false,
+                    queuedInOutbox: true,
+                    errorMessage: "No internet connection"
+                ),
+                KmpSendMessageResult(
+                    resolvedCascadeId: "cas-0ff20002",
+                    dispatchedLive: false,
+                    queuedInOutbox: true,
+                    errorMessage: "Host is offline"
+                )
+            ],
+            supportsNativeDurableOutbox: true
+        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("dedupe-native-outbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+        for _ in 0..<50 where store.isReplayingOutbox {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        // (a) Offline send must delegate to KMP without duplicating into Swift outbox_queue.json
+        store.isDeviceNetworkReachable = false
+        store.activeCascadeId = "cas-0ff10001"
+        store.activeRoute = .cascadeChat("cas-0ff10001")
+        store.composerDraftText = "offline draft prompt"
+        XCTAssertTrue(store.sendCurrentDraft(bypassStreamingQueue: true))
+        for _ in 0..<100 {
+            let calls = await engine.sendCalls
+            if !calls.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let callsAfterOffline = await engine.sendCalls
+        XCTAssertEqual(callsAfterOffline.count, 1)
+        let swiftOutboxAfterOffline = await projection.loadPendingOutbox()
+        XCTAssertTrue(
+            swiftOutboxAfterOffline.isEmpty,
+            "Native KMP outbox owner must prevent Swift outbox_queue.json from creating a duplicate shadow entry offline"
+        )
+
+        // (b) Legacy Swift outbox entry adopted by KMP must be deleted from Swift outbox immediately
+        store.isDeviceNetworkReachable = true
+        let legacyEntry = OutboxEntry(
+            cascadeId: "cas-0ff20002",
+            kind: .userMessage,
+            messageText: "legacy draft prompt",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            isCloud: false,
+            isOptimisticDraft: true,
+            clientMessageId: "msg-legacy-draft-2",
+            wasDispatchedOnline: false
+        )
+        await projection.enqueueOutbox(legacyEntry)
+        await store.replayPendingOutbox()
+
+        let swiftOutboxAfterAdoption = await projection.loadPendingOutbox()
+        XCTAssertTrue(
+            swiftOutboxAfterAdoption.isEmpty,
+            "Once KMP adopts a Swift outbox entry (queuedInOutbox=true), Swift must remove its copy so retries cannot multiply StartCascade"
+        )
+        let callsAfterFirstReplay = await engine.sendCalls
+        XCTAssertEqual(callsAfterFirstReplay.count, 2)
+
+        // Second replay tick must NOT re-call engine.sendMessage for the already-adopted entry
+        await store.replayPendingOutbox()
+        let callsAfterSecondReplay = await engine.sendCalls
+        XCTAssertEqual(callsAfterSecondReplay.count, 2)
     }
 }

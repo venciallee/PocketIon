@@ -488,6 +488,10 @@ public protocol AntigravityKmpEnginePort: Sendable {
     /// Indicates whether the KMP engine natively synchronizes conversation pin state to Cloud/Desktop.
     var supportsNativePinSync: Bool { get }
 
+    /// Indicates whether the KMP engine owns a real durable outbox (`CascadeChatDomainStore`) so Swift
+    /// must not shadow or retain duplicate entries in `outbox_queue.json`.
+    var supportsNativeDurableOutbox: Bool { get }
+
     /// Synchronizes `autoPinOnMessage` preference into the shared KMP coordinator.
     func setAutoPinOnMessage(_ enabled: Bool)
 
@@ -627,6 +631,7 @@ public extension AntigravityKmpEnginePort {
     var lastHandshakeDiagnostic: String { "" }
     func cancelPendingConnectionAttempt() {}
     var supportsNativePinSync: Bool { false }
+    var supportsNativeDurableOutbox: Bool { false }
     var supportsNativeCustomizations: Bool { false }
     var supportsNativePermissionSync: Bool { false }
     func fetchSyncedPermissionSettings(

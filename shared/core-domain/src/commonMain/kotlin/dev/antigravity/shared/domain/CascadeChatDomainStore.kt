@@ -262,6 +262,8 @@ public class CascadeChatDomainStore(
     private val markdownCache = linkedMapOf<String, List<MarkdownBlock>>()
     private val outboxMutex = Mutex()
     private val inFlightOutboxIds = mutableSetOf<String>()
+    private val migratedDraftCascadeIds = mutableMapOf<String, String>()
+    private val inFlightDraftStartDeferreds = mutableMapOf<String, CompletableDeferred<String?>>()
     private val fetchMutex = Mutex()
     private val inFlightStepFetches = linkedMapOf<String, CompletableDeferred<List<CascadeStep>>>()
     private val draftPersistenceScope = CoroutineScope(
@@ -2379,49 +2381,126 @@ public class CascadeChatDomainStore(
             var directCloudAtomicSent = false
             try {
             if (targetCascadeId.isEmpty() || isOptimisticDraft) {
-                didCallStartCascade = true
-                val atomicCreatedId = if (isCloud) {
-                    resolvedClient.tryStartAndSendDirectCloudCascade(
-                        workspaceUri = workspaceUri,
-                        message = effectiveMessage,
-                        attachments = attachments,
-                        modelId = modelId,
-                        permissionPreset = permissionPreset,
-                        cloudProjectId = cloudProjectId,
-                        isModelAlias = isModelAlias,
-                    )
-                } else {
-                    null
+                val draftKey = targetCascadeId.takeIf { it.isNotEmpty() && isOptimisticLocalDraftId(it) }
+                var ownedStartDeferred: CompletableDeferred<String?>? = null
+                var reusedMigratedId: String? = null
+                if (draftKey != null) {
+                    while (true) {
+                        val (existingMigrated, existingInFlight) = outboxMutex.withLock {
+                            val migrated = migratedDraftCascadeIds[draftKey]
+                            if (migrated != null) {
+                                migrated to null
+                            } else {
+                                val inFlight = inFlightDraftStartDeferreds[draftKey]
+                                if (inFlight != null) {
+                                    null to inFlight
+                                } else {
+                                    val created = CompletableDeferred<String?>()
+                                    inFlightDraftStartDeferreds[draftKey] = created
+                                    ownedStartDeferred = created
+                                    null to null
+                                }
+                            }
+                        }
+                        if (existingMigrated != null) {
+                            reusedMigratedId = existingMigrated
+                            break
+                        }
+                        if (existingInFlight != null) {
+                            val awaited = existingInFlight.await()
+                            if (!awaited.isNullOrEmpty()) {
+                                reusedMigratedId = awaited
+                                break
+                            }
+                            continue
+                        }
+                        break
+                    }
                 }
-                val createdId = if (!atomicCreatedId.isNullOrEmpty()) {
-                    directCloudAtomicSent = true
-                    atomicCreatedId
-                } else {
-                    resolvedClient.startCascade(
-                        workspaceUri = workspaceUri,
-                        initialPrompt = "",
-                        modelId = modelId,
-                        cloudProjectId = cloudProjectId,
-                        isCloud = isCloud,
-                        instanceUuidOverride = instanceUuidOverride,
-                        localProjectId = if (isCloud) null else localProjectId,
-                    )
-                }
-                if (createdId.isNotEmpty()) {
+                if (!reusedMigratedId.isNullOrEmpty()) {
+                    val createdId = reusedMigratedId!!
                     didAllocateServerCascade = true
-                }
-                if (createdId.isNotEmpty() && createdId != targetCascadeId) {
-                    preSendPersistJob.join()
-                    val previousId = targetCascadeId
-                    migrateLocalSteps(previousId, createdId)
-                    targetCascadeId = createdId
-                    projectionStorage.removeOutbox(currentOutboxEntry.id)
-                    currentOutboxEntry = currentOutboxEntry.copy(
-                        cascadeId = createdId,
-                        isOptimisticDraft = false,
-                    )
-                    projectionStorage.enqueueOutbox(currentOutboxEntry)
-                    onCascadeIdAllocated?.invoke(previousId, createdId)
+                    if (createdId != targetCascadeId) {
+                        preSendPersistJob.join()
+                        val previousId = targetCascadeId
+                        migrateLocalSteps(previousId, createdId)
+                        targetCascadeId = createdId
+                        projectionStorage.removeOutbox(currentOutboxEntry.id)
+                        currentOutboxEntry = currentOutboxEntry.copy(
+                            cascadeId = createdId,
+                            isOptimisticDraft = false,
+                        )
+                        projectionStorage.enqueueOutbox(currentOutboxEntry)
+                        onCascadeIdAllocated?.invoke(previousId, createdId)
+                    }
+                } else {
+                    var allocatedForDeferred: String? = null
+                    try {
+                        didCallStartCascade = true
+                        val atomicCreatedId = if (isCloud) {
+                            resolvedClient.tryStartAndSendDirectCloudCascade(
+                                workspaceUri = workspaceUri,
+                                message = effectiveMessage,
+                                attachments = attachments,
+                                modelId = modelId,
+                                permissionPreset = permissionPreset,
+                                cloudProjectId = cloudProjectId,
+                                isModelAlias = isModelAlias,
+                            )
+                        } else {
+                            null
+                        }
+                        val createdId = if (!atomicCreatedId.isNullOrEmpty()) {
+                            directCloudAtomicSent = true
+                            atomicCreatedId
+                        } else {
+                            resolvedClient.startCascade(
+                                workspaceUri = workspaceUri,
+                                initialPrompt = "",
+                                modelId = modelId,
+                                cloudProjectId = cloudProjectId,
+                                isCloud = isCloud,
+                                instanceUuidOverride = instanceUuidOverride,
+                                localProjectId = if (isCloud) null else localProjectId,
+                            )
+                        }
+                        if (createdId.isNotEmpty()) {
+                            didAllocateServerCascade = true
+                            allocatedForDeferred = createdId
+                            if (draftKey != null) {
+                                outboxMutex.withLock {
+                                    if (migratedDraftCascadeIds.size >= 128) {
+                                        migratedDraftCascadeIds.keys.firstOrNull()?.let { migratedDraftCascadeIds.remove(it) }
+                                    }
+                                    migratedDraftCascadeIds[draftKey] = createdId
+                                }
+                            }
+                        }
+                        if (createdId.isNotEmpty() && createdId != targetCascadeId) {
+                            preSendPersistJob.join()
+                            val previousId = targetCascadeId
+                            migrateLocalSteps(previousId, createdId)
+                            targetCascadeId = createdId
+                            projectionStorage.removeOutbox(currentOutboxEntry.id)
+                            currentOutboxEntry = currentOutboxEntry.copy(
+                                cascadeId = createdId,
+                                isOptimisticDraft = false,
+                            )
+                            projectionStorage.enqueueOutbox(currentOutboxEntry)
+                            onCascadeIdAllocated?.invoke(previousId, createdId)
+                        }
+                    } finally {
+                        if (draftKey != null && ownedStartDeferred != null) {
+                            withContext(NonCancellable) {
+                                outboxMutex.withLock {
+                                    if (inFlightDraftStartDeferreds[draftKey] === ownedStartDeferred) {
+                                        inFlightDraftStartDeferreds.remove(draftKey)
+                                    }
+                                }
+                                ownedStartDeferred?.complete(allocatedForDeferred)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2577,6 +2656,11 @@ public class CascadeChatDomainStore(
             val isInstanceUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
             val isOffline = if (isCloud && effectiveNetworkReachable) {
                 false
+            } else if (didCallStartCascade && !didAllocateServerCascade) {
+                shouldQueueOptimisticDraftStartFailureInOutbox(
+                    e = e,
+                    isDeviceNetworkReachable = effectiveNetworkReachable,
+                )
             } else {
                 shouldQueueSendFailureInOutbox(e, isDeviceNetworkReachable = effectiveNetworkReachable)
             }
@@ -3035,7 +3119,7 @@ public class CascadeChatDomainStore(
                 localProjectId = entry.localProjectId,
                 permissionPreset = entry.permissionPreset,
                 instanceUuidOverride = entry.instanceUuidOverride,
-                isOptimisticDraft = needsStartCascade && !didStart,
+                isOptimisticDraft = (needsStartCascade && !didStart) || isOptimisticLocalDraftId(targetCascadeId),
                 isModelAlias = effectiveIsAlias,
                 knownStepCount = entry.knownStepCount,
                 deliveryStrategy = entry.deliveryStrategy,
@@ -3068,10 +3152,23 @@ public class CascadeChatDomainStore(
             val effectiveEffort = entry.effort ?: effort
             val effectiveMode = entry.mode ?: mode
             val effectiveIsAlias = if (entry.modelId != null) entry.isModelAlias else isModelAlias
-            var targetCascadeId = migratedIdMap[entry.cascadeId] ?: entry.cascadeId
-            val needsStartCascade = targetCascadeId.isBlank() ||
+            val knownMigratedId = outboxMutex.withLock {
+                migratedIdMap[entry.cascadeId] ?: migratedDraftCascadeIds[entry.cascadeId]
+            }
+            var targetCascadeId = knownMigratedId ?: entry.cascadeId
+            var persistedEntry = if (targetCascadeId != entry.cascadeId && !isOptimisticLocalDraftId(targetCascadeId)) {
+                val migratedEntry = entry.copy(
+                    cascadeId = targetCascadeId,
+                    isOptimisticDraft = false,
+                )
+                projectionStorage.updateOutbox(migratedEntry)
+                migratedEntry
+            } else {
+                entry
+            }
+            var needsStartCascade = targetCascadeId.isBlank() ||
                 isOptimisticLocalDraftId(targetCascadeId) ||
-                (entry.isOptimisticDraft && entry.cascadeId !in migratedIdMap)
+                (persistedEntry.isOptimisticDraft && entry.cascadeId !in migratedIdMap)
 
             val canAttemptNow = client != null && (shouldReplayEntry == null || shouldReplayEntry(entry))
             if (!canAttemptNow) {
@@ -3135,15 +3232,39 @@ public class CascadeChatDomainStore(
                 continue
             }
 
+            val replayDraftKey = targetCascadeId.takeIf { needsStartCascade && it.isNotEmpty() && isOptimisticLocalDraftId(it) }
+            var ownedReplayStartDeferred: CompletableDeferred<String?>? = null
             val claimed = outboxMutex.withLock {
                 if (entry.id in inFlightOutboxIds) {
                     false
+                } else if (replayDraftKey != null && replayDraftKey in inFlightDraftStartDeferreds) {
+                    // Another coroutine is already allocating a server cascade for this optimistic draft;
+                    // skip this pass instead of launching a competing StartCascade.
+                    false
                 } else {
+                    if (replayDraftKey != null) {
+                        val racedMigrated = migratedDraftCascadeIds[replayDraftKey]
+                        if (racedMigrated != null) {
+                            targetCascadeId = racedMigrated
+                            needsStartCascade = false
+                        } else {
+                            val deferred = CompletableDeferred<String?>()
+                            inFlightDraftStartDeferreds[replayDraftKey] = deferred
+                            ownedReplayStartDeferred = deferred
+                        }
+                    }
                     inFlightOutboxIds.add(entry.id)
                     true
                 }
             }
             if (!claimed) continue
+            if (targetCascadeId != persistedEntry.cascadeId && !isOptimisticLocalDraftId(targetCascadeId)) {
+                persistedEntry = persistedEntry.copy(
+                    cascadeId = targetCascadeId,
+                    isOptimisticDraft = false,
+                )
+                projectionStorage.updateOutbox(persistedEntry)
+            }
 
             updateRetryingOutboxStatus(
                 OutboxRetryStatus(
@@ -3156,45 +3277,80 @@ public class CascadeChatDomainStore(
                     lastErrorMessage = entry.lastErrorMessage,
                 )
             )
-            var didStart = false
+            var didCallStartCascade = false
+            var didAllocateServerCascade = false
             var directCloudAtomicSent = false
+            var allocatedForReplayDeferred: String? = null
             try {
                 val activeClient = client!!
                 if (needsStartCascade) {
-                    didStart = true
-                    val atomicCreatedId = if (entry.isCloud) {
-                        activeClient.tryStartAndSendDirectCloudCascade(
-                            workspaceUri = entry.workspaceUri,
-                            message = entry.messageText,
-                            attachments = entry.attachments,
-                            modelId = effectiveModelId,
-                            permissionPreset = entry.permissionPreset,
-                            cloudProjectId = entry.cloudProjectId,
-                            isModelAlias = effectiveIsAlias,
-                        )
-                    } else {
-                        null
-                    }
-                    val createdId = if (!atomicCreatedId.isNullOrEmpty()) {
-                        directCloudAtomicSent = true
-                        atomicCreatedId
-                    } else {
-                        activeClient.startCascade(
-                            workspaceUri = entry.workspaceUri,
-                            initialPrompt = "",
-                            modelId = effectiveModelId,
-                            cloudProjectId = entry.cloudProjectId,
-                            isCloud = entry.isCloud,
-                            instanceUuidOverride = entry.instanceUuidOverride,
-                            localProjectId = if (entry.isCloud) null else entry.localProjectId,
-                        )
-                    }
-                    if (createdId.isNotEmpty() && createdId != targetCascadeId) {
-                        val oldId = targetCascadeId
-                        migrateLocalSteps(oldId, createdId)
-                        migratedIdMap[oldId] = createdId
-                        targetCascadeId = createdId
-                        onCascadeMigrated?.invoke(oldId, createdId, entry.isCloud)
+                    try {
+                        didCallStartCascade = true
+                        val atomicCreatedId = if (entry.isCloud) {
+                            activeClient.tryStartAndSendDirectCloudCascade(
+                                workspaceUri = entry.workspaceUri,
+                                message = entry.messageText,
+                                attachments = entry.attachments,
+                                modelId = effectiveModelId,
+                                permissionPreset = entry.permissionPreset,
+                                cloudProjectId = entry.cloudProjectId,
+                                isModelAlias = effectiveIsAlias,
+                            )
+                        } else {
+                            null
+                        }
+                        val createdId = if (!atomicCreatedId.isNullOrEmpty()) {
+                            directCloudAtomicSent = true
+                            atomicCreatedId
+                        } else {
+                            activeClient.startCascade(
+                                workspaceUri = entry.workspaceUri,
+                                initialPrompt = "",
+                                modelId = effectiveModelId,
+                                cloudProjectId = entry.cloudProjectId,
+                                isCloud = entry.isCloud,
+                                instanceUuidOverride = entry.instanceUuidOverride,
+                                localProjectId = if (entry.isCloud) null else entry.localProjectId,
+                            )
+                        }
+                        if (createdId.isNotEmpty()) {
+                            didAllocateServerCascade = true
+                            allocatedForReplayDeferred = createdId
+                            if (replayDraftKey != null) {
+                                outboxMutex.withLock {
+                                    if (migratedDraftCascadeIds.size >= 128) {
+                                        migratedDraftCascadeIds.keys.firstOrNull()?.let { migratedDraftCascadeIds.remove(it) }
+                                    }
+                                    migratedDraftCascadeIds[replayDraftKey] = createdId
+                                }
+                            }
+                        }
+                        if (createdId.isNotEmpty() && createdId != targetCascadeId) {
+                            val oldId = targetCascadeId
+                            migrateLocalSteps(oldId, createdId)
+                            migratedIdMap[oldId] = createdId
+                            targetCascadeId = createdId
+                            // Persist the allocated server cascadeId immediately BEFORE SendUserCascadeMessage
+                            // so cancellation or process kill never replays StartCascade and orphans this conversation.
+                            persistedEntry = persistedEntry.copy(
+                                cascadeId = createdId,
+                                isOptimisticDraft = false,
+                            )
+                            projectionStorage.updateOutbox(persistedEntry)
+                            onCascadeMigrated?.invoke(oldId, createdId, entry.isCloud)
+                        }
+                    } finally {
+                        if (replayDraftKey != null && ownedReplayStartDeferred != null) {
+                            withContext(NonCancellable) {
+                                outboxMutex.withLock {
+                                    if (inFlightDraftStartDeferreds[replayDraftKey] === ownedReplayStartDeferred) {
+                                        inFlightDraftStartDeferreds.remove(replayDraftKey)
+                                    }
+                                }
+                                ownedReplayStartDeferred?.complete(allocatedForReplayDeferred)
+                                ownedReplayStartDeferred = null
+                            }
+                        }
                     }
                 }
                 val stableReplayClientMessageId = entry.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
@@ -3311,17 +3467,23 @@ public class CascadeChatDomainStore(
             } catch (e: Throwable) {
                 val nextAttempt = entry.retryCount + 1
                 val formattedError = ProtocolCompatibilityEngine.formatUserFacingSendError(e)
+                val shouldQueueThisFailure = if (didCallStartCascade && !didAllocateServerCascade) {
+                    shouldQueueOptimisticDraftStartFailureInOutbox(e, isDeviceNetworkReachable = true)
+                } else {
+                    shouldQueueSendFailureInOutbox(e, isDeviceNetworkReachable = true)
+                }
                 val shouldKeepQueued = !promotePersistentFailureToRetry &&
                     nextAttempt < effectiveMaxRetries &&
-                    shouldQueueSendFailureInOutbox(e, isDeviceNetworkReachable = true)
+                    shouldQueueThisFailure
                 val stableFailedClientMessageId = entry.clientMessageId?.trim()?.takeIf { it.isNotEmpty() }
                     ?: "msg-${entry.createdAtEpochMs}-${entry.id.hashCode().and(0x7fffffff)}"
                 if (shouldKeepQueued) {
                     val nextDelayMs = effectiveDelays.getOrElse(nextAttempt) { effectiveDelays.last() }
                     val nextRetryAt = currentTimeMillis() + nextDelayMs
-                    val updatedEntry = entry.copy(
+                    val updatedEntry = persistedEntry.copy(
                         cascadeId = targetCascadeId,
-                        isOptimisticDraft = if (didStart) false else entry.isOptimisticDraft,
+                        isOptimisticDraft = (needsStartCascade && !didAllocateServerCascade) ||
+                            isOptimisticLocalDraftId(targetCascadeId),
                         retryCount = nextAttempt,
                         nextRetryAtEpochMs = nextRetryAt,
                         lastErrorMessage = formattedError,
@@ -3342,14 +3504,14 @@ public class CascadeChatDomainStore(
                     )
                 } else {
                     promoteEntryToPermanentFailure(
-                        entry = entry,
+                        entry = persistedEntry,
                         targetCascadeId = targetCascadeId,
                         effectiveModelId = effectiveModelId,
                         effectiveEffort = effectiveEffort,
                         effectiveMode = effectiveMode,
                         effectiveIsAlias = effectiveIsAlias,
                         needsStartCascade = needsStartCascade,
-                        didStart = didStart,
+                        didStart = didAllocateServerCascade,
                         reason = formattedError,
                         attempts = nextAttempt,
                         clientMessageId = stableFailedClientMessageId,
@@ -3357,7 +3519,15 @@ public class CascadeChatDomainStore(
                 }
             } finally {
                 withContext(NonCancellable) {
-                    outboxMutex.withLock { inFlightOutboxIds.remove(entry.id) }
+                    outboxMutex.withLock {
+                        if (replayDraftKey != null && ownedReplayStartDeferred != null &&
+                            inFlightDraftStartDeferreds[replayDraftKey] === ownedReplayStartDeferred
+                        ) {
+                            inFlightDraftStartDeferreds.remove(replayDraftKey)
+                        }
+                        inFlightOutboxIds.remove(entry.id)
+                    }
+                    ownedReplayStartDeferred?.complete(allocatedForReplayDeferred)
                 }
             }
         }
@@ -3883,6 +4053,22 @@ public class CascadeChatDomainStore(
                 retryingOutboxByCascadeId = prunedRetrying,
             )
         }
+    }
+
+    /**
+     * Stricter outbox-queuing policy for non-idempotent `StartCascade` failures before the server
+     * returns a `cascadeId`. Ambiguous online transport/gateway drops (`502`, `504`, `IOException`,
+     * connection lost/reset, timeouts) may already have created an empty `Untitled Conversation` on
+     * Desktop, so never silently auto-retry them 4x in the background; reserve auto-retry strictly
+     * for confirmed pre-execution rejections (device offline, `INSTANCE_NOT_REGISTERED`, or HTTP `503`).
+     */
+    internal fun shouldQueueOptimisticDraftStartFailureInOutbox(
+        e: Throwable,
+        isDeviceNetworkReachable: Boolean,
+    ): Boolean {
+        if (!isDeviceNetworkReachable) return true
+        if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return true
+        return e is AntigravityRpcError.HttpError && e.statusCode == 503
     }
 
     internal fun shouldQueueSendFailureInOutbox(

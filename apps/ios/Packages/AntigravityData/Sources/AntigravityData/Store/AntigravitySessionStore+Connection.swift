@@ -2579,6 +2579,31 @@ extension AntigravitySessionStore {
         return false
     }
 
+    /// Stricter outbox-queuing policy for non-idempotent `StartCascade` failures before the server
+    /// returns a `cascadeId`. Ambiguous online transport/gateway drops (`502`, `504`,
+    /// `URLError.networkConnectionLost`, timeouts) may already have created an empty
+    /// `Untitled Conversation` on Desktop, so never silently auto-retry them 4x in the background;
+    /// reserve auto-retry strictly for confirmed pre-execution rejections (device offline,
+    /// `INSTANCE_NOT_REGISTERED`, or explicit HTTP `503`).
+    internal static func shouldQueueOptimisticDraftStartFailureInOutbox(
+        _ error: Error,
+        isDeviceNetworkReachable: Bool
+    ) -> Bool {
+        if error is CancellationError {
+            return false
+        }
+        if !isDeviceNetworkReachable {
+            return true
+        }
+        if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+            return true
+        }
+        if case let AntigravityRPCError.httpError(statusCode, _) = error {
+            return statusCode == 503
+        }
+        return false
+    }
+
     /// Distinguishes genuine offline / host-unregistered transport drops (which should queue in Durable Outbox)
     /// from online request timeouts (`URLError.timedOut` / `408` / `504 timed out`), `413` oversized payloads,
     /// and `401/403` auth failures (which must surface an immediate error banner + one-tap Retry CTA).
