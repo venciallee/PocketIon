@@ -4763,7 +4763,7 @@ public class AntigravityKmpRpcClient(
         val effectiveUuid = instanceUuidOverride ?: currentResolvedInstanceUuid()
         val effectiveHost = if (cloud) "Antigravity" else (originHostName ?: host.hostname)
         val fullChunkSettleMs = 800L
-        val tailChunkSettleMs = 150L
+        val tailChunkSettleMs = 350L
         val deadlineMs = currentTimeMillis() + max(500L, timeoutMs)
         var status = JetboxSnapshotStatus.PARTIAL_OR_FAILED
 
@@ -4853,7 +4853,9 @@ public class AntigravityKmpRpcClient(
                             lastChunkSize = signal.summaries.size
                             if (signal.summaries.size >= 100) {
                                 tailSettleDeadlineMs = null
-                            } else if (tailSettleDeadlineMs == null) {
+                            } else {
+                                // Slide the tail settle window on every <100 frame so multi-frame
+                                // snapshots with smaller chunk sizes or Relay jitter never truncate early.
                                 tailSettleDeadlineMs = currentTimeMillis() + tailChunkSettleMs
                             }
                         }

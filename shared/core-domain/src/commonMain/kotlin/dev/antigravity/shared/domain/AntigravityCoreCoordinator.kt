@@ -5572,6 +5572,37 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    /**
+     * Synchronizes host filter scope selection from a platform shell (e.g. iOS `AntigravitySessionStore`)
+     * without launching a duplicate KMP refresh, restarting the managed summary stream when the
+     * effective Cloud Relay stream target set changed.
+     */
+    public fun syncSelectedHostScope(targetScope: AgentsHostFilterScope) {
+        val previousScope = connectionStore.state.value.selectedHostScope
+        if (previousScope == targetScope) return
+        connectionStore.selectHostScope(targetScope)
+        if (!summaryStreamEnabled) return
+        scope.launch {
+            try {
+                val conn = connectionStore.state.value
+                val client = connectionStore.activeClient() ?: return@launch
+                val host = conn.activeHost ?: return@launch
+                if (!conn.isNetworkingSuspended &&
+                    conn.isDeviceNetworkReachable &&
+                    conn.isConnected &&
+                    host.isOnline &&
+                    host.channel == RemoteConnectionChannel.CLOUD_RELAY
+                ) {
+                    startManagedSummaryStream(client, host)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort summary stream target reconciliation after scope sync.
+            }
+        }
+    }
+
     public fun selectHostScope(targetScope: AgentsHostFilterScope) {
         val previousScope = connectionStore.state.value.selectedHostScope
         connectionStore.selectHostScope(targetScope)
@@ -6964,6 +6995,7 @@ public class AntigravityCoreCoordinator(
             if (probe?.isSelectedHostOnline == true && activeHost != null && activeHost.isOnline) {
                 startManagedSummaryStream(client, activeHost)
                 val shouldSkipRedundantFullSync = isBriefOnlineResume &&
+                    !conversationSyncStore.state.value.hasIncompleteSummarySync &&
                     lastFullSyncAtMs > 0L &&
                     (currentTimeMillis() - lastFullSyncAtMs) < briefResumeSkipFullSyncMs &&
                     !probe.relayTopologyChanged
@@ -8077,6 +8109,7 @@ public class AntigravityCoreCoordinator(
                         val streamHealthy = conversationSyncStore.state.value.isStreamHealthy
                         val isRelay = activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY
                         val reachableLocalCount = conn.availableRelayInstances.count { it.status.isReachable }
+                        val hasIncompleteSync = conversationSyncStore.state.value.hasIncompleteSummarySync
                         val needsFastLocalSync = needsActiveLocalFullSyncPolling(
                             isRelay = isRelay,
                             streamHealthy = streamHealthy,
@@ -8086,7 +8119,7 @@ public class AntigravityCoreCoordinator(
                             conn.isCloudOnline &&
                             !conn.requiresCloudSignIn &&
                             hasActiveCloudLiveTasks()
-                        val needsFastActivePoll = needsFastLocalSync || needsFastCloudSync
+                        val needsFastActivePoll = needsFastLocalSync || needsFastCloudSync || hasIncompleteSync
                         val baseHeartbeatSec = if (isRelay) {
                             ConnectionPowerPolicy.relayTopologyHeartbeatIntervalSeconds(
                                 isLowPowerMode = isLowPower,
@@ -8105,7 +8138,7 @@ public class AntigravityCoreCoordinator(
                             isLowPowerMode = isLowPower,
                         )
                         val heartbeatSec = if (needsFastActivePoll) minOf(baseHeartbeatSec, activeSyncSec) else baseHeartbeatSec
-                        val referenceActivityMs = if (needsFastLocalSync) {
+                        val referenceActivityMs = if (needsFastLocalSync || hasIncompleteSync) {
                             lastFullSyncAtMs
                         } else if (needsFastCloudSync) {
                             maxOf(lastFullSyncAtMs, lastCloudActiveSyncAtMs)
@@ -8438,7 +8471,9 @@ public class AntigravityCoreCoordinator(
             }
             if (enablePostConnectHydration) {
                 if (host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                    (!handshake.initialSyncCompleted || (handshake.summaries.isEmpty() && handshake.workspaces.isEmpty()))
+                    (!handshake.initialSyncCompleted ||
+                        conversationSyncStore.state.value.hasIncompleteSummarySync ||
+                        (handshake.summaries.isEmpty() && handshake.workspaces.isEmpty()))
                 ) {
                     val activeScope = if (handshake.isSelectedHostOnline) {
                         connectionStore.state.value.selectedHostScope

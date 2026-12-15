@@ -543,4 +543,216 @@ final class DrawerSyncAndCacheProtectionTests: XCTestCase {
         XCTAssertTrue(AntigravityCloudDetector.isPlaygroundScratchURI("file:///Users/dev/.gemini/antigravity/%70layground/test"))
         XCTAssertFalse(AntigravityCloudDetector.isPlaygroundScratchURI("file:///Users/dev/code/PocketIon"))
     }
+
+    @MainActor
+    func testPartialHandshakeTriggersDeferredFullSyncToRecoverAllPinnedAndSyncsHostScopeToKmp() async throws {
+        let hostUuid = "demo-mac-ios-pinned"
+        let hostName = "Demo-Mac"
+
+        func makePinnedSummary(_ idx: Int) -> CascadeSummary {
+            CascadeSummary(
+                cascadeId: "ios-pin-\(idx)",
+                title: "Pinned Task \(idx)",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                branchName: "main",
+                status: .done,
+                stepCount: 4,
+                updatedAt: Date().addingTimeInterval(Double(-idx * 60)),
+                relativeTimeLabel: "1m",
+                statusSubtitle: "Done",
+                isPinned: true,
+                isCloud: false,
+                originInstanceUuid: hostUuid,
+                originHostName: hostName,
+                hasAuthoritativeAnnotations: true
+            )
+        }
+
+        let partialSix = (0..<6).map(makePinnedSummary)
+        let fullEighteen = (0..<18).map(makePinnedSummary)
+        let relayInst = RelayInstanceInfo(uuid: hostUuid, name: hostName, version: "2.38.0", status: .connected)
+        let ws = WorkspaceInfo(
+            workspaceUri: "file:///Users/dev/sample-svc",
+            displayName: "sample-svc",
+            activeBranch: "main",
+            originInstanceUuid: hostUuid,
+            originHostName: hostName
+        )
+
+        final class PinnedDeferredSyncMockEngine: AntigravityKmpEnginePort, @unchecked Sendable {
+            private let lock = NSLock()
+            private var _refreshCalls = 0
+            private var _syncedScopes: [AgentsHostFilterScope] = []
+            let fullSummaries: [CascadeSummary]
+            let workspaces: [WorkspaceInfo]
+            let relayInstances: [RelayInstanceInfo]
+            let hostUuid: String
+
+            init(
+                hostUuid: String,
+                fullSummaries: [CascadeSummary],
+                workspaces: [WorkspaceInfo],
+                relayInstances: [RelayInstanceInfo]
+            ) {
+                self.hostUuid = hostUuid
+                self.fullSummaries = fullSummaries
+                self.workspaces = workspaces
+                self.relayInstances = relayInstances
+            }
+
+            var refreshCalls: Int { lock.withLock { _refreshCalls } }
+            var syncedScopes: [AgentsHostFilterScope] { lock.withLock { _syncedScopes } }
+
+            var engineName: String { "MockPinnedSyncEngine" }
+            func connectDirectLan(endpointURLString: String, csrfToken: String, certSHA256: String?, hostName: String, isRestoringSavedSession: Bool) async throws -> BackendHandshakeResult { fatalError() }
+            func connectCloudRelay(relayURLString: String, sessionCookie: String, authUser: String?, resolvedInstanceUuid: String?, relayApiKey: String?, hostName: String, isRestoringSavedSession: Bool, strictTargetMatch: Bool) async throws -> BackendHandshakeResult { fatalError() }
+            func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+                HostReachabilityProbeResult(latencyMs: 20, availableRelayInstances: relayInstances, activeRelayInstance: relayInstances.first, isSelectedHostOnline: true, isCloudReachable: false)
+            }
+            func refreshWorkspacesAndSummaries(hostScope: AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> KmpFederatedSyncResult {
+                lock.withLock { _refreshCalls += 1 }
+                return KmpFederatedSyncResult(
+                    workspaces: workspaces,
+                    summaries: fullSummaries,
+                    cloudProjects: [],
+                    cloudWarmingUp: false,
+                    availableRelayInstances: relayInstances,
+                    succeededInstanceUuids: [hostUuid],
+                    cloudSucceeded: false,
+                    latencyMs: 25,
+                    authoritativeSummaryInstanceUuids: [hostUuid],
+                    authoritativeWorkspaceInstanceUuids: [hostUuid]
+                )
+            }
+            func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+            func forceSyncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+            func fetchBinaryStepDelta(cascadeId: String, startIndex: Int, knownStepCount: Int, instanceUuidOverride: String?) async throws -> [CascadeStep] { [] }
+            func startConversation(workspaceUri: String, initialPrompt: String, modelId: String, cloudProjectId: String?, isCloud: Bool, instanceUuidOverride: String?) async throws -> String { "cas-1" }
+            func sendMessage(cascadeId: String, message: String, workspaceUri: String, attachments: [ComposerAttachmentChip], modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode, agentPersona: String, isCloud: Bool, cloudProjectId: String?, permissionPreset: AgentPermissionPreset?, instanceUuidOverride: String?, isOptimisticDraft: Bool) async throws -> KmpSendMessageResult { KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false) }
+            func resolveWaitingInteraction(step: CascadeStep, decision: InteractionDecision, workspaceUri: String?, instanceUuidOverride: String?) async throws -> CascadeUserInteractionPayload {
+                throw AntigravityRPCError.interactionRejected
+            }
+            func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+            func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
+            func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+            func syncSelectedHostScope(_ scope: AgentsHostFilterScope) {
+                lock.withLock { _syncedScopes.append(scope) }
+            }
+            func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { _ in } }
+            func onBackground() {}
+            func onForeground() async {}
+            func disconnectAndClearCredentials() async {}
+        }
+
+        let mockEngine = PinnedDeferredSyncMockEngine(
+            hostUuid: hostUuid,
+            fullSummaries: fullEighteen,
+            workspaces: [ws],
+            relayInstances: [relayInst]
+        )
+        let relayURL = URL(string: "https://antigravity.google.com/r/\(hostUuid)")!
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: hostName,
+            version: "2.38.0",
+            channel: .cloudRelay,
+            endpointURL: relayURL,
+            isOnline: true,
+            latencyMs: 30
+        )
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(isLowPowerModeEnabled: false),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: mockEngine,
+            createInitialRPCClient: false
+        )
+        let client = AntigravityRPCClient(
+            baseURL: relayURL,
+            csrfToken: nil,
+            sessionCookie: "SAPISID=test_sap; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid
+        )
+        // Partial GACT handshake: initialSyncCompleted=true, only 6 pinned items, authoritativeSummaryInstanceUuids=[]
+        let partialHandshake = BackendHandshakeResult(
+            latencyMs: 30,
+            workspaces: [ws],
+            summaries: partialSix,
+            cloudProjects: [],
+            serverVersion: "2.38.0",
+            resolvedHostname: hostName,
+            resolvedInstanceUuid: hostUuid,
+            availableRelayInstances: [relayInst],
+            isSelectedHostOnline: true,
+            isCloudReachable: false,
+            succeededInstanceUuids: [hostUuid],
+            initialSyncCompleted: true,
+            authoritativeSummaryInstanceUuids: [],
+            cloudSummariesSucceeded: false,
+            authoritativeWorkspaceInstanceUuids: [hostUuid]
+        )
+
+        store.applyVerifiedLiveConnection(host: host, client: client, handshake: partialHandshake)
+        XCTAssertTrue(store.hasIncompleteSummarySync, "Partial GACT handshake must mark hasIncompleteSummarySync=true")
+
+        // Deferred full sync must fire automatically and recover all 18 pinned conversations without pull-to-refresh.
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline && (store.summaries.filter { $0.isPinned }.count < 18 || store.hasIncompleteSummarySync) {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        XCTAssertEqual(mockEngine.refreshCalls, 1, "Deferred post-connect full sync must run automatically")
+        XCTAssertEqual(store.summaries.filter { $0.isPinned }.count, 18)
+        XCTAssertFalse(store.hasIncompleteSummarySync)
+
+        // Switching scope back to .allHosts must forward to KMP so summary push streams cover all reachable hosts.
+        store.selectHostScope(.localHost(id: hostUuid, name: hostName))
+        store.selectHostScope(.allHosts)
+        XCTAssertEqual(mockEngine.syncedScopes.last, .allHosts)
+
+        store.cancelAllSummaryStreams()
+    }
+
+    func testJetboxSnapshotAccumulatorSlidesTailSettleDeadlineOnConsecutiveSmallChunks() async throws {
+        let accumulator = AntigravityRPCClient.JetboxSnapshotAccumulator()
+        func makeChunk(_ range: Range<Int>) -> [CascadeSummary] {
+            range.map { idx in
+                CascadeSummary(
+                    cascadeId: "chunk-pin-\(idx)",
+                    title: "Pinned \(idx)",
+                    projectSlug: "sample-svc",
+                    workspaceUri: "file:///Users/dev/sample-svc",
+                    branchName: "main",
+                    status: .done,
+                    stepCount: 2,
+                    updatedAt: Date(),
+                    relativeTimeLabel: "1m",
+                    statusSubtitle: "Done",
+                    isPinned: true
+                )
+            }
+        }
+
+        await accumulator.merge(makeChunk(0..<6), cloudProjectsById: [:], tailSettleWindow: 0.35)
+        let firstDeadline = await accumulator.status().tailSettleDeadline
+        XCTAssertNotNil(firstDeadline)
+
+        try await Task.sleep(nanoseconds: 60_000_000)
+        await accumulator.merge(makeChunk(6..<12), cloudProjectsById: [:], tailSettleWindow: 0.35)
+        let secondDeadline = await accumulator.status().tailSettleDeadline
+        XCTAssertNotNil(secondDeadline)
+        if let firstDeadline, let secondDeadline {
+            XCTAssertGreaterThan(
+                secondDeadline,
+                firstDeadline,
+                "Consecutive <100 Jetbox frames must slide the tail settle deadline forward instead of truncating early"
+            )
+        }
+        let values = await accumulator.values()
+        XCTAssertEqual(values.count, 12)
+    }
 }
