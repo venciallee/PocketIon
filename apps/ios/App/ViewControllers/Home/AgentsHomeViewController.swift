@@ -691,12 +691,11 @@ public struct AgentsHomeViewController: View {
                     }
                 }
             )
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .padding(.horizontal, 2)
 
             ChatComposerView(
                 store: store,
-                placeholderOverride: lang.t("Ask anything, @ to mention, / for actions", "输入任何内容，@ 引用上下文，/ 快捷操作"),
+                placeholderOverride: lang.t("Ask anything…", "输入任何问题…"),
                 isHomeComposer: true,
                 isRemoteSessionOverride: isSelectedProjectCloud,
                 externalDraftText: $homeDraftText,
@@ -748,17 +747,7 @@ public struct AgentsHomeViewController: View {
                     )
                 }
             )
-            .padding(.horizontal, 6)
-            .padding(.bottom, 6)
         }
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
     }
 
     private var googleSessionExpiredBanner: some View {
@@ -1043,7 +1032,7 @@ private struct HomeComposerProjectSelectorBarView: View {
         let isNoProjectActive = isExplicitNoProjectSelected
             || (selectedProject == nil && usesLiveStoreData && !isShowingProjectLoadingPlaceholder)
 
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Menu {
                 Button {
                     selectHomeProjectAfterMenuCollapse(
@@ -1129,7 +1118,7 @@ private struct HomeComposerProjectSelectorBarView: View {
                             ? "folder.badge.minus"
                             : (isCloud ? "cloud.fill" : "folder")
                     )
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(
                         (selectedProject != nil && isCloud)
                             ? AntigravityTheme.accentPeriwinkle
@@ -1137,18 +1126,24 @@ private struct HomeComposerProjectSelectorBarView: View {
                     )
                     .fixedSize()
                     Text(resolvedSelectedProjectTitle)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textBody)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkLabel)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(-1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.textSecondary)
                         .fixedSize()
                 }
-                .frame(minHeight: 34)
-                .contentShape(Rectangle())
+                .padding(.horizontal, 11)
+                .frame(minHeight: 32)
+                .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
+                )
+                .contentShape(Capsule())
             }
             .accessibilityValue(isCloud ? "cloud" : "local")
             .accessibilityIdentifier("home-project-selector")
@@ -1169,20 +1164,26 @@ private struct HomeComposerProjectSelectorBarView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.textSecondary)
                         Text(localizedBranchOptionLabel(currentBranchOption))
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textBody)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.textSecondary)
                     }
-                    .frame(minHeight: 34)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 32)
+                    .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
+                    )
+                    .contentShape(Capsule())
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
@@ -3064,24 +3065,37 @@ public struct AgentsSidebarDrawerPanelView: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: 15.5, weight: .medium))
                     Text(lang.t("New Conversation", "新建对话"))
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: 15.5, weight: .medium))
                     Spacer()
                 }
                 .foregroundStyle(AntigravityTheme.textPrimary)
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: 46)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(AntigravityTheme.surfaceElevated)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [AntigravityTheme.composerSurfaceTop, AntigravityTheme.composerSurfaceBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(AntigravityTheme.cardBorder.opacity(0.65), lineWidth: 0.75)
+                    Capsule()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [AntigravityTheme.specularRimTop, AntigravityTheme.specularRimBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.98))
             .padding(.horizontal, 12)
             .padding(.top, 6)
             .padding(.bottom, 12)

@@ -268,16 +268,20 @@ public struct UserPromptContextBubbleView: View {
                         .accessibilityIdentifier("btn-user-failed-exclamation")
                     }
 
-                    VStack(alignment: .leading, spacing: 7) {
-                        let imageMedia = attachedMedia.filter(\.isImage)
-                        let nonImageMedia = attachedMedia.filter { !$0.isImage && $0.uri?.isEmpty == false }
-                        let handledMediaLabelsLower = Set((imageMedia + nonImageMedia).map { $0.label.lowercased() })
-                        let rawRemainingContextChips = contextChips.filter { !handledMediaLabelsLower.contains($0.lowercased()) }
-                        let parsedPrompt = UserPromptCapsuleParser.parse(
-                            promptText: promptText,
-                            attachedMentions: rawRemainingContextChips
-                        )
+                    let imageMedia = attachedMedia.filter(\.isImage)
+                    let nonImageMedia = attachedMedia.filter { !$0.isImage && $0.uri?.isEmpty == false }
+                    let handledMediaLabelsLower = Set((imageMedia + nonImageMedia).map { $0.label.lowercased() })
+                    let rawRemainingContextChips = contextChips.filter { !handledMediaLabelsLower.contains($0.lowercased()) }
+                    let parsedPrompt = UserPromptCapsuleParser.parse(
+                        promptText: promptText,
+                        attachedMentions: rawRemainingContextChips
+                    )
+                    let hasTextBubbleBody = !nonImageMedia.isEmpty
+                        || !(promptText?.isEmpty ?? true)
+                        || !parsedPrompt.remainingChips.isEmpty
+                        || (isQueuedInOutbox && !isFailedSend)
 
+                    VStack(alignment: .trailing, spacing: 6) {
                         if !imageMedia.isEmpty {
                             if imageMedia.count == 1, let only = imageMedia.first {
                                 StepMediaThumbnailView(
@@ -285,7 +289,7 @@ public struct UserPromptContextBubbleView: View {
                                     store: store,
                                     width: 210,
                                     height: 150,
-                                    cornerRadius: 14
+                                    cornerRadius: 16
                                 ) {
                                     openImagePreview(
                                         ImagePreviewPresentation(
@@ -303,7 +307,7 @@ public struct UserPromptContextBubbleView: View {
                                                 store: store,
                                                 width: 88,
                                                 height: 88,
-                                                cornerRadius: 12
+                                                cornerRadius: 14
                                             ) {
                                                 openImagePreview(
                                                     ImagePreviewPresentation(
@@ -318,108 +322,112 @@ public struct UserPromptContextBubbleView: View {
                             }
                         }
 
-                        if !nonImageMedia.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(nonImageMedia) { media in
-                                        Button {
-                                            if let uri = media.uri, !uri.isEmpty {
-                                                AntigravityHaptics.selection()
-                                                openArtifactURI(uri)
+                        if hasTextBubbleBody {
+                            VStack(alignment: .leading, spacing: 7) {
+                                if !nonImageMedia.isEmpty {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 6) {
+                                            ForEach(nonImageMedia) { media in
+                                                Button {
+                                                    if let uri = media.uri, !uri.isEmpty {
+                                                        AntigravityHaptics.selection()
+                                                        openArtifactURI(uri)
+                                                    }
+                                                } label: {
+                                                    let kind = MarkdownEmbedKind.detect(from: media.uri ?? media.label)
+                                                    HStack(spacing: 5) {
+                                                        Image(systemName: kind.semanticIcon.sfSymbolName)
+                                                            .font(.system(size: 11, weight: .semibold))
+                                                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                                        Text(media.label)
+                                                            .font(.system(size: 12, weight: .medium))
+                                                            .foregroundStyle(AntigravityTheme.inkLabel)
+                                                            .lineLimit(1)
+                                                    }
+                                                    .padding(.horizontal, 10)
+                                                    .padding(.vertical, 5)
+                                                    .background(AntigravityTheme.surfacePopover)
+                                                    .clipShape(Capsule())
+                                                }
+                                                .buttonStyle(.plain)
                                             }
-                                        } label: {
-                                            let kind = MarkdownEmbedKind.detect(from: media.uri ?? media.label)
-                                            HStack(spacing: 5) {
-                                                Image(systemName: kind.semanticIcon.sfSymbolName)
-                                                    .font(.system(size: 11, weight: .semibold))
-                                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                                Text(media.label)
-                                                    .font(.system(size: 12, weight: .medium))
-                                                    .foregroundStyle(AntigravityTheme.inkLabel)
-                                                    .lineLimit(1)
-                                            }
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 5)
-                                            .background(AntigravityTheme.surfacePopover)
-                                            .clipShape(Capsule())
                                         }
-                                        .buttonStyle(.plain)
                                     }
                                 }
-                            }
-                        }
 
-                        if let promptText, !promptText.isEmpty {
-                            if parsedPrompt.hasInlineCapsules {
-                                UserPromptInlineTextView(parsed: parsedPrompt)
-                            } else {
-                                AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
-                            }
-                        }
-
-                        if !parsedPrompt.remainingChips.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
-                                        PromptCapsulePillView(capsule: chip)
-                                    }
-                                }
-                            }
-                        }
-
-                        if isQueuedInOutbox && !isFailedSend {
-                            let canSendNow = isTargetHostOnline ?? (store?.canReplayQueuedMessageNow() ?? false)
-                            HStack(spacing: 8) {
-                                HStack(spacing: 5) {
-                                    if retryingStatus?.isRetryingNow == true {
-                                        AntigravityThinSpinnerView(
-                                            isAnimated: true,
-                                            size: 11,
-                                            lineWidth: 1.6,
-                                            tint: AntigravityTheme.statusWaiting
-                                        )
+                                if let promptText, !promptText.isEmpty {
+                                    if parsedPrompt.hasInlineCapsules {
+                                        UserPromptInlineTextView(parsed: parsedPrompt)
                                     } else {
-                                        Image(systemName: "clock")
-                                            .font(.system(size: 11, weight: .semibold))
+                                        AntigravityMarkdownView(markdown: promptText, variant: .userBubble, store: store)
                                     }
-                                    Text(queuedRetryStatusLabel(canSendNow: canSendNow))
-                                        .font(.system(size: 11.5, weight: .medium))
                                 }
-                                .foregroundStyle(AntigravityTheme.statusWaiting)
 
-                                if canSendNow, let store {
-                                    Button {
-                                        Task { await store.replayPendingOutboxNow() }
-                                    } label: {
-                                        Text(lang.t("Send now", "立即发送"))
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                if !parsedPrompt.remainingChips.isEmpty {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 6) {
+                                            ForEach(parsedPrompt.remainingChips, id: \.self) { chip in
+                                                PromptCapsulePillView(capsule: chip)
+                                            }
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("btn-user-queued-send-now")
+                                }
+
+                                if isQueuedInOutbox && !isFailedSend {
+                                    let canSendNow = isTargetHostOnline ?? (store?.canReplayQueuedMessageNow() ?? false)
+                                    HStack(spacing: 8) {
+                                        HStack(spacing: 5) {
+                                            if retryingStatus?.isRetryingNow == true {
+                                                AntigravityThinSpinnerView(
+                                                    isAnimated: true,
+                                                    size: 11,
+                                                    lineWidth: 1.6,
+                                                    tint: AntigravityTheme.statusWaiting
+                                                )
+                                            } else {
+                                                Image(systemName: "clock")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                            }
+                                            Text(queuedRetryStatusLabel(canSendNow: canSendNow))
+                                                .font(.system(size: 11.5, weight: .medium))
+                                        }
+                                        .foregroundStyle(AntigravityTheme.statusWaiting)
+
+                                        if canSendNow, let store {
+                                            Button {
+                                                Task { await store.replayPendingOutboxNow() }
+                                            } label: {
+                                                Text(lang.t("Send now", "立即发送"))
+                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityIdentifier("btn-user-queued-send-now")
+                                        }
+                                    }
+                                    .accessibilityIdentifier("step-user-queued-badge")
                                 }
                             }
-                            .accessibilityIdentifier("step-user-queued-badge")
-                        }
-                    }
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(AntigravityTheme.composerUserBubble)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .fill(AntigravityTheme.composerUserBubble)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                            .fill(isFailedSend ? AntigravityTheme.surfaceErrorCardTint : Color.clear)
+                                    )
+                            )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .fill(isFailedSend ? AntigravityTheme.surfaceErrorCardTint : Color.clear)
+                                    .stroke(
+                                        isFailedSend ? AntigravityTheme.borderErrorCard : AntigravityTheme.glassHairline,
+                                        lineWidth: isFailedSend ? 1.0 : 0.75
+                                    )
                             )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(
-                                isFailedSend ? AntigravityTheme.borderErrorCard : AntigravityTheme.glassHairline,
-                                lineWidth: isFailedSend ? 1.0 : 0.75
-                            )
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+                    }
                 }
 
                 if let failedReason = failedSendError {
@@ -1238,8 +1246,11 @@ public struct InlineCommandApprovalCardView: View {
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(AntigravityTheme.surfaceBadge, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
+                        )
                 }
                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
                 .accessibilityIdentifier("btn-command-deny")
@@ -1253,10 +1264,9 @@ public struct InlineCommandApprovalCardView: View {
                         Text(lang.t("Allow", "允许"))
                             .font(.system(size: 14.5, weight: .semibold))
                     }
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(AntigravityTheme.accentCobaltCTA)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
                 }
                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
                 .accessibilityIdentifier("btn-command-allow-faceid")

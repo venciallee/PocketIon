@@ -1,5 +1,6 @@
 package dev.antigravity.android.core.ui.components
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -2023,7 +2024,7 @@ fun AntigravityFloatingLoadingPill(
 }
 
 /**
- * Leading periwinkle running-arc indicator matching iOS `AntigravityRunningArcIndicatorView`.
+ * Precision monochrome variable-length silver arc indicator matching iOS `AntigravityRunningArcIndicatorView`.
  */
 @Composable
 fun AntigravityRunningArcIndicator(
@@ -2032,25 +2033,41 @@ fun AntigravityRunningArcIndicator(
     size: Dp = 14.dp,
 ) {
     val colors = LocalAntigravityColors.current
-    val startAngle = if (animated) {
+    val startAngle: Float
+    val sweepAngle: Float
+    if (animated) {
         val transition = rememberInfiniteTransition(label = "antigravity-running-arc")
         val animatedAngle by transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1333, easing = LinearEasing),
+                animation = tween(durationMillis = 1350, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "antigravity-running-arc-angle",
         )
-        animatedAngle - 85f
+        val animatedSweep by transition.animateFloat(
+            initialValue = 50f,
+            targetValue = 222f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = 675,
+                    easing = CubicBezierEasing(0.45f, 0.05f, 0.55f, 0.95f),
+                ),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "antigravity-running-arc-sweep",
+        )
+        startAngle = animatedAngle - 85f
+        sweepAngle = animatedSweep
     } else {
-        -85f
+        startAngle = -85f
+        sweepAngle = 122f
     }
 
     Canvas(modifier = modifier.size(size)) {
-        val trackStrokePx = (size.value * (1.8f / 14f)).coerceAtLeast(1.4f).dp.toPx()
-        val arcStrokePx = (size.value * (2.0f / 14f)).coerceAtLeast(1.6f).dp.toPx()
+        val trackStrokePx = (size.value * (1.45f / 14f)).coerceAtLeast(1.3f).dp.toPx()
+        val arcStrokePx = (size.value * (1.55f / 14f)).coerceAtLeast(1.45f).dp.toPx()
         val inset = arcStrokePx / 2f
         drawCircle(
             color = colors.ringTrack,
@@ -2058,9 +2075,9 @@ fun AntigravityRunningArcIndicator(
             style = Stroke(width = trackStrokePx),
         )
         drawArc(
-            color = colors.statusRunning,
+            color = colors.inkReading.copy(alpha = 0.92f),
             startAngle = startAngle,
-            sweepAngle = 115f,
+            sweepAngle = sweepAngle,
             useCenter = false,
             topLeft = Offset(inset, inset),
             size = Size(this.size.width - arcStrokePx, this.size.height - arcStrokePx),
@@ -2070,7 +2087,7 @@ fun AntigravityRunningArcIndicator(
 }
 
 /**
- * Minimal leading-aligned shimmering `Working…` indicator paired with the periwinkle running arc,
+ * Minimal leading-aligned shimmering `Working…` indicator paired with the monochrome silver running arc,
  * shared by standalone chat progress rows and live evidence group headers.
  */
 @Composable
@@ -2082,8 +2099,8 @@ fun AntigravityWorkingIndicator(
     fontSize: TextUnit = 13.5.sp,
 ) {
     val colors = LocalAntigravityColors.current
-    val baseColor = if (colors.isDark) Color(0xFF7E8392) else Color(0xFF7A808F)
-    val highlightColor = if (colors.isDark) Color(0xFFF2F4FA) else Color(0xFF141824)
+    val baseColor = if (colors.isDark) Color(0xFF8B8D93) else Color(0xFF6E727C)
+    val highlightColor = if (colors.isDark) Color(0xFFF4F5F6) else Color(0xFF0B0E17)
 
     Row(
         modifier = modifier,

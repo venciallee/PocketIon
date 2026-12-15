@@ -232,15 +232,30 @@ public struct ChatComposerView: View {
     }
 
 
+    private var isComposerExpanded: Bool {
+        if isHomeComposer {
+            return true
+        }
+        return isInputFocused
+            || canSendDraft
+            || isImportingMedia
+            || !activeSlashCommands.isEmpty
+            || activeMentionContext != nil
+    }
+
+    private var isCollapsedVoiceOnly: Bool {
+        !isComposerExpanded && voiceManager.isVoiceSessionUIActive
+    }
+
     private var primaryActionIconName: String {
         switch primaryActionMode {
         case .disabledSend:
-            return "arrow.right"
+            return "arrow.up"
         case .send:
             if isMidTurnStreaming && defaultMidTurnIsSteer {
                 return "bolt.fill"
             }
-            return "arrow.right"
+            return "arrow.up"
         case .stop:
             return "stop.fill"
         }
@@ -249,18 +264,18 @@ public struct ChatComposerView: View {
     private var primaryActionIconSize: CGFloat {
         switch primaryActionMode {
         case .disabledSend, .send:
-            return (isMidTurnStreaming && defaultMidTurnIsSteer) ? 14.5 : 15.5
+            return (isMidTurnStreaming && defaultMidTurnIsSteer) ? 14.0 : 15.0
         case .stop:
-            return 12.5
+            return 11.5
         }
     }
 
     private var primaryActionForeground: Color {
         switch primaryActionMode {
         case .send:
-            return AntigravityTheme.inkOnPrimaryCTA
+            return AntigravityTheme.monochromeCTAForeground
         case .disabledSend:
-            return AntigravityTheme.inkSecondary
+            return AntigravityTheme.inkMuted
         case .stop:
             return AntigravityTheme.composerStopIcon
         }
@@ -269,9 +284,9 @@ public struct ChatComposerView: View {
     private var primaryActionBackground: Color {
         switch primaryActionMode {
         case .send:
-            return AntigravityTheme.accentPeriwinkle
+            return AntigravityTheme.monochromeCTABackground
         case .disabledSend:
-            return AntigravityTheme.surfacePopover
+            return AntigravityTheme.surfaceSheetChip
         case .stop:
             return AntigravityTheme.composerStopBackground
         }
@@ -314,10 +329,10 @@ public struct ChatComposerView: View {
         }
         if isMidTurnStreaming {
             return defaultMidTurnIsSteer
-                ? lang.t("Steer the agent...", "输入引导指令...")
-                : lang.t("Queue a message...", "输入排队消息...")
+                ? lang.t("Steer the agent…", "输入引导指令…")
+                : lang.t("Queue a message…", "输入排队消息…")
         }
-        return lang.t("Ask anything, @ to mention, / for actions", "输入任何问题，@ 引用上下文，/ 使用快捷指令")
+        return lang.t("Ask anything…", "输入任何问题…")
     }
 
     public var body: some View {
@@ -394,8 +409,13 @@ public struct ChatComposerView: View {
                     .accessibilityIdentifier("composer-queued-messages-strip")
             }
 
-            // Composer Card
-            VStack(alignment: .leading, spacing: 8) {
+            // Adaptive Pure Obsidian Composer Shell (50pt single-row capsule ⇄ expanded composing card)
+            let expanded = isComposerExpanded
+            let isBorderElevated = isInputFocused || voiceManager.isVoiceSessionUIActive
+            let shellCornerRadius: CGFloat = expanded ? 22 : 25
+            let shellShape = RoundedRectangle(cornerRadius: shellCornerRadius, style: .continuous)
+
+            VStack(alignment: .leading, spacing: expanded ? 8 : 0) {
                 // Context & Image Preview Chips Strip (only rendered when attachments or media import active)
                 if !attachedChipLabels.isEmpty || isImportingMedia {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -484,74 +504,111 @@ public struct ChatComposerView: View {
                         .padding(.horizontal, 4)
                 }
 
-                // Multi-line Draft Input (2-line minimum height gives a generous native tap-to-focus zone
-                // cleanly separated from the bottom toolbar without intercepting TextField focus gestures)
-                TextField(
-                    resolvedPlaceholder,
-                    text: Binding(
-                        get: { currentDraftText },
-                        set: { newValue in
-                            setCurrentDraftText(newValue)
+                // Single Persistent Input Row (NEVER unmounts TextField between collapsed & expanded states!)
+                HStack(alignment: .center, spacing: expanded ? 0 : 6) {
+                    if !expanded {
+                        collapsedLeadingButton
+                    }
+
+                    ZStack(alignment: .leading) {
+                        TextField(
+                            resolvedPlaceholder,
+                            text: Binding(
+                                get: { currentDraftText },
+                                set: { newValue in
+                                    setCurrentDraftText(newValue)
+                                }
+                            ),
+                            axis: .vertical
+                        )
+                        .lineLimit(1...5)
+                        .font(.system(size: 16))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .focused($isInputFocused)
+                        .onChange(of: currentDraftText) { _, newValue in
+                            voiceManager.handleDraftTextChanged(newValue)
+                            // When `externalDraftText` is supplied (e.g. `CascadeComposerDockSection`), the parent
+                            // owns syncing to `store.composerDraftText` so two competing `.onChange` observers never
+                            // ping-pong during IME composition or Send commits.
+                            guard externalDraftText == nil else { return }
+                            if isHomeComposer {
+                                if store.homeDraftText != newValue {
+                                    store.homeDraftText = newValue
+                                }
+                            } else if store.composerDraftText != newValue {
+                                store.composerDraftText = newValue
+                            }
                         }
-                    ),
-                    axis: .vertical
-                )
-                .lineLimit(2...5)
-                .font(.system(size: 16))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .focused($isInputFocused)
-                .onChange(of: currentDraftText) { _, newValue in
-                    voiceManager.handleDraftTextChanged(newValue)
-                    // When `externalDraftText` is supplied (e.g. `CascadeComposerDockSection`), the parent
-                    // owns syncing to `store.composerDraftText` so two competing `.onChange` observers never
-                    // ping-pong during IME composition or Send commits.
-                    guard externalDraftText == nil else { return }
-                    if isHomeComposer {
-                        if store.homeDraftText != newValue {
-                            store.homeDraftText = newValue
+                        .onSubmit {
+                            submitMessage()
                         }
-                    } else if store.composerDraftText != newValue {
-                        store.composerDraftText = newValue
+                        .padding(.horizontal, expanded ? 4 : 2)
+                        .padding(.vertical, expanded ? 3 : 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(AntigravityTheme.inkReading.opacity(voiceEditHandoffHighlight ? 0.12 : 0.0))
+                        )
+                        .opacity(isCollapsedVoiceOnly ? 0.0 : 1.0)
+                        .allowsHitTesting(!isCollapsedVoiceOnly)
+                        .accessibilityIdentifier("composer-text-input")
+
+                        if isCollapsedVoiceOnly {
+                            VoiceWaveformStripView(
+                                feed: voiceManager.waveformFeed,
+                                isStarting: voiceManager.isStarting,
+                                isRecording: voiceManager.isRecording,
+                                isFlushing: voiceManager.isFinishingForSend,
+                                revealProgress: 1.0
+                            )
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("composer-voice-waveform")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    if !expanded {
+                        collapsedTrailingControls
                     }
                 }
-                .onSubmit {
-                    submitMessage()
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(AntigravityTheme.accentPeriwinkle.opacity(voiceEditHandoffHighlight ? 0.15 : 0.0))
-                )
-                .accessibilityIdentifier("composer-text-input")
+                .frame(minHeight: expanded ? 28 : 38)
 
-                // Unified Persistent Shared-Anchor Bottom Toolbar:
-                // Morphs seamlessly between Text Mode (`+`, Model, `🛡`, `mic`, `→`) and
-                // Voice Mode (`×`, staggered waveform, `■`, `→`) using interruptible iOS springs.
-                unifiedComposerToolbar
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
-            .background(isHomeComposer ? AntigravityTheme.surfaceElevated.opacity(0.65) : AntigravityTheme.surfaceCard)
-            .overlay(
-                RoundedRectangle(cornerRadius: isHomeComposer ? 22 : 20, style: .continuous)
-                    .stroke(
-                        voiceManager.isVoiceSessionUIActive
-                            ? AntigravityTheme.accentPeriwinkle.opacity(0.28)
-                            : AntigravityTheme.cardBorder,
-                        lineWidth: 1
-                    )
-                    .animation(.spring(duration: 0.36, bounce: 0.06), value: voiceManager.isVoiceSessionUIActive)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: isHomeComposer ? 22 : 20, style: .continuous))
-            .padding(isHomeComposer ? 0 : 3)
-            .overlay {
-                if !isHomeComposer {
-                    RoundedRectangle(cornerRadius: 23, style: .continuous)
-                        .stroke(AntigravityTheme.composerOuterRim, lineWidth: 1)
+                // Unified Persistent Shared-Anchor Bottom Toolbar (only shown when expanded)
+                if expanded {
+                    unifiedComposerToolbar
                 }
             }
+            .padding(.horizontal, expanded ? 12 : 7)
+            .padding(.top, expanded ? 11 : 6)
+            .padding(.bottom, expanded ? 8 : 6)
+            .background(
+                shellShape.fill(
+                    LinearGradient(
+                        colors: [AntigravityTheme.composerSurfaceTop, AntigravityTheme.composerSurfaceBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            )
+            .overlay(
+                shellShape.strokeBorder(
+                    LinearGradient(
+                        colors: isBorderElevated
+                            ? [AntigravityTheme.specularRimFocusTop, AntigravityTheme.specularRimFocusBottom]
+                            : [AntigravityTheme.specularRimTop, AntigravityTheme.specularRimBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+            )
+            .clipShape(shellShape)
+            .animation(
+                reduceMotion ? .easeOut(duration: 0.18) : .spring(duration: 0.34, bounce: 0.06),
+                value: expanded
+            )
+            .animation(.easeOut(duration: 0.2), value: isBorderElevated)
         }
         .onAppear {
             let isLiveSurface = !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
@@ -1131,6 +1188,156 @@ public struct ChatComposerView: View {
         )
     }
 
+    // MARK: - Collapsed Single-Row Capsule Controls (50pt Pure Obsidian Capsule)
+
+    private var collapsedLeadingButton: some View {
+        let isVoiceActive = voiceManager.isVoiceSessionUIActive
+        return Button {
+            if isVoiceActive {
+                triggerVoiceHaptic(.soft)
+                voiceManager.cancelRecordingAndRestoreDraft()
+            } else {
+                openComposerSheet(.addContext)
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(AntigravityTheme.surfaceBadge)
+                    .frame(width: 36, height: 36)
+                    .scaleEffect(isVoiceActive ? 1.0 : 0.55)
+                    .opacity(isVoiceActive ? 1.0 : 0.0)
+
+                Image(systemName: "plus")
+                    .font(.system(size: isVoiceActive ? 16.0 : 17.5, weight: isVoiceActive ? .medium : .regular))
+                    .foregroundStyle(isVoiceActive ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel)
+                    .rotationEffect(.degrees(isVoiceActive ? 45 : 0))
+            }
+            .frame(width: 36, height: 36)
+            .overlay(alignment: .topTrailing) {
+                if !isVoiceActive {
+                    ComposerCollapsedTurboDot(
+                        store: store,
+                        isHomeComposer: isHomeComposer,
+                        isRemoteSession: resolvedIsRemoteSession
+                    )
+                    .padding(.top, 6)
+                    .padding(.trailing, 6)
+                }
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            isVoiceActive
+                ? lang.t("Cancel dictation", "取消语音输入")
+                : lang.t("Add context", "添加上下文")
+        )
+        .accessibilityIdentifier(isVoiceActive ? "composer-btn-voice-cancel" : "composer-btn-add-context")
+    }
+
+    private var collapsedTrailingControls: some View {
+        let isVoiceActive = voiceManager.isVoiceSessionUIActive
+        let isFinishingVoice = voiceManager.isFinishingForSend
+        let showStop = !isVoiceActive && primaryActionMode == .stop
+        let canSendVoiceDraft = canSendDraft && !isSendBlocked
+
+        return HStack(spacing: 4) {
+            Button {
+                if isVoiceActive {
+                    triggerVoiceHaptic(.light)
+                    voiceManager.stopRecordingAndKeepDraft()
+                    triggerVoiceEditHandoffHighlight()
+                } else {
+                    triggerVoiceHaptic(.light)
+                    voiceManager.toggleRecording(
+                        existingDraft: currentDraftText,
+                        appLanguage: lang,
+                        contextTextHint: voiceContextHint
+                    ) { updatedDraft in
+                        setCurrentDraftText(updatedDraft)
+                    }
+                }
+            } label: {
+                ZStack {
+                    if isVoiceActive {
+                        Circle()
+                            .fill(AntigravityTheme.surfaceBadge)
+                            .frame(width: 36, height: 36)
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(AntigravityTheme.inkReading)
+                            .frame(width: 10, height: 10)
+                            .opacity(isFinishingVoice ? 0.45 : 1.0)
+                    } else {
+                        Image(systemName: "mic")
+                            .font(.system(size: 15.5, weight: .regular))
+                            .foregroundStyle(
+                                voiceManager.isRefining ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary
+                            )
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isVoiceActive && isFinishingVoice)
+            .accessibilityLabel(
+                isVoiceActive
+                    ? lang.t("Stop dictation and edit", "停止收音并编辑")
+                    : lang.t("Dictate message", "语音输入")
+            )
+            .accessibilityIdentifier(isVoiceActive ? "composer-btn-voice-stop" : "composer-btn-mic")
+
+            if showStop || isVoiceActive {
+                Button {
+                    if isVoiceActive {
+                        triggerVoiceHaptic(.medium)
+                        voiceManager.finishRecordingAndSend {
+                            submitMessage()
+                        }
+                    } else {
+                        handlePrimaryAction()
+                    }
+                } label: {
+                    ZStack {
+                        if showStop {
+                            Circle()
+                                .fill(AntigravityTheme.composerStopBackground)
+                                .overlay(Circle().stroke(AntigravityTheme.cardBorder, lineWidth: 1))
+                                .frame(width: 36, height: 36)
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(AntigravityTheme.composerStopIcon)
+                                .frame(width: 10.5, height: 10.5)
+                        } else {
+                            let activeVoiceSend = canSendVoiceDraft || isFinishingVoice
+                            Circle()
+                                .fill(activeVoiceSend ? AntigravityTheme.monochromeCTABackground : AntigravityTheme.surfaceSheetChip)
+                                .frame(width: 36, height: 36)
+                            if isFinishingVoice {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(AntigravityTheme.monochromeCTAForeground)
+                            } else {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(activeVoiceSend ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted)
+                            }
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isVoiceActive && (!canSendVoiceDraft || isFinishingVoice))
+                .accessibilityLabel(
+                    isVoiceActive
+                        ? lang.t("Finish dictation and send", "完成语音并发送")
+                        : primaryActionAccessibilityLabel
+                )
+                .accessibilityIdentifier(isVoiceActive ? "composer-btn-voice-send" : primaryActionAccessibilityId)
+            }
+        }
+    }
+
     // MARK: - Unified Persistent Shared-Anchor Toolbar (Text Mode ⇄ Voice Mode iOS Spring Morph)
 
     private var unifiedComposerToolbar: some View {
@@ -1143,20 +1350,20 @@ public struct ChatComposerView: View {
 
         let canSendVoiceDraft = canSendDraft && !isSendBlocked
         let pinnedSendBackground: Color = isVoiceActive
-            ? ((canSendVoiceDraft || isFinishingVoice) ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.surfacePopover)
+            ? ((canSendVoiceDraft || isFinishingVoice) ? AntigravityTheme.monochromeCTABackground : AntigravityTheme.surfaceSheetChip)
             : primaryActionBackground
         let pinnedSendForeground: Color = isVoiceActive
-            ? ((canSendVoiceDraft || isFinishingVoice) ? AntigravityTheme.inkOnPrimaryCTA : AntigravityTheme.inkSecondary)
+            ? ((canSendVoiceDraft || isFinishingVoice) ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted)
             : primaryActionForeground
         let isPinnedSendDisabled: Bool = isVoiceActive
             ? (!canSendVoiceDraft || isFinishingVoice)
             : (primaryActionMode == .disabledSend)
         let showPinnedStreamingStop: Bool = !isVoiceActive && primaryActionMode == .stop
         let pinnedSendIconName: String = isVoiceActive
-            ? (isMidTurnSteer ? "bolt.fill" : "arrow.right")
+            ? (isMidTurnSteer ? "bolt.fill" : "arrow.up")
             : primaryActionIconName
         let pinnedSendIconSize: CGFloat = isVoiceActive
-            ? (isMidTurnSteer ? 14.5 : 15.5)
+            ? (isMidTurnSteer ? 14.0 : 15.0)
             : primaryActionIconSize
 
         return HStack(spacing: 8) {
@@ -1341,7 +1548,7 @@ public struct ChatComposerView: View {
                     if isVoiceActive && isFinishingVoice {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(AntigravityTheme.inkOnPrimaryCTA)
+                            .tint(AntigravityTheme.monochromeCTAForeground)
                     } else if showPinnedStreamingStop {
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                             .fill(pinnedSendForeground)
@@ -1357,6 +1564,30 @@ public struct ChatComposerView: View {
             }
             .buttonStyle(.plain)
             .disabled(isPinnedSendDisabled)
+            .contextMenu {
+                if !isVoiceActive && isMidTurnStreaming && canSendDraft && !isSendBlocked {
+                    Button {
+                        AntigravityHaptics.lightImpact()
+                        submitMessage(deliveryStrategyOverride: .whenIdle)
+                    } label: {
+                        Label(lang.t("Queue after current turn", "排队等待本轮结束"), systemImage: "arrow.up")
+                    }
+                    Button {
+                        AntigravityHaptics.lightImpact()
+                        submitMessage(deliveryStrategyOverride: .nextInvocation)
+                    } label: {
+                        Label(lang.t("Steer at next step", "下一步立即引导"), systemImage: "bolt.fill")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        AntigravityHaptics.lightImpact()
+                        store.stopActiveCascadeStreaming()
+                        submitMessage(deliveryStrategyOverride: .whenIdle)
+                    } label: {
+                        Label(lang.t("Stop & send now", "停止并立即发送"), systemImage: "stop.fill")
+                    }
+                }
+            }
             .animation(.snappy(duration: 0.2), value: primaryActionMode)
             .animation(.snappy(duration: 0.2), value: canSendDraft)
             .animation(.snappy(duration: 0.2), value: isFinishingVoice)
@@ -1808,6 +2039,9 @@ public struct ChatComposerView: View {
             if !attachedChipLabels.isEmpty {
                 attachedChipLabels.removeAll()
             }
+            if !isHomeComposer {
+                dismissComposerKeyboard()
+            }
         }
     }
 }
@@ -1887,9 +2121,14 @@ private struct ComposerModelPillButton: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
-            .padding(.horizontal, 6)
-            .frame(height: 30)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 10)
+            .frame(height: 29)
+            .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
+            )
+            .contentShape(Capsule())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.78))
         .layoutPriority(1)
@@ -1930,5 +2169,26 @@ private struct ComposerPermissionShieldButton: View {
         .accessibilityLabel(lang.t("Permissions \(activePermissionPreset.localizedTitle(for: lang))", "权限 \(activePermissionPreset.localizedTitle(for: lang))"))
         .accessibilityValue(activePermissionPreset.rawValue)
         .accessibilityIdentifier("composer-pill-permissions")
+    }
+}
+
+/// Isolated micro amber dot shown on the collapsed `+` anchor only when Turbo permission is armed,
+/// keeping `ChatComposerView.body` free of direct `effectivePermissionPreset` invalidation.
+private struct ComposerCollapsedTurboDot: View {
+    let store: AntigravitySessionStore
+    let isHomeComposer: Bool
+    let isRemoteSession: Bool
+
+    var body: some View {
+        let preset = store.effectivePermissionPreset(
+            for: isHomeComposer ? "" : store.activeCascadeId,
+            isRemoteOverride: isRemoteSession
+        )
+        if preset == .turbo {
+            Circle()
+                .fill(AntigravityTheme.statusWaiting)
+                .frame(width: 5.5, height: 5.5)
+                .allowsHitTesting(false)
+        }
     }
 }

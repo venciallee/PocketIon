@@ -24,8 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.CircularProgressIndicator
@@ -291,13 +291,13 @@ fun ComposerMorphingToolbar(
     val stopPillAlpha = clampedMorph * if (isFinishingForSend) 0.45f else 1f
 
     val targetSendBg = when {
-        isVoiceActive && (canSend || isFinishingForSend) -> colors.accentPeriwinkle
-        isVoiceActive -> colors.surfacePopover
+        isVoiceActive && (canSend || isFinishingForSend) -> colors.monochromeCtaBackground
+        isVoiceActive -> colors.surfaceBadge
         else -> idleSendBackground
     }
     val targetSendFg = when {
-        isVoiceActive && (canSend || isFinishingForSend) -> colors.inkOnPrimaryCta
-        isVoiceActive -> colors.inkSecondary
+        isVoiceActive && (canSend || isFinishingForSend) -> colors.monochromeCtaForeground
+        isVoiceActive -> colors.inkMuted
         else -> idleSendForeground
     }
     val sendBackground by animateColorAsState(
@@ -558,14 +558,14 @@ fun ComposerMorphingToolbar(
                     isVoiceActive && isFinishingForSend -> {
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
-                            color = colors.inkOnPrimaryCta,
+                            color = colors.monochromeCtaForeground,
                             strokeWidth = 2.dp,
                         )
                     }
                     !isVoiceActive && showStreamingStop -> {
                         Box(
                             modifier = Modifier
-                                .size(11.5.dp)
+                                .size(11.dp)
                                 .clip(RoundedCornerShape(2.5.dp))
                                 .background(colors.composerStopIcon),
                         )
@@ -575,7 +575,7 @@ fun ComposerMorphingToolbar(
                             imageVector = if (showSteerIcon) {
                                 Icons.Rounded.Bolt
                             } else {
-                                Icons.AutoMirrored.Rounded.ArrowForward
+                                Icons.Rounded.ArrowUpward
                             },
                             contentDescription = if (isVoiceActive) voiceSendCd else sendContentDescription,
                             tint = sendForeground,
@@ -609,14 +609,14 @@ fun VoiceRecordingToolbar(
     val colors = LocalAntigravityColors.current
     val isSendEnabled = canSend && !isFinishingForSend
     val sendBackground = if (canSend || isFinishingForSend) {
-        colors.accentPeriwinkle
+        colors.monochromeCtaBackground
     } else {
-        colors.surfacePopover
+        colors.surfaceBadge
     }
     val sendForeground = if (canSend || isFinishingForSend) {
-        colors.inkOnPrimaryCta
+        colors.monochromeCtaForeground
     } else {
-        colors.inkSecondary
+        colors.inkMuted
     }
 
     val cancelCd = tr("Cancel dictation", "取消语音输入")
@@ -723,7 +723,7 @@ fun VoiceRecordingToolbar(
                 if (isFinishingForSend) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(15.dp),
-                        color = colors.inkOnPrimaryCta,
+                        color = colors.monochromeCtaForeground,
                         strokeWidth = 2.dp,
                     )
                 } else {
@@ -731,7 +731,7 @@ fun VoiceRecordingToolbar(
                         imageVector = if (isMidTurnSteer) {
                             Icons.Rounded.Bolt
                         } else {
-                            Icons.AutoMirrored.Rounded.ArrowForward
+                            Icons.Rounded.ArrowUpward
                         },
                         contentDescription = sendCd,
                         tint = sendForeground,

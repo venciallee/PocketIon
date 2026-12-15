@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.AndroidPreferencesStore
@@ -85,11 +86,27 @@ class DesignSystemAndPlatformUnitTest {
         assertEquals(0xFFB86E00.toInt(), lightObsidian.statusWaitingHex)
         assertEquals(48, AntigravityDesignTokens.MIN_TOUCH_TARGET_DP)
 
-        // Dark mode surface elevation ladder stays strictly monotonic and hairline borders stay subtle
+        // Dark mode surface elevation ladder stays strictly monotonic, pure neutral carbon (B-R <= 4),
+        // and hairline borders stay subtle.
         assertTrue(darkObsidian.canvasObsidian.red < darkObsidian.surfaceObsidian.red)
         assertTrue(darkObsidian.surfaceObsidian.red < darkObsidian.surfaceCard.red)
         assertTrue(darkObsidian.surfaceCard.red < darkObsidian.surfaceElevated.red)
         assertTrue(darkObsidian.surfaceElevated.red < darkObsidian.surfacePopover.red)
+        listOf(
+            darkObsidian.surfaceObsidian,
+            darkObsidian.surfaceCard,
+            darkObsidian.composerUserBubble,
+            darkObsidian.surfaceElevated,
+            darkObsidian.composerStopBackground,
+            darkObsidian.surfacePopover,
+        ).forEach { surface ->
+            val blueDelta = ((surface.blue - surface.red) * 255f)
+            assertTrue("Dark obsidian surface must stay pure neutral carbon (B-R <= 4), got $blueDelta", blueDelta <= 4.1f)
+        }
+        assertEquals(0xFFF4F5F6.toInt(), darkObsidian.monochromeCtaBackground.toArgb())
+        assertEquals(0xFF08090A.toInt(), darkObsidian.monochromeCtaForeground.toArgb())
+        assertEquals(0xFF0B0E17.toInt(), lightObsidian.monochromeCtaBackground.toArgb())
+        assertEquals(0xFFFFFFFF.toInt(), lightObsidian.monochromeCtaForeground.toArgb())
         assertTrue(darkObsidian.cardBorder.alpha <= 0.12f)
         assertTrue(darkObsidian.subtleDivider.alpha <= 0.12f)
 

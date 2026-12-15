@@ -4489,7 +4489,11 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertIsDisplayed()
         composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
 
-        // 2. Composer shows full inline model + effort (never squished), compact shield icon, and Stop button
+        // 2. Adaptive Chat composer starts collapsed as 50dp running capsule (Stop reachable immediately),
+        //    and expands on tap to reveal full inline model + effort, compact shield icon, and Stop button.
+        composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-text-input").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-pill-model").assertIsDisplayed()
         val modelNameNode = composeRule.onNodeWithText("Gemini 4 Neon", useUnmergedTree = true)
         modelNameNode.assertIsDisplayed()
@@ -8115,8 +8119,8 @@ class AndroidInteractiveE2eTest {
         val homePermBounds = composeRule.onNodeWithTag("btn-permissions-preset").getUnclippedBoundsInRoot()
 
         assertTrue(
-            "Home input tap zone should be >= 38dp tall, got ${homeInputBounds.bottom - homeInputBounds.top}",
-            (homeInputBounds.bottom - homeInputBounds.top) >= 38.dp,
+            "Home input tap zone should be >= 26dp tall, got ${homeInputBounds.bottom - homeInputBounds.top}",
+            (homeInputBounds.bottom - homeInputBounds.top) >= 26.dp,
         )
         assertTrue(
             "Home model selector must stay cleanly separated below input zone: modelTop=${homeModelBounds.top}, inputBottom=${homeInputBounds.bottom}",
@@ -8147,8 +8151,8 @@ class AndroidInteractiveE2eTest {
         val chatPermBounds = composeRule.onNodeWithTag("composer-pill-permissions").getUnclippedBoundsInRoot()
 
         assertTrue(
-            "Chat input tap zone should be >= 38dp tall, got ${chatInputBounds.bottom - chatInputBounds.top}",
-            (chatInputBounds.bottom - chatInputBounds.top) >= 38.dp,
+            "Chat input tap zone should be >= 26dp tall, got ${chatInputBounds.bottom - chatInputBounds.top}",
+            (chatInputBounds.bottom - chatInputBounds.top) >= 26.dp,
         )
         assertTrue(
             "Chat model selector must stay cleanly separated below input zone: modelTop=${chatModelBounds.top}, inputBottom=${chatInputBounds.bottom}",

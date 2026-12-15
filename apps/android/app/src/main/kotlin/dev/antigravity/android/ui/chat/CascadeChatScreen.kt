@@ -6,6 +6,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -17,6 +19,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -104,6 +107,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Public
@@ -112,6 +116,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -5514,94 +5519,104 @@ private fun UserInputStepView(
                 }
             }
 
-            Surface(
+            val hasTextBubbleBody = nonImageMedia.isNotEmpty() ||
+                !text.isNullOrBlank() ||
+                parsedPrompt.remainingChips.isNotEmpty() ||
+                (step.isQueuedInOutbox && !isFailed)
+
+            Column(
                 modifier = Modifier.widthIn(max = 310.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = bubbleContainerColor,
-                border = bubbleBorder,
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (imageMedia.isNotEmpty()) {
-                        if (imageMedia.size == 1) {
-                            StepMediaThumbnailTile(
-                                media = imageMedia.first(),
-                                width = 210.dp,
-                                height = 150.dp,
-                                cornerRadius = 14.dp,
-                                onClick = { previewMediaStartIndex = 0 },
-                            )
-                        } else {
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                imageMedia.forEachIndexed { idx, media ->
-                                    StepMediaThumbnailTile(
-                                        media = media,
-                                        width = 88.dp,
-                                        height = 88.dp,
-                                        cornerRadius = 12.dp,
-                                        onClick = { previewMediaStartIndex = idx },
-                                    )
-                                }
+                if (imageMedia.isNotEmpty()) {
+                    if (imageMedia.size == 1) {
+                        StepMediaThumbnailTile(
+                            media = imageMedia.first(),
+                            width = 210.dp,
+                            height = 150.dp,
+                            cornerRadius = 16.dp,
+                            onClick = { previewMediaStartIndex = 0 },
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            imageMedia.forEachIndexed { idx, media ->
+                                StepMediaThumbnailTile(
+                                    media = media,
+                                    width = 88.dp,
+                                    height = 88.dp,
+                                    cornerRadius = 14.dp,
+                                    onClick = { previewMediaStartIndex = idx },
+                                )
                             }
                         }
                     }
+                }
 
-                    if (nonImageMedia.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                if (hasTextBubbleBody) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = bubbleContainerColor,
+                        border = bubbleBorder,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            nonImageMedia.forEach { media ->
-                                val targetUri = media.uri ?: return@forEach
-                                Surface(
-                                    shape = CircleShape,
-                                    color = colors.surfacePopover,
-                                    modifier = Modifier.clickable { previewArtifactUri = targetUri },
+                            if (nonImageMedia.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    nonImageMedia.forEach { media ->
+                                        val targetUri = media.uri ?: return@forEach
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colors.surfacePopover,
+                                            modifier = Modifier.clickable { previewArtifactUri = targetUri },
+                                        ) {
+                                            Text(
+                                                text = media.label,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                                color = colors.accentPeriwinkle,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!text.isNullOrBlank()) {
+                                if (parsedPrompt.hasInlineCapsules) {
+                                    UserPromptInlineText(parsed = parsedPrompt)
+                                } else {
                                     Text(
-                                        text = media.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                                        color = colors.accentPeriwinkle,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        text = text,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 22.sp,
+                                        ),
+                                        color = colors.inkReading,
                                     )
                                 }
                             }
-                        }
-                    }
 
-                    if (!text.isNullOrBlank()) {
-                        if (parsedPrompt.hasInlineCapsules) {
-                            UserPromptInlineText(parsed = parsedPrompt)
-                        } else {
-                            Text(
-                                text = text,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 22.sp,
-                                ),
-                                color = colors.inkReading,
-                            )
-                        }
-                    }
-
-                    if (parsedPrompt.remainingChips.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            parsedPrompt.remainingChips.forEach { chip ->
-                                PromptCapsuleChip(capsule = chip)
+                            if (parsedPrompt.remainingChips.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    parsedPrompt.remainingChips.forEach { chip ->
+                                        PromptCapsuleChip(capsule = chip)
+                                    }
+                                }
                             }
-                        }
-                    }
 
-                    if (step.isQueuedInOutbox && !isFailed) {
+                            if (step.isQueuedInOutbox && !isFailed) {
                         val queuedLabel = when {
                             retryingStatus != null && retryingStatus.maxAttempts > 0 && retryingStatus.isRetryingNow -> {
                                 val currentAttempt = (retryingStatus.attemptCount + 1).coerceAtMost(retryingStatus.maxAttempts)
@@ -5672,6 +5687,8 @@ private fun UserInputStepView(
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                 color = colors.accentPeriwinkle,
                             )
+                        }
+                    }
                         }
                     }
                 }
@@ -7404,9 +7421,9 @@ private fun CommandApprovalCard(
                         .defaultMinSize(minHeight = 44.dp)
                         .testTag("btn-command-deny"),
                     shape = RoundedCornerShape(100.dp),
-                    border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+                    border = BorderStroke(0.75.dp, colors.cardBorder),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colors.surfaceElevated,
+                        containerColor = colors.surfaceBadge,
                         contentColor = colors.inkReading,
                     ),
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
@@ -7427,8 +7444,8 @@ private fun CommandApprovalCard(
                         .testTag("btn-command-allow-biometric"),
                     shape = RoundedCornerShape(100.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentCobaltCta,
-                        contentColor = Color.White,
+                        containerColor = colors.monochromeCtaBackground,
+                        contentColor = colors.monochromeCtaForeground,
                     ),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                 ) {
@@ -8361,10 +8378,10 @@ private fun GenericFallbackInteractionCard(
                         .testTag("btn-generic-gate-allow-${step.stepIndex}"),
                     shape = RoundedCornerShape(100.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accentCobaltCta,
-                        contentColor = Color.White,
-                        disabledContainerColor = colors.accentCobaltCta.copy(alpha = 0.78f),
-                        disabledContentColor = Color.White,
+                        containerColor = colors.monochromeCtaBackground,
+                        contentColor = colors.monochromeCtaForeground,
+                        disabledContainerColor = colors.monochromeCtaBackground.copy(alpha = 0.78f),
+                        disabledContentColor = colors.monochromeCtaForeground,
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {
@@ -8372,7 +8389,7 @@ private fun GenericFallbackInteractionCard(
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
-                            color = Color.White,
+                            color = colors.monochromeCtaForeground,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -9446,128 +9463,199 @@ private fun ChatComposerCard(
     val isVoiceToolbarActive = voiceController.isVoiceSessionUiActive
     val voiceErrorMessage = voiceController.errorMessage
     var editHandoffHighlight by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
 
-    val cardBorderColor by animateColorAsState(
-        targetValue = if (isVoiceToolbarActive) {
-            colors.accentPeriwinkle.copy(alpha = 0.28f)
-        } else {
-            colors.cardBorder
-        },
-        animationSpec = tween(durationMillis = 280),
-        label = "chat-composer-border",
+    val hasContent = draftText.isNotBlank() || chips.isNotEmpty() || !workflowCommand.isNullOrBlank()
+    val isComposerExpanded = isInputFocused || hasContent
+    val isCollapsedVoiceOnly = !isComposerExpanded && isVoiceToolbarActive
+    val isRimElevated = isInputFocused || isVoiceToolbarActive
+
+    val rimTopColor by animateColorAsState(
+        targetValue = if (isRimElevated) colors.specularRimFocusTop else colors.specularRimTop,
+        animationSpec = tween(durationMillis = 200),
+        label = "chat-composer-rim-top",
+    )
+    val rimBottomColor by animateColorAsState(
+        targetValue = if (isRimElevated) colors.specularRimFocusBottom else colors.specularRimBottom,
+        animationSpec = tween(durationMillis = 200),
+        label = "chat-composer-rim-bottom",
     )
     val editHighlightBg by animateColorAsState(
         targetValue = if (editHandoffHighlight) {
-            colors.accentPeriwinkle.copy(alpha = 0.14f)
+            colors.inkReading.copy(alpha = 0.12f)
         } else {
             Color.Transparent
         },
         animationSpec = tween(durationMillis = if (editHandoffHighlight) 160 else 320),
         label = "chat-voice-edit-handoff",
     )
+    val shellCornerDp by animateDpAsState(
+        targetValue = if (isComposerExpanded) 22.dp else 26.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "chat-composer-corner",
+    )
+    val shellShape = RoundedCornerShape(shellCornerDp)
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, colors.composerOuterRim),
+    val canSendNow = hasContent && !isSendBlocked
+    val showStopAction = !hasContent && isCascadeStreaming && !isSendBlocked
+    val showSteerPrimaryIcon = (canSendNow || (isVoiceToolbarActive && !isSendBlocked)) && isMidTurnStreaming && defaultMidTurnIsSteer
+    var chatVoiceMenuExpanded by remember { mutableStateOf(false) }
+    var sendStrategyMenuExpanded by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shellShape)
+            .background(
+                Brush.verticalGradient(listOf(colors.composerSurfaceTop, colors.composerSurfaceBottom)),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(rimTopColor, rimBottomColor)),
+                shape = shellShape,
+            )
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
     ) {
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = colors.surfaceCard,
-            border = BorderStroke(1.dp, cardBorderColor),
+                .padding(
+                    horizontal = if (isComposerExpanded) 13.dp else 8.dp,
+                    vertical = if (isComposerExpanded) 10.dp else 6.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isComposerExpanded) 8.dp else 0.dp),
         ) {
-            Column(
+            // Attached Image Thumbnails & Context Chips Row (shown whenever attachments are present)
+            if (chips.isNotEmpty()) {
+                ComposerAttachmentsStrip(
+                    chips = chips,
+                    onRemoveChip = onRemoveChip,
+                )
+            }
+
+            // Workflow Command Pill (e.g. `/automation` or `/browser`)
+            val cleanWorkflow = workflowCommand?.trim().orEmpty()
+            if (cleanWorkflow.isNotEmpty()) {
+                val workflowName = cleanWorkflow.removePrefix("/")
+                val workflowDisplay = "/$workflowName"
+                val slashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        onClick = onRemoveWorkflowCommand,
+                        shape = CircleShape,
+                        color = slashPalette.fill,
+                        border = BorderStroke(0.9.dp, slashPalette.border),
+                        modifier = Modifier.testTag("composer-workflow-chip"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = when (workflowName.lowercase()) {
+                                    "automation" -> Icons.Rounded.Schedule
+                                    "browser" -> Icons.Rounded.Public
+                                    else -> Icons.Rounded.AutoAwesome
+                                },
+                                contentDescription = null,
+                                tint = slashPalette.iconTint,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = workflowDisplay,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = slashPalette.foreground,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = tr("Remove workflow", "移除工作流"),
+                                tint = slashPalette.foreground.copy(alpha = 0.75f),
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!voiceErrorMessage.isNullOrBlank()) {
+                Text(
+                    text = voiceErrorMessage,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    color = colors.statusWaiting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                        .clickable(onClick = { voiceController.clearError() })
+                        .testTag("composer-voice-error"),
+                )
+            }
+
+            // Single Persistent Input Row (BasicTextField never unmounts between collapsed & expanded states!)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 13.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .defaultMinSize(minHeight = if (isComposerExpanded) 28.dp else 38.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (isComposerExpanded) 0.dp else 6.dp),
             ) {
-                // Attached Image Thumbnails & Context Chips Row (shown whenever attachments are present)
-                if (chips.isNotEmpty()) {
-                    ComposerAttachmentsStrip(
-                        chips = chips,
-                        onRemoveChip = onRemoveChip,
-                    )
-                }
-
-                // Workflow Command Pill (e.g. `/automation` or `/browser`)
-                val cleanWorkflow = workflowCommand?.trim().orEmpty()
-                if (cleanWorkflow.isNotEmpty()) {
-                    val workflowName = cleanWorkflow.removePrefix("/")
-                    val workflowDisplay = "/$workflowName"
-                    val slashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                if (!isComposerExpanded) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (isVoiceToolbarActive) colors.surfaceBadge else Color.Transparent)
+                            .clickable(
+                                onClick = {
+                                    if (isVoiceToolbarActive) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        voiceController.cancelRecordingAndRestoreDraft()
+                                    } else {
+                                        onAddContext()
+                                    }
+                                },
+                            )
+                            .testTag(if (isVoiceToolbarActive) "composer-btn-voice-cancel" else "composer-btn-add-context"),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Surface(
-                            onClick = onRemoveWorkflowCommand,
-                            shape = CircleShape,
-                            color = slashPalette.fill,
-                            border = BorderStroke(0.9.dp, slashPalette.border),
-                            modifier = Modifier.testTag("composer-workflow-chip"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(
-                                    imageVector = when (workflowName.lowercase()) {
-                                        "automation" -> Icons.Rounded.Schedule
-                                        "browser" -> Icons.Rounded.Public
-                                        else -> Icons.Rounded.AutoAwesome
-                                    },
-                                    contentDescription = null,
-                                    tint = slashPalette.iconTint,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(
-                                    text = workflowDisplay,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = slashPalette.foreground,
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = tr("Remove workflow", "移除工作流"),
-                                    tint = slashPalette.foreground.copy(alpha = 0.75f),
-                                    modifier = Modifier.size(12.dp),
-                                )
-                            }
+                        Icon(
+                            imageVector = if (isVoiceToolbarActive) Icons.Rounded.Close else Icons.Rounded.Add,
+                            contentDescription = if (isVoiceToolbarActive) {
+                                tr("Cancel dictation", "取消语音输入")
+                            } else {
+                                tr("Add context", "添加上下文")
+                            },
+                            tint = if (isVoiceToolbarActive) colors.inkReading else colors.inkLabel,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        if (!isVoiceToolbarActive && permissionPreset == AgentPermissionPreset.TURBO) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(5.5.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.statusWaiting),
+                            )
                         }
                     }
                 }
 
-                if (!voiceErrorMessage.isNullOrBlank()) {
-                    Text(
-                        text = voiceErrorMessage,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                        color = colors.statusWaiting,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp)
-                            .clickable(onClick = { voiceController.clearError() })
-                            .testTag("composer-voice-error"),
-                    )
-                }
-
-                // Message Input Field (generous tap-to-focus zone separating typing from bottom toolbar)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .background(editHighlightBg)
                         .padding(horizontal = 2.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.TopStart,
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (draftText.isEmpty()) {
+                    if (draftText.isEmpty() && !isCollapsedVoiceOnly) {
                         Text(
                             text = when {
                                 isVoiceStarting ->
@@ -9575,14 +9663,16 @@ private fun ChatComposerCard(
                                 isVoiceRecording || isVoiceFinishing ->
                                     tr("Listening…", "正在聆听…")
                                 isMidTurnStreaming && defaultMidTurnIsSteer ->
-                                    tr("Steer the agent...", "输入引导指令...")
+                                    tr("Steer the agent…", "输入引导指令…")
                                 isMidTurnStreaming ->
-                                    tr("Queue a message...", "输入排队消息...")
+                                    tr("Queue a message…", "输入排队消息…")
                                 else ->
-                                    tr("Ask anything, @ to mention, / for actions", "输入任何内容，@ 引用上下文，/ 快捷操作")
+                                    tr("Ask anything…", "输入任何问题…")
                             },
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                             color = colors.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     val chatSlashPalette = resolvePromptCapsuleColors(PromptCapsuleKind.SLASH_COMMAND, colors)
@@ -9601,24 +9691,135 @@ private fun ChatComposerCard(
                             color = colors.inkReading,
                         ),
                         visualTransformation = chatSlashVisual,
-                        cursorBrush = SolidColor(colors.accentPeriwinkle),
-                        maxLines = 4,
+                        cursorBrush = SolidColor(colors.inkReading),
+                        maxLines = 5,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 40.dp)
+                            .defaultMinSize(minHeight = 26.dp)
+                            .alpha(if (isCollapsedVoiceOnly) 0f else 1f)
                             .focusRequester(inputFocusRequester)
+                            .onFocusChanged { isInputFocused = it.isFocused }
                             .testTag("composer-text-input"),
                     )
+                    if (isCollapsedVoiceOnly) {
+                        VoiceWaveformStrip(
+                            feed = voiceController.waveformFeed,
+                            isStarting = isVoiceStarting,
+                            isRecording = isVoiceRecording,
+                            isFlushing = isVoiceFinishing,
+                            revealProgress = 1f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(30.dp)
+                                .testTag("composer-voice-waveform"),
+                        )
+                    }
                 }
 
-                val hasContent = draftText.isNotBlank() || chips.isNotEmpty() || !workflowCommand.isNullOrBlank()
-                val canSendNow = hasContent && !isSendBlocked
-                val showStopAction = !hasContent && isCascadeStreaming && !isSendBlocked
-                val showSteerPrimaryIcon = (canSendNow || (isVoiceToolbarActive && !isSendBlocked)) && isMidTurnStreaming && defaultMidTurnIsSteer
-                var chatVoiceMenuExpanded by remember { mutableStateOf(false) }
-                var sendStrategyMenuExpanded by remember { mutableStateOf(false) }
+                if (!isComposerExpanded) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(if (isVoiceToolbarActive) colors.surfaceBadge else Color.Transparent)
+                                .clickable(enabled = !(isVoiceToolbarActive && isVoiceFinishing)) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    if (isVoiceToolbarActive) {
+                                        voiceController.stopRecordingAndKeepDraft()
+                                    } else {
+                                        onOpenVoice()
+                                    }
+                                }
+                                .testTag(if (isVoiceToolbarActive) "composer-btn-voice-stop" else "composer-btn-voice"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isVoiceToolbarActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(colors.inkReading.copy(alpha = if (isVoiceFinishing) 0.45f else 1f)),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = tr("Dictate message", "语音听写"),
+                                    tint = colors.inkSecondary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
 
-                // Persistent shared-anchor bottom toolbar with interruptible iOS-style spring morph
+                        if (showStopAction || isVoiceToolbarActive) {
+                            val activeVoiceSend = isVoiceToolbarActive && (canSendNow || isVoiceFinishing)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            showStopAction -> colors.composerStopBackground
+                                            activeVoiceSend -> colors.monochromeCtaBackground
+                                            else -> colors.surfaceBadge
+                                        },
+                                    )
+                                    .let { base ->
+                                        if (showStopAction) {
+                                            base.border(BorderStroke(1.dp, colors.cardBorder), CircleShape)
+                                        } else {
+                                            base
+                                        }
+                                    }
+                                    .clickable(enabled = if (isVoiceToolbarActive) (canSendNow && !isVoiceFinishing) else showStopAction) {
+                                        if (isVoiceToolbarActive) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            voiceController.finishRecordingAndSend {
+                                                onSendWithStrategy(null)
+                                            }
+                                        } else {
+                                            onStop()
+                                        }
+                                    }
+                                    .testTag(if (isVoiceToolbarActive) "composer-btn-voice-send" else "composer-btn-stop"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when {
+                                    isVoiceToolbarActive && isVoiceFinishing -> {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            color = colors.monochromeCtaForeground,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
+                                    showStopAction -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(11.dp)
+                                                .clip(RoundedCornerShape(2.5.dp))
+                                                .background(colors.composerStopIcon),
+                                        )
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowUpward,
+                                            contentDescription = tr("Finish dictation and send", "完成语音并发送"),
+                                            tint = if (activeVoiceSend) colors.monochromeCtaForeground else colors.inkMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Persistent shared-anchor bottom toolbar (only shown when expanded)
+            if (isComposerExpanded) {
                 ComposerMorphingToolbar(
                     isVoiceActive = isVoiceToolbarActive,
                     isVoiceStarting = isVoiceStarting,
@@ -9636,14 +9837,14 @@ private fun ChatComposerCard(
                     micIconSizeDp = 19f,
                     primarySendTestTag = if (showStopAction) "composer-btn-stop" else "composer-btn-send",
                     idleSendBackground = when {
-                        canSendNow -> colors.accentPeriwinkle
+                        canSendNow -> colors.monochromeCtaBackground
                         showStopAction -> colors.composerStopBackground
-                        else -> colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.22f else 0.16f)
+                        else -> if (colors.isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.05f)
                     },
                     idleSendForeground = if (canSendNow) {
-                        colors.inkOnPrimaryCta
+                        colors.monochromeCtaForeground
                     } else {
-                        colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.80f else 0.85f)
+                        colors.inkMuted
                     },
                     sendContentDescription = when {
                         showSteerPrimaryIcon -> tr("Steer agent at next step", "下一步立即引导代理")
@@ -9677,6 +9878,8 @@ private fun ChatComposerCard(
                             onStop()
                         } else if (canSendNow) {
                             onSendWithStrategy(null)
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
                         }
                     },
                     onLongClickPrimarySend = {
@@ -9689,6 +9892,8 @@ private fun ChatComposerCard(
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             voiceController.finishRecordingAndSend {
                                 onSendWithStrategy(null)
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
                             }
                         }
                     },
@@ -9701,13 +9906,17 @@ private fun ChatComposerCard(
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (colors.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.04f),
+                                    )
+                                    .border(0.75.dp, colors.cardBorder, CircleShape)
                                     .clickable(enabled = !isVoiceToolbarActive) {
                                         keyboardController?.hide()
                                         focusManager.clearFocus()
                                         onOpenModelAndMode()
                                     }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                                     .testTag("composer-pill-model"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -9715,10 +9924,10 @@ private fun ChatComposerCard(
                                 Text(
                                     text = modelParts.name,
                                     style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 13.5.sp,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
                                     ),
-                                    color = colors.inkReading,
+                                    color = colors.inkLabel,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
@@ -9727,10 +9936,10 @@ private fun ChatComposerCard(
                                     Text(
                                         text = modelParts.effort,
                                         style = MaterialTheme.typography.labelMedium.copy(
-                                            fontSize = 13.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Normal,
                                         ),
-                                        color = colors.inkSecondary,
+                                        color = colors.inkMuted,
                                         maxLines = 1,
                                         softWrap = false,
                                     )
@@ -9739,7 +9948,7 @@ private fun ChatComposerCard(
                                     imageVector = Icons.Rounded.KeyboardArrowDown,
                                     contentDescription = tr("Select model", "选择模型"),
                                     tint = colors.inkSecondary,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
@@ -9792,33 +10001,13 @@ private fun ChatComposerCard(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = tr("Steer at next step", "下一步立即引导 (Steer)"),
-                                        color = colors.inkReading,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Bolt,
-                                        contentDescription = null,
-                                        tint = colors.accentPeriwinkle,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    sendStrategyMenuExpanded = false
-                                    onSendWithStrategy(MessageDeliveryStrategy.NEXT_INVOCATION)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
                                         text = tr("Queue after current turn", "排队等待本轮结束"),
                                         color = colors.inkReading,
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Schedule,
+                                        imageVector = Icons.Rounded.ArrowUpward,
                                         contentDescription = null,
                                         tint = colors.inkSecondary,
                                         modifier = Modifier.size(18.dp),
@@ -9827,6 +10016,53 @@ private fun ChatComposerCard(
                                 onClick = {
                                     sendStrategyMenuExpanded = false
                                     onSendWithStrategy(MessageDeliveryStrategy.WHEN_IDLE)
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr("Steer at next step", "下一步立即引导 (Steer)"),
+                                        color = colors.inkReading,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = colors.inkReading,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    sendStrategyMenuExpanded = false
+                                    onSendWithStrategy(MessageDeliveryStrategy.NEXT_INVOCATION)
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr("Stop & send now", "停止并立即发送"),
+                                        color = colors.statusError,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = null,
+                                        tint = colors.statusError,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    sendStrategyMenuExpanded = false
+                                    onStop()
+                                    onSendWithStrategy(MessageDeliveryStrategy.WHEN_IDLE)
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
                                 },
                             )
                         }

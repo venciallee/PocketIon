@@ -17,6 +17,7 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
     let arcFraction: CGFloat
     let startAngleDegrees: Double
     let duration: CFTimeInterval
+    var variableSweep: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -30,7 +31,8 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcWidth: arcWidth,
             arcFraction: arcFraction,
             startAngleDegrees: startAngleDegrees,
-            duration: duration
+            duration: duration,
+            variableSweep: variableSweep
         )
         return view
     }
@@ -45,7 +47,8 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcWidth: arcWidth,
             arcFraction: arcFraction,
             startAngleDegrees: startAngleDegrees,
-            duration: duration
+            duration: duration,
+            variableSweep: variableSweep
         )
     }
 
@@ -55,6 +58,7 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
         private var configuredSize: CGFloat = 0
         private var configuredStartRadians: Double = -.pi / 2
         private var configuredDuration: CFTimeInterval = 1.0
+        private var configuredVariableSweep: Bool = false
         private var currentTrackColor: UIColor?
         private var currentArcColor: UIColor = .label
         private var lastLaidOutBounds: CGRect = .zero
@@ -87,7 +91,8 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcWidth: CGFloat,
             arcFraction: CGFloat,
             startAngleDegrees: Double,
-            duration: CFTimeInterval
+            duration: CFTimeInterval,
+            variableSweep: Bool = false
         ) {
             let sizeChanged = configuredSize != size
             configuredSize = size
@@ -99,9 +104,12 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcLayer.strokeStart = 0
             arcLayer.strokeEnd = arcFraction
             let nextStartRadians = startAngleDegrees * .pi / 180.0
-            let timingChanged = configuredStartRadians != nextStartRadians || configuredDuration != duration
+            let timingChanged = configuredStartRadians != nextStartRadians
+                || configuredDuration != duration
+                || configuredVariableSweep != variableSweep
             configuredStartRadians = nextStartRadians
             configuredDuration = duration
+            configuredVariableSweep = variableSweep
             applyResolvedColors()
             if sizeChanged {
                 lastLaidOutBounds = .zero
@@ -110,6 +118,7 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             }
             if timingChanged && window != nil {
                 arcLayer.removeAnimation(forKey: "spin")
+                arcLayer.removeAnimation(forKey: "sweepMorph")
                 startSpinAnimationIfNeeded()
             }
         }
@@ -147,6 +156,7 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
                 startSpinAnimationIfNeeded()
             } else {
                 arcLayer.removeAnimation(forKey: "spin")
+                arcLayer.removeAnimation(forKey: "sweepMorph")
             }
         }
 
@@ -159,14 +169,26 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
         }
 
         private func startSpinAnimationIfNeeded() {
-            guard arcLayer.animation(forKey: "spin") == nil else { return }
-            let anim = CABasicAnimation(keyPath: "transform.rotation.z")
-            anim.fromValue = configuredStartRadians
-            anim.toValue = configuredStartRadians + (.pi * 2.0)
-            anim.duration = configuredDuration
-            anim.repeatCount = .infinity
-            anim.isRemovedOnCompletion = false
-            arcLayer.add(anim, forKey: "spin")
+            if arcLayer.animation(forKey: "spin") == nil {
+                let anim = CABasicAnimation(keyPath: "transform.rotation.z")
+                anim.fromValue = configuredStartRadians
+                anim.toValue = configuredStartRadians + (.pi * 2.0)
+                anim.duration = configuredDuration
+                anim.repeatCount = .infinity
+                anim.isRemovedOnCompletion = false
+                arcLayer.add(anim, forKey: "spin")
+            }
+            if configuredVariableSweep && arcLayer.animation(forKey: "sweepMorph") == nil {
+                let morph = CAKeyframeAnimation(keyPath: "strokeEnd")
+                morph.values = [0.14, 0.62, 0.14]
+                morph.keyTimes = [0.0, 0.5, 1.0]
+                let ease = CAMediaTimingFunction(controlPoints: 0.45, 0.05, 0.55, 0.95)
+                morph.timingFunctions = [ease, ease]
+                morph.duration = configuredDuration
+                morph.repeatCount = .infinity
+                morph.isRemovedOnCompletion = false
+                arcLayer.add(morph, forKey: "sweepMorph")
+            }
         }
     }
 }
@@ -310,13 +332,13 @@ public struct AntigravityFourDotLoadingView: View {
     }
 }
 
-/// Leading periwinkle running-arc indicator with live rotation when connected to Antigravity Desktop.
+/// Precision monochrome variable-length silver arc indicator (Pure Obsidian Monochrome).
 public struct AntigravityRunningArcIndicatorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var isAnimated: Bool
     public var size: CGFloat
 
-    public init(isAnimated: Bool = false, size: CGFloat = 15) {
+    public init(isAnimated: Bool = false, size: CGFloat = 14) {
         self.isAnimated = isAnimated
         self.size = size
     }
@@ -334,18 +356,19 @@ public struct AntigravityRunningArcIndicatorView: View {
         @State private var isSpinning: Bool = false
 
         var body: some View {
-            let trackWidth = max(1.6, size * (2.0 / 15.0))
-            let arcWidth = max(1.8, size * (2.2 / 15.0))
+            let trackWidth = max(1.3, size * (1.45 / 14.0))
+            let arcWidth = max(1.45, size * (1.55 / 14.0))
             #if canImport(UIKit) && os(iOS)
             CoreAnimationRotatingArcView(
                 size: size,
                 trackColor: AntigravityTheme.ringTrack,
                 trackWidth: trackWidth,
-                arcColor: AntigravityTheme.statusRunning,
+                arcColor: AntigravityTheme.inkReading.opacity(0.92),
                 arcWidth: arcWidth,
-                arcFraction: 0.32,
+                arcFraction: 0.34,
                 startAngleDegrees: -85.0,
-                duration: 1.33
+                duration: 1.35,
+                variableSweep: true
             )
             .frame(width: size, height: size)
             #else
@@ -354,13 +377,13 @@ public struct AntigravityRunningArcIndicatorView: View {
                     .stroke(AntigravityTheme.ringTrack, lineWidth: trackWidth)
                     .frame(width: size, height: size)
                 Circle()
-                    .trim(from: 0.0, to: 0.32)
+                    .trim(from: 0.0, to: 0.34)
                     .stroke(
-                        AntigravityTheme.statusRunning,
+                        AntigravityTheme.inkReading.opacity(0.92),
                         style: StrokeStyle(lineWidth: arcWidth, lineCap: .round)
                     )
                     .frame(width: size, height: size)
-                    .animation(.linear(duration: 1.33).repeatForever(autoreverses: false)) { content in
+                    .animation(.linear(duration: 1.35).repeatForever(autoreverses: false)) { content in
                         content.rotationEffect(.degrees(isSpinning ? 275.0 : -85.0))
                     }
             }
@@ -372,16 +395,16 @@ public struct AntigravityRunningArcIndicatorView: View {
     }
 
     private func arcRing(angleDegrees: Double) -> some View {
-        let trackWidth = max(1.6, size * (2.0 / 15.0))
-        let arcWidth = max(1.8, size * (2.2 / 15.0))
+        let trackWidth = max(1.3, size * (1.45 / 14.0))
+        let arcWidth = max(1.45, size * (1.55 / 14.0))
         return ZStack {
             Circle()
                 .stroke(AntigravityTheme.ringTrack, lineWidth: trackWidth)
                 .frame(width: size, height: size)
             Circle()
-                .trim(from: 0.0, to: 0.32)
+                .trim(from: 0.0, to: 0.34)
                 .stroke(
-                    AntigravityTheme.statusRunning,
+                    AntigravityTheme.inkReading.opacity(0.92),
                     style: StrokeStyle(lineWidth: arcWidth, lineCap: .round)
                 )
                 .frame(width: size, height: size)
@@ -543,11 +566,11 @@ public struct AntigravityWorkingIndicatorView: View {
 
     public var body: some View {
         let baseColor = colorScheme == .dark
-            ? Color(red: 0.49, green: 0.51, blue: 0.57)
-            : Color(red: 0.48, green: 0.50, blue: 0.56)
+            ? Color(red: 0.54, green: 0.55, blue: 0.58)
+            : Color(red: 0.44, green: 0.46, blue: 0.50)
         let highlightColor = colorScheme == .dark
-            ? Color(red: 0.95, green: 0.96, blue: 0.98)
-            : Color(red: 0.08, green: 0.09, blue: 0.14)
+            ? Color(red: 0.96, green: 0.96, blue: 0.97)
+            : Color(red: 0.04, green: 0.05, blue: 0.09)
         let effectiveAnimated = isAnimated && !reduceMotion
 
         HStack(spacing: 6) {
