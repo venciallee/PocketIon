@@ -28,8 +28,9 @@ public struct PocketIonWatchApp: App {
     }
 }
 
-/// Root navigation & sheet router hosting all 8 Apple Watch companion screens (`W01`..`W08`).
+/// Root navigation & sheet router hosting all Apple Watch v2 companion screens (`144`–`152` / `W01`..`W08`).
 public struct WatchRootContainerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable public var store: WatchAppStore
 
     public init(store: WatchAppStore) {
@@ -62,10 +63,15 @@ public struct WatchRootContainerView: View {
                     onStartVoiceConfirm: voiceConfirmAction,
                     onCancelVoiceCountdown: { store.cancelVoiceApprovalCountdown() }
                 )
+                .environment(\.watchOpenOnPhone) { @MainActor in
+                    store.openOnPhone(cascadeId: approval.cascadeId, target: .chat)
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             } else if store.isVoiceSheetPresented {
                 WatchVoiceInputView(store: store) {
                     store.dismissVoiceInput()
                 }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             } else {
                 NavigationStack(path: $store.navigationPath) {
                     WatchSessionsListView(store: store)
@@ -93,26 +99,23 @@ public struct WatchRootContainerView: View {
             }
 
             if let toast = store.statusToastMessage {
-                Text(toast)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(WatchTheme.inkPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(WatchTheme.elevatedButton.opacity(0.95))
-                    )
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .accessibilityIdentifier("watch.toast.banner")
+                WatchToastBanner(toast)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .background(WatchTheme.canvas.ignoresSafeArea())
-        .animation(.easeInOut(duration: 0.2), value: store.statusToastMessage)
+        .watchBackdrop()
+        .animation(
+            WatchMotion.adaptive(WatchMotion.sheetSpring, reduceMotion: reduceMotion),
+            value: store.statusToastMessage
+        )
+        .animation(
+            WatchMotion.adaptive(WatchMotion.sheetSpring, reduceMotion: reduceMotion),
+            value: store.activeApprovalSheet?.id
+        )
+        .animation(
+            WatchMotion.adaptive(WatchMotion.sheetSpring, reduceMotion: reduceMotion),
+            value: store.isVoiceSheetPresented
+        )
     }
 
     private func popNavigation() {
