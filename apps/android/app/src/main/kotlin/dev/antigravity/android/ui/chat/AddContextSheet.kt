@@ -314,7 +314,7 @@ fun AddContextSheetScreen(
                                         modifier = Modifier
                                             .size(6.dp)
                                             .clip(CircleShape)
-                                            .background(colors.statusSuccess),
+                                            .background(colors.statusDone),
                                     )
                                     Text(
                                         text = hostName,
@@ -431,7 +431,7 @@ fun AddContextSheetScreen(
                     if (!coordinator.isVerificationMode) {
                         AddContextMenuRow(
                             icon = Icons.Rounded.Public,
-                            tint = colors.statusSuccess,
+                            tint = colors.statusDone,
                             label = tr("Browser", "浏览器"),
                             showsChevron = false,
                             trailingPill = if (isBrowserWorkflowAttached) {
@@ -439,7 +439,7 @@ fun AddContextSheetScreen(
                             } else {
                                 "+ /browser"
                             },
-                            trailingPillAccent = if (isBrowserWorkflowAttached) colors.statusSuccess else null,
+                            trailingPillAccent = if (isBrowserWorkflowAttached) colors.statusDone else null,
                             onClick = {
                                 if (onActivateBrowserWorkflow != null) {
                                     onActivateBrowserWorkflow()

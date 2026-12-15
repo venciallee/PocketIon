@@ -475,7 +475,7 @@ public struct AddContextSheetView: View {
                             Spacer(minLength: 8)
                             HStack(spacing: 5) {
                                 Circle()
-                                    .fill(AntigravityTheme.statusSuccess)
+                                    .fill(AntigravityTheme.statusDone)
                                     .frame(width: 6.5, height: 6.5)
                                 Text(hostDisplayName)
                                     .font(.system(size: 11.5, weight: .medium))
@@ -589,11 +589,11 @@ public struct AddContextSheetView: View {
 
                         liveMenuActionRow(
                             icon: "globe",
-                            tint: AntigravityTheme.statusSuccess,
+                            tint: AntigravityTheme.statusDone,
                             title: lang.t("Browser", "浏览器"),
                             subtitle: lang.t("Run with /browser workflow agent", "附加 /browser 浏览器代理"),
                             trailingPill: isBrowserAttached ? lang.t("✓ Attached", "✓ 已附加") : "+ /browser",
-                            trailingPillAccent: isBrowserAttached ? AntigravityTheme.statusSuccess : nil,
+                            trailingPillAccent: isBrowserAttached ? AntigravityTheme.statusDone : nil,
                             showsChevron: false,
                             testId: "ctx-menu-browser"
                         ) {
