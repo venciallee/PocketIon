@@ -14494,12 +14494,19 @@ public class AntigravityKmpRpcClient(
                     }
                 val authoritative = resolvedId?.let { cachedLocalProjectsByHostAndId["$hostKey|${it.lowercase()}"] }
                 val updated = if (authoritative != null) {
+                    val resolvedBranch = ws.activeBranch.ifBlank { authoritative.activeBranch.ifBlank { "main" } }
+                    val resolvedWorktrees = if (ws.activeBranch.isBlank() && (ws.worktrees.isEmpty() || ws.worktrees == listOf("main"))) {
+                        listOf(resolvedBranch)
+                    } else {
+                        ws.worktrees
+                    }
                     ws.copy(
                         workspaceUri = authoritative.workspaceUri.ifBlank { ws.workspaceUri },
                         displayName = authoritative.name.takeIf {
                             it.isNotBlank() && !AntigravityCloudDetector.isNoProjectSlug(it)
                         } ?: ws.displayName,
-                        activeBranch = ws.activeBranch.ifBlank { authoritative.activeBranch.ifBlank { "main" } },
+                        activeBranch = resolvedBranch,
+                        worktrees = resolvedWorktrees,
                         localProjectId = authoritative.id,
                     )
                 } else if (resolvedId != null && ws.localProjectId.isNullOrBlank()) {

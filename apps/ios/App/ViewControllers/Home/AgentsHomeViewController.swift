@@ -859,7 +859,8 @@ private struct HomeComposerProjectSelectorBarView: View {
     @Bindable var store: AntigravitySessionStore
     var onOpenNewProject: () -> Void
 
-    @State private var selectedBranchOption: String = "Repo default"
+    @State private var selectedBranchOverride: String?
+    @State private var branchOverrideProjectId: String?
     @State private var deferredProjectSelectTask: Task<Void, Never>?
     @State private var deferredBranchSelectTask: Task<Void, Never>?
 
@@ -894,10 +895,19 @@ private struct HomeComposerProjectSelectorBarView: View {
 
     private func localizedBranchOptionLabel(_ raw: String) -> String {
         switch raw {
-        case "Repo default": return lang.t("Repo default", "仓库默认")
-        case "New worktree": return lang.t("New worktree", "新建 Worktree")
+        case ProjectWorkspace.newWorktreeOptionKey: return lang.t("New worktree", "新建 Worktree")
         default: return raw
         }
+    }
+
+    private func resolvedBranchOption(for project: ProjectWorkspace) -> String {
+        let options = project.selectableBranchOptions
+        if branchOverrideProjectId == project.id,
+           let override = selectedBranchOverride,
+           options.contains(override) {
+            return override
+        }
+        return project.defaultBranchName
     }
 
     private var selectableProjects: [ProjectWorkspace] {
@@ -1008,17 +1018,21 @@ private struct HomeComposerProjectSelectorBarView: View {
         }
     }
 
-    private func selectBranchOptionAfterMenuCollapse(_ option: String) {
-        guard selectedBranchOption != option else { return }
+    private func selectBranchOptionAfterMenuCollapse(_ option: String, project: ProjectWorkspace) {
+        guard resolvedBranchOption(for: project) != option else { return }
+        let nextOverride: String? = (option == project.defaultBranchName) ? nil : option
+        let targetProjectId = project.id
         deferredBranchSelectTask?.cancel()
         if store.isVerificationMode {
-            selectedBranchOption = option
+            branchOverrideProjectId = nextOverride == nil ? nil : targetProjectId
+            selectedBranchOverride = nextOverride
             return
         }
         deferredBranchSelectTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled else { return }
-            selectedBranchOption = option
+            branchOverrideProjectId = nextOverride == nil ? nil : targetProjectId
+            selectedBranchOverride = nextOverride
         }
     }
 
@@ -1139,13 +1153,15 @@ private struct HomeComposerProjectSelectorBarView: View {
             .accessibilityValue(isCloud ? "cloud" : "local")
             .accessibilityIdentifier("home-project-selector")
 
-            if selectedProject != nil {
+            if let activeProject = selectedProject {
+                let branchOptions = activeProject.selectableBranchOptions
+                let currentBranchOption = resolvedBranchOption(for: activeProject)
                 Menu {
-                    ForEach(["Repo default", "main", "New worktree"], id: \.self) { opt in
+                    ForEach(branchOptions, id: \.self) { opt in
                         Button {
-                            selectBranchOptionAfterMenuCollapse(opt)
+                            selectBranchOptionAfterMenuCollapse(opt, project: activeProject)
                         } label: {
-                            if opt == selectedBranchOption {
+                            if opt == currentBranchOption {
                                 Label(localizedBranchOptionLabel(opt), systemImage: "checkmark")
                             } else {
                                 Text(localizedBranchOptionLabel(opt))
@@ -1157,7 +1173,7 @@ private struct HomeComposerProjectSelectorBarView: View {
                         Image(systemName: "arrow.triangle.branch")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.textSecondary)
-                        Text(localizedBranchOptionLabel(selectedBranchOption))
+                        Text(localizedBranchOptionLabel(currentBranchOption))
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(AntigravityTheme.textBody)
                             .lineLimit(1)

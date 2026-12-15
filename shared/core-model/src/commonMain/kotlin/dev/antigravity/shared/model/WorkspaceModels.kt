@@ -810,13 +810,36 @@ public data class ProjectWorkspace(
     public val runtime: ProjectRuntimeTarget = ProjectRuntimeTarget.MAC_BOOK_PRO,
     public val hostName: String = "Desktop",
     public val activeBranch: String = "main",
-    public val worktrees: List<String> = listOf("main"),
+    public val worktrees: List<String> = listOf(activeBranch.trim().ifEmpty { "main" }),
     public val isExpandedInHome: Boolean = true,
     public val rulesAndSkillsCount: Int = 4,
     public val cloudProjectId: String? = null,
     public val localProjectId: String? = null,
     public val originInstanceUuid: String? = null,
 ) {
+    public companion object {
+        public const val NEW_WORKTREE_OPTION: String = "New worktree"
+    }
+
+    public val defaultBranchName: String
+        get() = activeBranch.trim().takeIf { it.isNotEmpty() }
+            ?: worktrees.firstNotNullOfOrNull { it.trim().takeIf(String::isNotEmpty) }
+            ?: "main"
+
+    public val selectableBranchOptions: List<String>
+        get() {
+            val ordered = linkedSetOf<String>()
+            ordered.add(defaultBranchName)
+            for (branch in worktrees) {
+                val cleaned = branch.trim()
+                if (cleaned.isNotEmpty() && cleaned != "Repo default") {
+                    ordered.add(cleaned)
+                }
+            }
+            ordered.add(NEW_WORKTREE_OPTION)
+            return ordered.toList()
+        }
+
     public val isNoProject: Boolean
         get() = AntigravityCloudDetector.isNoProjectSlug(name) ||
             AntigravityCloudDetector.isNoProjectSlug(id) ||
@@ -1414,7 +1437,7 @@ public data class WorkspaceInfo(
     public val workspaceUri: String,
     public val displayName: String,
     public val activeBranch: String = "main",
-    public val worktrees: List<String> = listOf("main"),
+    public val worktrees: List<String> = listOf(activeBranch.trim().ifEmpty { "main" }),
     public val activeCascadeCount: Int = 0,
     public val indexedFiles: List<String> = emptyList(),
     public val isCloud: Boolean = AntigravityCloudDetector.isCloudWorkspaceUri(workspaceUri),

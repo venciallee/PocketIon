@@ -441,7 +441,7 @@ def render_scene_html(state_id: str, selectors: list, rpc_port: int = 0) -> str:
                     {ICONS['folder']}<span>ledger-svc</span>{ICONS['chev_down']}
                   </button>
                   <button data-testid="composer-branch-pill" style="display:inline-flex; align-items:center; gap:6px; font-size:13.5px; color:#D5D8E2; cursor:pointer;">
-                    <span>Repo default</span>{ICONS['chev_down']}
+                    <span>main</span>{ICONS['chev_down']}
                   </button>
                 </div>
               </div>

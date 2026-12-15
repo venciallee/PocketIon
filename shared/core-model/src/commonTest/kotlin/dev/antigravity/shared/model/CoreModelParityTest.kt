@@ -891,4 +891,60 @@ class CoreModelParityTest {
         assertEquals(EvidenceRowPosition.MIDDLE, midEvRow.position)
         assertEquals(EvidenceRowPosition.LAST, lastEvRow.position)
     }
+
+    @Test
+    fun testProjectWorkspaceDefaultBranchAndSelectableOptionsExcludeRepoDefault() {
+        val mainRepo = ProjectWorkspace(
+            id = "demo-main",
+            name = "demo-main",
+            pathDisplay = "~/code/demo-main",
+            workspaceUri = "file:///Users/dev/code/demo-main",
+            activeBranch = "main",
+        )
+        assertEquals("main", mainRepo.defaultBranchName)
+        assertEquals(listOf("main"), mainRepo.worktrees)
+        assertEquals(listOf("main", ProjectWorkspace.NEW_WORKTREE_OPTION), mainRepo.selectableBranchOptions)
+
+        val developRepo = ProjectWorkspace(
+            id = "demo-develop",
+            name = "demo-develop",
+            pathDisplay = "~/code/demo-develop",
+            workspaceUri = "file:///Users/dev/code/demo-develop",
+            activeBranch = "develop",
+        )
+        assertEquals("develop", developRepo.defaultBranchName)
+        assertEquals(listOf("develop"), developRepo.worktrees)
+        assertEquals(listOf("develop", ProjectWorkspace.NEW_WORKTREE_OPTION), developRepo.selectableBranchOptions)
+
+        val multiWorktreeRepo = ProjectWorkspace(
+            id = "demo-wt",
+            name = "demo-wt",
+            pathDisplay = "~/code/demo-wt",
+            workspaceUri = "file:///Users/dev/code/demo-wt",
+            activeBranch = "main",
+            worktrees = listOf("Repo default", "main", "feat/sync", "feat/sync"),
+        )
+        assertEquals(
+            listOf("main", "feat/sync", ProjectWorkspace.NEW_WORKTREE_OPTION),
+            multiWorktreeRepo.selectableBranchOptions,
+        )
+
+        val emptyBranchFallback = ProjectWorkspace(
+            id = "demo-empty",
+            name = "demo-empty",
+            pathDisplay = "~/code/demo-empty",
+            workspaceUri = "file:///Users/dev/code/demo-empty",
+            activeBranch = "  ",
+            worktrees = listOf("master"),
+        )
+        assertEquals("master", emptyBranchFallback.defaultBranchName)
+        assertEquals(listOf("master", ProjectWorkspace.NEW_WORKTREE_OPTION), emptyBranchFallback.selectableBranchOptions)
+
+        val wsInfo = WorkspaceInfo(
+            workspaceUri = "file:///Users/dev/code/demo-develop",
+            displayName = "demo-develop",
+            activeBranch = "develop",
+        )
+        assertEquals(listOf("develop"), wsInfo.worktrees)
+    }
 }

@@ -1151,6 +1151,8 @@ public struct ProjectWorkspace: Codable, Sendable, Equatable, Identifiable {
     public var localProjectId: String?
     public var originInstanceUuid: String?
 
+    public static let newWorktreeOptionKey = "New worktree"
+
     public init(
         id: String,
         name: String,
@@ -1159,7 +1161,7 @@ public struct ProjectWorkspace: Codable, Sendable, Equatable, Identifiable {
         runtime: ProjectRuntimeTarget = .macBookPro,
         hostName: String = "Desktop",
         activeBranch: String = "main",
-        worktrees: [String] = ["main"],
+        worktrees: [String]? = nil,
         isExpandedInHome: Bool = true,
         rulesAndSkillsCount: Int = 4,
         cloudProjectId: String? = nil,
@@ -1173,12 +1175,40 @@ public struct ProjectWorkspace: Codable, Sendable, Equatable, Identifiable {
         self.runtime = runtime
         self.hostName = hostName
         self.activeBranch = activeBranch
-        self.worktrees = worktrees
+        let trimmedBranch = activeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.worktrees = worktrees ?? [trimmedBranch.isEmpty ? "main" : trimmedBranch]
         self.isExpandedInHome = isExpandedInHome
         self.rulesAndSkillsCount = rulesAndSkillsCount
         self.cloudProjectId = cloudProjectId
         self.localProjectId = localProjectId
         self.originInstanceUuid = originInstanceUuid
+    }
+
+    public var defaultBranchName: String {
+        let active = activeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !active.isEmpty { return active }
+        if let firstWorktree = worktrees
+            .map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { !$0.isEmpty }) {
+            return firstWorktree
+        }
+        return "main"
+    }
+
+    public var selectableBranchOptions: [String] {
+        var ordered: [String] = []
+        var seen = Set<String>()
+        func appendUnique(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "Repo default", seen.insert(trimmed).inserted else { return }
+            ordered.append(trimmed)
+        }
+        appendUnique(defaultBranchName)
+        for branch in worktrees {
+            appendUnique(branch)
+        }
+        appendUnique(Self.newWorktreeOptionKey)
+        return ordered
     }
 
     public var isNoProject: Bool {
@@ -1893,7 +1923,7 @@ public struct WorkspaceInfo: Codable, Sendable, Equatable, Identifiable {
         workspaceUri: String,
         displayName: String,
         activeBranch: String = "main",
-        worktrees: [String] = ["main"],
+        worktrees: [String]? = nil,
         activeCascadeCount: Int = 0,
         indexedFiles: [String] = [],
         isCloud: Bool? = nil,
@@ -1904,7 +1934,8 @@ public struct WorkspaceInfo: Codable, Sendable, Equatable, Identifiable {
         self.workspaceUri = workspaceUri
         self.displayName = displayName
         self.activeBranch = activeBranch
-        self.worktrees = worktrees
+        let trimmedBranch = activeBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.worktrees = worktrees ?? [trimmedBranch.isEmpty ? "main" : trimmedBranch]
         self.activeCascadeCount = activeCascadeCount
         self.indexedFiles = indexedFiles
         self.isCloud = isCloud ?? AntigravityCloudDetector.isCloudWorkspaceURI(workspaceUri)
@@ -1931,8 +1962,11 @@ public struct WorkspaceInfo: Codable, Sendable, Equatable, Identifiable {
         let uri = try container.decode(String.self, forKey: .workspaceUri)
         self.workspaceUri = uri
         self.displayName = try container.decode(String.self, forKey: .displayName)
-        self.activeBranch = try container.decodeIfPresent(String.self, forKey: .activeBranch) ?? "main"
-        self.worktrees = try container.decodeIfPresent([String].self, forKey: .worktrees) ?? ["main"]
+        let decodedBranch = try container.decodeIfPresent(String.self, forKey: .activeBranch) ?? "main"
+        let trimmedBranch = decodedBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.activeBranch = decodedBranch
+        self.worktrees = try container.decodeIfPresent([String].self, forKey: .worktrees)
+            ?? [trimmedBranch.isEmpty ? "main" : trimmedBranch]
         self.activeCascadeCount = try container.decodeIfPresent(Int.self, forKey: .activeCascadeCount) ?? 0
         self.indexedFiles = try container.decodeIfPresent([String].self, forKey: .indexedFiles) ?? []
         self.isCloud = try container.decodeIfPresent(Bool.self, forKey: .isCloud)

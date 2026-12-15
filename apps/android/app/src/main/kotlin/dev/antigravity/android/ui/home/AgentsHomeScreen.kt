@@ -287,7 +287,8 @@ fun AgentsHomeScreen(
             coordinator.chatStore.setHomeDraftInputText(updated)
         }
     }
-    var selectedBranchLabel by rememberSaveable { mutableStateOf("Repo default") }
+    var selectedBranchOverride by rememberSaveable { mutableStateOf<String?>(null) }
+    var branchOverrideProjectId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val hostScope = connectionState.selectedHostScope
     val pairedLocalHosts = remember(connectionState.knownHosts) {
@@ -619,7 +620,12 @@ fun AgentsHomeScreen(
             cloudProjectId = selectedProject?.cloudProjectId,
             originInstanceUuid = targetOriginUuid,
             originHostName = targetOriginHostName,
-            branchName = selectedProject?.activeBranch,
+            branchName = selectedProject?.let { project ->
+                val options = project.selectableBranchOptions
+                val candidate = if (branchOverrideProjectId == project.id) selectedBranchOverride else null
+                val resolved = if (candidate != null && candidate in options) candidate else project.defaultBranchName
+                resolved.takeUnless { it == ProjectWorkspace.NEW_WORKTREE_OPTION } ?: project.defaultBranchName
+            },
             localProjectId = if (isSelectedProjectCloud) null else selectedProject?.localProjectId,
         )
         updateHomeDraft("")
@@ -1654,10 +1660,14 @@ fun AgentsHomeScreen(
                                 exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.96f, animationSpec = tween(150)),
                             ) {
                                 Box {
-                                    val localizedBranchLabel = when (selectedBranchLabel) {
-                                        "Repo default" -> tr("Repo default", "仓库默认")
-                                        "New worktree" -> tr("New worktree", "新建工作树")
-                                        else -> selectedBranchLabel
+                                    val branchOptions = selectedProject?.selectableBranchOptions.orEmpty()
+                                    val effectiveBranchOption = selectedProject?.let { project ->
+                                        val candidate = if (branchOverrideProjectId == project.id) selectedBranchOverride else null
+                                        if (candidate != null && candidate in branchOptions) candidate else project.defaultBranchName
+                                    } ?: "main"
+                                    val localizedBranchLabel = when (effectiveBranchOption) {
+                                        ProjectWorkspace.NEW_WORKTREE_OPTION -> tr("New worktree", "新建工作树")
+                                        else -> effectiveBranchOption
                                     }
                                     Row(
                                         modifier = Modifier
@@ -1694,17 +1704,34 @@ fun AgentsHomeScreen(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                         shape = RoundedCornerShape(16.dp),
                                     ) {
-                                        listOf(
-                                            "Repo default" to tr("Repo default", "仓库默认"),
-                                            "main" to "main",
-                                            "New worktree" to tr("New worktree", "新建工作树"),
-                                        ).forEach { (branchKey, branchDisplay) ->
+                                        branchOptions.forEach { branchKey ->
+                                            val branchDisplay = if (branchKey == ProjectWorkspace.NEW_WORKTREE_OPTION) {
+                                                tr("New worktree", "新建工作树")
+                                            } else {
+                                                branchKey
+                                            }
                                             DropdownMenuItem(
                                                 text = { Text(branchDisplay, color = colors.inkReading) },
+                                                trailingIcon = {
+                                                    if (branchKey == effectiveBranchOption) {
+                                                        Icon(
+                                                            Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = colors.accentPeriwinkle,
+                                                        )
+                                                    }
+                                                },
                                                 onClick = {
                                                     branchMenuExpanded = false
-                                                    selectedBranchLabel = branchKey
+                                                    if (selectedProject != null && branchKey == selectedProject.defaultBranchName) {
+                                                        selectedBranchOverride = null
+                                                        branchOverrideProjectId = null
+                                                    } else {
+                                                        selectedBranchOverride = branchKey
+                                                        branchOverrideProjectId = selectedProject?.id
+                                                    }
                                                 },
+                                                modifier = Modifier.testTag("home-branch-option-$branchKey"),
                                             )
                                         }
                                     }
