@@ -2,15 +2,10 @@ package dev.antigravity.android.core.ui.components
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -18,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
@@ -41,12 +35,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AndroidDesignLanguage
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
  * Pure geometry and motion helpers for [AntigravityPullToRefreshIndicator],
@@ -88,14 +80,16 @@ object AntigravityPullToRefreshMetrics {
 }
 
 /**
- * Version-adaptive Android pull-to-refresh indicator aligned with the OS design language:
+ * Version-adaptive Android pull-to-refresh indicator aligned with Board 154 (unified brand ring,
+ * scrubbed by pull distance) and `v2-ds-standard` M3 Expressive springs:
  * - **Android 16+ (API 36+ · Material 3 Expressive)**: Expressive spring physics with subtle
  *   threshold bounce, soft squircle-to-circle container morphing, tinted tonal container, and
- *   dynamic breathing-sweep rotating arc.
- * - **Android 12–15 (API 31–35 · Material 3 / Material You)**: Circular M3 tonal surface
- *   (`surfaceContainerHigh`), crisp hairline border, standard spring settling, and smooth arc.
+ *   Board 154 breathing-sweep rotating brand ring.
+ * - **Android 12–15 (API 31–35 · Material 3 / Material You)**: Circular M3 tonal surface,
+ *   crisp hairline border, standard spring settling, and smooth brand ring.
  * - **Android 10–11 (API 29–30 · Material 2 Fallback)**: Elevated circular container with crisp
- *   border, conservative shadow, and non-oscillating motion.
+ *   border, zero blur, and non-oscillating motion.
+ * - **Reduce Motion**: Stops rotation and pulses opacity cleanly without bounce.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,8 +100,13 @@ fun AntigravityPullToRefreshIndicator(
     animated: Boolean = true,
     threshold: Dp = PullToRefreshDefaults.PositionalThreshold,
 ) {
-    val colors = LocalAntigravityColors.current
-    val profile = LocalAntigravityDesignProfile.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val profile = style.profile
+    val spacing = style.spacing
+    val metrics = style.metrics
+    val radii = style.radii
+    val reducedMotion = style.reducedMotion
     val view = LocalView.current
     val density = LocalDensity.current
 
@@ -116,10 +115,9 @@ fun AntigravityPullToRefreshIndicator(
     if (!isVisible) return
 
     val isExpressive = profile.designLanguage == AndroidDesignLanguage.ANDROID_16_EXPRESSIVE
-    val isMaterialYou = profile.designLanguage == AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU
     val isThresholdReached = isRefreshing || rawFraction >= 1f
+    val allowMotion = animated && !reducedMotion
 
-    // Fire a single tactile detent when the user pulls past the refresh threshold.
     var hasFiredThresholdHaptic by remember { mutableStateOf(false) }
     LaunchedEffect(rawFraction >= 1f, isRefreshing, rawFraction <= 0.05f) {
         if (!isRefreshing && rawFraction >= 1f && !hasFiredThresholdHaptic) {
@@ -131,93 +129,75 @@ fun AntigravityPullToRefreshIndicator(
     }
 
     val containerSize = when (profile.designLanguage) {
-        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> 44.dp
-        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> 42.dp
-        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> 40.dp
+        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> metrics.glassCircleButtonSize
+        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> metrics.androidIconBoxSize + spacing.s2
+        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> metrics.androidIconBoxSize
     }
 
-    val targetScale = AntigravityPullToRefreshMetrics.indicatorScale(
-        distanceFraction = rawFraction,
-        isRefreshing = isRefreshing,
-        isExpressive = isExpressive,
-    )
+    val targetScale = if (reducedMotion) {
+        1f
+    } else {
+        AntigravityPullToRefreshMetrics.indicatorScale(
+            distanceFraction = rawFraction,
+            isRefreshing = isRefreshing,
+            isExpressive = isExpressive,
+        )
+    }
     val animatedScale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = if (isExpressive) {
-            spring(dampingRatio = 0.72f, stiffness = 380f)
-        } else if (isMaterialYou) {
-            spring(dampingRatio = 0.90f, stiffness = 420f)
-        } else {
-            tween(durationMillis = 150)
-        },
+        animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = reducedMotion),
         label = "pullRefreshScale",
     )
 
-    // Expressive M3 shape morph: soft squircle (16dp) while pulling -> full circle (22dp) when refreshing.
     val cornerRadius by animateDpAsState(
         targetValue = when {
-            isExpressive && !isRefreshing && rawFraction < 1f -> 15.dp
+            isExpressive && !reducedMotion && !isRefreshing && rawFraction < 1f -> radii.lg16
             else -> containerSize / 2
         },
-        animationSpec = if (isExpressive) {
-            spring(dampingRatio = 0.76f, stiffness = 400f)
-        } else {
-            tween(durationMillis = 140)
-        },
+        animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = reducedMotion),
         label = "pullRefreshCornerRadius",
     )
     val shape = if (isExpressive) RoundedCornerShape(cornerRadius) else CircleShape
 
-    val baseContainerColor = when (profile.designLanguage) {
-        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE,
-        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> MaterialTheme.colorScheme.surfaceContainerHigh
-        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> colors.surfaceElevated
-    }
+    val baseContainerColor = colors.surfacePopover
     val targetContainerColor = if (isExpressive && isThresholdReached) {
-        colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.16f else 0.12f)
+        colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.12f)
             .compositeOver(baseContainerColor)
     } else {
         baseContainerColor
     }
     val containerColor by animateColorAsState(
         targetValue = targetContainerColor,
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
         label = "pullRefreshContainerColor",
     )
 
     val borderColor by animateColorAsState(
         targetValue = if (isThresholdReached) {
-            colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.42f else 0.34f)
-        } else if (colors.isDark) {
-            Color.White.copy(alpha = 0.12f)
+            colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.42f else 0.34f)
         } else {
-            Color.Black.copy(alpha = 0.08f)
+            colors.cardBorder
         },
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
         label = "pullRefreshBorderColor",
     )
 
     val arcColor by animateColorAsState(
-        targetValue = if (isThresholdReached) colors.accentPeriwinkle else colors.inkSecondary,
-        animationSpec = tween(durationMillis = 140),
+        targetValue = if (isThresholdReached) colors.brandRingStroke else colors.inkSecondary,
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
         label = "pullRefreshArcColor",
     )
 
-    val tonalElevation = when (profile.designLanguage) {
-        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> 4.dp
-        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> 3.dp
-        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> 0.dp
-    }
     val shadowElevation = when (profile.designLanguage) {
-        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> if (colors.isDark) 4.dp else 3.dp
-        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> if (colors.isDark) 3.dp else 2.dp
-        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> 4.dp
+        AndroidDesignLanguage.ANDROID_16_EXPRESSIVE -> spacing.s4
+        AndroidDesignLanguage.ANDROID_12_MATERIAL_YOU -> spacing.s2
+        AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> spacing.s4
     }
 
     val effectiveAlpha = AntigravityPullToRefreshMetrics.indicatorAlpha(rawFraction, isRefreshing)
     val thresholdPx = with(density) { threshold.toPx() }
     val sizePx = with(density) { containerSize.toPx() }
-    val topMarginPx = with(density) { 12.dp.toPx() }
+    val topMarginPx = with(density) { spacing.s12.toPx() }
     val effectiveFraction = if (isRefreshing) 1f else rawFraction.coerceIn(0f, 1.25f)
     val translationYPx = (effectiveFraction * thresholdPx - sizePx * 0.5f).coerceAtLeast(topMarginPx * effectiveFraction)
 
@@ -239,32 +219,27 @@ fun AntigravityPullToRefreshIndicator(
             .semantics { contentDescription = description },
         shape = shape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = tonalElevation,
+        border = BorderStroke(metrics.dividerThickness, borderColor),
+        tonalElevation = 0.dp,
         shadowElevation = shadowElevation,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (isRefreshing && animated) {
+            if (isRefreshing) {
                 ExpressiveRefreshingArc(
-                    arcColor = colors.accentPeriwinkle,
-                    trackColor = colors.ringTrack,
-                    isExpressive = isExpressive,
+                    arcColor = colors.brandRingStroke,
+                    trackColor = colors.brandRingTrack,
+                    animated = allowMotion,
+                    reducedMotion = reducedMotion,
                 )
             } else {
-                val sweep = if (isRefreshing) {
-                    245f
-                } else {
-                    AntigravityPullToRefreshMetrics.pullArcSweepDegrees(rawFraction)
-                }
-                val startAngle = if (isRefreshing) {
-                    -90f
-                } else {
-                    AntigravityPullToRefreshMetrics.pullStartAngleDegrees(rawFraction)
-                }
-                Canvas(modifier = Modifier.size(19.dp)) {
-                    val strokeWidth = 2.2.dp.toPx()
+                val sweep = AntigravityPullToRefreshMetrics.pullArcSweepDegrees(rawFraction)
+                val startAngle = AntigravityPullToRefreshMetrics.pullStartAngleDegrees(rawFraction)
+                val ringSize = style.iconSizes.toolbar
+                val ringStroke = style.iconSizes.strokeWidth
+                Canvas(modifier = Modifier.size(ringSize)) {
+                    val strokeWidth = ringStroke.toPx()
                     val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                    drawCircle(color = colors.ringTrack, style = stroke)
+                    drawCircle(color = colors.brandRingTrack, style = stroke)
                     drawArc(
                         color = arcColor,
                         startAngle = startAngle,
@@ -282,49 +257,65 @@ fun AntigravityPullToRefreshIndicator(
 private fun ExpressiveRefreshingArc(
     arcColor: Color,
     trackColor: Color,
-    isExpressive: Boolean,
+    animated: Boolean,
+    reducedMotion: Boolean,
 ) {
-    val transition = rememberInfiniteTransition(label = "antigravityPullRefreshSpin")
-    val rotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (isExpressive) 900 else 1050,
-                easing = LinearEasing,
-            ),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pullRefreshRotation",
-    )
-    val sweepPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (isExpressive) 1400 else 1600,
-                easing = LinearEasing,
-            ),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pullRefreshSweepBreath",
-    )
+    val style = LocalPocketIonStyle.current
+    val ringSize = style.iconSizes.toolbar
+    val ringStroke = style.iconSizes.strokeWidth
 
-    Canvas(modifier = Modifier.size(19.dp)) {
-        val strokeWidth = 2.2.dp.toPx()
-        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-        val breath = 0.5f + 0.5f * sin(sweepPhase)
-        val minSweep = if (isExpressive) 54f else 90f
-        val maxSweep = if (isExpressive) 260f else 245f
-        val sweep = minSweep + (maxSweep - minSweep) * breath
-
-        drawCircle(color = trackColor, style = stroke)
-        drawArc(
-            color = arcColor,
-            startAngle = rotation - 90f,
-            sweepAngle = sweep,
-            useCenter = false,
-            style = stroke,
+    if (animated) {
+        val transition = rememberInfiniteTransition(label = "antigravityPullRefreshSpin")
+        val rotation by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = AntigravityMotion.Loading.ringRotateSpec(),
+            label = "pullRefreshRotation",
         )
+        val arcFraction by transition.animateFloat(
+            initialValue = AntigravityMotion.Loading.RING_ARC_MIN_FRACTION,
+            targetValue = AntigravityMotion.Loading.RING_ARC_MAX_FRACTION,
+            animationSpec = AntigravityMotion.Loading.ringArcBreatheSpec(),
+            label = "pullRefreshSweepBreath",
+        )
+
+        Canvas(modifier = Modifier.size(ringSize)) {
+            val strokeWidth = ringStroke.toPx()
+            val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            val sweep = (arcFraction * 360f).coerceIn(30f, 240f)
+            drawCircle(color = trackColor, style = stroke)
+            drawArc(
+                color = arcColor,
+                startAngle = rotation - 90f,
+                sweepAngle = sweep,
+                useCenter = false,
+                style = stroke,
+            )
+        }
+    } else {
+        val pulseAlpha = if (reducedMotion) {
+            val transition = rememberInfiniteTransition(label = "antigravityPullRefreshPulse")
+            val value by transition.animateFloat(
+                initialValue = AntigravityMotion.Loading.SEGMENT_PULSE_MIN_ALPHA,
+                targetValue = AntigravityMotion.Loading.SEGMENT_PULSE_MAX_ALPHA,
+                animationSpec = AntigravityMotion.Loading.activeSegmentPulseSpec(),
+                label = "pullRefreshPulseAlpha",
+            )
+            value
+        } else {
+            1f
+        }
+        Canvas(modifier = Modifier.size(ringSize)) {
+            val strokeWidth = ringStroke.toPx()
+            val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            drawCircle(color = trackColor, style = stroke)
+            drawArc(
+                color = arcColor.copy(alpha = pulseAlpha),
+                startAngle = -90f,
+                sweepAngle = 210f,
+                useCenter = false,
+                style = stroke,
+            )
+        }
     }
 }
