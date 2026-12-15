@@ -351,19 +351,59 @@ public final class NetworkPathObserver: NetworkReachabilityMonitoring, @unchecke
         #endif
     }
 
-    #if canImport(Network)
-    private static func mapPath(_ path: NWPath) -> NetworkReachabilityStatus {
-        guard path.status == .satisfied else {
+    internal static func mapPathComponents(
+        isSatisfied: Bool,
+        usesWifi: Bool,
+        usesCellular: Bool,
+        usesWired: Bool,
+        usesLoopback: Bool,
+        usesOther: Bool,
+        otherInterfaceNames: [String] = [],
+        isExpensive: Bool,
+        isConstrained: Bool
+    ) -> NetworkReachabilityStatus {
+        guard isSatisfied else {
             return .unsatisfied
         }
         var interfaces: [String] = []
-        if path.usesInterfaceType(.wifi) { interfaces.append("wifi") }
-        if path.usesInterfaceType(.cellular) { interfaces.append("cellular") }
-        if path.usesInterfaceType(.wiredEthernet) { interfaces.append("wired") }
-        if path.usesInterfaceType(.loopback) { interfaces.append("loopback") }
+        if usesWifi { interfaces.append("wifi") }
+        if usesCellular { interfaces.append("cellular") }
+        if usesWired { interfaces.append("wired") }
+        if usesLoopback { interfaces.append("loopback") }
+        let sortedOtherNames = otherInterfaceNames
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .sorted()
+        if usesOther || !sortedOtherNames.isEmpty {
+            // Explicitly include VPN / tunnel `.other` interfaces (e.g. utun*) even when Wi-Fi
+            // or cellular is also active so VPN toggles or tunnel switches trigger clean socket resets.
+            if sortedOtherNames.isEmpty {
+                interfaces.append("other")
+            } else {
+                interfaces.append("other:\(sortedOtherNames.joined(separator: ","))")
+            }
+        }
         if interfaces.isEmpty { interfaces.append("other") }
         return .satisfied(
             interfaceFingerprint: interfaces.joined(separator: "+"),
+            isExpensive: isExpensive,
+            isConstrained: isConstrained
+        )
+    }
+
+    #if canImport(Network)
+    private static func mapPath(_ path: NWPath) -> NetworkReachabilityStatus {
+        let otherNames = path.availableInterfaces
+            .filter { $0.type == .other }
+            .map(\.name)
+        return mapPathComponents(
+            isSatisfied: path.status == .satisfied,
+            usesWifi: path.usesInterfaceType(.wifi),
+            usesCellular: path.usesInterfaceType(.cellular),
+            usesWired: path.usesInterfaceType(.wiredEthernet),
+            usesLoopback: path.usesInterfaceType(.loopback),
+            usesOther: path.usesInterfaceType(.other),
+            otherInterfaceNames: otherNames,
             isExpensive: path.isExpensive,
             isConstrained: path.isConstrained
         )

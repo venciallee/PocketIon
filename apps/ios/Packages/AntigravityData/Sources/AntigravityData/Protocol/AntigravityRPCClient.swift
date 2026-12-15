@@ -66,6 +66,7 @@ public actor AntigravityRPCClient {
     internal static let deadInstanceCooldownSeconds: TimeInterval = 4.0
     internal static let timedOutInstanceCooldownSeconds: TimeInterval = 10.0
     internal var transientTunnelRetryDelayNanoseconds: UInt64 = 1_600_000_000
+    internal var postWakeSettleDelayNanoseconds: UInt64 = 250_000_000
     internal var cachedRelayInstances: [RelayInstanceInfo] = []
     internal var lastEndToEndVerifiedAtByUuid: [String: Date] = [:]
     internal var lastDirectCloudVerifiedAt: Date? = nil

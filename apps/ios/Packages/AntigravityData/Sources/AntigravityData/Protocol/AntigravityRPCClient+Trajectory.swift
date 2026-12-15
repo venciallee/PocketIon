@@ -3149,7 +3149,10 @@ extension AntigravityRPCClient {
                         return SingleInstanceFetchOutcome(steps: protoSteps)
                     }
                     if !tailFastPainted {
-                        shouldWakeAndRetryProto = knownStepCount > 0 || !wokenInstanceCascadeKeys.contains(wakeKey)
+                        // Evict stale wake cache when Desktop returned 0 steps (e.g. after daemon
+                        // restart, trajectory eviction, or VPN flap) so foreground opens always wake.
+                        let wasAlreadyWoken = wokenInstanceCascadeKeys.remove(wakeKey) != nil
+                        shouldWakeAndRetryProto = knownStepCount > 0 || !isBackgroundPreload || !wasAlreadyWoken
                     }
                 } catch let AntigravityRPCError.unauthorized(msg) {
                     throw AntigravityRPCError.unauthorized(msg)
@@ -3190,7 +3193,7 @@ extension AntigravityRPCClient {
                     }
                     if !loadTrajectoryConfirmedNotFound {
                         do {
-                            let retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
+                            var retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
                                 cascadeId: cascadeId,
                                 startIndex: 0,
                                 endIndex: knownStepCount,
@@ -3199,6 +3202,20 @@ extension AntigravityRPCClient {
                                 allowNonCriticalRepair: allowNonCriticalRepair,
                                 onDecodedBeforeRepair: onPartialSteps
                             )
+                            if retryProtoSteps.isEmpty && !isBackgroundPreload && postWakeSettleDelayNanoseconds > 0 {
+                                // Desktop may still be hydrating the trajectory asynchronously from SQLite/disk
+                                // right after LoadTrajectory returns 200 OK; settle briefly once before giving up.
+                                try await Task.sleep(nanoseconds: postWakeSettleDelayNanoseconds)
+                                retryProtoSteps = try await fetchTrajectoryStepsProtobuf(
+                                    cascadeId: cascadeId,
+                                    startIndex: 0,
+                                    endIndex: knownStepCount,
+                                    instanceUuidOverride: targetUuid,
+                                    allowCrossHostFailover: false,
+                                    allowNonCriticalRepair: allowNonCriticalRepair,
+                                    onDecodedBeforeRepair: onPartialSteps
+                                )
+                            }
                             if !retryProtoSteps.isEmpty {
                                 wokenInstanceCascadeKeys.insert(wakeKey)
                                 return SingleInstanceFetchOutcome(steps: retryProtoSteps)
@@ -4264,7 +4281,14 @@ extension AntigravityRPCClient {
         }
 
         var rawSteps = firstResp?["steps"]?.arrayValue ?? []
-        let alreadyWoken = alreadyAttemptedWake || wokenInstanceCascadeKeys.contains(wakeKey)
+        let alreadyWoken: Bool = {
+            if alreadyAttemptedWake { return true }
+            if rawSteps.isEmpty {
+                wokenInstanceCascadeKeys.remove(wakeKey)
+                return false
+            }
+            return wokenInstanceCascadeKeys.contains(wakeKey)
+        }()
         var loadTrajectoryFailedNotFound = false
         if !rawSteps.isEmpty {
             wokenInstanceCascadeKeys.insert(wakeKey)

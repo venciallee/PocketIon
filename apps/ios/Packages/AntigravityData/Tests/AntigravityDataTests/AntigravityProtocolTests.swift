@@ -8845,5 +8845,93 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         store.summaryPollingTask?.cancel()
         store.summaryPollingTask = nil
     }
+
+    @MainActor
+    func testVpnTunnelInterfaceFingerprintAndForegroundResetDeferredSync() async {
+        // 1. NWPath mapping must explicitly encode VPN / tunnel `.other` interfaces even when Wi-Fi or cellular
+        //    is active, so VPN toggles and tunnel restarts trigger socket pool eviction + stream reconnect.
+        let wifiOnly = NetworkPathObserver.mapPathComponents(
+            isSatisfied: true,
+            usesWifi: true,
+            usesCellular: false,
+            usesWired: false,
+            usesLoopback: false,
+            usesOther: false,
+            otherInterfaceNames: [],
+            isExpensive: false,
+            isConstrained: false
+        )
+        let wifiWithVpnA = NetworkPathObserver.mapPathComponents(
+            isSatisfied: true,
+            usesWifi: true,
+            usesCellular: false,
+            usesWired: false,
+            usesLoopback: false,
+            usesOther: true,
+            otherInterfaceNames: ["utun4"],
+            isExpensive: false,
+            isConstrained: false
+        )
+        let wifiWithVpnB = NetworkPathObserver.mapPathComponents(
+            isSatisfied: true,
+            usesWifi: true,
+            usesCellular: false,
+            usesWired: false,
+            usesLoopback: false,
+            usesOther: true,
+            otherInterfaceNames: ["utun5"],
+            isExpensive: false,
+            isConstrained: false
+        )
+        XCTAssertEqual(wifiOnly.interfaceFingerprint, "wifi")
+        XCTAssertEqual(wifiWithVpnA.interfaceFingerprint, "wifi+other:utun4")
+        XCTAssertEqual(wifiWithVpnB.interfaceFingerprint, "wifi+other:utun5")
+        XCTAssertNotEqual(wifiOnly.interfaceFingerprint, wifiWithVpnA.interfaceFingerprint)
+        XCTAssertNotEqual(wifiWithVpnA.interfaceFingerprint, wifiWithVpnB.interfaceFingerprint)
+
+        // 2. Opening a conversation during foreground transport pool reset must defer & keep loading
+        //    instead of clearing `isLoadingSteps = false` and stranding the user on an empty history card.
+        let host = RemoteHostInstance(
+            instanceId: "demo-mac-fg-reset-v2",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-mac-fg-reset-v2")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(hosts: [host], activeHost: host, createInitialRPCClient: false)
+        store.isVerificationMode = false
+        store.isNetworkingSuspended = false
+        store.isDeviceNetworkReachable = true
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isResettingTransportForForegroundResume = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "srv-fg-reset-chat",
+                title: "App Offline Disconnection Issue",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                branchName: "main",
+                status: .done,
+                stepCount: 0,
+                updatedAt: Date(),
+                isCloud: false,
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname,
+                hasResolvedTitle: true
+            )
+        ]
+
+        store.syncStepsForCascade("srv-fg-reset-chat", pollUntilIdle: true)
+        XCTAssertEqual(
+            store.pendingStepSyncAfterForegroundResetCascadeId,
+            "srv-fg-reset-chat",
+            "Chat open during foreground transport reset must be recorded for immediate post-reset replay"
+        )
+        XCTAssertTrue(
+            store.isLoadingSteps,
+            "Chat open during foreground transport reset must remain in loading state instead of flashing empty history"
+        )
+    }
 }
 

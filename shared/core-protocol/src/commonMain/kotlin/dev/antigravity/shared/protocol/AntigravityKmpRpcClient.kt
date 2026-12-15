@@ -903,6 +903,7 @@ public class AntigravityKmpRpcClient(
     public var allowCloudDesktopRelayFallback: Boolean = false
     internal var directCloudRetryBaseDelayMs: Long = if (!ownsHttpClients) 10L else 500L
     internal var transientTunnelRetryDelayMs: Long = if (!ownsHttpClients) 25L else 1_600L
+    internal var postWakeSettleDelayMs: Long = if (!ownsHttpClients) 25L else 250L
     internal var endToEndFreshnessWindowMs: Long = END_TO_END_FRESHNESS_WINDOW_MS
     internal var directCloudEnsureEnvPollIntervalMs: Long = if (!ownsHttpClients) 15L else 1_000L
     internal var directCloudEnsureEnvMaxWaitMs: Long = if (!ownsHttpClients) 3_000L else 120_000L
@@ -1084,7 +1085,7 @@ public class AntigravityKmpRpcClient(
         createManagedPlatformHttpClient(
             endpointHost = endpointHost,
             config = tlsConfig.copy(
-                requestTimeoutMs = max(tlsConfig.requestTimeoutMs, 600_000L),
+                requestTimeoutMs = max(tlsConfig.requestTimeoutMs, 180_000L),
                 isStreaming = true,
             ),
         )
@@ -1177,7 +1178,7 @@ public class AntigravityKmpRpcClient(
                     val nextStream = createManagedPlatformHttpClient(
                         endpointHost = endpointHost,
                         config = tlsConfig.copy(
-                            requestTimeoutMs = max(tlsConfig.requestTimeoutMs, 600_000L),
+                            requestTimeoutMs = max(tlsConfig.requestTimeoutMs, 180_000L),
                             isStreaming = true,
                         ),
                     )
@@ -8533,8 +8534,12 @@ public class AntigravityKmpRpcClient(
                             return SingleInstanceFetchOutcome(protoSteps)
                         }
                         if (!tailFastPainted) {
-                            val alreadyWoken = stateMutex.withLock { wakeKey in wokenInstanceCascadeKeys }
-                            shouldWakeAndRetryProto = knownStepCount > 0 || !alreadyWoken
+                            val alreadyWoken = stateMutex.withLock {
+                                // Evict stale wake cache when Desktop returned 0 steps (e.g. after daemon
+                                // restart, trajectory eviction, or VPN flap) so foreground opens always wake.
+                                wokenInstanceCascadeKeys.remove(wakeKey)
+                            }
+                            shouldWakeAndRetryProto = knownStepCount > 0 || !isBackgroundPreload || !alreadyWoken
                         }
                     } catch (e: AntigravityRpcError.Unauthorized) {
                         throw e
@@ -8575,7 +8580,7 @@ public class AntigravityKmpRpcClient(
                     }
                     if (!loadTrajectoryConfirmedNotFound) {
                         try {
-                            val retryProtoSteps = fetchTrajectoryStepsProtobuf(
+                            var retryProtoSteps = fetchTrajectoryStepsProtobuf(
                                 cascadeId = cascadeId,
                                 startIndex = 0,
                                 endIndex = knownStepCount,
@@ -8584,6 +8589,20 @@ public class AntigravityKmpRpcClient(
                                 allowNonCriticalRepair = allowNonCriticalRepair,
                                 onDecodedBeforeRepair = onPartialSteps,
                             )
+                            if (retryProtoSteps.isEmpty() && !isBackgroundPreload && postWakeSettleDelayMs > 0L) {
+                                // Desktop may still be hydrating the trajectory asynchronously from SQLite/disk
+                                // right after LoadTrajectory returns 200 OK; settle briefly once before giving up.
+                                delay(postWakeSettleDelayMs)
+                                retryProtoSteps = fetchTrajectoryStepsProtobuf(
+                                    cascadeId = cascadeId,
+                                    startIndex = 0,
+                                    endIndex = knownStepCount,
+                                    instanceUuidOverride = targetUuid,
+                                    allowCrossHostFailover = false,
+                                    allowNonCriticalRepair = allowNonCriticalRepair,
+                                    onDecodedBeforeRepair = onPartialSteps,
+                                )
+                            }
                             if (retryProtoSteps.isNotEmpty()) {
                                 stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }
                                 return SingleInstanceFetchOutcome(retryProtoSteps)
@@ -9846,7 +9865,14 @@ public class AntigravityKmpRpcClient(
         }
 
         var rawSteps = (firstResp?.get("steps") as? JsonArray)?.toList().orEmpty()
-        val alreadyWoken = alreadyAttemptedWake || stateMutex.withLock { wakeKey in wokenInstanceCascadeKeys }
+        val alreadyWoken = alreadyAttemptedWake || stateMutex.withLock {
+            if (rawSteps.isEmpty()) {
+                wokenInstanceCascadeKeys.remove(wakeKey)
+                false
+            } else {
+                wakeKey in wokenInstanceCascadeKeys
+            }
+        }
         var loadTrajectoryFailedNotFound = false
         if (rawSteps.isNotEmpty()) {
             stateMutex.withLock { wokenInstanceCascadeKeys.add(wakeKey) }

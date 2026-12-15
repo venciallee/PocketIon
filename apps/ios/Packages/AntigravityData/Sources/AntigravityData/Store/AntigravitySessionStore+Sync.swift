@@ -498,6 +498,13 @@ extension AntigravitySessionStore {
                     }
                     guard shouldSleepAndProbe else { return }
                     if !isAuthError {
+                        if !isUnregistered {
+                            await client.resetTransportConnectionPool(
+                                reason: "summary_stream_error",
+                                force: false,
+                                includeStreaming: true
+                            )
+                        }
                         // Always settle briefly (including on INSTANCE_NOT_REGISTERED / tunnel drops)
                         // so Desktop's ~1.2-1.5s WebChannel drain/reconnect cycle does not flash red Offline.
                         try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -2504,7 +2511,16 @@ extension AntigravitySessionStore {
         pendingStreamResyncCascadeId = nil
         stepSyncGeneration &+= 1
         let generation = stepSyncGeneration
-        guard !isNetworkingSuspended && !isResettingTransportForForegroundResume else {
+        if isResettingTransportForForegroundResume && !isNetworkingSuspended {
+            if !cascadeId.isEmpty && !isUnsentLocalNewConversation(cascadeId) {
+                pendingStepSyncAfterForegroundResetCascadeId = cascadeId
+                if (stepsByCascadeId[cascadeId] ?? []).isEmpty {
+                    isLoadingSteps = true
+                }
+            }
+            return
+        }
+        guard !isNetworkingSuspended else {
             isLoadingSteps = false
             if !showLatestSyncIndicator {
                 isSyncingLatestSteps = false
@@ -2936,6 +2952,8 @@ extension AntigravitySessionStore {
             }
 
             var attempts = 0
+            var didAutoRetryUnexpectedEmpty = false
+            var retryUnexpectedEmptyOnNextAttempt = false
             while !Task.isCancelled && attempts < 10_000 {
                 guard let self, !self.isNetworkingSuspended, self.isDeviceNetworkReachable else { break }
                 attempts += 1
@@ -2961,7 +2979,9 @@ extension AntigravitySessionStore {
                     && !(self.optimisticActiveUntilByCascadeId[cascadeId].map { $0 > Date() } ?? false)
                 let existingStepsSnapshot = self.stepsByCascadeId[cascadeId] ?? []
                 let confirmedStepsSnapshot = self.confirmedServerSteps(for: cascadeId)
-                let useForceOnThisAttempt = forceRefresh && attempts == 1
+                let isUnexpectedEmptyRetry = retryUnexpectedEmptyOnNextAttempt
+                retryUnexpectedEmptyOnNextAttempt = false
+                let useForceOnThisAttempt = (forceRefresh && attempts == 1) || isUnexpectedEmptyRetry
                 var stillActive = false
                 var didFailFetch = false
                 do {
@@ -3270,6 +3290,22 @@ extension AntigravitySessionStore {
                             self.scheduleDebouncedHostProjectionPersist(for: synth)
                         }
                     } else {
+                        let expectsExistingHistory = knownCount > 0 || (summaryMeta?.needsTitleHydration == false)
+                        if !didAutoRetryUnexpectedEmpty
+                            && !isEmptyNewSessionNow
+                            && !self.isVerificationMode
+                            && (self.stepsByCascadeId[cascadeId] ?? []).isEmpty
+                            && expectsExistingHistory
+                            && self.isDeviceNetworkReachable {
+                            // A real titled conversation unexpectedly returned 0 steps on initial open
+                            // (e.g. dormant Desktop trajectory hydrating or VPN socket hiccup):
+                            // settle briefly and perform one clean force-refresh retry before showing empty UI.
+                            didAutoRetryUnexpectedEmpty = true
+                            retryUnexpectedEmptyOnNextAttempt = true
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled, !self.isNetworkingSuspended else { return }
+                            continue
+                        }
                         stillActive = withinOptimisticWindow
                             || summaryMeta?.status == .inProgress
                             || summaryMeta?.status == .pending
