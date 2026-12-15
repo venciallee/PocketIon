@@ -95,7 +95,10 @@ class ExtendedDomainStoresTest {
         store.createAutomationFromPrompt(client = null, prompt = "Every weekday at 9, summarize open PRs")
         assertTrue(store.state.value.automations.any { it.title.contains("summarize open PRs", ignoreCase = true) })
         store.runAutomationNow(client = null, automationId = "auto-nightly-audit")
-        assertTrue(store.state.value.automations.first { it.id == "auto-nightly-audit" }.isRunningNow)
+        val nightlyAfterRun = store.state.value.automations.first { it.id == "auto-nightly-audit" }
+        assertTrue(nightlyAfterRun.isRunningNow)
+        assertEquals("Starting...", nightlyAfterRun.lastRunText)
+        assertEquals(dev.antigravity.shared.model.AutomationRunStatus.STARTING, nightlyAfterRun.recentRuns.first().status)
         store.resumeAutomation(client = null, automationId = "auto-bundle-size")
         assertEquals(
             AutomationSectionKind.SCHEDULED,
@@ -396,7 +399,7 @@ class ExtendedDomainStoresTest {
     fun localAutoPermissionPresetIsolatesFromRemoteAndPersistsAcrossRestarts() {
         val sharedPrefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
         val store1 = SettingsAndCustomizationStore(preferencesStore = sharedPrefs)
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, store1.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store1.state.value.localPermissionPreset)
         assertEquals(AgentPermissionPreset.TURBO, store1.state.value.remotePermissionPreset)
 
         // Selecting Auto on local persists cleanly while leaving remote Turbo untouched
@@ -408,16 +411,16 @@ class ExtendedDomainStoresTest {
         assertEquals(AgentPermissionPreset.TURBO, store1.state.value.remotePermissionPreset)
         assertEquals(AgentPermissionPreset.TURBO, store1.state.value.permissionPresetFor(isRemote = true))
 
-        // Attempting Auto on remote resolves safely to Default without mutating local Auto
+        // Attempting Auto on remote resolves safely to consolidated Request Review without mutating local Auto
         store1.selectPermissionPreset(AgentPermissionPreset.AUTO, isRemote = true)
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, store1.state.value.remotePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store1.state.value.remotePermissionPreset)
         assertEquals(AgentPermissionPreset.AUTO, store1.state.value.localPermissionPreset)
 
         // Fresh store hydrates both presets from PreferencesStore
         val store2 = SettingsAndCustomizationStore(preferencesStore = sharedPrefs)
         assertEquals(AgentPermissionPreset.AUTO, store2.state.value.localPermissionPreset)
         assertEquals(AgentPermissionPreset.AUTO, store2.state.value.activePermissionPreset)
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, store2.state.value.remotePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store2.state.value.remotePermissionPreset)
 
         // Coordinator runtime disambiguation: concrete local file:// summary is never hijacked by same-name Cloud project
         val coordinator = AntigravityCoreCoordinator(preferencesStore = sharedPrefs)
@@ -1803,13 +1806,13 @@ class ExtendedDomainStoresTest {
         val prefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
         val store = SettingsAndCustomizationStore(preferencesStore = prefs)
 
-        // 1. Pull synced settings from PC (local = AUTO, remote = DEFAULT)
+        // 1. Pull synced settings from PC (local = AUTO, remote = DEFAULT -> normalized to REQUEST_REVIEW)
         val snapshot = store.refreshPermissionSettingsFromHost(client = client, originHostName = "demo-mac")
         assertNotNull(snapshot)
         assertTrue(snapshot.localSyncedFromHost)
         assertTrue(snapshot.remoteSyncedFromHost)
         assertEquals(AgentPermissionPreset.AUTO, store.state.value.localPermissionPreset)
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, store.state.value.remotePermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, store.state.value.remotePermissionPreset)
         assertTrue(store.state.value.localPermissionSyncedFromHost)
         assertTrue(store.state.value.remotePermissionSyncedFromHost)
         assertEquals("demo-mac", store.state.value.syncedPermissionHostName)

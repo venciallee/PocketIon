@@ -16,7 +16,6 @@ class CoreModelParityTest {
         assertEquals(
             listOf(
                 AgentPermissionPreset.REQUEST_REVIEW,
-                AgentPermissionPreset.DEFAULT_POLICY,
                 AgentPermissionPreset.TURBO,
             ),
             AgentPermissionPreset.availablePresets(isRemote = true),
@@ -24,18 +23,22 @@ class CoreModelParityTest {
         assertEquals(
             listOf(
                 AgentPermissionPreset.REQUEST_REVIEW,
-                AgentPermissionPreset.DEFAULT_POLICY,
                 AgentPermissionPreset.AUTO,
                 AgentPermissionPreset.TURBO,
             ),
             AgentPermissionPreset.availablePresets(isRemote = false),
         )
         assertEquals(AgentPermissionPreset.TURBO, AgentPermissionPreset.defaultPreset(isRemote = true))
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, AgentPermissionPreset.defaultPreset(isRemote = false))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.defaultPreset(isRemote = false))
         assertEquals(AgentPermissionPreset.AUTO, AgentPermissionPreset.AUTO.resolveForRuntime(isRemote = false))
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, AgentPermissionPreset.AUTO.resolveForRuntime(isRemote = true))
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, AgentPermissionPreset.INHERIT_GLOBAL.resolveForRuntime(isRemote = false))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.AUTO.resolveForRuntime(isRemote = true))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.DEFAULT_POLICY.resolveForRuntime(isRemote = false))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.DEFAULT_POLICY.resolveForRuntime(isRemote = true))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.INHERIT_GLOBAL.resolveForRuntime(isRemote = false))
         assertEquals(AgentPermissionPreset.TURBO, AgentPermissionPreset.INHERIT_GLOBAL.resolveForRuntime(isRemote = true))
+        assertTrue(AgentPermissionPreset.REQUEST_REVIEW.usesTerminalSandbox)
+        assertEquals("Starting", AutomationRunStatus.STARTING.localizedTitle(AppLanguage.ENGLISH))
+        assertEquals("正在启动", AutomationRunStatus.STARTING.localizedTitle(AppLanguage.ZH_HANS))
 
         assertTrue(SlashCommandItem.allCommands.isNotEmpty())
         assertEquals(SemanticIcon.COMMAND_PLAN, SlashCommandItem.allCommands.first { it.command == "/plan" }.icon)
@@ -811,6 +814,67 @@ class CoreModelParityTest {
         )
         assertEquals(2, qaItems.size)
         assertTrue(qaItems.all { it is CascadeDisplayItem.Single })
+    }
+
+    @Test
+    fun testStepPlanOverallStatusAndAllDoneClassification() {
+        assertEquals(StepPlanOverallStatus.PENDING, StepPlanPayload().overallStatus)
+        assertFalse(StepPlanPayload().isAllDone)
+
+        val allDone = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Step 2", StepPlanStatus.DONE),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.COMPLETED, allDone.overallStatus)
+        assertTrue(allDone.isAllDone)
+
+        val doneWithSkipped = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Optional step", StepPlanStatus.SKIPPED),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.COMPLETED, doneWithSkipped.overallStatus)
+        assertFalse(doneWithSkipped.isAllDone)
+
+        val failedBeatsEverything = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Step 2", StepPlanStatus.FAILED),
+                StepPlanItem("Step 3", StepPlanStatus.IN_PROGRESS),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.FAILED, failedBeatsEverything.overallStatus)
+        assertFalse(failedBeatsEverything.isAllDone)
+
+        val pausedPartial = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Step 2", StepPlanStatus.PENDING),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.IN_PROGRESS, pausedPartial.overallStatus)
+        assertFalse(pausedPartial.isAllDone)
+
+        val activeFirstStep = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.IN_PROGRESS),
+                StepPlanItem("Step 2", StepPlanStatus.PENDING),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.IN_PROGRESS, activeFirstStep.overallStatus)
+        assertFalse(activeFirstStep.isAllDone)
+
+        val allPending = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.PENDING),
+                StepPlanItem("Step 2", StepPlanStatus.SKIPPED),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.PENDING, allPending.overallStatus)
+        assertFalse(allPending.isAllDone)
     }
 
     @Test

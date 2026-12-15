@@ -1626,7 +1626,7 @@ public enum class AgentPermissionPreset(
     INHERIT_GLOBAL("inherit_global", "Inherit Global", "PERMISSION_PRESET_INHERIT_GLOBAL", SemanticIcon.PERMISSION_INHERIT_GLOBAL);
 
     public val usesTerminalSandbox: Boolean
-        get() = this == DEFAULT_POLICY || this == AUTO
+        get() = this == REQUEST_REVIEW || this == DEFAULT_POLICY || this == AUTO
 
     /** Canonical proto3 enum number for `.exa.codeium_common_pb.AgentPermissionPreset`. */
     public val protoEnumInt: Int
@@ -1638,17 +1638,23 @@ public enum class AgentPermissionPreset(
             INHERIT_GLOBAL -> 0
         }
 
-    /** Resolves concrete preset for the target runtime (`Auto` is local-only; `Inherit Global` resolves to runtime default). */
+    /**
+     * Resolves concrete preset for the target runtime:
+     * - Legacy `DEFAULT_POLICY` consolidates into `REQUEST_REVIEW` (Antigravity v2.39+).
+     * - `Auto` is local-only (falls back to `REQUEST_REVIEW` on remote runtimes).
+     * - `Inherit Global` resolves to runtime default (`REQUEST_REVIEW` locally, `TURBO` in Cloud).
+     */
     public fun resolveForRuntime(isRemote: Boolean): AgentPermissionPreset = when {
         this == INHERIT_GLOBAL -> defaultPreset(isRemote = isRemote)
-        isRemote && this == AUTO -> DEFAULT_POLICY
+        this == DEFAULT_POLICY -> REQUEST_REVIEW
+        isRemote && this == AUTO -> REQUEST_REVIEW
         else -> this
     }
 
     public companion object {
-        /** Alias for [DEFAULT_POLICY] matching desktop & v2.33 sandboxed default terminology. */
+        /** Alias for [REQUEST_REVIEW] (consolidated sandboxed Request Review default in v2.39+). */
         public val DEFAULT_SANDBOXED: AgentPermissionPreset
-            get() = DEFAULT_POLICY
+            get() = REQUEST_REVIEW
 
         public fun fromRaw(raw: String): AgentPermissionPreset? {
             val trimmed = raw.trim()
@@ -1696,11 +1702,11 @@ public enum class AgentPermissionPreset(
         }
 
         public fun availablePresets(isRemote: Boolean): List<AgentPermissionPreset> =
-            if (isRemote) listOf(REQUEST_REVIEW, DEFAULT_POLICY, TURBO)
-            else listOf(REQUEST_REVIEW, DEFAULT_POLICY, AUTO, TURBO)
+            if (isRemote) listOf(REQUEST_REVIEW, TURBO)
+            else listOf(REQUEST_REVIEW, AUTO, TURBO)
 
         public fun defaultPreset(isRemote: Boolean): AgentPermissionPreset =
-            if (isRemote) TURBO else DEFAULT_POLICY
+            if (isRemote) TURBO else REQUEST_REVIEW
     }
 }
 
@@ -1728,7 +1734,7 @@ public data class PermissionPresetWriteResult(
 public object AgentPermissionPresetSerializer : ResilientEnumSerializer<AgentPermissionPreset>(
     serialName = "dev.antigravity.shared.model.AgentPermissionPreset",
     entriesProvider = { AgentPermissionPreset.entries },
-    fallbackProvider = { AgentPermissionPreset.DEFAULT_POLICY },
+    fallbackProvider = { AgentPermissionPreset.REQUEST_REVIEW },
     extraMatcher = { raw -> AgentPermissionPreset.fromRaw(raw) },
 )
 

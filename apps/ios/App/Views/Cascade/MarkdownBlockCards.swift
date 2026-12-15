@@ -271,7 +271,7 @@ internal struct MarkdownImageBlockView: View {
                         image
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: 360)
+                            .frame(maxWidth: .infinity, maxHeight: 260)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .onTapGesture {
@@ -314,7 +314,7 @@ internal struct MarkdownImageBlockView: View {
                     Image(uiImage: uiImg)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 360)
+                        .frame(maxWidth: .infinity, maxHeight: 260)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .onTapGesture { showFullScreen = true }
                 } else {

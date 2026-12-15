@@ -10,6 +10,33 @@ extension AntigravityRPCClient {
         timeoutInterval: TimeInterval? = nil
     ) async throws -> [RelayInstanceInfo] {
         let activeAuthUser = authUserOverride ?? authUser
+        let coalescingKey = "list|\(activeAuthUser)"
+        if let existing = inFlightListRelayInstancesTasks[coalescingKey] {
+            coalescedReadHitCount += 1
+            return try await existing.task.value
+        }
+        let taskId = UUID()
+        let sharedTask = Task<[RelayInstanceInfo], Error> {
+            do {
+                let result = try await self.listRelayInstancesUncoalesced(
+                    activeAuthUser: activeAuthUser,
+                    timeoutInterval: timeoutInterval
+                )
+                self.clearInFlightListRelayInstancesTask(key: coalescingKey, id: taskId)
+                return result
+            } catch {
+                self.clearInFlightListRelayInstancesTask(key: coalescingKey, id: taskId)
+                throw error
+            }
+        }
+        inFlightListRelayInstancesTasks[coalescingKey] = (id: taskId, task: sharedTask)
+        return try await sharedTask.value
+    }
+
+    private func listRelayInstancesUncoalesced(
+        activeAuthUser: String,
+        timeoutInterval: TimeInterval?
+    ) async throws -> [RelayInstanceInfo] {
         let urlString = "\(SAPISIDHashGenerator.normalizeOrigin(relayOriginURL.absoluteString))\(SAPISIDHashGenerator.apiServicePrefix)/ListInstances"
         guard let url = URL(string: urlString) else {
             throw AntigravityRPCError.invalidEndpoint
@@ -60,6 +87,7 @@ extension AntigravityRPCClient {
             // bounded by the shared handshake deadline so retries never blow past the hard watchdog.
             guard hasHandshakeBudgetAtLeast(2.5) else {
                 handshakeDiagBox.record("list(u=\(activeAuthUser)):err_noBudget(\(urlErr.code.rawValue))")
+                self.recordCoreRelayTransportFailure()
                 throw urlErr
             }
             let retryTimeout = remainingHandshakeBudget(min: 1.5, max: primaryTimeout)
@@ -76,10 +104,16 @@ extension AntigravityRPCClient {
                 (data, http) = try await performRequest(apiKey: activeApiKey, attemptTimeout: retryTimeout)
             } catch {
                 handshakeDiagBox.record("list(u=\(activeAuthUser)):err")
+                if !(error is CancellationError) {
+                    self.recordCoreRelayTransportFailure()
+                }
                 throw error
             }
         } catch {
             handshakeDiagBox.record("list(u=\(activeAuthUser)):err")
+            if !(error is CancellationError) {
+                self.recordCoreRelayTransportFailure()
+            }
             throw error
         }
         handshakeDiagBox.record("list(u=\(activeAuthUser)):http\(http.statusCode)")
@@ -215,9 +249,13 @@ extension AntigravityRPCClient {
             throw AntigravityRPCError.unauthorized("HTTP \(http.statusCode) [ListInstances u=\(activeAuthUser) key=\(keyLen) ck=\(ck)]: \(text)")
         }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 502 || http.statusCode == 503 || http.statusCode == 504 {
+                self.recordCoreRelayTransportFailure()
+            }
             let text = String(data: data, encoding: .utf8) ?? ""
             throw AntigravityRPCError.httpError(statusCode: http.statusCode, body: text)
         }
+        self.recordCoreRelayTransportSuccess()
         let decodedInstances = try CloudRelayJSPBCodec.decodeListInstancesResponse(
             data,
             responseHeaders: http.allHeaderFields

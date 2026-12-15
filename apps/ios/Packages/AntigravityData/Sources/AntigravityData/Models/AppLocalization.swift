@@ -125,10 +125,8 @@ public extension AgentPermissionPreset {
 
     func localizedSummaryDescription(for language: AppLanguage) -> String {
         switch self {
-        case .requestReview:
-            return language.t("Every command requires approval.", "每条命令都需要审批。")
-        case .defaultPolicy:
-            return language.t("Ask before sensitive operations.", "敏感操作前征求确认。")
+        case .requestReview, .defaultPolicy:
+            return language.t("Runs in sandbox; asks before sensitive operations.", "沙盒内自动运行，敏感操作前征求确认。")
         case .auto:
             return language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
         case .turbo:
@@ -143,15 +141,10 @@ public extension AgentPermissionPreset {
 
     func localizedShortDescription(for language: AppLanguage) -> String {
         switch self {
-        case .requestReview:
+        case .requestReview, .defaultPolicy:
             return language.t(
-                "Always ask before terminal commands; workspace file access only.",
-                "执行终端命令前始终询问；仅限访问工作区文件。"
-            )
-        case .defaultPolicy:
-            return language.t(
-                "Commands run in isolated Terminal sandbox; ask before leaving sandbox.",
-                "命令在隔离终端沙盒中运行；离开沙盒前先询问。"
+                "Sandboxed terminal commands run safely; asks before sensitive actions or when unsandboxed.",
+                "有终端沙箱时安全自动执行，敏感操作或无沙箱时先征求确认。"
             )
         case .auto:
             return language.t(
@@ -207,6 +200,7 @@ public extension AutomationRunStatus {
         case .succeeded: return language.t("Succeeded", "成功")
         case .needsReview: return language.t("Needs review", "待审核")
         case .failed: return language.t("Failed", "失败")
+        case .starting: return language.t("Starting", "正在启动")
         case .running: return language.t("Running", "运行中")
         }
     }

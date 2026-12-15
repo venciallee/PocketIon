@@ -385,12 +385,43 @@ extension AntigravitySessionStore {
             uniquingKeysWith: { first, _ in first }
         )
 
+        let isRelayChannelForLocalStream = activeHost.channel == .cloudRelay
         for target in localTargets where localSummaryStreamTasks[target.key] == nil {
             let targetKey = target.key
             let targetUuid = target.uuid
             let targetHostName = target.hostName
             let effectiveOriginUuid = targetUuid ?? initialFallbackOriginUuid
             localSummaryStreamTasks[targetKey] = Task.detached(priority: .utility) { [weak self] in
+                final class StreamSilenceState: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var lastFrameAt: Date = Date()
+                    private var receivedFrame: Bool = false
+                    private var recycledByWatchdog: Bool = false
+
+                    func markFrameReceived() {
+                        lock.withLock {
+                            receivedFrame = true
+                            lastFrameAt = Date()
+                        }
+                    }
+
+                    func markProbeHealthy() {
+                        lock.withLock {
+                            lastFrameAt = Date()
+                        }
+                    }
+
+                    func markRecycledByWatchdog() {
+                        lock.withLock {
+                            recycledByWatchdog = true
+                        }
+                    }
+
+                    func snapshot() -> (receivedFrame: Bool, lastFrameAt: Date, recycledByWatchdog: Bool) {
+                        lock.withLock { (receivedFrame, lastFrameAt, recycledByWatchdog) }
+                    }
+                }
+
                 guard let stream = try? await client.subscribeEnvelopeStream(
                     method: "JetboxSubscribeToSummaries",
                     instanceUuidOverride: targetUuid,
@@ -406,9 +437,12 @@ extension AntigravitySessionStore {
                     }
                     return
                 }
-                do {
+
+                let silenceState = StreamSilenceState()
+                let readerTask = Task<Void, Error> {
                     for try await event in stream {
                         guard !Task.isCancelled else { break }
+                        silenceState.markFrameReceived()
                         // Decode push envelopes completely off `@MainActor` so rapid summary frames
                         // never stall UI scrolling, drawer gestures, or keyboard typing.
                         let decodedBatch = AntigravityRPCClient.decodeJetboxSummariesEvent(
@@ -451,12 +485,116 @@ extension AntigravitySessionStore {
                         }
                         if !shouldContinue { break }
                     }
+                }
+
+                let watchdogTask: Task<Void, Never>? = isRelayChannelForLocalStream ? Task.detached(priority: .utility) { [weak self] in
+                    while !Task.isCancelled {
+                        let config = await MainActor.run { () -> (active: Bool, hasRunning: Bool, activeSec: TimeInterval, idleSec: TimeInterval)? in
+                            guard let self,
+                                  self.summaryStreamGeneration == generation,
+                                  self.hostSwitchGeneration == boundHostGen,
+                                  !self.isNetworkingSuspended,
+                                  self.isDeviceNetworkReachable,
+                                  self.isLiveBackendConnected else { return nil }
+                            let running = self.summaries.contains { s in
+                                s.status == .inProgress && (targetUuid == nil || s.originInstanceUuid == targetUuid)
+                            }
+                            return (
+                                active: true,
+                                hasRunning: running,
+                                activeSec: self.activeStreamSilenceWatchdogSeconds,
+                                idleSec: self.idleStreamSilenceProbeSeconds
+                            )
+                        }
+                        guard let cfg = config, cfg.active, cfg.activeSec > 0, cfg.idleSec > 0 else {
+                            break
+                        }
+                        let threshold = cfg.hasRunning ? cfg.activeSec : cfg.idleSec
+                        let checkInterval = max(0.02, min(min(cfg.activeSec, cfg.idleSec), 5.0))
+                        do {
+                            try await Task.sleep(nanoseconds: UInt64(checkInterval * 1_000_000_000))
+                        } catch {
+                            break
+                        }
+                        if Task.isCancelled { break }
+                        let snap = silenceState.snapshot()
+                        guard snap.receivedFrame else { continue }
+                        guard Date().timeIntervalSince(snap.lastFrameAt) >= threshold else { continue }
+                        let stillRunning = await MainActor.run { () -> Bool in
+                            guard let self else { return false }
+                            return self.summaries.contains { s in
+                                s.status == .inProgress && (targetUuid == nil || s.originInstanceUuid == targetUuid)
+                            }
+                        }
+                        if stillRunning {
+                            silenceState.markRecycledByWatchdog()
+                            await client.resetTransportConnectionPool(
+                                reason: "summary_stream_active_silence_watchdog",
+                                force: false,
+                                includeStreaming: true
+                            )
+                            readerTask.cancel()
+                            break
+                        } else {
+                            let probeOk = (try? await client.getWorkspaceInfos(
+                                instanceUuidOverride: targetUuid,
+                                timeoutInterval: 8.0
+                            )) != nil
+                            if !probeOk {
+                                silenceState.markRecycledByWatchdog()
+                                await client.resetTransportConnectionPool(
+                                    reason: "summary_stream_idle_probe_failed",
+                                    force: false,
+                                    includeStreaming: true
+                                )
+                                readerTask.cancel()
+                                break
+                            } else {
+                                silenceState.markProbeHealthy()
+                            }
+                        }
+                    }
+                } : nil
+
+                defer {
+                    watchdogTask?.cancel()
+                    readerTask.cancel()
+                }
+
+                do {
+                    try await readerTask.value
+                    let wasWatchdogRecycled = silenceState.snapshot().recycledByWatchdog
                     await MainActor.run {
                         if let self, self.summaryStreamGeneration == generation && self.hostSwitchGeneration == boundHostGen {
                             self.localSummaryStreamTasks.removeValue(forKey: targetKey)
                             if self.localSummaryStreamTasks.isEmpty {
                                 self.hasReceivedLocalStreamEvent = false
                             }
+                            if wasWatchdogRecycled {
+                                self.summaryStreamSilenceRecycleCount += 1
+                                self.recordConnectionDiagnostic(
+                                    code: "stream-silence-recycle",
+                                    detail: "Recycled silent summary stream via VPN watchdog; reconnecting"
+                                )
+                                self.lastStreamReopenAttemptAt = .distantPast
+                                self.ensureSummaryEnvelopeStreamRunning()
+                            }
+                        }
+                    }
+                } catch is CancellationError where silenceState.snapshot().recycledByWatchdog {
+                    await MainActor.run {
+                        if let self, self.summaryStreamGeneration == generation && self.hostSwitchGeneration == boundHostGen {
+                            self.localSummaryStreamTasks.removeValue(forKey: targetKey)
+                            if self.localSummaryStreamTasks.isEmpty {
+                                self.hasReceivedLocalStreamEvent = false
+                            }
+                            self.summaryStreamSilenceRecycleCount += 1
+                            self.recordConnectionDiagnostic(
+                                code: "stream-silence-recycle",
+                                detail: "Recycled silent summary stream via VPN watchdog; reconnecting"
+                            )
+                            self.lastStreamReopenAttemptAt = .distantPast
+                            self.ensureSummaryEnvelopeStreamRunning()
                         }
                     }
                 } catch {

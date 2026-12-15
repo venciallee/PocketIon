@@ -109,6 +109,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.localizedSummaryDescription
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -1786,22 +1787,19 @@ private fun SettingsPermissionsSubpage(
         }
 
         val presets = AgentPermissionPreset.availablePresets(isRemote = isRemoteScope).map { preset ->
-            preset to when (preset) {
-                AgentPermissionPreset.REQUEST_REVIEW -> tr("Every command requires approval", "每条命令都需要审批")
-                AgentPermissionPreset.DEFAULT_POLICY -> tr("Ask before sensitive operations", "敏感操作前先征求确认")
-                AgentPermissionPreset.AUTO -> tr("Automatically decide if commands run", "自动判断是否直接执行命令")
-                AgentPermissionPreset.TURBO -> tr("Run all commands without restrictions", "无限制自动执行所有命令")
-                AgentPermissionPreset.INHERIT_GLOBAL -> tr("Follow global setting", "跟随全局设置")
-            }
+            preset to preset.localizedSummaryDescription(lang)
         }
+        val defaultPresetForScope = AgentPermissionPreset.defaultPreset(isRemote = isRemoteScope)
         val presetTagPrefix = if (isRemoteScope) "permission-preset-remote-" else "permission-preset-"
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .alpha(if (isLivePaired && !isDesktopOnlineForSync) 0.62f else 1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             presets.forEach { (preset, desc) ->
                 val selected = activePermissionPreset == preset
+                val isRuntimeDefault = preset == defaultPresetForScope
                 val presetTint = when (preset) {
                     AgentPermissionPreset.REQUEST_REVIEW -> colors.capsuleTeal
                     AgentPermissionPreset.DEFAULT_POLICY -> colors.capsuleIndigo
@@ -1812,8 +1810,8 @@ private fun SettingsPermissionsSubpage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .defaultMinSize(minHeight = 58.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(
                             when {
                                 !selected -> Color.Transparent
@@ -1860,6 +1858,22 @@ private fun SettingsPermissionsSubpage(
                                 ),
                                 color = colors.inkReading,
                             )
+                            if (isRuntimeDefault) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.inkSecondary.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        text = tr("Default", "默认"),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                             if (preset == AgentPermissionPreset.TURBO) {
                                 Surface(
                                     shape = CircleShape,

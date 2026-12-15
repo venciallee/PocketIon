@@ -84,8 +84,8 @@ import dev.antigravity.shared.model.localizedTitle
 
 /**
  * UE07B_PERMISSIONS_PRESET (`and-preset.png`): Anchored Material 3 Permissions Preset popup
- * over the composer (`Request Review`, `Default ✓`, `Auto`, `Turbo` on local projects;
- * `Request Review`, `Default`, `Turbo` on remote Cloud sessions).
+ * over the composer (`Request Review ✓`, `Auto`, `Turbo` on local projects;
+ * `Request Review`, `Turbo` on remote Cloud sessions).
  */
 @Composable
 fun PermissionsPresetOverlayScreen(

@@ -83,8 +83,9 @@ public fun AgentPermissionPreset.localizedTitle(language: AppLanguage): String =
 }
 
 public fun AgentPermissionPreset.localizedSummaryDescription(language: AppLanguage): String = when (this) {
-    AgentPermissionPreset.REQUEST_REVIEW -> language.t("Every command requires approval.", "每条命令都需要审批。")
-    AgentPermissionPreset.DEFAULT_POLICY -> language.t("Ask before sensitive operations.", "敏感操作前先征求确认。")
+    AgentPermissionPreset.REQUEST_REVIEW,
+    AgentPermissionPreset.DEFAULT_POLICY,
+    -> language.t("Runs in sandbox; asks before sensitive operations.", "沙盒内自动运行，敏感操作前征求确认。")
     AgentPermissionPreset.AUTO -> language.t("Automatically decide if commands run.", "自动判断是否直接执行命令。")
     AgentPermissionPreset.TURBO -> language.t("Run all commands without restrictions.", "无限制自动执行所有命令。")
     AgentPermissionPreset.INHERIT_GLOBAL -> language.t(
@@ -94,13 +95,11 @@ public fun AgentPermissionPreset.localizedSummaryDescription(language: AppLangua
 }
 
 public fun AgentPermissionPreset.localizedDescription(language: AppLanguage): String = when (this) {
-    AgentPermissionPreset.REQUEST_REVIEW -> language.t(
-        "Ask before running commands, editing outside workspace, or opening browser",
-        "执行命令、修改工作区外文件或打开浏览器前先征求确认",
-    )
-    AgentPermissionPreset.DEFAULT_POLICY -> language.t(
-        "Sandboxed terminal commands run safely; sensitive actions ask first",
-        "沙盒内终端命令自动安全执行，敏感操作需先确认",
+    AgentPermissionPreset.REQUEST_REVIEW,
+    AgentPermissionPreset.DEFAULT_POLICY,
+    -> language.t(
+        "Sandboxed terminal commands run safely; asks before sensitive actions or when unsandboxed",
+        "有终端沙箱时安全自动执行，敏感操作或无沙箱时先征求确认",
     )
     AgentPermissionPreset.AUTO -> language.t(
         "Sandboxed by default; safe outside-sandbox commands auto-evaluated",
@@ -137,6 +136,7 @@ public fun AutomationRunStatus.localizedTitle(language: AppLanguage): String = w
     AutomationRunStatus.SUCCEEDED -> language.t("Succeeded", "成功")
     AutomationRunStatus.NEEDS_REVIEW -> language.t("Needs review", "待审核")
     AutomationRunStatus.FAILED -> language.t("Failed", "失败")
+    AutomationRunStatus.STARTING -> language.t("Starting", "正在启动")
     AutomationRunStatus.RUNNING -> language.t("Running", "运行中")
 }
 

@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.IndeterminateCheckBox
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
@@ -830,13 +831,21 @@ private fun MarkdownBlockItem(
 
                     is MarkdownListMarker.Task -> {
                         Icon(
-                            imageVector = if (marker.checked) {
-                                Icons.Rounded.CheckBox
-                            } else {
-                                Icons.Rounded.CheckBoxOutlineBlank
+                            imageVector = when {
+                                marker.checked -> Icons.Rounded.CheckBox
+                                marker.inProgress -> Icons.Rounded.IndeterminateCheckBox
+                                else -> Icons.Rounded.CheckBoxOutlineBlank
                             },
-                            contentDescription = if (marker.checked) "Completed" else "Incomplete",
-                            tint = if (marker.checked) colors.statusDone else colors.inkSecondary,
+                            contentDescription = when {
+                                marker.checked -> "Completed"
+                                marker.inProgress -> "In progress"
+                                else -> "Incomplete"
+                            },
+                            tint = when {
+                                marker.checked -> colors.statusDone
+                                marker.inProgress -> colors.accentPeriwinkle
+                                else -> colors.inkSecondary
+                            },
                             modifier = Modifier
                                 .padding(top = 3.dp)
                                 .size(18.dp),

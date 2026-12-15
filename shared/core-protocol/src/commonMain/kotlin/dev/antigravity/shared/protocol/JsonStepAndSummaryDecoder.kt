@@ -2716,8 +2716,6 @@ public object JsonStepAndSummaryDecoder {
         val autoExecPrim = autoExecEl as? JsonPrimitive
         val autoExecInt = autoExecPrim?.intOrNull ?: autoExecPrim?.contentOrNull?.toIntOrNull()
         val autoExecStr = autoExecPrim?.contentOrNull?.trim()?.uppercase().orEmpty()
-        val sandboxEnabled = userSettings.bool("enableTerminalSandbox")
-            ?: userSettings.bool("enable_terminal_sandbox")
 
         return when {
             autoExecInt == 3 || autoExecStr == "EAGER" || autoExecStr.endsWith("_EAGER") ->
@@ -2725,16 +2723,16 @@ public object JsonStepAndSummaryDecoder {
             autoExecInt == 2 || autoExecStr == "AUTO" || autoExecStr.endsWith("_AUTO") ->
                 AgentPermissionPreset.AUTO
             autoExecInt == 4 || autoExecStr == "PROCEED_IN_SANDBOX" || autoExecStr.endsWith("_PROCEED_IN_SANDBOX") ->
-                AgentPermissionPreset.DEFAULT_POLICY
+                AgentPermissionPreset.REQUEST_REVIEW
             autoExecInt == 1 || autoExecStr == "OFF" || autoExecStr.endsWith("_OFF") ->
-                if (sandboxEnabled == true) AgentPermissionPreset.DEFAULT_POLICY else AgentPermissionPreset.REQUEST_REVIEW
-            else -> AgentPermissionPreset.DEFAULT_POLICY
+                AgentPermissionPreset.REQUEST_REVIEW
+            else -> AgentPermissionPreset.REQUEST_REVIEW
         }
     }
 
     /**
      * Resolves the `Remote` global permission preset from a `GetPermissionSettings` response.
-     * Mirrors Antigravity Web: `REQUEST_REVIEW` -> Request Review; `DEFAULT`/`VETTED`/`AUTO` -> Default;
+     * Mirrors Antigravity v2.39+: `REQUEST_REVIEW`/`DEFAULT`/`VETTED`/`AUTO` -> Request Review;
      * `TURBO`/`UNSPECIFIED`/`NONE`/omitted -> Turbo.
      */
     public fun decodeRemotePermissionPresetFromSettings(root: JsonObject): AgentPermissionPreset {
@@ -2743,10 +2741,10 @@ public object JsonStepAndSummaryDecoder {
             ?: root["preset"]
         val parsed = parseAgentPermissionPreset(rawEl)
         return when (parsed) {
-            AgentPermissionPreset.REQUEST_REVIEW -> AgentPermissionPreset.REQUEST_REVIEW
+            AgentPermissionPreset.REQUEST_REVIEW,
             AgentPermissionPreset.DEFAULT_POLICY,
             AgentPermissionPreset.AUTO,
-            -> AgentPermissionPreset.DEFAULT_POLICY
+            -> AgentPermissionPreset.REQUEST_REVIEW
             AgentPermissionPreset.TURBO,
             AgentPermissionPreset.INHERIT_GLOBAL,
             null,

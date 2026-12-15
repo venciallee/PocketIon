@@ -9,6 +9,24 @@ import kotlin.test.assertTrue
 class AntigravityMarkdownParserTest {
 
     @Test
+    fun parsesInProgressTaskCheckboxesAlongsideDoneAndTodo() {
+        val md = """
+            - [x] Shipped step
+            - [/] Active in-progress step
+            - [ ] Pending step
+        """.trimIndent()
+        val blocks = AntigravityMarkdownParser.parse(md)
+        assertEquals(3, blocks.size)
+        val done = blocks[0] as MarkdownBlock.ListItem
+        val active = blocks[1] as MarkdownBlock.ListItem
+        val todo = blocks[2] as MarkdownBlock.ListItem
+        assertEquals(MarkdownListMarker.Task(checked = true, inProgress = false), done.marker)
+        assertEquals(MarkdownListMarker.Task(checked = false, inProgress = true), active.marker)
+        assertEquals(MarkdownListMarker.Task(checked = false, inProgress = false), todo.marker)
+        assertEquals("Active in-progress step", active.inlines.joinToString("") { it.plainText })
+    }
+
+    @Test
     fun testStandardGfmAlertsTablesCodeLinksAndStreamingFence() {
         val md = """
         ### 1. 修复 `Markdown` 渲染

@@ -56,6 +56,7 @@ public enum class AutomationRunStatus(public val displayTitle: String) {
     SUCCEEDED("Succeeded"),
     NEEDS_REVIEW("Needs review"),
     FAILED("Failed"),
+    STARTING("Starting"),
     RUNNING("Running"),
 }
 

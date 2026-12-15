@@ -197,14 +197,32 @@ public data class StepPlanItem(
     public val status: StepPlanStatus = StepPlanStatus.PENDING,
 )
 
+public enum class StepPlanOverallStatus {
+    COMPLETED,
+    IN_PROGRESS,
+    FAILED,
+    PENDING,
+}
+
 @Serializable
 public data class StepPlanPayload(
     public val steps: List<StepPlanItem> = emptyList(),
 ) {
     public val totalCount: Int get() = steps.size
     public val completedCount: Int get() = steps.count { it.status == StepPlanStatus.DONE }
+    public val isAllDone: Boolean get() = totalCount > 0 && completedCount == totalCount
     public val progressFraction: Double
         get() = if (totalCount <= 0) 0.0 else (completedCount.toDouble() / totalCount.toDouble()).coerceIn(0.0, 1.0)
+    public val overallStatus: StepPlanOverallStatus
+        get() {
+            if (steps.isEmpty()) return StepPlanOverallStatus.PENDING
+            if (steps.any { it.status == StepPlanStatus.FAILED }) return StepPlanOverallStatus.FAILED
+            val hasInProgress = steps.any { it.status == StepPlanStatus.IN_PROGRESS }
+            val hasPending = steps.any { it.status == StepPlanStatus.PENDING }
+            if (!hasInProgress && !hasPending && completedCount > 0) return StepPlanOverallStatus.COMPLETED
+            if (hasInProgress || completedCount > 0) return StepPlanOverallStatus.IN_PROGRESS
+            return StepPlanOverallStatus.PENDING
+        }
 }
 
 /**

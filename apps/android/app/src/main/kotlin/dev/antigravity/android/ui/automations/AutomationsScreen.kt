@@ -1372,15 +1372,32 @@ private fun ScheduledAutomationCard(
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.5.sp),
                         color = colors.inkMuted,
                     )
-                    Text(
-                        text = if (item.isRunningNow) tr("Running now...", "正在运行...") else item.lastRunText,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                        color = when {
-                            item.isRunningNow -> colors.statusRunning
-                            item.needsReview -> colors.statusWaiting
-                            else -> colors.statusDone
-                        },
-                    )
+                    val isStarting = item.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (item.isRunningNow && isStarting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.8.dp,
+                                color = colors.statusRunning,
+                            )
+                        }
+                        Text(
+                            text = when {
+                                item.isRunningNow && isStarting -> tr("Starting...", "正在启动...")
+                                item.isRunningNow -> tr("Running now...", "正在运行...")
+                                else -> item.lastRunText
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                            color = when {
+                                item.isRunningNow -> colors.statusRunning
+                                item.needsReview -> colors.statusWaiting
+                                else -> colors.statusDone
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -1602,8 +1619,13 @@ fun AutomationDetailScreen(
                         contentColor = colors.inkOnPrimaryCta,
                     ),
                 ) {
+                    val isStarting = automation.recentRuns.firstOrNull()?.status == AutomationRunStatus.STARTING
                     Text(
-                        text = if (automation.isRunningNow) tr("Running...", "运行中...") else tr("Run now", "立即运行"),
+                        text = when {
+                            automation.isRunningNow && isStarting -> tr("Starting...", "正在启动...")
+                            automation.isRunningNow -> tr("Running...", "运行中...")
+                            else -> tr("Run now", "立即运行")
+                        },
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                     )
                 }
@@ -1815,22 +1837,36 @@ fun AutomationDetailScreen(
                                         tint = colors.statusError,
                                         modifier = Modifier.size(20.dp),
                                     )
+                                    AutomationRunStatus.STARTING -> CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.accentPeriwinkle,
+                                    )
                                     AutomationRunStatus.RUNNING -> StatusDot(color = colors.statusRunning, size = 10.dp, glow = true)
                                 }
                             }
 
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = run.timestampLabel,
+                                    text = if (run.status == AutomationRunStatus.STARTING) {
+                                        tr("Starting · just now", "正在启动 · 刚刚")
+                                    } else {
+                                        run.timestampLabel
+                                    },
                                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
                                     color = when (run.status) {
+                                        AutomationRunStatus.STARTING -> colors.accentPeriwinkle
                                         AutomationRunStatus.NEEDS_REVIEW -> colors.statusWaiting
                                         AutomationRunStatus.FAILED -> colors.statusError
                                         else -> colors.inkReading
                                     },
                                 )
                                 Text(
-                                    text = run.summary,
+                                    text = if (run.status == AutomationRunStatus.STARTING && run.summary == "Waiting for host to record this run…") {
+                                        tr("Waiting for host to record this run…", "已派发主机，等待运行记录落盘…")
+                                    } else {
+                                        run.summary
+                                    },
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
                                     color = colors.inkSecondary,
                                 )

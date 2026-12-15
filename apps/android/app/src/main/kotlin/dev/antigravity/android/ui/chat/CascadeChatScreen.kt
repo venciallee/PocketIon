@@ -251,6 +251,7 @@ import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.UserPromptCapsuleParser
+import dev.antigravity.shared.model.StepPlanOverallStatus
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.SubagentPayload
@@ -5810,29 +5811,30 @@ private fun StepPlanStatusIcon(
     isLive: Boolean,
 ) {
     val colors = LocalAntigravityColors.current
+    val glyphCutoutColor = colors.surfaceCard
     when (status) {
         StepPlanStatus.IN_PROGRESS -> {
             if (isLive) {
-                StepPlanActiveDotsIndicator(isAnimated = true, tint = colors.inkReading)
+                StepPlanActiveDotsIndicator(isAnimated = true, tint = colors.statusRunning)
             } else {
                 Canvas(modifier = Modifier.size(15.dp)) {
-                    val stroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-                    val radius = size.minDimension / 2f - stroke.width
-                    drawCircle(color = colors.inkSecondary, radius = radius, style = stroke)
-                    val barH = radius * 0.65f
-                    val dx = radius * 0.30f
+                    val radius = size.minDimension / 2f - 0.5.dp.toPx()
+                    drawCircle(color = colors.statusWaiting, radius = radius)
+                    val barStroke = 1.6.dp.toPx()
+                    val barH = radius * 0.68f
+                    val dx = radius * 0.28f
                     drawLine(
-                        color = colors.inkSecondary,
+                        color = glyphCutoutColor,
                         start = Offset(center.x - dx, center.y - barH / 2f),
                         end = Offset(center.x - dx, center.y + barH / 2f),
-                        strokeWidth = stroke.width,
+                        strokeWidth = barStroke,
                         cap = StrokeCap.Round,
                     )
                     drawLine(
-                        color = colors.inkSecondary,
+                        color = glyphCutoutColor,
                         start = Offset(center.x + dx, center.y - barH / 2f),
                         end = Offset(center.x + dx, center.y + barH / 2f),
-                        strokeWidth = stroke.width,
+                        strokeWidth = barStroke,
                         cap = StrokeCap.Round,
                     )
                 }
@@ -5840,14 +5842,14 @@ private fun StepPlanStatusIcon(
         }
         StepPlanStatus.DONE -> {
             Canvas(modifier = Modifier.size(15.dp)) {
-                val stroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-                val radius = size.minDimension / 2f - stroke.width
-                drawCircle(color = colors.inkMuted, radius = radius, style = stroke)
-                val p1 = Offset(center.x - radius * 0.42f, center.y + radius * 0.02f)
+                val radius = size.minDimension / 2f - 0.5.dp.toPx()
+                drawCircle(color = colors.statusDone, radius = radius)
+                val checkStroke = 1.6.dp.toPx()
+                val p1 = Offset(center.x - radius * 0.40f, center.y + radius * 0.04f)
                 val p2 = Offset(center.x - radius * 0.10f, center.y + radius * 0.34f)
-                val p3 = Offset(center.x + radius * 0.46f, center.y - radius * 0.30f)
-                drawLine(color = colors.inkMuted, start = p1, end = p2, strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawLine(color = colors.inkMuted, start = p2, end = p3, strokeWidth = stroke.width, cap = StrokeCap.Round)
+                val p3 = Offset(center.x + radius * 0.44f, center.y - radius * 0.28f)
+                drawLine(color = glyphCutoutColor, start = p1, end = p2, strokeWidth = checkStroke, cap = StrokeCap.Round)
+                drawLine(color = glyphCutoutColor, start = p2, end = p3, strokeWidth = checkStroke, cap = StrokeCap.Round)
             }
         }
         StepPlanStatus.PENDING -> {
@@ -5873,22 +5875,22 @@ private fun StepPlanStatusIcon(
         }
         StepPlanStatus.FAILED -> {
             Canvas(modifier = Modifier.size(15.dp)) {
-                val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-                val radius = size.minDimension / 2f - stroke.width
-                drawCircle(color = colors.statusError, radius = radius, style = stroke)
-                val d = radius * 0.36f
+                val radius = size.minDimension / 2f - 0.5.dp.toPx()
+                drawCircle(color = colors.statusError, radius = radius)
+                val crossStroke = 1.6.dp.toPx()
+                val d = radius * 0.34f
                 drawLine(
-                    color = colors.statusError,
+                    color = glyphCutoutColor,
                     start = Offset(center.x - d, center.y - d),
                     end = Offset(center.x + d, center.y + d),
-                    strokeWidth = stroke.width,
+                    strokeWidth = crossStroke,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
-                    color = colors.statusError,
+                    color = glyphCutoutColor,
                     start = Offset(center.x + d, center.y - d),
                     end = Offset(center.x - d, center.y + d),
-                    strokeWidth = stroke.width,
+                    strokeWidth = crossStroke,
                     cap = StrokeCap.Round,
                 )
             }
@@ -5952,6 +5954,24 @@ private fun StepPlanChipButton(
     onToggle: () -> Unit,
 ) {
     val colors = LocalAntigravityColors.current
+    val overallStatus = plan.overallStatus
+    val statusAccent: Color? = when (overallStatus) {
+        StepPlanOverallStatus.COMPLETED -> colors.statusDone
+        StepPlanOverallStatus.FAILED -> colors.statusError
+        StepPlanOverallStatus.IN_PROGRESS -> colors.statusWaiting
+        StepPlanOverallStatus.PENDING -> null
+    }
+    val pillBackground = if (statusAccent != null) {
+        statusAccent.copy(alpha = if (expanded) 0.16f else 0.10f)
+    } else {
+        if (expanded) colors.surfaceSubtleBox else colors.surfaceCard
+    }
+    val pillBorder = if (statusAccent != null) {
+        statusAccent.copy(alpha = if (expanded) 0.55f else 0.30f)
+    } else {
+        if (expanded) colors.accentPeriwinkle.copy(alpha = 0.6f) else colors.cardBorder
+    }
+    val labelColor = statusAccent ?: if (expanded) colors.inkReading else colors.inkSecondary
     val chipLabel = tr(
         "${plan.completedCount}/${plan.totalCount} steps",
         "${plan.completedCount}/${plan.totalCount} 步",
@@ -5962,10 +5982,10 @@ private fun StepPlanChipButton(
             .clickable(onClick = onToggle)
             .testTag("chip-step-plan-$groupId"),
         shape = RoundedCornerShape(999.dp),
-        color = if (expanded) colors.surfaceSubtleBox else colors.surfaceCard,
+        color = pillBackground,
         border = BorderStroke(
             width = 1.dp,
-            color = if (expanded) colors.accentPeriwinkle.copy(alpha = 0.6f) else colors.cardBorder,
+            color = pillBorder,
         ),
     ) {
         Row(
@@ -5973,30 +5993,68 @@ private fun StepPlanChipButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            val ringColor = if (expanded) colors.accentPeriwinkle else colors.inkSecondary
-            val trackColor = colors.inkMuted.copy(alpha = 0.28f)
-            Canvas(modifier = Modifier.size(12.dp)) {
-                val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-                val inset = stroke.width / 2f
-                val arcSize = Size(size.width - stroke.width, size.height - stroke.width)
-                drawArc(
-                    color = trackColor,
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = stroke,
-                )
-                drawArc(
-                    color = ringColor,
-                    startAngle = -90f,
-                    sweepAngle = (360f * plan.progressFraction.toFloat()).coerceIn(0f, 360f),
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = stroke,
-                )
+            when {
+                overallStatus == StepPlanOverallStatus.FAILED -> {
+                    Canvas(modifier = Modifier.size(13.dp)) {
+                        val radius = size.minDimension / 2f
+                        drawCircle(color = colors.statusError, radius = radius)
+                        val crossStroke = 1.5.dp.toPx()
+                        val d = radius * 0.34f
+                        drawLine(
+                            color = colors.surfaceCard,
+                            start = Offset(center.x - d, center.y - d),
+                            end = Offset(center.x + d, center.y + d),
+                            strokeWidth = crossStroke,
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = colors.surfaceCard,
+                            start = Offset(center.x + d, center.y - d),
+                            end = Offset(center.x - d, center.y + d),
+                            strokeWidth = crossStroke,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+                overallStatus == StepPlanOverallStatus.COMPLETED && plan.isAllDone -> {
+                    Canvas(modifier = Modifier.size(13.dp)) {
+                        val radius = size.minDimension / 2f
+                        drawCircle(color = colors.statusDone, radius = radius)
+                        val checkStroke = 1.5.dp.toPx()
+                        val p1 = Offset(center.x - radius * 0.40f, center.y + radius * 0.04f)
+                        val p2 = Offset(center.x - radius * 0.10f, center.y + radius * 0.34f)
+                        val p3 = Offset(center.x + radius * 0.44f, center.y - radius * 0.28f)
+                        drawLine(color = colors.surfaceCard, start = p1, end = p2, strokeWidth = checkStroke, cap = StrokeCap.Round)
+                        drawLine(color = colors.surfaceCard, start = p2, end = p3, strokeWidth = checkStroke, cap = StrokeCap.Round)
+                    }
+                }
+                else -> {
+                    val ringColor = statusAccent ?: if (expanded) colors.accentPeriwinkle else colors.inkSecondary
+                    val trackColor = (statusAccent ?: colors.inkMuted).copy(alpha = if (statusAccent != null) 0.24f else 0.28f)
+                    Canvas(modifier = Modifier.size(12.dp)) {
+                        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                        val inset = stroke.width / 2f
+                        val arcSize = Size(size.width - stroke.width, size.height - stroke.width)
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = stroke,
+                        )
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = (360f * plan.progressFraction.toFloat()).coerceIn(0f, 360f),
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = stroke,
+                        )
+                    }
+                }
             }
             Text(
                 text = chipLabel,
@@ -6004,7 +6062,7 @@ private fun StepPlanChipButton(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                 ),
-                color = if (expanded) colors.inkReading else colors.inkSecondary,
+                color = labelColor,
             )
         }
     }

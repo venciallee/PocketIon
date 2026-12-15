@@ -1,7 +1,28 @@
 {
+  "latestAppVersion": "v2.41.0",
+  "latestCliVersion": "v1.5.31",
+  "pageHashes": {
+    "changelog": "0b0c8c54540b8586f2e1085108af9f2d08982518121782348f6d5f847e50dfeb",
+    "cli_changelog": "e544b3cab64f40f06fd6ac3598c915ce9a48533219a8154203156fd67aefe870",
+    "cli_releases_atom": "903e09eba38296396200681211b716d0e2f8b579591c19263e772b2c85a2a632",
+    "docs/browser": "f104245113b77f4fe79d2ce7a8fa69943fa765297d2229997ee461dfbf8e1ff3",
+    "docs/dynamic-workflows": "2382111a3669cf472142e30d1a6e8a68be5dde3089b0508ff6abc569bca0544e",
+    "docs/features": "56f8c44700b24834b5d10bc35e6dd2d46be0d497421910e8ecaf09ceaf56d058",
+    "docs/mcp": "704f07d88317b33732cf6a037808afeeff55a986334cdac7f7f74808183926c1",
+    "docs/models": "0e5f9259ecbda80eef81562851d1ec2dfa2f2d6ab37edf9a77ec7dcb832f59d2",
+    "docs/permissions": "d8331ae9e042730b86271fa648f7888f1f2de4c30023bf1b18b39801ba57cae2",
+    "docs/plugins": "ca5289078be18797056fcf436281ba0cb384d896499c6bdf2cca05498e9d8734",
+    "docs/remote-agents": "ebe10fdee7bed4af729434b785443c56be43327487e59581195e7e443d2ce0d8",
+    "docs/remote-control": "a8a403534b3f78b635400d73b30c0fa8d31bcf36d407ac60dc1203dea310a660",
+    "docs/review-changes": "6d05bd639566808583885b5e990aef347307ba10c1a960ff7f6c641ed8e1ae7d",
+    "docs/side-panel": "281c4651cca4fcd5335f9b398d264df3643a0013e9b49afaeb714ebec7d391e7",
+    "docs/sidecars": "85f2ea707d4e91f516adb9c2b4be57e8f9332f7aebcbb0b08345748f67e07a52",
+    "docs/ssh": "7b82290190d869736a414feafc68a1239706edf56442235fb9add33b648796d2",
+    "docs/swarm": "619d1f9510808ab6aff9ead753d99219c9304c1cd010466ebc57c8de2af756c1",
+    "docs/teamwork": "0b4d622488f0b736ce911fd3f6f77de77f889ee3f7e8a6ddf84e197184ca36e",
+    "docs/voice-mode": "36d359b31cbe31a899babcf5c93ca7e9e1462e18bdafe887c628600efb6d9780",
+    "sdk_releases_atom": "862934c32217413ca4d21f5c9f905b1266711b37391f542c3893f4dec07b4f23"
+  },
   "schemaVersion": "1.0.0",
-  "latestAppVersion": "v2.33.0",
-  "latestCliVersion": "v1.5.11",
-  "syncedAtUtc": "2026-11-20T08:00:00+00:00",
-  "pageHashes": {}
+  "syncedAtUtc": "2026-12-15T04:17:19.867462+00:00"
 }

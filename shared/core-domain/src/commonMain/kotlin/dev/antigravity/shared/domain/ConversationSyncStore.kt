@@ -92,6 +92,11 @@ public class ConversationSyncStore(
     private var summaryStreamJob: Job? = null
     internal var summaryStreamRetryDelaysMs: LongArray = longArrayOf(1_500L, 5_000L)
     internal var summaryStreamDegradedRetryDelayMs: Long = ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADED_RETRY_MS
+    internal var activeStreamSilenceWatchdogMs: Long = ConnectionPowerPolicy.STREAM_ACTIVE_SILENCE_WATCHDOG_MS
+    internal var idleStreamSilenceProbeMs: Long = ConnectionPowerPolicy.STREAM_IDLE_SILENCE_PROBE_MS
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamSilenceRecycleCount: Int = 0
+        private set
     private val refreshTracker = MutableStateFlow(RefreshConcurrencyTracker())
     private val protectedSummaryExpiryMs = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val pendingPinOverrides = MutableStateFlow<Map<String, PendingPinOverride>>(emptyMap())
@@ -471,56 +476,162 @@ public class ConversationSyncStore(
                             var wasDegraded = false
                             while (isActive) {
                                 var receivedFrame = false
+                                var lastFrameAtMs = currentTimeMillis()
+                                var recycledByWatchdog = false
+                                var collectorFailure: Throwable? = null
                                 try {
-                                    client.subscribeEnvelopeStream(
-                                        method = "JetboxSubscribeToSummaries",
-                                        instanceUuidOverride = targetUuid,
-                                        allowCrossHostFailover = false,
-                                    ).collect { jsonObj ->
-                                        receivedFrame = true
-                                        consecutiveErrors = 0
-                                        onStreamActivity?.invoke()
-                                        val (anyHealthy, anyDegraded, exitedFallback) = healthMutex.withLock {
-                                            healthyTargetKeys.add(targetKey)
-                                            val removed = degradedTargetKeys.remove(targetKey)
-                                            Triple(
-                                                healthyTargetKeys.isNotEmpty(),
-                                                degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty(),
-                                                removed && wasDegraded,
-                                            )
-                                        }
-                                        if (exitedFallback) {
-                                            wasDegraded = false
-                                            if (isPrimaryTarget) {
-                                                onShortPollingFallbackChanged?.invoke(false)
+                                    coroutineScope {
+                                        val collectorJob = launch {
+                                            try {
+                                                client.subscribeEnvelopeStream(
+                                                    method = "JetboxSubscribeToSummaries",
+                                                    instanceUuidOverride = targetUuid,
+                                                    allowCrossHostFailover = false,
+                                                ).collect { jsonObj ->
+                                                    receivedFrame = true
+                                                    lastFrameAtMs = currentTimeMillis()
+                                                    consecutiveErrors = 0
+                                                    onStreamActivity?.invoke()
+                                                    val (anyHealthy, anyDegraded, exitedFallback) = healthMutex.withLock {
+                                                        healthyTargetKeys.add(targetKey)
+                                                        val removed = degradedTargetKeys.remove(targetKey)
+                                                        Triple(
+                                                            healthyTargetKeys.isNotEmpty(),
+                                                            degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty(),
+                                                            removed && wasDegraded,
+                                                        )
+                                                    }
+                                                    if (exitedFallback) {
+                                                        wasDegraded = false
+                                                        if (isPrimaryTarget) {
+                                                            onShortPollingFallbackChanged?.invoke(false)
+                                                        }
+                                                    }
+                                                    val event = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
+                                                        obj = jsonObj,
+                                                        originInstanceUuid = targetUuid ?: host.instanceId,
+                                                        originHostName = targetHostName,
+                                                    )
+                                                    if (event.summaries.isNotEmpty() ||
+                                                        event.removedCascadeIds.isNotEmpty() ||
+                                                        event.childWaitingUpdates.isNotEmpty()
+                                                    ) {
+                                                        applyStreamEvent(event)
+                                                        _state.update { prev ->
+                                                            prev.copy(
+                                                                isStreamHealthy = anyHealthy,
+                                                                isUsingShortPollingFallback = anyDegraded,
+                                                            )
+                                                        }
+                                                    } else {
+                                                        _state.update { prev ->
+                                                            prev.copy(
+                                                                isStreamHealthy = anyHealthy,
+                                                                isUsingShortPollingFallback = anyDegraded,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            } catch (ce: CancellationException) {
+                                                if (!recycledByWatchdog) throw ce
+                                            } catch (err: Throwable) {
+                                                collectorFailure = err
                                             }
                                         }
-                                        val event = JsonStepAndSummaryDecoder.decodeJetboxSummariesEvent(
-                                            obj = jsonObj,
-                                            originInstanceUuid = targetUuid ?: host.instanceId,
-                                            originHostName = targetHostName,
-                                        )
-                                        if (event.summaries.isNotEmpty() ||
-                                            event.removedCascadeIds.isNotEmpty() ||
-                                            event.childWaitingUpdates.isNotEmpty()
-                                        ) {
-                                            applyStreamEvent(event)
-                                            _state.update { prev ->
-                                                prev.copy(
-                                                    isStreamHealthy = anyHealthy,
-                                                    isUsingShortPollingFallback = anyDegraded,
-                                                )
+
+                                        val watchdogJob = if (isRelay && activeStreamSilenceWatchdogMs > 0L && idleStreamSilenceProbeMs > 0L) {
+                                            launch {
+                                                while (isActive && collectorJob.isActive) {
+                                                    val hasRunning = _state.value.summaries.any { s ->
+                                                        s.status == CortexStepStatus.IN_PROGRESS &&
+                                                            (targetUuid == null || s.originInstanceUuid == targetUuid)
+                                                    }
+                                                    val thresholdMs = if (hasRunning) activeStreamSilenceWatchdogMs else idleStreamSilenceProbeMs
+                                                    val checkIntervalMs = minOf(activeStreamSilenceWatchdogMs, idleStreamSilenceProbeMs, 5_000L).coerceAtLeast(20L)
+                                                    delay(checkIntervalMs)
+                                                    if (!isActive || !collectorJob.isActive) break
+                                                    if (!receivedFrame) continue
+                                                    val silentMs = currentTimeMillis() - lastFrameAtMs
+                                                    if (silentMs < thresholdMs) continue
+                                                    val stillHasRunning = _state.value.summaries.any { s ->
+                                                        s.status == CortexStepStatus.IN_PROGRESS &&
+                                                            (targetUuid == null || s.originInstanceUuid == targetUuid)
+                                                    }
+                                                    if (stillHasRunning) {
+                                                        // Active conversation with a dead-silent push stream:
+                                                        // recycle streaming pool immediately to break half-open VPN/iOS zombies.
+                                                        recycledByWatchdog = true
+                                                        summaryStreamSilenceRecycleCount += 1
+                                                        try {
+                                                            client.resetTransportConnectionPool(
+                                                                reason = "summary_stream_active_silence_watchdog",
+                                                                force = false,
+                                                                includeStreaming = true,
+                                                            )
+                                                        } catch (ce: CancellationException) {
+                                                            throw ce
+                                                        } catch (_: Throwable) {
+                                                        }
+                                                        collectorJob.cancel()
+                                                        break
+                                                    } else {
+                                                        // Idle host: verify route with a single lightweight bounded probe;
+                                                        // keep the stream open if healthy to avoid false-positive churn.
+                                                        val probeOk = try {
+                                                            client.getWorkspaceInfos(
+                                                                instanceUuidOverride = targetUuid,
+                                                                perCallTimeoutMs = 8_000L,
+                                                            )
+                                                            true
+                                                        } catch (ce: CancellationException) {
+                                                            throw ce
+                                                        } catch (_: Throwable) {
+                                                            false
+                                                        }
+                                                        if (!probeOk) {
+                                                            recycledByWatchdog = true
+                                                            summaryStreamSilenceRecycleCount += 1
+                                                            try {
+                                                                client.resetTransportConnectionPool(
+                                                                    reason = "summary_stream_idle_probe_failed",
+                                                                    force = false,
+                                                                    includeStreaming = true,
+                                                                )
+                                                            } catch (ce: CancellationException) {
+                                                                throw ce
+                                                            } catch (_: Throwable) {
+                                                            }
+                                                            collectorJob.cancel()
+                                                            break
+                                                        } else {
+                                                            lastFrameAtMs = currentTimeMillis()
+                                                        }
+                                                    }
+                                                }
                                             }
                                         } else {
-                                            _state.update { prev ->
-                                                prev.copy(
-                                                    isStreamHealthy = anyHealthy,
-                                                    isUsingShortPollingFallback = anyDegraded,
-                                                )
-                                            }
+                                            null
                                         }
+
+                                        collectorJob.join()
+                                        watchdogJob?.cancel()
                                     }
+                                    collectorFailure?.let { throw it }
                                     if (!isActive) break
+                                    if (recycledByWatchdog) {
+                                        val (anyHealthy, anyDegraded) = healthMutex.withLock {
+                                            healthyTargetKeys.remove(targetKey)
+                                            healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
+                                        }
+                                        _state.update { prev ->
+                                            prev.copy(
+                                                isStreamHealthy = anyHealthy,
+                                                isUsingShortPollingFallback = anyDegraded,
+                                            )
+                                        }
+                                        delay(minOf(cleanEofDelayMs, 500L))
+                                        continue
+                                    }
                                     if (!receivedFrame) {
                                         val (anyHealthy, anyDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)

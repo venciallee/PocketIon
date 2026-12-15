@@ -381,7 +381,7 @@ public final class AntigravitySessionStore {
     public var accountPlanDisplayName: String? = nil
     public var isStarterOrFreeTier: Bool = false
     public var upgradeSubscriptionUri: String? = nil
-    public var localPermissionPreset: AgentPermissionPreset = .defaultPolicy
+    public var localPermissionPreset: AgentPermissionPreset = .requestReview
     public var remotePermissionPreset: AgentPermissionPreset = .turbo
     public var draftLocalPermissionOverride: AgentPermissionPreset? = nil
     public var draftRemotePermissionOverride: AgentPermissionPreset? = nil
@@ -1267,6 +1267,9 @@ public final class AntigravitySessionStore {
     internal var localSummaryStreamTasks: [String: Task<Void, Never>] = [:]
     internal var cloudSummaryStreamTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var hasReceivedLocalStreamEvent: Bool = false
+    @ObservationIgnored internal var activeStreamSilenceWatchdogSeconds: TimeInterval = ConnectionPowerPolicy.streamActiveSilenceWatchdogSeconds
+    @ObservationIgnored internal var idleStreamSilenceProbeSeconds: TimeInterval = ConnectionPowerPolicy.streamIdleSilenceProbeSeconds
+    @ObservationIgnored internal var summaryStreamSilenceRecycleCount: Int = 0
     internal var hasReceivedCloudStreamEvent: Bool = false
     internal var summaryPollingTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var summaryPollingToken: UInt64 = 0

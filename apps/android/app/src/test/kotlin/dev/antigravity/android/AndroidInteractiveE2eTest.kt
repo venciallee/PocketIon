@@ -905,7 +905,7 @@ class AndroidInteractiveE2eTest {
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
         // Composer popover updates the draft/conversation override without mutating global Settings
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, coordinator.settingsStore.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.localPermissionPreset)
 
         // Open Slash Menu from composer
         val coordinator2 = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
@@ -2839,6 +2839,153 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun testCompletedStepPlanChipsRenderAllSemanticStatesAndExpandCards() {
+        val coordinator = AntigravityCoreCoordinator(
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = dev.antigravity.shared.domain.InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+        )
+        coordinator.isVerificationMode = false
+        val cid = "cas-step-plan-status-colors"
+        coordinator.conversationSyncStore.upsertSummary(
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = cid,
+                title = "Step plan semantic states",
+                workspaceUri = "file:///Users/dev/demo-repo",
+                status = CortexStepStatus.DONE,
+                stepCount = 9,
+            )
+        )
+        coordinator.chatStore.seedFixtureSteps(
+            stepsByCascade = mapOf(
+                cid to listOf(
+                    // Turn 1: Failed plan (1/3 steps)
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Run release check",
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 1,
+                        type = CortexStepType.EPHEMERAL_MESSAGE,
+                        status = CortexStepStatus.DONE,
+                        stepPlan = dev.antigravity.shared.model.StepPlanPayload(
+                            steps = listOf(
+                                dev.antigravity.shared.model.StepPlanItem("Compile", dev.antigravity.shared.model.StepPlanStatus.DONE),
+                                dev.antigravity.shared.model.StepPlanItem("Run tests", dev.antigravity.shared.model.StepPlanStatus.FAILED),
+                                dev.antigravity.shared.model.StepPlanItem("Upload", dev.antigravity.shared.model.StepPlanStatus.PENDING),
+                            )
+                        ),
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 2,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Tests failed."),
+                    ),
+                    // Turn 2: Partial / paused plan (1/2 steps)
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 3,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Fix and retry",
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 4,
+                        type = CortexStepType.EPHEMERAL_MESSAGE,
+                        status = CortexStepStatus.DONE,
+                        stepPlan = dev.antigravity.shared.model.StepPlanPayload(
+                            steps = listOf(
+                                dev.antigravity.shared.model.StepPlanItem("Patch failure", dev.antigravity.shared.model.StepPlanStatus.DONE),
+                                dev.antigravity.shared.model.StepPlanItem("Re-run suite", dev.antigravity.shared.model.StepPlanStatus.IN_PROGRESS),
+                            )
+                        ),
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 5,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Paused before re-run."),
+                    ),
+                    // Turn 3: Completed with skipped (1/2 steps)
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 6,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Finish cleanup",
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 7,
+                        type = CortexStepType.EPHEMERAL_MESSAGE,
+                        status = CortexStepStatus.DONE,
+                        stepPlan = dev.antigravity.shared.model.StepPlanPayload(
+                            steps = listOf(
+                                dev.antigravity.shared.model.StepPlanItem("Verify build", dev.antigravity.shared.model.StepPlanStatus.DONE),
+                                dev.antigravity.shared.model.StepPlanItem("Optional lint", dev.antigravity.shared.model.StepPlanStatus.SKIPPED),
+                            )
+                        ),
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 8,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Cleanup done."),
+                    ),
+                )
+            ),
+            questions = emptyList(),
+        )
+        coordinator.chatStore.setActiveCascade(cid)
+
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.chat.CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
+        listOf(
+            "$cid-group-1" to "Run tests",
+            "$cid-group-4" to "Re-run suite",
+            "$cid-group-7" to "Optional lint",
+        ).forEach { (groupId, expectedRowTitle) ->
+            if (listExists) {
+                composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("chip-step-plan-$groupId"))
+            }
+            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("card-step-plan-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText(expectedRowTitle, useUnmergedTree = true).assertIsDisplayed()
+        }
+
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
     fun testExpandedLargeEvidenceGroupVirtualizesRowsAndSurvivesStreamingAppend() {
         val coordinator = AntigravityCoreCoordinator(
             preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
@@ -3022,7 +3169,7 @@ class AndroidInteractiveE2eTest {
         }
 
         // 1. Local project (`ledger-svc`) exposes Auto mode in Permissions popover, shows `From settings`, and updates draft without mutating global Settings
-        composeRule.onNodeWithTag("btn-permissions-preset").assert(hasStateDescription("default"))
+        composeRule.onNodeWithTag("btn-permissions-preset").assert(hasStateDescription("request_review"))
         composeRule.onNodeWithTag("btn-permissions-preset").performClick()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithText("Permissions for this conversation", useUnmergedTree = true).assertIsDisplayed()
@@ -3035,7 +3182,7 @@ class AndroidInteractiveE2eTest {
             AgentPermissionPreset.AUTO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, coordinator.settingsStore.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.localPermissionPreset)
         assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.remotePermissionPreset)
         composeRule.onNodeWithTag("btn-permissions-preset").assert(hasStateDescription("auto"))
         composeRule.onNodeWithContentDescription("Permissions Auto", useUnmergedTree = true).assertIsDisplayed()
@@ -6446,11 +6593,11 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Starts in Default policy
+        // Starts in consolidated Request Review default policy
         composeRule.onNodeWithTag("composer-pill-permissions")
             .assertIsDisplayed()
-            .assert(hasStateDescription("default"))
-        composeRule.onNodeWithContentDescription("Permissions Default").assertIsDisplayed()
+            .assert(hasStateDescription("request_review"))
+        composeRule.onNodeWithContentDescription("Permissions Request Review").assertIsDisplayed()
 
         // Switch to Auto -> composer permissions trigger updates live
         composeRule.onNodeWithTag("composer-pill-permissions").performClick()
@@ -7144,7 +7291,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-slash-item-permissions").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
-        composeRule.onNodeWithTag("preset-option-default_policy").performClick()
+        composeRule.onNodeWithTag("preset-option-request_review").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertDoesNotExist()
 
@@ -7200,7 +7347,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-btn-send").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
-        composeRule.onNodeWithTag("preset-option-default_policy").performClick()
+        composeRule.onNodeWithTag("preset-option-request_review").performClick()
         composeRule.waitForIdle()
 
         // 7. PendingDraft conversation executes client actions (`/mode` + Send) instead of materializing/sending to LLM

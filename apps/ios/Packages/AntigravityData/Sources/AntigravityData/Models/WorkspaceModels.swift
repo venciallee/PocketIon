@@ -2283,7 +2283,7 @@ public enum AgentPermissionPreset: String, ResilientStringEnum, Equatable, CaseI
     }
 
     public var usesTerminalSandbox: Bool {
-        self == .defaultPolicy || self == .auto
+        self == .requestReview || self == .defaultPolicy || self == .auto
     }
 
     /// Canonical proto3 enum number for `.exa.codeium_common_pb.AgentPermissionPreset`.
@@ -2340,31 +2340,37 @@ public enum AgentPermissionPreset: String, ResilientStringEnum, Equatable, CaseI
         return nil
     }
 
-    /// Resolves a concrete preset for the target runtime (`Auto` is local-only; `Use Global Settings` resolves to runtime default).
+    /// Resolves a concrete preset for the target runtime:
+    /// - Legacy `.defaultPolicy` consolidates into `.requestReview` (Antigravity v2.39+).
+    /// - `.auto` is local-only (falls back to `.requestReview` on remote runtimes).
+    /// - `.inheritGlobal` resolves to runtime default (`.requestReview` locally, `.turbo` in Cloud).
     public func resolvedForRuntime(isRemote: Bool) -> AgentPermissionPreset {
         if self == .inheritGlobal {
             return Self.defaultPreset(isRemote: isRemote)
         }
+        if self == .defaultPolicy {
+            return .requestReview
+        }
         if isRemote && self == .auto {
-            return .defaultPolicy
+            return .requestReview
         }
         return self
     }
 
     public static var concretePresets: [AgentPermissionPreset] {
-        [.requestReview, .defaultPolicy, .auto, .turbo]
+        [.requestReview, .auto, .turbo]
     }
 
     /// Presets offered in Remote/Cloud (`Remote Permissions`) vs Local Desktop (`Permissions`).
     public static func availablePresets(isRemote: Bool) -> [AgentPermissionPreset] {
         isRemote
-            ? [.requestReview, .defaultPolicy, .turbo]
-            : [.requestReview, .defaultPolicy, .auto, .turbo]
+            ? [.requestReview, .turbo]
+            : [.requestReview, .auto, .turbo]
     }
 
-    /// Official Antigravity default preset per runtime (`Turbo` in isolated Cloud VMs, `Default` locally).
+    /// Official Antigravity default preset per runtime (`Turbo` in isolated Cloud VMs, `Request Review` locally).
     public static func defaultPreset(isRemote: Bool) -> AgentPermissionPreset {
-        isRemote ? .turbo : .defaultPolicy
+        isRemote ? .turbo : .requestReview
     }
 }
 

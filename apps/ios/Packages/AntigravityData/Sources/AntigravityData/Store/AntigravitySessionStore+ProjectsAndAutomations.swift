@@ -2059,9 +2059,19 @@ extension AntigravitySessionStore {
         guard let idx = automations.firstIndex(where: { $0.id == automationId }) else { return }
         notifyUserTaskDispatched()
         let previous = automations[idx]
+        let startingRun = AutomationRunRecord(
+            id: "starting-\(automationId)",
+            status: .starting,
+            relativeTimeLabel: "just now",
+            summaryText: "Waiting for host to record this run…"
+        )
+        let withoutStaleStarting = previous.recentRuns.filter {
+            $0.id != startingRun.id && $0.status != .starting
+        }
         automations[idx].isRunningNow = true
         automations[idx].needsReview = false
-        automations[idx].lastRunText = "Running now..."
+        automations[idx].lastRunText = "Starting..."
+        automations[idx].recentRuns = [startingRun] + withoutStaleStarting
         automationsErrorText = nil
 
         let isLive = (hasPairedBackend || isLiveBackendConnected) && rpcClient != nil

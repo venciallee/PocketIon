@@ -230,6 +230,13 @@ public struct StepPlanItem: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum StepPlanOverallStatus: String, Sendable, Equatable, CaseIterable {
+    case completed
+    case inProgress
+    case failed
+    case pending
+}
+
 public struct StepPlanPayload: Codable, Sendable, Equatable {
     public var steps: [StepPlanItem]
 
@@ -239,9 +246,19 @@ public struct StepPlanPayload: Codable, Sendable, Equatable {
 
     public var totalCount: Int { steps.count }
     public var completedCount: Int { steps.filter { $0.status == .done }.count }
+    public var isAllDone: Bool { totalCount > 0 && completedCount == totalCount }
     public var progressFraction: Double {
         guard totalCount > 0 else { return 0 }
         return min(1.0, max(0.0, Double(completedCount) / Double(totalCount)))
+    }
+    public var overallStatus: StepPlanOverallStatus {
+        guard !steps.isEmpty else { return .pending }
+        if steps.contains(where: { $0.status == .failed }) { return .failed }
+        let hasInProgress = steps.contains(where: { $0.status == .inProgress })
+        let hasPending = steps.contains(where: { $0.status == .pending })
+        if !hasInProgress && !hasPending && completedCount > 0 { return .completed }
+        if hasInProgress || completedCount > 0 { return .inProgress }
+        return .pending
     }
 
     public static func parseFromJSONString(_ raw: String?) -> StepPlanPayload? {

@@ -258,6 +258,10 @@ class CoreProtocolParityTest {
         assertFalse(TlsEngineConfig().isStreaming)
         assertEquals(8_000L, TlsEngineConfig().connectTimeoutMs)
         assertTrue(TlsEngineConfig(isStreaming = true).isStreaming)
+        assertEquals(45_000L, ConnectionPowerPolicy.STREAM_ACTIVE_SILENCE_WATCHDOG_MS)
+        assertEquals(90_000L, ConnectionPowerPolicy.STREAM_IDLE_SILENCE_PROBE_MS)
+        assertEquals(2, ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD)
+        assertEquals(15_000L, ConnectionPowerPolicy.METADATA_SHEDDING_COOLDOWN_MS)
         assertEquals(
             1,
             ConnectionPowerPolicy.offlineFailureThreshold(
@@ -684,7 +688,7 @@ class CoreProtocolParityTest {
             """{"userConfig":{"userSettings":{"enableTerminalSandbox":true,"autoExecutionPolicy":4}}}""",
         ) as kotlinx.serialization.json.JsonObject
         assertEquals(
-            dev.antigravity.shared.model.AgentPermissionPreset.DEFAULT_POLICY,
+            dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW,
             JsonStepAndSummaryDecoder.decodeLocalPermissionPresetFromUserConfig(fallbackDefaultJson),
         )
         val fallbackTurboJson = Json.parseToJsonElement(
@@ -703,7 +707,7 @@ class CoreProtocolParityTest {
             ),
         )
         assertEquals(
-            dev.antigravity.shared.model.AgentPermissionPreset.DEFAULT_POLICY,
+            dev.antigravity.shared.model.AgentPermissionPreset.REQUEST_REVIEW,
             JsonStepAndSummaryDecoder.decodeRemotePermissionPresetFromSettings(
                 Json.parseToJsonElement("""{"globalPreset":"AGENT_PERMISSION_PRESET_AUTO"}""") as kotlinx.serialization.json.JsonObject,
             ),
@@ -730,6 +734,8 @@ class CoreProtocolParityTest {
         )
         val defaultExecNode = ((defaultPayloads[1].second["userConfig"] as kotlinx.serialization.json.JsonObject)["userSettings"] as kotlinx.serialization.json.JsonObject)["autoExecutionPolicy"] as kotlinx.serialization.json.JsonPrimitive
         assertEquals("4", defaultExecNode.content)
+        val defaultPresetNode = ((defaultPayloads[3].second["userConfig"] as kotlinx.serialization.json.JsonObject)["userSettings"] as kotlinx.serialization.json.JsonObject)["permissionPreset"] as kotlinx.serialization.json.JsonPrimitive
+        assertEquals("2", defaultPresetNode.content)
 
         // 5. CascadeSummary decodes annotations.permissionPreset
         val summaryJson = Json.parseToJsonElement(

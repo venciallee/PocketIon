@@ -1411,8 +1411,13 @@ public struct AutomationsViewController: View {
                 }
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                if item.isRunningNow {
+            let isStarting = item.recentRuns.first?.status == .starting
+            HStack(alignment: .center, spacing: 5) {
+                if item.isRunningNow && isStarting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(AntigravityTheme.statusRunning)
+                } else if item.isRunningNow {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(AntigravityTheme.statusRunning)
@@ -1425,9 +1430,17 @@ public struct AutomationsViewController: View {
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(AntigravityTheme.statusDone)
                 }
-                Text(item.lastRunText)
+                Text(
+                    item.isRunningNow && isStarting
+                        ? lang.t("Starting...", "正在启动...")
+                        : item.lastRunText
+                )
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(item.needsReview ? AntigravityTheme.statusWaiting : AntigravityTheme.textPrimary)
+                    .foregroundStyle(
+                        item.isRunningNow
+                            ? AntigravityTheme.statusRunning
+                            : (item.needsReview ? AntigravityTheme.statusWaiting : AntigravityTheme.textPrimary)
+                    )
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }

@@ -1285,6 +1285,7 @@ public struct InlineCommandApprovalCardView: View {
 /// Animated 2x2 four-dot indicator matching Antigravity Web's active `in_progress` step plan icon.
 private struct StepPlanActiveDotsView: View {
     let isAnimated: Bool
+    var tint: Color = AntigravityTheme.statusRunning
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1315,7 +1316,7 @@ private struct StepPlanActiveDotsView: View {
 
     private func dot(opacity: Double) -> some View {
         Circle()
-            .fill(AntigravityTheme.inkReading.opacity(opacity))
+            .fill(tint.opacity(opacity))
             .frame(width: 4, height: 4)
     }
 }
@@ -1364,18 +1365,18 @@ public struct StepPlanCardView: View {
     private func statusIcon(for status: StepPlanStatus) -> some View {
         switch status {
         case .done:
-            Image(systemName: "checkmark.circle")
+            Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(AntigravityTheme.inkMuted)
+                .foregroundStyle(AntigravityTheme.statusDone)
                 .frame(width: 16, height: 16)
         case .inProgress:
             if isLive {
-                StepPlanActiveDotsView(isAnimated: true)
+                StepPlanActiveDotsView(isAnimated: true, tint: AntigravityTheme.statusRunning)
                     .frame(width: 16, height: 16)
             } else {
-                Image(systemName: "pause.circle")
+                Image(systemName: "pause.circle.fill")
                     .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .foregroundStyle(AntigravityTheme.statusWaiting)
                     .frame(width: 16, height: 16)
             }
         case .pending:
@@ -1389,7 +1390,7 @@ public struct StepPlanCardView: View {
                 .foregroundStyle(AntigravityTheme.inkMuted)
                 .frame(width: 16, height: 16)
         case .failed:
-            Image(systemName: "xmark.circle")
+            Image(systemName: "xmark.circle.fill")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(AntigravityTheme.statusError)
                 .frame(width: 16, height: 16)
@@ -1408,7 +1409,8 @@ public struct StepPlanCardView: View {
     }
 }
 
-/// Compact inline `◔ N/M steps` pill shown beside `Worked for X ›` on completed turns with a step plan.
+/// Compact inline `N/M steps` pill shown beside `Worked for X ›` on completed turns with a step plan.
+/// Tints icon, label, fill, and hairline border semantically by aggregate plan status.
 private struct StepPlanChipButtonView: View {
     let plan: StepPlanPayload
     let isExpanded: Bool
@@ -1416,38 +1418,89 @@ private struct StepPlanChipButtonView: View {
     let lang: AppLanguage
     let onTap: () -> Void
 
+    private var statusAccent: Color? {
+        switch plan.overallStatus {
+        case .completed:
+            return AntigravityTheme.statusDone
+        case .failed:
+            return AntigravityTheme.statusError
+        case .inProgress:
+            return AntigravityTheme.statusWaiting
+        case .pending:
+            return nil
+        }
+    }
+
+    private var pillBackground: Color {
+        if let accent = statusAccent {
+            return accent.opacity(isExpanded ? 0.16 : 0.10)
+        }
+        return isExpanded ? AntigravityTheme.surfacePopover : AntigravityTheme.surfaceCard
+    }
+
+    private var pillBorder: Color {
+        if let accent = statusAccent {
+            return accent.opacity(isExpanded ? 0.55 : 0.30)
+        }
+        return isExpanded ? AntigravityTheme.accentPeriwinkle.opacity(0.6) : AntigravityTheme.glassHairline
+    }
+
+    private var labelColor: Color {
+        if let accent = statusAccent {
+            return accent
+        }
+        return isExpanded ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary
+    }
+
+    @ViewBuilder
+    private var leadingIndicator: some View {
+        switch plan.overallStatus {
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(AntigravityTheme.statusError)
+                .frame(width: 13, height: 13)
+        case .completed where plan.isAllDone:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(AntigravityTheme.statusDone)
+                .frame(width: 13, height: 13)
+        case .completed, .inProgress, .pending:
+            let ringColor = statusAccent ?? (isExpanded ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary)
+            let trackColor = (statusAccent ?? AntigravityTheme.inkMuted).opacity(statusAccent != nil ? 0.24 : 0.28)
+            ZStack {
+                Circle()
+                    .stroke(trackColor, lineWidth: 1.5)
+                Circle()
+                    .trim(from: 0, to: CGFloat(plan.progressFraction))
+                    .stroke(
+                        ringColor,
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 12, height: 12)
+        }
+    }
+
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 5) {
-                ZStack {
-                    Circle()
-                        .stroke(AntigravityTheme.inkMuted.opacity(0.28), lineWidth: 1.5)
-                    Circle()
-                        .trim(from: 0, to: CGFloat(plan.progressFraction))
-                        .stroke(
-                            isExpanded ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary,
-                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                }
-                .frame(width: 12, height: 12)
+                leadingIndicator
 
                 Text(lang.t("\(plan.completedCount)/\(plan.totalCount) steps", "\(plan.completedCount)/\(plan.totalCount) 步"))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(isExpanded ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
+                    .foregroundStyle(labelColor)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(
                 Capsule()
-                    .fill(isExpanded ? AntigravityTheme.surfacePopover : AntigravityTheme.surfaceCard)
+                    .fill(pillBackground)
             )
             .overlay(
                 Capsule()
-                    .stroke(
-                        isExpanded ? AntigravityTheme.accentPeriwinkle.opacity(0.6) : AntigravityTheme.glassHairline,
-                        lineWidth: 0.9
-                    )
+                    .stroke(pillBorder, lineWidth: 0.9)
             )
         }
         .buttonStyle(.plain)

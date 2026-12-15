@@ -9,8 +9,10 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -3573,6 +3575,148 @@ class CloudRelayAuthAndSyncRegressionTest {
                 "SendUserCascadeMessage must absorb 2 consecutive INSTANCE_NOT_REGISTERED via 2-step grace retry",
             )
             assertTrue(client.isRelayInstanceKnownLive(hostUuid))
+
+            client.close()
+        }
+    }
+
+    @Test
+    fun testSingleFlightCoalescingAndWeakNetworkMetadataShedding() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-singleflight-shed-v1"
+            val validKey = "AI" + "zaSySINGLEFLIGHTSHED0000000000000000"
+            val listPayload = """[[["$hostUuid",["demo-mac","2.40.0",true],1,[1740000000,0]]],5]"""
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val userStatusResp = """["${ByteString.of(*"""{"userStatus":{"email":"dev@example.test"}}""".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+
+            val stateMutex = Mutex()
+            var listCalls = 0
+            var wsCalls = 0
+            var userStatusCalls = 0
+            var listFailWith504 = false
+            var listGate: CompletableDeferred<Unit>? = CompletableDeferred()
+            var listEntered = CompletableDeferred<Unit>()
+            var wsGate: CompletableDeferred<Unit>? = CompletableDeferred()
+            var wsEntered = CompletableDeferred<Unit>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val (fail504, gate, entered) = stateMutex.withLock {
+                            listCalls += 1
+                            Triple(listFailWith504, listGate, listEntered)
+                        }
+                        entered.complete(Unit)
+                        gate?.await()
+                        if (fail504) {
+                            respond("Gateway Timeout", HttpStatusCode.GatewayTimeout)
+                        } else {
+                            respond(
+                                content = listPayload,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val unique = request.url.parameters["\$unique"].orEmpty()
+                        when (unique) {
+                            "GetWorkspaceInfos" -> {
+                                val (gate, entered) = stateMutex.withLock {
+                                    wsCalls += 1
+                                    wsGate to wsEntered
+                                }
+                                entered.complete(Unit)
+                                gate?.await()
+                                respond(
+                                    content = wsResp,
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "GetUserStatus" -> {
+                                stateMutex.withLock { userStatusCalls += 1 }
+                                respond(
+                                    content = userStatusResp,
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            else -> respond("", HttpStatusCode.NotFound)
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            client.transportRetryDelayMs = 0L
+
+            // 1. Concurrent listRelayInstances calls coalesce into 1 network call.
+            val firstList = async { client.listRelayInstances() }
+            listEntered.await()
+            val coalescedLists = List(3) { async { client.listRelayInstances() } }
+            delay(30L)
+            listGate?.complete(Unit)
+            val listResults = (listOf(firstList) + coalescedLists).awaitAll()
+            assertTrue(listResults.all { it.size == 1 && it.first().uuid == hostUuid })
+            assertEquals(1, stateMutex.withLock { listCalls }, "4 concurrent listRelayInstances calls must coalesce into 1 HTTP request")
+            assertTrue(client.coalescedReadHitCount >= 3)
+
+            // 2. Concurrent GetWorkspaceInfos calls coalesce into 1 network call.
+            stateMutex.withLock { listGate = null }
+            val firstWs = async { client.getWorkspaceInfos() }
+            wsEntered.await()
+            val coalescedWs = List(2) { async { client.getWorkspaceInfos() } }
+            delay(30L)
+            wsGate?.complete(Unit)
+            val wsResults = (listOf(firstWs) + coalescedWs).awaitAll()
+            assertTrue(wsResults.all { it.size == 1 })
+            assertEquals(1, stateMutex.withLock { wsCalls }, "3 concurrent GetWorkspaceInfos calls must coalesce into 1 HTTP request")
+
+            // 3. 2 consecutive core 504 failures open weak-network metadata shedding gate.
+            stateMutex.withLock {
+                listFailWith504 = true
+                wsGate = null
+            }
+            assertFailsWith<AntigravityRpcError.HttpError> { client.listRelayInstances() }
+            assertFalse(client.isMetadataSheddingActive(), "Single transient failure must not open shedding gate")
+            assertFailsWith<AntigravityRpcError.HttpError> { client.listRelayInstances() }
+            assertTrue(client.isMetadataSheddingActive(), "2 consecutive core transport failures must open metadata shedding gate")
+
+            // 4. Non-critical metadata RPC is shed locally (0 HTTP requests sent).
+            val shedErr = assertFailsWith<AntigravityRpcError.HttpError> {
+                client.callUnaryJson("GetUserStatus")
+            }
+            assertEquals(503, shedErr.statusCode)
+            assertEquals(0, stateMutex.withLock { userStatusCalls }, "Shed metadata RPC must not hit network")
+            assertEquals(1, client.shedMetadataRpcCount)
+
+            // 5. Core RPC is NEVER shed, and its 200 success immediately closes the shedding gate.
+            stateMutex.withLock { listFailWith504 = false }
+            val recoveredWs = client.getWorkspaceInfos()
+            assertEquals(1, recoveredWs.size)
+            assertFalse(client.isMetadataSheddingActive(), "Core RPC success must close metadata shedding gate immediately")
+
+            // 6. Metadata RPC now succeeds normally over the network.
+            val statusJson = client.callUnaryJson("GetUserStatus")
+            assertTrue(statusJson.containsKey("userStatus"))
+            assertEquals(1, stateMutex.withLock { userStatusCalls })
 
             client.close()
         }

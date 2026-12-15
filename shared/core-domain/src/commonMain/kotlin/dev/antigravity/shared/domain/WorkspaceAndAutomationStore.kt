@@ -942,9 +942,21 @@ public class WorkspaceAndAutomationStore(
             prev.copy(
                 automations = prev.automations.map { item ->
                     if (item.id == automationId) {
+                        val startingRun = dev.antigravity.shared.model.AutomationRunRecord(
+                            id = "starting-$automationId",
+                            status = dev.antigravity.shared.model.AutomationRunStatus.STARTING,
+                            timestampLabel = "Starting · just now",
+                            summary = "Waiting for host to record this run…",
+                            canRetry = false,
+                            cascadeId = null,
+                        )
+                        val withoutStaleStarting = item.recentRuns.filterNot {
+                            it.id == startingRun.id || it.status == dev.antigravity.shared.model.AutomationRunStatus.STARTING
+                        }
                         item.copy(
                             isRunningNow = true,
-                            lastRunText = "Running now...",
+                            lastRunText = "Starting...",
+                            recentRuns = listOf(startingRun) + withoutStaleStarting,
                         )
                     } else {
                         item
