@@ -34,7 +34,7 @@ Use this skill whenever designing, updating, or auditing any PocketIon brand ele
 
 ## 3. Workflow B — Color Palette, Themes & Launch/Splash Surfaces
 
-Current brand baseline: **Obsidian Dark** (`#090A0D` canvas, `#121621` card, `#8EB4FF` Ion Blue CTA) and **Ion Porcelain Light** (`#F3F5FA` canvas, `#FFFFFF` card, `#0B0E17` Obsidian Ink / active pill, `#255CE6` Ion Cobalt CTA).
+Current brand baseline: **Obsidian Dark** (`#090A0D` canvas, `#121621` card, `#8EB4FF` Ion Blue CTA) and **Ion Porcelain Light** (`#F3F5FA` canvas, `#FFFFFF` card, `#0B0E17` Obsidian Ink / active pill, `#255CE6` Ion Cobalt CTA), accented by a closed **6-Hue Soft Semantic Point-Accent Palette** (`statusDone` Emerald, `capsuleTeal` Teal, `capsuleIndigo` Indigo, `accentPeriwinkle` Ion Blue, `statusWaiting` Amber, `statusError` Coral — strictly scoped to `12–14%` tinted capsules, badges, and status indicators per `.agents/skills/platform-native-ui/SKILL.md`).
 
 1. **Token-only mobile theme updates (zero UE or Liquid Glass layout changes)**:
    - Update only the centralized semantic theme tokens in `apps/ios/SharedUI/DesignSystem/` (SwiftUI tokens + `UIKit Dynamic Bridge Helpers`), `apps/android/core-ui/` (`ObsidianDark`, `ObsidianLight`, and extended color defaults), and `apps/ios/Watch/Theme/` if Watch accents change.

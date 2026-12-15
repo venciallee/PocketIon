@@ -23,6 +23,16 @@ Use this skill whenever building or refactoring screens, drawers, sheets, dialog
      - **Row Icon Badges**: Frame leading icons in `34×28pt/dp` soft multi-color semantic capsules (`12–14%` tinted fill using adaptive design-system hues — e.g., green/status for connectivity, indigo for appearance, teal for language, amber for permissions, coral for alerts, Ion Blue for agent flow, neutral surface for brand/about — never stacking every row in one uniform accent blue), carrying single-tone SF Symbols / Material Rounded glyphs or the SSOT monochrome brand mark (avoid colorful emoji or bare unframed icons in grouped lists).
      - **Actions, Pills & Chips**: Use capsule pills for primary/destructive full-width CTAs (`minHeight: 48pt/dp`), floating/top-bar quick actions (e.g., `Scan QR`), host/permission/filter selectors, status & version badges, and composer prompt capsules — always preserving `≥ 44pt` (iOS) / `48dp` (Android) accessible touch targets.
      - **Grouped List Rhythm**: Pair capsule iconography with solid grouped cards (`18pt/dp` continuous corners), uniform `54pt/dp` rows, inset hairline dividers aligned past the leading icon capsule (`~59pt/dp`), and focused subpages instead of multi-screen inline sprawl.
+5. **Neutral Base + Brand Anchor + 6-Hue Chromatic Accent System (Anti-Blue-Flood Rule)**:
+   - **85 / 8 / 7 Visual Budget**: Keep ~85% of every screen in calm **Obsidian Dark / Ion Porcelain Light** neutrals (cards, neutral `Done`/`×` header chrome, subtle neutral selected-row fills `surfaceSheetChip`/`surfaceSubtleBox`); reserve **Ion Blue** (`accentPeriwinkle` / `accentCobaltCTA`) strictly for primary CTAs, live running energy, and core agent flow — never pile blue onto sheet headers, full-row washes, and every row icon simultaneously.
+   - **Closed 6-Hue Point-Accent Palette (`12–14%` Tinted Carriers Only)**: Draw chromatic accents strictly from the 6 adaptive theme tokens inside compact carriers (`34×28` icon capsules, status chips, checkmarks, dots; never ad-hoc inline hexes or heavy non-warning row washes):
+     - **Emerald** (`statusDone`: `#198754` light / `#6FD8A6` dark): connectivity, online/done states, browser/web workflow.
+     - **Teal** (`capsuleTeal`: `#0D9488` light / `#5EEAD4` dark): strict review (`Request Review`), language/locale, actions/commands, device files.
+     - **Indigo** (`capsuleIndigo`: `#4F46E5` light / `#A5B4FC` dark): appearance/theme, balanced default (`Default`), workspace files & Drive.
+     - **Ion Blue** (`accentPeriwinkle`: `#255CE6` light / `#8EB4FF` dark): smart agent autonomy (`Auto`), mentions (`@`), mid-turn messaging, running progress.
+     - **Amber** (`statusWaiting`: `#B86E00` light / `#F2B866` dark): approvals, permissions, folders, high-autonomy caution (`Turbo` + subtle amber callout).
+     - **Coral** (`statusError`: `#CF372E` light / `#F07167` dark): alerts/notifications, photos/media accent, error/destructive states.
+     - **Neutral Elevated** (`surfaceElevated` + `inkReading`/`textPrimary`): monochrome brand marks, About, and system chrome.
 
 ## 2. OS Version Design Language Intent
 
