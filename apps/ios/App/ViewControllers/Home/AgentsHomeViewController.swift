@@ -2138,7 +2138,6 @@ public struct AgentsSidebarDrawerPanelView: View {
 
         let hasPinnedSection = !pinnedRows.isEmpty || !pinnedProjectGroups.isEmpty
         if hasPinnedSection {
-            entries.append(.sectionSpacer(id: "spacer-before-pinned", height: 12))
             let pinnedHeaderIndex = entries.count
             let pinnedStatusCounts = pinnedProjectGroups.reduce(Self.countStatuses(in: pinnedRows)) { $0 + $1.statusCounts }
             entries.append(
@@ -3132,11 +3131,12 @@ public struct AgentsSidebarDrawerPanelView: View {
 
             // Single flat LazyVStack (zero nested LazyVStacks) to avoid SwiftUI iOS 18+/26 lazy virtualization
             // collapse / blank-viewport bugs while scrolling long lists. Sticky headers track per-row frames.
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(flatLayout.entries) { entry in
-                        drawerFlatEntryView(entry, isStatusFiltered: effectiveStatusFilter != nil)
-                    }
+            ScrollViewReader { scrollProxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(flatLayout.entries) { entry in
+                            drawerFlatEntryView(entry, isStatusFiltered: effectiveStatusFilter != nil)
+                        }
 
                     // Zero-height bottom sentinel anchoring the trailing edge of the final section/project
                     // so conversation rows never require `.onGeometryChange` modifiers.
@@ -3252,7 +3252,10 @@ public struct AgentsSidebarDrawerPanelView: View {
                                 pinnedEntryCount: pinnedEntryCount,
                                 pinnedStatusCounts: pinnedStatusCounts,
                                 isStatusFiltered: effectiveStatusFilter != nil,
-                                isSticky: true
+                                isSticky: true,
+                                onCollapseFromSticky: {
+                                    scrollProxy.scrollTo("section-pinned", anchor: .top)
+                                }
                             )
                         case .projects:
                             drawerProjectsSectionHeader(groupBy: groupBy, isSticky: true)
@@ -3291,6 +3294,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         }
                     }
                 )
+            }
             }
 
             // Bottom Pinned Settings Footer (`ios-drawer.png`)
@@ -3697,16 +3701,19 @@ public struct AgentsSidebarDrawerPanelView: View {
         pinnedEntryCount: Int,
         pinnedStatusCounts: SidebarTaskStatusCounts = .empty,
         isStatusFiltered: Bool = false,
-        isSticky: Bool
+        isSticky: Bool,
+        onCollapseFromSticky: (() -> Void)? = nil
     ) -> some View {
         let pinnedLabel = lang.t("Pinned", "已置顶")
         let toggleAction: () -> Void = {
             AntigravityHaptics.selection()
-            withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                if isStatusFiltered {
-                    activeStatusFilter = nil
-                } else {
-                    store.togglePinnedSectionCollapsedPersisted()
+            if isStatusFiltered {
+                activeStatusFilter = nil
+            } else {
+                let collapsing = !isPinnedCollapsed
+                store.togglePinnedSectionCollapsedPersisted()
+                if collapsing && isSticky {
+                    onCollapseFromSticky?()
                 }
             }
         }
@@ -3739,7 +3746,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, height: 34, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -3747,9 +3754,11 @@ public struct AgentsSidebarDrawerPanelView: View {
             .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-pinned" : "sidebar-section-pinned")
 
             Button(action: toggleAction) {
-                Image(systemName: isPinnedCollapsed ? "chevron.right" : "chevron.down")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.textMuted)
+                    .rotationEffect(.degrees(isPinnedCollapsed ? 0 : 90))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isPinnedCollapsed)
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
@@ -3757,9 +3766,11 @@ public struct AgentsSidebarDrawerPanelView: View {
             .accessibilityLabel(isPinnedCollapsed ? lang.t("Expand \(pinnedLabel)", "展开 \(pinnedLabel)") : lang.t("Collapse \(pinnedLabel)", "收起 \(pinnedLabel)"))
             .accessibilityIdentifier(isSticky ? "sticky-btn-toggle-pinned" : "btn-toggle-pinned")
         }
+        .frame(height: 34)
         .padding(.leading, 18)
         .padding(.trailing, 10)
-        .padding(.vertical, 4)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
     private func drawerProjectsSectionHeader(groupBy: DisplayGroupBy, isSticky: Bool) -> some View {
@@ -3822,12 +3833,10 @@ public struct AgentsSidebarDrawerPanelView: View {
         isSticky: Bool
     ) -> some View {
         let toggleAction: () -> Void = {
-            withAnimation(.snappy(duration: 0.2)) {
-                if isStatusFiltered {
-                    activeStatusFilter = nil
-                } else {
-                    store.toggleProjectCollapsedPersisted(recentsGroupId)
-                }
+            if isStatusFiltered {
+                activeStatusFilter = nil
+            } else {
+                store.toggleProjectCollapsedPersisted(recentsGroupId)
             }
         }
         return HStack(spacing: 2) {
@@ -3860,7 +3869,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, height: 34, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -3879,9 +3888,11 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
 
             Button(action: toggleAction) {
-                Image(systemName: isRecentsCollapsed ? "chevron.right" : "chevron.down")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.textMuted)
+                    .rotationEffect(.degrees(isRecentsCollapsed ? 0 : 90))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isRecentsCollapsed)
                     .frame(width: 32, height: 34)
                     .contentShape(Rectangle())
             }
@@ -4138,13 +4149,9 @@ public struct AgentsSidebarDrawerPanelView: View {
         return HStack(spacing: 2) {
             Button {
                 if isStatusFiltered {
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        activeStatusFilter = nil
-                    }
+                    activeStatusFilter = nil
                 } else if !group.conversations.isEmpty {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        store.toggleProjectCollapsedPersisted(group.id)
-                    }
+                    store.toggleProjectCollapsedPersisted(group.id)
                 } else if let onSelectProject {
                     onSelectProject(group.id)
                 } else {
@@ -4262,18 +4269,16 @@ public struct AgentsSidebarDrawerPanelView: View {
             if !group.conversations.isEmpty {
                 Button {
                     if isStatusFiltered {
-                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                            activeStatusFilter = nil
-                        }
+                        activeStatusFilter = nil
                     } else {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            store.toggleProjectCollapsedPersisted(group.id)
-                        }
+                        store.toggleProjectCollapsedPersisted(group.id)
                     }
                 } label: {
-                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.textMuted)
+                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCollapsed)
                         .frame(width: 32, height: 36)
                         .contentShape(Rectangle())
                 }

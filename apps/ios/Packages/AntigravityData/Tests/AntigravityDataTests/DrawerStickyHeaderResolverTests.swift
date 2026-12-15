@@ -688,4 +688,92 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
             2
         )
     }
+
+    func testPinnedHeaderAtTopOriginRetainsFrameAcrossCollapseAndReexpand() {
+        let expandedEntryIds: [String] = [
+            "section-pinned",
+            "pinned-conv-1",
+            "pinned-conv-2",
+            "pinned-conv-3",
+            "spacer-before-projects",
+            "section-projects",
+            "proj-header-demo-app",
+            "proj-conv-demo-app-1"
+        ]
+        let expandedMap = DrawerStickyIndexMap(
+            entryIds: expandedEntryIds,
+            sections: [
+                DrawerStickySectionRange(kind: .pinned, headerIndex: 0, endIndexInclusive: 4),
+                DrawerStickySectionRange(kind: .projects, headerIndex: 5, endIndexInclusive: 7)
+            ],
+            projects: [
+                DrawerStickyProjectRange(projectId: "demo-app", section: .projects, headerIndex: 6, endIndexInclusive: 7)
+            ]
+        )
+
+        let collapsedEntryIds: [String] = [
+            "section-pinned",
+            "spacer-before-projects",
+            "section-projects",
+            "proj-header-demo-app",
+            "proj-conv-demo-app-1"
+        ]
+        let collapsedMap = DrawerStickyIndexMap(
+            entryIds: collapsedEntryIds,
+            sections: [
+                DrawerStickySectionRange(kind: .projects, headerIndex: 2, endIndexInclusive: 4)
+            ],
+            projects: [
+                DrawerStickyProjectRange(projectId: "demo-app", section: .projects, headerIndex: 3, endIndexInclusive: 4)
+            ]
+        )
+
+        // Initial measured structural frames with Pinned at index 0 (minY = 0, height = 46pt).
+        var cachedFramesById: [String: DrawerStickyBounds] = [
+            "section-pinned": DrawerStickyBounds(minY: 0, maxY: 46),
+            "spacer-before-projects": DrawerStickyBounds(minY: 178, maxY: 196),
+            "section-projects": DrawerStickyBounds(minY: 196, maxY: 238),
+            "proj-header-demo-app": DrawerStickyBounds(minY: 238, maxY: 280),
+            DrawerStickyIndexMap.listEndSentinelId: DrawerStickyBounds(minY: 600, maxY: 600)
+        ]
+
+        // Collapsing Pinned removes it from active sticky boundaries, but `retainedFrameEntryIds`
+        // must keep `"section-pinned"` because its header stays mounted at (0, 46) and won't re-fire geometry.
+        XCTAssertFalse(collapsedMap.structuralBoundaryEntryIds.contains("section-pinned"))
+        XCTAssertTrue(collapsedMap.retainedFrameEntryIds.contains("section-pinned"))
+
+        cachedFramesById = cachedFramesById.filter { collapsedMap.retainedFrameEntryIds.contains($0.key) }
+        XCTAssertEqual(cachedFramesById["section-pinned"], DrawerStickyBounds(minY: 0, maxY: 46))
+
+        // Re-expanding Pinned maps the retained `"section-pinned"` frame back to index 0 without re-measuring it.
+        var expandedFramesByIndex: [Int: DrawerStickyBounds] = [:]
+        for (idx, id) in expandedMap.entryIds.enumerated() {
+            if let frame = cachedFramesById[id] {
+                expandedFramesByIndex[idx] = frame
+            }
+        }
+        expandedFramesByIndex[expandedMap.entryIds.count] = cachedFramesById[DrawerStickyIndexMap.listEndSentinelId]
+
+        // At rest (scrollOffsetY = 0): no sticky overlay covers Pinned.
+        let atRest = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: expandedMap,
+            contentFramesByIndex: expandedFramesByIndex,
+            scrollOffsetY: 0,
+            sectionHeaderHeights: [.pinned: 46, .projects: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(atRest, .none)
+
+        // Scrolling down inside Pinned after collapse->reexpand still activates sticky Pinned at y = 0, height = 46.
+        let scrolled = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: expandedMap,
+            contentFramesByIndex: expandedFramesByIndex,
+            scrollOffsetY: 24,
+            sectionHeaderHeights: [.pinned: 46, .projects: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(scrolled.activeSection, .pinned)
+        XCTAssertEqual(scrolled.tier1Height, 46)
+        XCTAssertEqual(scrolled.tier1OffsetY, 0)
+    }
 }

@@ -34,8 +34,11 @@ final class DrawerStickyTracker {
         }
         ids[DrawerStickyIndexMap.listEndSentinelId] = map.entryIds.count
         indexById = ids
-        let boundaryIds = map.structuralBoundaryEntryIds
-        contentFramesById = contentFramesById.filter { boundaryIds.contains($0.key) }
+        // Retain measured content-space frames for every entry still mounted in the flat list
+        // (plus `listEndSentinelId`), not just active sticky boundaries. Collapsing a section or
+        // project removes it from `structuralBoundaryEntryIds` while its header row stays mounted
+        // at the same frame; evicting it would prevent `.onGeometryChange` from re-firing on re-expand.
+        contentFramesById = contentFramesById.filter { ids[$0.key] != nil }
         rebuildContentFramesByIndex()
         recompute()
     }

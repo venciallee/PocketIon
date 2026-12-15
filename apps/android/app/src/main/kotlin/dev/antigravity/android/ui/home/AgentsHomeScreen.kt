@@ -4570,6 +4570,7 @@ private fun DrawerPinnedSectionHeader(
     onClearStatusFilter: () -> Unit = {},
     isSticky: Boolean,
     coordinator: AntigravityCoreCoordinator,
+    onCollapseFromSticky: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.antigravityColors
@@ -4580,9 +4581,13 @@ private fun DrawerPinnedSectionHeader(
         if (isStatusFiltered) {
             onClearStatusFilter()
         } else {
+            val collapsing = !isCollapsed
             coordinator.workspaceStore.togglePinnedSectionCollapsed(
                 persist = !coordinator.isVerificationMode,
             )
+            if (collapsing && isSticky) {
+                onCollapseFromSticky?.invoke()
+            }
         }
     }
     Row(
@@ -4598,7 +4603,9 @@ private fun DrawerPinnedSectionHeader(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 34.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -4926,6 +4933,7 @@ private fun DrawerStickyHeaderOverlay(
 ) {
     val colors = MaterialTheme.antigravityColors
     val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
 
     val stickyState by remember(listState, stickyIndexMap) {
         derivedStateOf {
@@ -5036,6 +5044,11 @@ private fun DrawerStickyHeaderOverlay(
                         onClearStatusFilter = onClearStatusFilter,
                         isSticky = true,
                         coordinator = coordinator,
+                        onCollapseFromSticky = {
+                            coroutineScope.launch {
+                                listState.scrollToItem(0)
+                            }
+                        },
                         modifier = Modifier.onSizeChanged { size ->
                             if (size.height > 0 && sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] != size.height) {
                                 sectionHeaderHeightsPx[DrawerStickySectionKind.PINNED] = size.height
