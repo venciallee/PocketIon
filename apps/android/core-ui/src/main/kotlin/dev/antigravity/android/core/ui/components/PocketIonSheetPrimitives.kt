@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle

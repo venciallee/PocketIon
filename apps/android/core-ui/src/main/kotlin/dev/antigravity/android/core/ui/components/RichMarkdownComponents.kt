@@ -1238,7 +1238,7 @@ fun PocketIonMarkdownFootnoteSection(
 }
 
 private fun pocketIonScaledInlineCodeSize(style: TextStyle): TextUnit {
-    val baseSp = if (style.fontSize.isSpecified) style.fontSize.value else 15.sp
+    val baseSp = if (style.fontSize.isSpecified) style.fontSize.value else 15f
     return (baseSp - 1.5f).coerceAtLeast(11.5f).sp
 }
 

@@ -436,6 +436,8 @@ private fun SandboxedAudioPreviewRow(
         }
     }
 
+    val unableToDecodeAudioLabel = tr("Unable to decode audio", "无法解码音频")
+
     LaunchedEffect(binaryData, remoteUrl, fileNameHint) {
         isReady = false
         isPlaying = false
@@ -477,7 +479,7 @@ private fun SandboxedAudioPreviewRow(
             durationMs = prepared.duration.coerceAtLeast(0)
             isReady = true
         } else {
-            errorMessage = tr("Unable to decode audio", "无法解码音频")
+            errorMessage = unableToDecodeAudioLabel
         }
     }
 
