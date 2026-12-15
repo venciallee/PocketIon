@@ -1554,7 +1554,11 @@ fun AutomationDetailScreen(
                             glow = false,
                         )
                         Text(
-                            text = if (isPaused) tr("Paused", "已暂停") else tr("Scheduled · Active", "定时运行 · 已启用"),
+                            text = when {
+                                isPaused -> tr("Paused", "已暂停")
+                                automation.section == AutomationSectionKind.ALWAYS_ON -> tr("Always on · Active", "常驻 · 运行中")
+                                else -> tr("Scheduled · Active", "定时运行 · 已启用")
+                            },
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
                             color = if (isPaused) colors.inkSecondary else colors.statusDone,
                         )
@@ -1667,11 +1671,32 @@ fun AutomationDetailScreen(
                     Icon(Icons.Rounded.Schedule, contentDescription = null, tint = colors.inkLabel, modifier = Modifier.size(21.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(tr("Next run", "下次运行"), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp), color = colors.inkReading)
-                        Text(
-                            text = tr(
+                        val nextRunDisplay = when {
+                            isPaused || automation.nextRunText == "Paused" -> tr("Paused", "已暂停")
+                            automation.nextRunText == "Tonight, 02:00" -> tr(
                                 "Tonight, ${automation.timeLabel} (${automation.timezoneLabel})",
                                 "今晚 ${automation.timeLabel}（${automation.timezoneLabel}）",
-                            ),
+                            )
+                            automation.nextRunText.isNotBlank() -> {
+                                val tz = automation.timezoneLabel.trim()
+                                if (tz.isNotEmpty()
+                                    && !automation.nextRunText.contains("(")
+                                    && !automation.nextRunText.contains("GMT")
+                                    && !automation.nextRunText.contains("UTC")
+                                ) {
+                                    "${automation.nextRunText} ($tz)"
+                                } else {
+                                    automation.nextRunText
+                                }
+                            }
+                            automation.timeLabel.isNotBlank() -> {
+                                val tz = automation.timezoneLabel.trim()
+                                if (tz.isNotEmpty()) "${automation.timeLabel} ($tz)" else automation.timeLabel
+                            }
+                            else -> tr("Scheduled", "已计划")
+                        }
+                        Text(
+                            text = nextRunDisplay,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
                             color = colors.inkSecondary,
                         )
@@ -1728,75 +1753,112 @@ fun AutomationDetailScreen(
 
             // Recent run rows
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                automation.recentRuns.forEach { run ->
+                if (automation.recentRuns.isEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                onOpenConversation(automation.lastRunCascadeId ?: "cas-upgrade-go")
-                            }
-                            .testTag("automation-run-${run.id}"),
+                            .testTag("automation-recent-runs-empty"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                            when (run.status) {
-                                AutomationRunStatus.SUCCEEDED -> Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = colors.statusDone,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                AutomationRunStatus.NEEDS_REVIEW -> StatusDot(color = colors.statusWaiting, size = 10.dp, glow = false)
-                                AutomationRunStatus.FAILED -> Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    tint = colors.statusError,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                AutomationRunStatus.RUNNING -> StatusDot(color = colors.statusRunning, size = 10.dp, glow = true)
-                            }
+                            Icon(
+                                Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = colors.inkMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = run.timestampLabel,
+                                text = tr("No runs yet", "暂无运行记录"),
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
-                                color = when (run.status) {
-                                    AutomationRunStatus.NEEDS_REVIEW -> colors.statusWaiting
-                                    AutomationRunStatus.FAILED -> colors.statusError
-                                    else -> colors.inkReading
-                                },
+                                color = colors.inkReading,
                             )
                             Text(
-                                text = run.summary,
+                                text = tr("Tap Run now or wait for the next trigger.", "点击“立即运行”或等待下次触发后显示"),
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
                                 color = colors.inkSecondary,
                             )
                         }
-
-                        if (run.canRetry) {
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
-                                        coordinator.workspaceStore.retryAutomationRun(
-                                            client = rpc,
-                                            automationId = automation.id,
-                                            runId = run.id,
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.testTag("btn-retry-${run.id}"),
-                                shape = RoundedCornerShape(100.dp),
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = tr("Retry", "重试"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = colors.accentPeriwinkle,
+                    }
+                } else {
+                    automation.recentRuns.forEach { run ->
+                        val targetCascadeId = run.cascadeId?.takeIf { it.isNotBlank() }
+                            ?: automation.lastRunCascadeId?.takeIf { it.isNotBlank() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (targetCascadeId != null) {
+                                        Modifier.clickable { onOpenConversation(targetCascadeId) }
+                                    } else {
+                                        Modifier
+                                    },
                                 )
+                                .testTag("automation-run-${run.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                                when (run.status) {
+                                    AutomationRunStatus.SUCCEEDED -> Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = colors.statusDone,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    AutomationRunStatus.NEEDS_REVIEW -> StatusDot(color = colors.statusWaiting, size = 10.dp, glow = false)
+                                    AutomationRunStatus.FAILED -> Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        tint = colors.statusError,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    AutomationRunStatus.RUNNING -> StatusDot(color = colors.statusRunning, size = 10.dp, glow = true)
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = run.timestampLabel,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
+                                    color = when (run.status) {
+                                        AutomationRunStatus.NEEDS_REVIEW -> colors.statusWaiting
+                                        AutomationRunStatus.FAILED -> colors.statusError
+                                        else -> colors.inkReading
+                                    },
+                                )
+                                Text(
+                                    text = run.summary,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
+                                    color = colors.inkSecondary,
+                                )
+                            }
+
+                            if (run.canRetry) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            val rpc = if (coordinator.isVerificationMode) null else coordinator.connectionStore.activeClient()
+                                            coordinator.workspaceStore.retryAutomationRun(
+                                                client = rpc,
+                                                automationId = automation.id,
+                                                runId = run.id,
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("btn-retry-${run.id}"),
+                                    shape = RoundedCornerShape(100.dp),
+                                    border = BorderStroke(1.dp, colors.cardBorder),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = tr("Retry", "重试"),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = colors.accentPeriwinkle,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1856,14 +1918,11 @@ fun AutomationEditScreen(
         }
     }
 
-    var name by remember(automationId) { mutableStateOf(automation?.title ?: "Nightly dependency audit") }
+    var name by remember(automationId) { mutableStateOf(automation?.title ?: "") }
     var prompt by remember(automationId) {
-        mutableStateOf(
-            automation?.prompt
-                ?: "Check go.mod for outdated or vulnerable modules. Open a PR for patch bumps only and summarize the rest.",
-        )
+        mutableStateOf(automation?.prompt ?: "")
     }
-    var projectSlug by remember(automationId) { mutableStateOf(automation?.projectSlug ?: "ledger-svc") }
+    var projectSlug by remember(automationId) { mutableStateOf(automation?.projectSlug ?: "") }
     var projectMenuExpanded by remember { mutableStateOf(false) }
     var repeatCadence by remember(automationId) { mutableStateOf("Every day") }
     var timeLabel by remember(automationId) { mutableStateOf(automation?.timeLabel ?: "2:00 AM") }

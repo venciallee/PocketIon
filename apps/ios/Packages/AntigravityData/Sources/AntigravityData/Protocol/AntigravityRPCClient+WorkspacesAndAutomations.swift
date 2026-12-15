@@ -981,7 +981,11 @@ extension AntigravityRPCClient {
             lastError: lastError,
             isEnabled: isEnabled,
             isScheduleBuiltin: isSchedule,
-            originInstanceUuid: originInstanceUuid
+            originInstanceUuid: originInstanceUuid,
+            repeatsLabel: isSchedule ? humanSchedule : "Always On",
+            timeLabel: isSchedule ? AutomationScheduleCodec.extractTimeLabel(from: cronExpr) : "",
+            timezoneLabel: isSchedule ? AutomationScheduleCodec.extractExplicitTimeZoneIdentifier(from: cronExpr) : "",
+            recentRuns: []
         )
     }
 
@@ -1002,6 +1006,53 @@ extension AntigravityRPCClient {
             conversationId: convId,
             prompt: prompt
         )
+    }
+
+    public static func buildRecentRunRecords(
+        sidecarId: String,
+        events: [SidecarRunEvent],
+        lastError: String? = nil,
+        lastRunCascadeId: String? = nil,
+        now: Date = Date(),
+        maxCount: Int = 10
+    ) -> [AutomationRunRecord] {
+        let sorted = events.sorted { $0.timestampMs > $1.timestampMs }
+        if !sorted.isEmpty {
+            return sorted.prefix(maxCount).enumerated().map { idx, event in
+                let rel = event.timestampMs > 0
+                    ? AutomationScheduleCodec.relativeTimeLabel(from: event.timestampMs, now: now)
+                    : "recently"
+                if let err = event.error, !err.isEmpty {
+                    return AutomationRunRecord(
+                        id: "\(sidecarId)-ev-\(idx)-\(event.timestampMs)",
+                        status: .failed,
+                        relativeTimeLabel: rel,
+                        summaryText: err,
+                        cascadeId: event.conversationId
+                    )
+                }
+                let summary = event.prompt.map { String($0.prefix(80)) } ?? "Completed"
+                return AutomationRunRecord(
+                    id: "\(sidecarId)-ev-\(idx)-\(event.timestampMs)",
+                    status: .succeeded,
+                    relativeTimeLabel: rel,
+                    summaryText: summary,
+                    cascadeId: event.conversationId
+                )
+            }
+        }
+        if let err = lastError, !err.isEmpty {
+            return [
+                AutomationRunRecord(
+                    id: "\(sidecarId)-last-error",
+                    status: .failed,
+                    relativeTimeLabel: "recently",
+                    summaryText: err,
+                    cascadeId: lastRunCascadeId
+                )
+            ]
+        }
+        return []
     }
 
     /// Builds a native `ManageSidecarRequest` (`SIDECAR_ACTION_CREATE` or `SIDECAR_ACTION_UPDATE`) JSON body.
@@ -1219,10 +1270,10 @@ extension AntigravityRPCClient {
                 )
             }
 
-            // Enrich top automations with real run history (`lastRunText` & `lastRunCascadeId`) via `GetSidecarEvents`.
+            // Enrich top automations with real run history (`lastRunText`, `lastRunCascadeId`, `recentRuns`) via `GetSidecarEvents`.
             if !hostItems.isEmpty {
                 let targetIds = hostItems.prefix(20).map(\.id)
-                let eventsById: [String: SidecarRunEvent] = await withTaskGroup(of: (String, SidecarRunEvent?).self) { group in
+                let eventsById: [String: [SidecarRunEvent]] = await withTaskGroup(of: (String, [SidecarRunEvent]).self) { group in
                     for sid in targetIds {
                         group.addTask {
                             let events = (try? await self.getSidecarEvents(
@@ -1230,34 +1281,41 @@ extension AntigravityRPCClient {
                                 instanceUuidOverride: resolvedOrigin,
                                 timeoutInterval: 4.5
                             )) ?? []
-                            return (sid, events.first)
+                            return (sid, events)
                         }
                     }
-                    var map: [String: SidecarRunEvent] = [:]
-                    for await (sid, latest) in group {
-                        if let latest {
-                            map[sid] = latest
-                        }
+                    var map: [String: [SidecarRunEvent]] = [:]
+                    for await (sid, events) in group {
+                        map[sid] = events
                     }
                     return map
                 }
 
                 let now = Date()
                 for idx in hostItems.indices {
-                    guard let latest = eventsById[hostItems[idx].id] else { continue }
-                    if let cid = latest.conversationId, !cid.isEmpty {
-                        hostItems[idx].lastRunCascadeId = cid
+                    let events = eventsById[hostItems[idx].id] ?? []
+                    if let latest = events.first {
+                        if let cid = latest.conversationId, !cid.isEmpty {
+                            hostItems[idx].lastRunCascadeId = cid
+                        }
+                        let rel = latest.timestampMs > 0
+                            ? AutomationScheduleCodec.relativeTimeLabel(from: latest.timestampMs, now: now)
+                            : "recently"
+                        if let err = latest.error, !err.isEmpty {
+                            hostItems[idx].lastError = err
+                            hostItems[idx].needsReview = true
+                            hostItems[idx].lastRunText = "Failed · \(rel)"
+                        } else if hostItems[idx].lastError == nil {
+                            hostItems[idx].lastRunText = "Succeeded · \(rel)"
+                        }
                     }
-                    let rel = latest.timestampMs > 0
-                        ? AutomationScheduleCodec.relativeTimeLabel(from: latest.timestampMs, now: now)
-                        : "recently"
-                    if let err = latest.error, !err.isEmpty {
-                        hostItems[idx].lastError = err
-                        hostItems[idx].needsReview = true
-                        hostItems[idx].lastRunText = "Failed · \(rel)"
-                    } else if hostItems[idx].lastError == nil {
-                        hostItems[idx].lastRunText = "Succeeded · \(rel)"
-                    }
+                    hostItems[idx].recentRuns = Self.buildRecentRunRecords(
+                        sidecarId: hostItems[idx].id,
+                        events: events,
+                        lastError: hostItems[idx].lastError,
+                        lastRunCascadeId: hostItems[idx].lastRunCascadeId,
+                        now: now
+                    )
                 }
             }
             return hostItems

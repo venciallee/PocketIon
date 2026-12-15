@@ -1203,6 +1203,33 @@ public enum DirectOnePlatformCodec: Sendable {
             }
             return "Listening"
         }()
+        let recentRuns: [AutomationRunRecord] = {
+            if hasError {
+                let rel = lastFired.map { AutomationScheduleCodec.relativeTimeLabel(from: Int64($0.timeIntervalSince1970 * 1000.0), now: now) } ?? "recently"
+                return [
+                    AutomationRunRecord(
+                        id: "\(triggerId)-last-error",
+                        status: .failed,
+                        relativeTimeLabel: rel,
+                        summaryText: "Cloud trigger error (\(lastErrorCode))",
+                        cascadeId: lastErrorCid ?? interactionId
+                    )
+                ]
+            }
+            if let lastFired {
+                let rel = AutomationScheduleCodec.relativeTimeLabel(from: Int64(lastFired.timeIntervalSince1970 * 1000.0), now: now)
+                return [
+                    AutomationRunRecord(
+                        id: "\(triggerId)-last-run",
+                        status: .succeeded,
+                        relativeTimeLabel: rel,
+                        summaryText: isCron ? "Scheduled run completed" : "Event run completed",
+                        cascadeId: interactionId
+                    )
+                ]
+            }
+            return []
+        }()
 
         return AutomationItem(
             id: triggerId,
@@ -1226,7 +1253,9 @@ public enum DirectOnePlatformCodec: Sendable {
             isScheduleBuiltin: isCron,
             originInstanceUuid: cloudTriggerOriginUuid,
             repeatsLabel: scheduleLabel,
+            timeLabel: AutomationScheduleCodec.extractTimeLabel(from: cronExpr),
             timezoneLabel: timeZone,
+            recentRuns: recentRuns,
             optionId: optionId.isEmpty ? nil : optionId,
             credentialExpirationTimeEpochMs: credentialExpirationMs
         )

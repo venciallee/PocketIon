@@ -863,6 +863,29 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc20b_automationDetailWithEmptyRecentRunsShowsHonestEmptyStateAndRealNextRun() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val weekly = coordinator.workspaceStore.state.value.automations.first { it.id == "auto-weekly-flaky" }
+        assertTrue(weekly.recentRuns.isEmpty())
+
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.automations.AutomationDetailScreen(
+                    coordinator = coordinator,
+                    automationId = "auto-weekly-flaky",
+                    onBack = {},
+                    onEdit = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("automation-recent-runs-empty").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("No runs yet").assertIsDisplayed()
+        composeRule.onNodeWithText("Mon, 09:00 (GMT+8:00)").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Google sign-in expired").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun atc21_permissionsPresetPopoverAndSlashMenuInsertAction() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         composeRule.setContent {

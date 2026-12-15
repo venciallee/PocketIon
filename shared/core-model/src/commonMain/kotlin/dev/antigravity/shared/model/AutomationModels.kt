@@ -76,6 +76,7 @@ public data class AutomationRunRecord(
     public val timestampLabel: String,
     public val summary: String,
     public val canRetry: Boolean = status == AutomationRunStatus.FAILED,
+    public val cascadeId: String? = null,
 )
 
 @Serializable
