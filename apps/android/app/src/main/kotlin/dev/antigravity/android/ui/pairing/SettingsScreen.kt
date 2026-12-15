@@ -22,25 +22,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.ButtonDefaults
@@ -52,7 +56,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -74,14 +77,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -90,9 +91,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
-import dev.antigravity.android.R
-import dev.antigravity.android.core.ui.components.AntigravityBrandIconBadge
+import dev.antigravity.android.core.platform.R as PlatformR
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
+import dev.antigravity.android.core.ui.components.AntigravityBrandStatusGlyph
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -115,12 +116,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val PRIVACY_POLICY_URL: String =
-    "https://github.com/venciallee/PocketIon/blob/main/PRIVACY.md"
+private enum class AndroidSettingsSubpage {
+    NONE,
+    HOSTS,
+    APPEARANCE,
+    PERMISSIONS,
+    NOTIFICATIONS,
+    MID_TURN,
+    ABOUT,
+}
 
 /**
- * Flattened Material 3 Mobile Settings screen (`UE15_SETTINGS`) aligned with
- * `docs/ue/android/and-settings.png` and `docs/ue/android/and-settings-more.png`.
+ * WeChat-inspired grouped Material 3 Mobile Settings screen (`UE15_SETTINGS`):
+ * top-bar one-tap Scan QR capsule + 4 grouped summary sections (Connection, General,
+ * Agent & Alerts, About) with 54dp rows and 34x28dp capsule icon badges.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,9 +147,10 @@ fun SettingsAndCustomizationsScreen(
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+    val latestAppUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
-    var showMoreSubpage by rememberSaveable { mutableStateOf(false) }
+    var activeSubpage by rememberSaveable { mutableStateOf(AndroidSettingsSubpage.NONE) }
     var languageMenuExpanded by remember { mutableStateOf(false) }
     var selectedHostId by rememberSaveable(connectionState.activeHost?.instanceId) {
         mutableStateOf(connectionState.activeHost?.instanceId ?: "macbook-pro-local")
@@ -235,56 +245,444 @@ fun SettingsAndCustomizationsScreen(
         }
     }
 
-    BackHandler(enabled = showMoreSubpage) {
-        showMoreSubpage = false
+    val isUnpaired = !coordinator.isVerificationMode &&
+        !connectionState.hasPairedBackend &&
+        !isDemoMode &&
+        !isConnectingHero
+    val heroTint = when {
+        isDemoMode -> colors.accentPeriwinkle
+        isUnpaired -> colors.accentPeriwinkle
+        isOnlineConnected -> colors.statusDone
+        isCloudOnlyOnline -> colors.accentPeriwinkle
+        isConnectingHero -> colors.accentPeriwinkle
+        isGoogleAuthExpired -> colors.statusWaiting
+        else -> colors.statusError
     }
 
-    if (showMoreSubpage) {
-        SettingsMoreSubpage(
-            coordinator = coordinator,
-            appearance = appearance,
-            settingsState = settingsState,
-            connectionState = connectionState,
-            isDemoMode = isDemoMode,
-            showDisconnectAction = connectionState.hasPairedBackend || isDemoMode || coordinator.isVerificationMode,
-            onBack = { showMoreSubpage = false },
-            onRequestNotificationPermission = onRequestNotificationPermission,
-            onDisconnect = {
-                if (isDemoMode) {
-                    onExitDemoMode()
-                } else {
-                    scope.launch {
-                        runCatching { coordinator.disconnectAndClearCredentials() }
-                        onOpenPairing()
+    BackHandler(enabled = activeSubpage != AndroidSettingsSubpage.NONE) {
+        activeSubpage = AndroidSettingsSubpage.NONE
+    }
+
+    when (activeSubpage) {
+        AndroidSettingsSubpage.ABOUT -> {
+            AboutPocketIonScreen(
+                coordinator = coordinator,
+                onBack = { activeSubpage = AndroidSettingsSubpage.NONE },
+                modifier = modifier,
+            )
+            return
+        }
+        AndroidSettingsSubpage.APPEARANCE -> {
+            SettingsAppearanceSubpage(
+                coordinator = coordinator,
+                appearance = appearance,
+                onBack = { activeSubpage = AndroidSettingsSubpage.NONE },
+                modifier = modifier,
+            )
+            return
+        }
+        AndroidSettingsSubpage.PERMISSIONS -> {
+            SettingsPermissionsSubpage(
+                coordinator = coordinator,
+                settingsState = settingsState,
+                connectionState = connectionState,
+                isDemoMode = isDemoMode,
+                onBack = { activeSubpage = AndroidSettingsSubpage.NONE },
+                modifier = modifier,
+            )
+            return
+        }
+        AndroidSettingsSubpage.NOTIFICATIONS -> {
+            SettingsNotificationsSubpage(
+                coordinator = coordinator,
+                appearance = appearance,
+                onBack = { activeSubpage = AndroidSettingsSubpage.NONE },
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                modifier = modifier,
+            )
+            return
+        }
+        AndroidSettingsSubpage.MID_TURN -> {
+            SettingsMidTurnSubpage(
+                coordinator = coordinator,
+                appearance = appearance,
+                onBack = { activeSubpage = AndroidSettingsSubpage.NONE },
+                modifier = modifier,
+            )
+            return
+        }
+        AndroidSettingsSubpage.NONE -> {
+            val hostSummaryValue = when {
+                isConnectingHero -> tr("Connecting…", "连接中…")
+                isDemoMode -> tr("Offline Demo", "离线演示")
+                isOnlineConnected -> activeHost?.hostname ?: "MacBook Pro"
+                isCloudOnlyOnline -> "Antigravity Cloud"
+                isNoInternet -> tr("No Internet", "无网络")
+                isGoogleAuthExpired -> tr("Sign-in Expired", "登录已过期")
+                isUnpaired -> tr("Not Connected", "未连接")
+                else -> tr("Offline", "主机离线")
+            }
+            val hostIcon = when {
+                isDemoMode -> Icons.Rounded.PlayArrow
+                isOnlineConnected -> Icons.Rounded.LaptopMac
+                isCloudOnlyOnline -> Icons.Rounded.CloudDone
+                isGoogleAuthExpired -> Icons.Rounded.Warning
+                isUnpaired -> Icons.Rounded.QrCodeScanner
+                else -> Icons.Rounded.WifiOff
+            }
+            val activePermissionSummary = settingsState.permissionPresetFor(isRemote = false).localizedTitle(lang)
+            val notificationsSummary = if (appearance.notificationsEnabled) tr("On", "已开启") else tr("Off", "已关闭")
+            val midTurnSummary = if (appearance.queuedMessageDeliveryStrategy == MessageDeliveryStrategy.NEXT_INVOCATION) {
+                tr("Steer", "立即插话")
+            } else {
+                tr("Queue", "排队等待")
+            }
+            val showDisconnectAction = connectionState.hasPairedBackend || isDemoMode || coordinator.isVerificationMode
+            val showRecoveryBanner = isGoogleAuthExpired || isNoInternet || isUnpaired ||
+                (!isOnlineConnected && !isCloudOnlyOnline && !isDemoMode && !isConnectingHero)
+            val mainScrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+            Scaffold(
+                modifier = modifier
+                    .fillMaxSize()
+                    .nestedScroll(mainScrollBehavior.nestedScrollConnection)
+                    .testTag("settings-customizations-screen"),
+                containerColor = colors.canvasObsidian,
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = tr("Settings", "设置"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        navigationIcon = {
+                            AntigravityBackButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("btn-settings-back"),
+                            )
+                        },
+                        actions = {
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .clickable { onScanNewQr() }
+                                    .testTag("btn-scan-new-qr"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = colors.accentPeriwinkle.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, colors.accentPeriwinkle.copy(alpha = 0.22f)),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.QrCodeScanner,
+                                            contentDescription = null,
+                                            tint = colors.accentPeriwinkle,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = tr("Scan QR", "扫码配对"),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = colors.accentPeriwinkle,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = colors.canvasObsidian,
+                            scrolledContainerColor = colors.surfaceObsidian,
+                            navigationIconContentColor = colors.inkReading,
+                            titleContentColor = colors.inkReading,
+                        ),
+                        scrollBehavior = mainScrollBehavior,
+                    )
+                },
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 6.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (showRecoveryBanner) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    if (isUnpaired) {
+                                        onScanNewQr()
+                                    } else {
+                                        activeSubpage = AndroidSettingsSubpage.HOSTS
+                                    }
+                                }
+                                .testTag("banner-settings-connection-alert"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = heroTint.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, heroTint.copy(alpha = 0.32f)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isGoogleAuthExpired) Icons.Rounded.Warning else if (isUnpaired) Icons.Rounded.QrCodeScanner else Icons.Rounded.WifiOff,
+                                    contentDescription = null,
+                                    tint = heroTint,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = when {
+                                        isGoogleAuthExpired -> tr(
+                                            "Google sign-in expired · Tap to sign in again",
+                                            "Google 登录已过期 · 点击重新登录",
+                                        )
+                                        isNoInternet -> tr(
+                                            "No internet connection · Tap to inspect diagnostics",
+                                            "无网络连接 · 点击查看诊断",
+                                        )
+                                        isUnpaired -> tr(
+                                            "Not paired yet · Tap to scan desktop QR code",
+                                            "尚未配对主机 · 点击扫码配对",
+                                        )
+                                        else -> tr(
+                                            "Host offline · Tap to retry or switch host",
+                                            "主机当前离线 · 点击重试或切换主机",
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = heroTint,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = heroTint.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // 1. CONNECTION
+                    SettingsGroupHeader(tr("CONNECTION", "连接与主机"))
+                    SettingsGroupedCard {
+                        SettingsNavigationRow(
+                            title = tr("Hosts & Diagnostics", "主机与连接诊断"),
+                            value = hostSummaryValue,
+                            statusDotColor = heroTint,
+                            testTag = "row-settings-hosts",
+                            leadingIcon = {
+                                SettingsCapsuleIcon(icon = hostIcon, tint = heroTint)
+                            },
+                            onClick = { activeSubpage = AndroidSettingsSubpage.HOSTS },
+                        )
+                    }
+
+                    // 2. GENERAL
+                    SettingsGroupHeader(tr("GENERAL", "通用"))
+                    SettingsGroupedCard {
+                        SettingsNavigationRow(
+                            title = tr("Appearance", "外观"),
+                            value = appearance.appearanceMode.localizedTitle(lang),
+                            testTag = "row-settings-appearance",
+                            leadingIcon = {
+                                SettingsCapsuleIcon(icon = Icons.Rounded.Contrast, tint = colors.accentPeriwinkle)
+                            },
+                            onClick = { activeSubpage = AndroidSettingsSubpage.APPEARANCE },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 59.dp),
+                            color = colors.subtleDivider,
+                        )
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SettingsNavigationRow(
+                                title = tr("Language", "语言"),
+                                value = appearance.language.displayTitle,
+                                testTag = "row-settings-language",
+                                leadingIcon = {
+                                    SettingsCapsuleIcon(icon = Icons.Rounded.Language, tint = colors.accentPeriwinkle)
+                                },
+                                onClick = { languageMenuExpanded = true },
+                            )
+                            DropdownMenu(
+                                expanded = languageMenuExpanded,
+                                onDismissRequest = { languageMenuExpanded = false },
+                                containerColor = colors.surfacePopover,
+                            ) {
+                                AppLanguage.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = option.displayTitle,
+                                                color = if (appearance.language == option) colors.accentPeriwinkle else colors.inkReading,
+                                            )
+                                        },
+                                        onClick = {
+                                            coordinator.settingsStore.setAppLanguage(option)
+                                            languageMenuExpanded = false
+                                        },
+                                        modifier = Modifier.testTag("language-option-${option.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. AGENT & ALERTS
+                    SettingsGroupHeader(tr("AGENT & ALERTS", "代理与提醒"))
+                    SettingsGroupedCard {
+                        SettingsNavigationRow(
+                            title = tr("Permissions", "权限策略"),
+                            value = activePermissionSummary,
+                            testTag = "row-settings-permissions",
+                            leadingIcon = {
+                                SettingsCapsuleIcon(icon = Icons.Rounded.VerifiedUser, tint = colors.accentPeriwinkle)
+                            },
+                            onClick = { activeSubpage = AndroidSettingsSubpage.PERMISSIONS },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 59.dp),
+                            color = colors.subtleDivider,
+                        )
+                        SettingsNavigationRow(
+                            title = tr("Notifications", "通知与实时进度"),
+                            value = notificationsSummary,
+                            testTag = "row-settings-notifications",
+                            leadingIcon = {
+                                SettingsCapsuleIcon(icon = Icons.Rounded.Notifications, tint = colors.accentPeriwinkle)
+                            },
+                            onClick = { activeSubpage = AndroidSettingsSubpage.NOTIFICATIONS },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 59.dp),
+                            color = colors.subtleDivider,
+                        )
+                        SettingsNavigationRow(
+                            title = tr("Mid-Turn Messages", "运行中消息"),
+                            value = midTurnSummary,
+                            testTag = "row-settings-midturn",
+                            leadingIcon = {
+                                SettingsCapsuleIcon(icon = Icons.Rounded.History, tint = colors.accentPeriwinkle)
+                            },
+                            onClick = { activeSubpage = AndroidSettingsSubpage.MID_TURN },
+                        )
+                    }
+
+                    // 4. ABOUT
+                    SettingsGroupHeader(tr("ABOUT", "关于"))
+                    SettingsGroupedCard {
+                        SettingsNavigationRow(
+                            title = tr("About PocketIon", "关于 PocketIon"),
+                            value = tr("Version ${BuildConfig.VERSION_NAME}", "版本 ${BuildConfig.VERSION_NAME}"),
+                            statusDotColor = if (latestAppUpdate?.isUpdateAvailable == true) colors.accentPeriwinkle else null,
+                            testTag = "row-settings-about",
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 34.dp, height = 28.dp)
+                                        .clip(RoundedCornerShape(100.dp))
+                                        .background(colors.accentPeriwinkle.copy(alpha = 0.13f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AntigravityBrandStatusGlyph(
+                                        iconResId = PlatformR.drawable.ic_stat_brand,
+                                        tint = colors.accentPeriwinkle,
+                                        size = 17.dp,
+                                    )
+                                }
+                            },
+                            onClick = { activeSubpage = AndroidSettingsSubpage.ABOUT },
+                        )
+                    }
+
+                    // 5. Sign Out & Disconnect Capsule CTA
+                    if (showDisconnectAction) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                if (isDemoMode) {
+                                    onExitDemoMode()
+                                } else {
+                                    scope.launch {
+                                        runCatching { coordinator.disconnectAndClearCredentials() }
+                                        onOpenPairing()
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("btn-sign-out-disconnect"),
+                            shape = RoundedCornerShape(100.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colors.statusError.copy(alpha = 0.14f),
+                                contentColor = colors.statusError,
+                            ),
+                        ) {
+                            Text(
+                                text = if (isDemoMode) {
+                                    tr("Exit Offline Demo Mode", "退出离线演示模式")
+                                } else {
+                                    tr("Sign out & disconnect host", "退出登录并断开主机")
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        }
                     }
                 }
-            },
-            modifier = modifier,
-        )
-        return
+            }
+            return
+        }
+        AndroidSettingsSubpage.HOSTS -> Unit
     }
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection)
-            .testTag("settings-customizations-screen"),
+            .testTag("settings-subpage-hosts"),
         containerColor = colors.canvasObsidian,
         topBar = {
-            MediumTopAppBar(
+            TopAppBar(
                 title = {
                     Text(
-                        text = tr("Settings", "设置"),
+                        text = tr("Hosts & Diagnostics", "主机与连接诊断"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 navigationIcon = {
                     AntigravityBackButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("btn-settings-back"),
+                        onClick = { activeSubpage = AndroidSettingsSubpage.NONE },
+                        modifier = Modifier.testTag("btn-settings-subpage-back"),
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -307,19 +705,6 @@ fun SettingsAndCustomizationsScreen(
         ) {
 
         // 1. Connected Host Hero Card
-        val isUnpaired = !coordinator.isVerificationMode &&
-            !connectionState.hasPairedBackend &&
-            !isDemoMode &&
-            !isConnectingHero
-        val heroTint = when {
-            isDemoMode -> colors.accentPeriwinkle
-            isUnpaired -> colors.accentPeriwinkle
-            isOnlineConnected -> colors.statusDone
-            isCloudOnlyOnline -> colors.accentPeriwinkle
-            isConnectingHero -> colors.accentPeriwinkle
-            isGoogleAuthExpired -> colors.statusWaiting
-            else -> colors.statusError
-        }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -947,12 +1332,196 @@ fun SettingsAndCustomizationsScreen(
                 }
             }
         }
+        }
+    }
+}
 
-        Spacer(modifier = Modifier.height(18.dp))
+@Composable
+private fun SettingsGroupHeader(label: String) {
+    val colors = MaterialTheme.antigravityColors
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+        ),
+        color = colors.inkMuted,
+        modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+    )
+}
 
-        // 3. Appearance
+@Composable
+private fun SettingsGroupedCard(
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.antigravityColors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceCard,
+        border = BorderStroke(1.dp, colors.cardBorder),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsCapsuleIcon(
+    icon: ImageVector,
+    tint: Color,
+) {
+    Box(
+        modifier = Modifier
+            .size(width = 34.dp, height = 28.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(tint.copy(alpha = 0.13f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun SettingsNavigationRow(
+    title: String,
+    value: String,
+    testTag: String,
+    leadingIcon: @Composable () -> Unit,
+    onClick: () -> Unit,
+    statusDotColor: Color? = null,
+) {
+    val colors = MaterialTheme.antigravityColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 54.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        leadingIcon()
         Text(
-            text = tr("Appearance", "外观"),
+            text = title,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = colors.inkReading,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (statusDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor),
+                )
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
+                color = colors.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.inkMuted,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsSubpageScaffold(
+    title: String,
+    testTag: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.antigravityColors
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .testTag(testTag),
+        containerColor = colors.canvasObsidian,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    AntigravityBackButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("btn-settings-subpage-back"),
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = colors.canvasObsidian,
+                    scrolledContainerColor = colors.surfaceObsidian,
+                    navigationIconContentColor = colors.inkReading,
+                    titleContentColor = colors.inkReading,
+                ),
+                scrollBehavior = scrollBehavior,
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 8.dp, bottom = 32.dp),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsAppearanceSubpage(
+    coordinator: AntigravityCoreCoordinator,
+    appearance: dev.antigravity.shared.model.AppAppearancePreferences,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.antigravityColors
+    val lang = LocalAppLanguage.current
+    SettingsSubpageScaffold(
+        title = tr("Appearance", "外观"),
+        testTag = "settings-subpage-appearance",
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        Text(
+            text = tr("Theme Mode", "外观模式"),
             style = MaterialTheme.typography.titleSmall.copy(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
@@ -1021,7 +1590,7 @@ fun SettingsAndCustomizationsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Dynamic Color Switch Row
         Row(
@@ -1072,130 +1641,20 @@ fun SettingsAndCustomizationsScreen(
                 ),
             )
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // 4. Language Row
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 56.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { languageMenuExpanded = true }
-                    .padding(vertical = 6.dp)
-                    .testTag("row-settings-language"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = tr("Language", "语言"),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                        color = colors.inkReading,
-                    )
-                    Text(
-                        text = "English · 简体中文",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = colors.inkSecondary,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = appearance.language.displayTitle,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.accentPeriwinkle,
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowDropDown,
-                        contentDescription = tr("Select language", "选择语言"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            DropdownMenu(
-                expanded = languageMenuExpanded,
-                onDismissRequest = { languageMenuExpanded = false },
-                containerColor = colors.surfacePopover,
-            ) {
-                AppLanguage.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = option.displayTitle,
-                                color = if (appearance.language == option) colors.accentPeriwinkle else colors.inkReading,
-                            )
-                        },
-                        onClick = {
-                            coordinator.settingsStore.setAppLanguage(option)
-                            languageMenuExpanded = false
-                        },
-                        modifier = Modifier.testTag("language-option-${option.name.lowercase()}"),
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-        HorizontalDivider(color = colors.subtleDivider)
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // 5. Permissions, notifications & about drill-down row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 52.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { showMoreSubpage = true }
-                .padding(vertical = 8.dp)
-                .testTag("row-settings-more"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = tr("Permissions, notifications & about", "权限、通知与关于"),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                color = colors.inkReading,
-                modifier = Modifier.weight(1f),
-            )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsMoreSubpage(
+private fun SettingsPermissionsSubpage(
     coordinator: AntigravityCoreCoordinator,
-    appearance: dev.antigravity.shared.model.AppAppearancePreferences,
     settingsState: dev.antigravity.shared.domain.SettingsState,
     connectionState: dev.antigravity.shared.domain.ConnectionState,
     isDemoMode: Boolean = false,
-    showDisconnectAction: Boolean = true,
     onBack: () -> Unit,
-    onRequestNotificationPermission: () -> Unit = {},
-    onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.antigravityColors
     val lang = LocalAppLanguage.current
-    val uriHandler = LocalUriHandler.current
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val scope = rememberCoroutineScope()
     var isRemoteScope by rememberSaveable { mutableStateOf(false) }
 
@@ -1225,45 +1684,12 @@ private fun SettingsMoreSubpage(
         }
     }
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
-            .testTag("settings-more-subpage"),
-        containerColor = colors.canvasObsidian,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = tr("Settings", "设置"),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    AntigravityBackButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("btn-settings-more-back"),
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = colors.canvasObsidian,
-                    scrolledContainerColor = colors.surfaceObsidian,
-                    navigationIconContentColor = colors.inkReading,
-                    titleContentColor = colors.inkReading,
-                ),
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(top = 8.dp, bottom = 32.dp),
-        ) {
+    SettingsSubpageScaffold(
+        title = tr("Permissions", "权限策略"),
+        testTag = "settings-subpage-permissions",
+        onBack = onBack,
+        modifier = modifier,
+    ) {
 
         // Permissions
         Row(
@@ -1494,18 +1920,29 @@ private fun SettingsMoreSubpage(
             color = colors.inkSecondary,
             modifier = Modifier.padding(top = 8.dp, bottom = 22.dp),
         )
+    }
+}
 
-        // Notifications
-        Text(
-            text = tr("Notifications", "通知"),
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-            color = colors.accentPeriwinkle,
-        )
+@Composable
+private fun SettingsNotificationsSubpage(
+    coordinator: AntigravityCoreCoordinator,
+    appearance: dev.antigravity.shared.model.AppAppearancePreferences,
+    onBack: () -> Unit,
+    onRequestNotificationPermission: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.antigravityColors
+    SettingsSubpageScaffold(
+        title = tr("Notifications", "通知与实时进度"),
+        testTag = "settings-subpage-notifications",
+        onBack = onBack,
+        modifier = modifier,
+    ) {
         Text(
             text = tr("Alerts while agents run in the background", "代理在后台运行时的提醒"),
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
             color = colors.inkSecondary,
-            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+            modifier = Modifier.padding(bottom = 10.dp),
         )
 
         NotificationSwitchRow(
@@ -1541,15 +1978,24 @@ private fun SettingsMoreSubpage(
             },
             testTag = "switch-notif-live-updates",
         )
+    }
+}
 
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // Mid-Turn Messages (Queue vs Steer)
-        Text(
-            text = tr("Mid-Turn Messages", "运行中消息策略"),
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-            color = colors.accentPeriwinkle,
-        )
+@Composable
+private fun SettingsMidTurnSubpage(
+    coordinator: AntigravityCoreCoordinator,
+    appearance: dev.antigravity.shared.model.AppAppearancePreferences,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.antigravityColors
+    val lang = LocalAppLanguage.current
+    SettingsSubpageScaffold(
+        title = tr("Mid-Turn Messages", "运行中消息"),
+        testTag = "settings-subpage-midturn",
+        onBack = onBack,
+        modifier = modifier,
+    ) {
         Text(
             text = tr(
                 "Default action when sending while agent is running",
@@ -1557,7 +2003,7 @@ private fun SettingsMoreSubpage(
             ),
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
             color = colors.inkSecondary,
-            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+            modifier = Modifier.padding(bottom = 10.dp),
         )
         val deliveryOptions = listOf(
             MessageDeliveryStrategy.WHEN_IDLE,
@@ -1599,159 +2045,6 @@ private fun SettingsMoreSubpage(
                     )
                 }
             }
-        }
-
-        if (showDisconnectAction) {
-            Spacer(modifier = Modifier.height(18.dp))
-
-            FilledTonalButton(
-                onClick = onDisconnect,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("btn-sign-out-disconnect"),
-                shape = RoundedCornerShape(100.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = colors.statusError.copy(alpha = 0.16f),
-                    contentColor = colors.statusError,
-                ),
-            ) {
-                Text(
-                    text = if (isDemoMode) {
-                        tr("Exit Offline Demo Mode", "退出离线演示模式")
-                    } else {
-                        tr("Sign out & disconnect host", "退出登录并断开主机")
-                    },
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // About (App Store / Play Compliance)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("card-about-copyright"),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = tr("About", "关于"),
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                color = colors.accentPeriwinkle,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AntigravityBrandIconBadge(
-                    iconResId = R.drawable.ic_brand_badge,
-                    size = 44.dp,
-                    cornerRadius = 11.dp,
-                    surfaceColor = colors.surfaceCard,
-                    borderColor = colors.cardBorder,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clearAndSetSemantics {
-                            text = AnnotatedString("PocketIon")
-                        },
-                    ) {
-                        Text(
-                            text = "Pocket",
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkReading,
-                        )
-                        androidx.compose.foundation.Canvas(
-                            modifier = Modifier
-                                .padding(horizontal = 0.8.dp)
-                                .size(width = 7.5.dp, height = 11.5.dp),
-                        ) {
-                            val barH = (size.height * 0.145f).coerceAtLeast(1.6f)
-                            val stemW = (size.width * 0.27f).coerceAtLeast(1.8f)
-                            val barW = size.width * 0.88f
-                            val barX = (size.width - barW) / 2f
-                            val stemX = (size.width - stemW) / 2f
-                            drawRoundRect(
-                                color = colors.inkReading,
-                                topLeft = androidx.compose.ui.geometry.Offset(barX, 0f),
-                                size = androidx.compose.ui.geometry.Size(barW, barH),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f, 1f),
-                            )
-                            drawRect(
-                                color = colors.inkReading,
-                                topLeft = androidx.compose.ui.geometry.Offset(stemX, 0f),
-                                size = androidx.compose.ui.geometry.Size(stemW, size.height),
-                            )
-                            drawRoundRect(
-                                color = colors.inkReading,
-                                topLeft = androidx.compose.ui.geometry.Offset(barX, size.height - barH),
-                                size = androidx.compose.ui.geometry.Size(barW, barH),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f, 1f),
-                            )
-                        }
-                        Text(
-                            text = "on",
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkReading,
-                        )
-                    }
-                    Text(
-                        text = tr("Companion for Antigravity", "Antigravity 移动伴侣客户端"),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = colors.inkSecondary,
-                    )
-                }
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = colors.inkSecondary,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { runCatching { uriHandler.openUri(PRIVACY_POLICY_URL) } }
-                    .padding(vertical = 8.dp)
-                    .testTag("btn-privacy-policy"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = tr("Privacy Policy", "隐私政策"),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = colors.accentPeriwinkle,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
-                    contentDescription = null,
-                    tint = colors.accentPeriwinkle,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            Text(
-                text = tr(
-                    "Independent third-party client, not affiliated with Google LLC.",
-                    "独立第三方客户端，与 Google LLC 无隶属或官方关联关系。",
-                ),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                color = colors.inkMuted,
-            )
-        }
         }
     }
 }

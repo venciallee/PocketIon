@@ -5697,6 +5697,7 @@ private actor RelayStatusSyncKmpEngineDouble: AntigravityKmpEnginePort {
     }
 
     func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AutomationItem]? { [] }
     func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
     func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
     nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { hub.makeSummaryStream() }

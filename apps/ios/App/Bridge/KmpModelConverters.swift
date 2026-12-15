@@ -841,6 +841,42 @@ enum KmpModelConverters {
         )
     }
 
+    static func toKmpDistributionChannel(
+        _ swift: AntigravityData.AppDistributionChannel
+    ) -> AntigravityShared.AppDistributionChannel {
+        switch swift {
+        case .iosAppStore: return .iosAppStore
+        case .iosTestFlight: return .iosTestflight
+        case .iosDevOrSideload: return .iosDevOrSideload
+        case .androidGooglePlay: return .androidGooglePlay
+        case .androidGitHubApk: return .androidGithubApk
+        }
+    }
+
+    static func toSwiftAppUpdateCheckResult(
+        _ kmp: AntigravityShared.AppUpdateCheckResult
+    ) -> AntigravityData.AppUpdateCheckResult {
+        let status: AntigravityData.AppUpdateStatus
+        switch kmp.status {
+        case .updateAvailable: status = .updateAvailable
+        case .failed: status = .failed
+        default: status = .upToDate
+        }
+        return AntigravityData.AppUpdateCheckResult(
+            status: status,
+            currentVersion: kmp.currentVersion,
+            latestVersion: kmp.latestVersion,
+            releaseName: kmp.releaseName,
+            releaseDate: kmp.releaseDate,
+            releaseNotes: kmp.releaseNotes,
+            releaseHighlights: kmp.releaseHighlights,
+            releasePageURL: kmp.releasePageUrl,
+            downloadURL: kmp.downloadUrl,
+            sourceLabel: kmp.sourceLabel,
+            errorMessage: kmp.errorMessage
+        )
+    }
+
     // MARK: - Customizations Catalog
 
     static func toSwiftCustomizationsCatalog(

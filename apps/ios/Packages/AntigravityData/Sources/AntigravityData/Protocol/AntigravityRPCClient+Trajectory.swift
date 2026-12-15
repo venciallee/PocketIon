@@ -3523,6 +3523,7 @@ extension AntigravityRPCClient {
             variantIndex += 1
 
             var fieldStripRetries = 0
+            var unregisteredGraceRetries = 0
             var shouldBreakAllVariants = false
             var shouldReturnTimedOut = false
             var sawAnyStreamResponse = false
@@ -3622,7 +3623,19 @@ extension AntigravityRPCClient {
                         throw CancellationError()
                     }
                     if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
-                        if let deadUuid = targetUuid, !isRelayInstanceKnownLive(deadUuid) {
+                        // Ride out Desktop's ~1.2-3.4s WebChannel drain/reconnect gap on known-live
+                        // hosts before giving up on the snapshot stream or poisoning the relay cache.
+                        let effectiveUuid = targetUuid ?? resolvedInstanceUuid
+                        let isKnownLive = effectiveUuid.map { !$0.isEmpty && isRelayInstanceKnownLive($0) } ?? false
+                        let graceDelays = isKnownLive
+                            ? transientTunnelGraceRetryDelaysNanoseconds(allowSecondRetry: true)
+                            : []
+                        if unregisteredGraceRetries < graceDelays.count {
+                            try await Task.sleep(nanoseconds: graceDelays[unregisteredGraceRetries])
+                            unregisteredGraceRetries += 1
+                            continue
+                        }
+                        if let deadUuid = effectiveUuid, !deadUuid.isEmpty, !isKnownLive {
                             markRelayInstanceDead(deadUuid, reasonIsUnregistered: true)
                         }
                         lastError = error

@@ -1369,10 +1369,16 @@ public class ConnectionDomainStore(
         val client = existingClient
         val stateAtStart = _state.value
         val probeStartedHostId = stateAtStart.activeHost?.instanceId
+        val shouldPreserveLiveCache = deferOfflineTransition &&
+            stateAtStart.isConnected &&
+            stateAtStart.activeHost?.isOnline == true &&
+            stateAtStart.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            stateAtStart.isDeviceNetworkReachable
         val result = try {
             client.probeHostReachability(
                 allowCrossHostFallback = allowCrossHostFallback,
                 verifyEndToEnd = verifyEndToEnd,
+                preserveLiveCacheOnOffline = shouldPreserveLiveCache,
             )
         } catch (e: CancellationException) {
             throw e
@@ -1853,6 +1859,47 @@ public class ConnectionDomainStore(
                 lifecyclePhase = if (prev.isNetworkingSuspended) prev.lifecyclePhase else ConnectionLifecyclePhase.OnlineIdle,
                 nextReconnectAtEpochMs = null,
             )
+        }
+    }
+
+    public fun markInstanceOnline(instanceUuid: String? = null) {
+        reconnectAttempt = 0
+        _state.update { prev ->
+            if (!prev.isDeviceNetworkReachable) return@update prev
+            val targetId = instanceUuid?.takeIf { it.isNotBlank() } ?: prev.activeHost?.instanceId
+            val nextRelayInstances = prev.availableRelayInstances.map { inst ->
+                if (targetId != null && inst.uuid == targetId && !inst.status.isReachable) {
+                    inst.copy(status = RelayInstanceStatus.CONNECTED)
+                } else {
+                    inst
+                }
+            }
+            val nextKnownHosts = prev.knownHosts.map { host ->
+                if (targetId == null || host.instanceId == targetId) host.copy(isOnline = true) else host
+            }
+            val activeMatches = targetId == null || prev.activeHost?.instanceId == targetId
+            val nextActive = if (activeMatches) prev.activeHost?.copy(isOnline = true) else prev.activeHost
+            val displayName = nextActive?.hostname?.takeIf { it.isNotBlank() } ?: "Desktop"
+            val effectiveLatency = prev.lastPingLatencyMs ?: nextActive?.latencyMs ?: 0
+            if (activeMatches) {
+                prev.copy(
+                    isConnected = true,
+                    isCloudOnline = true,
+                    requiresCloudSignIn = false,
+                    activeHost = nextActive,
+                    knownHosts = nextKnownHosts,
+                    availableRelayInstances = nextRelayInstances,
+                    errorText = null,
+                    statusText = if (effectiveLatency > 0) "Connected · $displayName · ${effectiveLatency}ms" else "Connected · $displayName",
+                    lifecyclePhase = if (prev.isNetworkingSuspended) prev.lifecyclePhase else ConnectionLifecyclePhase.OnlineIdle,
+                    nextReconnectAtEpochMs = null,
+                )
+            } else {
+                prev.copy(
+                    knownHosts = nextKnownHosts,
+                    availableRelayInstances = nextRelayInstances,
+                )
+            }
         }
     }
 

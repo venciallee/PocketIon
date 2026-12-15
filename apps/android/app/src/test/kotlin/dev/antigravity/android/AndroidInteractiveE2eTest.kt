@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -1115,30 +1117,60 @@ class AndroidInteractiveE2eTest {
         }
 
         composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings-host-macbook-pro-local").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings-host-version-macbook-pro-local").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings-host-version-macbook-pro-local").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Ver 2.33.1").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+
+        composeRule.onNodeWithTag("row-settings-appearance").performClick()
+        composeRule.onNodeWithTag("settings-subpage-appearance").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("theme-preset-obsidian").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("theme-preset-nord").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("theme-preset-everforest_dark").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("appearance-mode-dark").performClick()
         assertEquals(AppAppearanceMode.DARK, coordinator.settingsStore.state.value.appearance.appearanceMode)
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         composeRule.onNodeWithTag("row-settings-language").performClick()
         composeRule.onNodeWithTag("language-option-zh_hans").performClick()
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
-        composeRule.onNodeWithText("版本 2.33.1").assertIsDisplayed()
 
-        // Open Permissions, notifications & about subpage
-        composeRule.onNodeWithTag("row-settings-more").performClick()
-        composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
+        // Verify localized version badge inside Hosts & Diagnostics subpage
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithText("版本 2.33.1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+
+        // Open Mid-Turn Messages subpage
+        composeRule.onNodeWithTag("row-settings-midturn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings-subpage-midturn").assertIsDisplayed()
         composeRule.onNodeWithTag("option-midturn-steer").performScrollTo().performClick()
         assertEquals(
             dev.antigravity.shared.model.MessageDeliveryStrategy.NEXT_INVOCATION,
             coordinator.settingsStore.state.value.appearance.queuedMessageDeliveryStrategy,
         )
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+
+        // Open About PocketIon subpage (WeChat-inspired: Rate, Features, Check for Updates)
+        composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+        composeRule.onNodeWithText("PocketIon").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-rate").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-features").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-check-update").assertIsDisplayed()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("PocketIon").performScrollTo().assertIsDisplayed()
+
+        // Navigate into Features & What's New and back
+        composeRule.onNodeWithTag("row-about-features").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-features").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-features-back").performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+
+        // Trigger Check for Updates in verification mode (zero network, deterministic up-to-date)
+        composeRule.onNodeWithTag("row-about-check-update").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-about-back").performClick()
     }
 
     @Test
@@ -1699,8 +1731,9 @@ class AndroidInteractiveE2eTest {
         assertTrue(coordinator.workspaceStore.isPinnedSectionCollapsed())
         assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-release-checklist").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-pinned-badge-ledger-svc", useUnmergedTree = true).fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(hasAnyChild(hasText("2")))
 
         // Tap chevron toggle again -> restores both pinned conversation and pinned project
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
@@ -1720,6 +1753,198 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertFalse(coordinator.workspaceStore.isPinnedSectionCollapsed())
         composeRule.onNodeWithTag("conversation-row-cas-release-checklist").assertIsDisplayed()
+    }
+
+    @Test
+    fun atc27c_collapsedProjectPinnedAndRecentsShowStatusSignalsAndSummaryBarFiltersInPlace() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val projects = listOf(
+            ProjectWorkspace(
+                id = "demo-active",
+                name = "demo-active",
+                pathDisplay = "~/code/demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                activeBranch = "main",
+            ),
+            ProjectWorkspace(
+                id = "demo-idle",
+                name = "demo-idle",
+                pathDisplay = "~/code/demo-idle",
+                workspaceUri = "file:///Users/dev/code/demo-idle",
+                activeBranch = "main",
+            ),
+        )
+        val summaries = listOf(
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-run-1",
+                title = "Running build task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 4,
+                updatedAtEpochMs = 5_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-run-2",
+                title = "Queued lint task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.PENDING,
+                stepCount = 1,
+                updatedAtEpochMs = 4_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-wait-1",
+                title = "Waiting for approval",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 5,
+                updatedAtEpochMs = 3_000L,
+                pendingInteractionTitle = "Approve: git push",
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-done-unread",
+                title = "Newly finished task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.DONE,
+                stepCount = 6,
+                isUnread = true,
+                updatedAtEpochMs = 2_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-done-read",
+                title = "Completed old task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.DONE,
+                stepCount = 6,
+                isUnread = false,
+                updatedAtEpochMs = 1_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-idle-done",
+                title = "Idle project task",
+                projectSlug = "demo-idle",
+                workspaceUri = "file:///Users/dev/code/demo-idle",
+                status = CortexStepStatus.DONE,
+                stepCount = 3,
+                isUnread = false,
+                updatedAtEpochMs = 1_500L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-recents-running",
+                title = "Standalone running task",
+                projectSlug = "Recents",
+                workspaceUri = "",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 2,
+                updatedAtEpochMs = 2_500L,
+            ),
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = projects,
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = "demo-active",
+        )
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = projects,
+            summaries = summaries,
+        )
+
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.SIDEBAR_DRAWER,
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Global status summary bar displays accurate aggregate counts across all visible groups.
+        composeRule.onNodeWithTag("sidebar-status-summary-bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed().assertTextContains("3 Running")
+        composeRule.onNodeWithTag("sidebar-status-filter-waiting").assertIsDisplayed().assertTextContains("1 Needs you")
+        composeRule.onNodeWithTag("sidebar-status-filter-done").assertIsDisplayed().assertTextContains("1 Done")
+
+        // While expanded, collapsed status signals must remain hidden.
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-running-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 active signals.
+        composeRule.onNodeWithTag("project-toggle-demo-active").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-collapsed-count-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(hasAnyChild(hasText("5")))
+        composeRule.onNodeWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("1 task needs confirmation")
+            .assert(hasAnyChild(hasText("1")))
+        composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("2 running tasks")
+            .assert(hasAnyChild(hasText("2")))
+        composeRule.onNodeWithTag("project-collapsed-done-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("1 newly completed task")
+            .assert(hasAnyChild(hasText("1")))
+
+        // Collapse demo-idle (1 read done, 0 active/unread) -> total count shown, no status signals.
+        composeRule.onNodeWithTag("project-toggle-demo-idle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-collapsed-count-demo-idle", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-running-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        // Collapse Recents (1 running standalone task) -> running signal "1" displayed.
+        composeRule.onNodeWithTag("project-toggle-Recents").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-collapsed-running-Recents", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("1 running task")
+            .assert(hasAnyChild(hasText("1")))
+
+        // Option A in-place filter: tapping Running temporarily auto-expands collapsed demo-active & Recents,
+        // shows ONLY running conversations, hides idle project, and preserves persisted collapsed state.
+        composeRule.onNodeWithTag("sidebar-status-filter-running").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation-row-cas-run-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-run-2").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-recents-running").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-wait-1").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-done-unread").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-header-demo-idle").fetchSemanticsNodes().size)
+        assertTrue("Persisted collapse state must remain intact while status filter is active", coordinator.workspaceStore.isProjectCollapsed("demo-active"))
+
+        // Switching filter directly to Needs you focuses only the waiting conversation.
+        composeRule.onNodeWithTag("sidebar-status-filter-waiting").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation-row-cas-wait-1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-run-1").fetchSemanticsNodes().size)
+
+        // Clearing filter restores original collapsed state & right-aligned status signals.
+        composeRule.onNodeWithTag("sidebar-status-filter-clear").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-wait-1").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-demo-idle").assertIsDisplayed()
+
+        // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals.
+        coordinator.toggleProjectPinned("demo-active")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-waiting", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-running", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("2 running tasks")
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-done", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -2094,10 +2319,10 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Initial English baseline renders Settings, Language, and Scan New QR
+        // 1. Initial English baseline renders Settings, Language, and Scan QR pill
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan New QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan QR").assertIsDisplayed()
 
         // 2. Switch to Simplified Chinese -> UI recomposes in real time without recreating Activity
         composeRule.onNodeWithTag("row-settings-language").performClick()
@@ -2105,15 +2330,22 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("语言").assertIsDisplayed()
-        composeRule.onNodeWithText("扫描新二维码").assertIsDisplayed()
+        composeRule.onNodeWithText("扫码配对").assertIsDisplayed()
 
-        // 3. Navigate into More subpage -> Chinese labels + Google LLC trademark attribution preserved
-        composeRule.onNodeWithTag("row-settings-more").performClick()
-        composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
+        // 3. Navigate into Permissions subpage -> Chinese labels preserved
+        composeRule.onNodeWithTag("row-settings-permissions").performClick()
+        composeRule.onNodeWithTag("settings-subpage-permissions").assertIsDisplayed()
         composeRule.onNodeWithText("权限").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").assertIsDisplayed().performClick()
+
+        // 3b. Navigate into About PocketIon -> Chinese rows + Google LLC trademark attribution preserved
+        composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+        composeRule.onNodeWithText("去评分").assertIsDisplayed()
+        composeRule.onNodeWithText("功能介绍").assertIsDisplayed()
+        composeRule.onNodeWithText("版本更新").assertIsDisplayed()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
-        // Material 3 TopAppBar stays pinned while scrolled down to the bottom
-        composeRule.onNodeWithTag("btn-settings-more-back").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn-about-back").assertIsDisplayed().performClick()
 
         // 4. Switch back to English -> UI immediately restores English labels
         composeRule.onNodeWithTag("row-settings-language").performClick()
@@ -2121,7 +2353,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ENGLISH, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan New QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan QR").assertIsDisplayed()
 
         // 5. Cold-start persistence across live coordinator instances sharing preferences store
         val sharedPrefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
@@ -2842,7 +3074,7 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        composeRule.onNodeWithTag("row-settings-more").performClick()
+        composeRule.onNodeWithTag("row-settings-permissions").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings-permissions-scope-local").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings-permissions-scope-remote").performScrollTo().assertIsDisplayed()
@@ -2896,9 +3128,11 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
         composeRule.onNodeWithText("All Hosts · Offline", useUnmergedTree = true).assertIsDisplayed()
 
-        // Navigate into Settings via Sidebar -> Hero Card must show Host Offline + Reconnect button (not hardcoded Connected)
+        // Navigate into Settings via Sidebar -> Offline alert banner + Hosts & Diagnostics subpage must show Host Offline + Reconnect button
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
+        composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.onNodeWithText("Host Offline: MacBook Pro", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
     }
@@ -4723,6 +4957,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("Antigravity Cloud", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Connected: Antigravity Cloud", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Reconnect Local", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
@@ -4914,6 +5151,9 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Host Offline: devmac01a2-dark-ray", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(
@@ -5237,7 +5477,12 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("settings-customizations-screen").assertIsDisplayed()
         composeRule.onNodeWithText("Not Connected").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Pair via QR Code").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("btn-settings-back").performClick()
         composeRule.waitForIdle()

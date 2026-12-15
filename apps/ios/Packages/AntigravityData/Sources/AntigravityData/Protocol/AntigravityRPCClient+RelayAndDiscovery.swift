@@ -561,6 +561,18 @@ extension AntigravityRPCClient {
         lastEndToEndVerifiedAtByUuid[uuid] != nil && !isRelayInstanceInDeadCooldown(uuid, now: now)
     }
 
+    internal func transientTunnelGraceRetryDelaysNanoseconds(allowSecondRetry: Bool) -> [UInt64] {
+        let base = transientTunnelRetryDelayNanoseconds
+        guard base > 0 else { return [] }
+        guard allowSecondRetry else { return [base] }
+        if base >= 1_000_000_000 {
+            // Staggered 1.2s + 2.2s (~3.4s total) absorbs both normal ~1.2-1.5s Desktop WebChannel
+            // reconnects and slower ~2-3.5s reconnects during heavy sends/image uploads or wakeups.
+            return [1_200_000_000, 2_200_000_000]
+        }
+        return [base, base]
+    }
+
     private static func extractLeadingBoqStatusCode(from body: String) -> Int? {
         var cleaned = body.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.hasPrefix(")]}'") {
@@ -582,7 +594,8 @@ extension AntigravityRPCClient {
 
     internal func probeRelayInstanceLiveness(
         instanceUuid: String,
-        timeoutInterval: TimeInterval = AntigravityRPCClient.livenessProbeTimeoutSeconds
+        timeoutInterval: TimeInterval = AntigravityRPCClient.livenessProbeTimeoutSeconds,
+        invalidateVerificationOnOffline: Bool = true
     ) async throws -> RelayLivenessOutcome {
         do {
             _ = try await callCloudRelayProxyCommand(
@@ -606,7 +619,9 @@ extension AntigravityRPCClient {
             }
             if case .httpError(let code, let body) = err {
                 if ProtocolCompatibilityEngine.isInstanceNotRegisteredResponse(statusCode: code, body: body) {
-                    lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
+                    if invalidateVerificationOnOffline {
+                        lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
+                    }
                     return .definitelyOffline
                 }
                 if SAPISIDHashGenerator.isInvalidApiKeyError(statusCode: code, responseBody: body) {
@@ -627,7 +642,9 @@ extension AntigravityRPCClient {
                             || lower.contains("disconnect")
                             || lower.contains("register")
                         if isTunnelOffline {
-                            lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
+                            if invalidateVerificationOnOffline {
+                                lastEndToEndVerifiedAtByUuid.removeValue(forKey: instanceUuid)
+                            }
                             return .definitelyOffline
                         }
                         return .transientFailure
@@ -1169,12 +1186,17 @@ extension AntigravityRPCClient {
     public func probeHostReachability(
         timeoutInterval: TimeInterval? = nil,
         allowCrossHostFallback: Bool = false,
-        verifyEndToEnd: Bool = false
+        verifyEndToEnd: Bool = false,
+        preserveLiveCacheOnOffline: Bool = false
     ) async throws -> HostReachabilityProbeResult {
         let start = Date()
         if channel == .cloudRelay {
             let effectiveTimeout = timeoutInterval ?? Self.livenessProbeTimeoutSeconds
-            let prevReachableIds = Set(cachedRelayInstances.filter(\.status.isReachable).map(\.uuid))
+            let prevReachableByUuid = Dictionary(
+                cachedRelayInstances.filter(\.status.isReachable).map { ($0.uuid, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let prevReachableIds = Set(prevReachableByUuid.keys)
             let prevDisconnectedIds = Set(cachedRelayInstances.filter { !$0.status.isReachable }.map(\.uuid))
             let prevNamesByUuid = Dictionary(
                 cachedRelayInstances.map { ($0.uuid, $0.name) },
@@ -1184,10 +1206,11 @@ extension AntigravityRPCClient {
 
             var instances = try await listRelayInstances(timeoutInterval: effectiveTimeout)
             let reachableNowIds = Set(instances.filter(\.status.isReachable).map(\.uuid))
-            for key in Array(lastEndToEndVerifiedAtByUuid.keys) where !reachableNowIds.contains(key) {
+            let retainedLiveIds = preserveLiveCacheOnOffline ? reachableNowIds.union(prevReachableIds) : reachableNowIds
+            for key in Array(lastEndToEndVerifiedAtByUuid.keys) where !retainedLiveIds.contains(key) {
                 lastEndToEndVerifiedAtByUuid.removeValue(forKey: key)
             }
-            for key in Array(consecutiveTransientProbeFailuresByUuid.keys) where !reachableNowIds.contains(key) {
+            for key in Array(consecutiveTransientProbeFailuresByUuid.keys) where !retainedLiveIds.contains(key) {
                 consecutiveTransientProbeFailuresByUuid.removeValue(forKey: key)
             }
             if verifyEndToEnd {
@@ -1223,24 +1246,32 @@ extension AntigravityRPCClient {
                         let isKnownLive = knownLiveIds.contains(inst.uuid)
                         let allowUnregisteredGraceRetry = isKnownLive
                             || (verifyEndToEnd && !prevDisconnectedIds.contains(inst.uuid))
+                        let invalidateOnOffline = !preserveLiveCacheOnOffline || !prevReachableIds.contains(inst.uuid)
+                        let graceDelays = self.transientTunnelGraceRetryDelaysNanoseconds(allowSecondRetry: true)
                         group.addTask {
                             var outcome = try await self.probeRelayInstanceLiveness(
                                 instanceUuid: inst.uuid,
-                                timeoutInterval: perHostTimeout
+                                timeoutInterval: perHostTimeout,
+                                invalidateVerificationOnOffline: invalidateOnOffline
                             )
                             if outcome == .definitelyOffline && allowUnregisteredGraceRetry {
-                                // Ride out Desktop's ~1.2-1.5s WebChannel drain/reconnect window before
+                                // Ride out Desktop's ~1.2-3.4s WebChannel drain/reconnect window before
                                 // downgrading a host that was previously verified online (even if idle > 2 min).
-                                try await Task.sleep(nanoseconds: self.transientTunnelRetryDelayNanoseconds)
-                                outcome = try await self.probeRelayInstanceLiveness(
-                                    instanceUuid: inst.uuid,
-                                    timeoutInterval: perHostTimeout
-                                )
+                                for retryDelayNs in graceDelays {
+                                    try await Task.sleep(nanoseconds: retryDelayNs)
+                                    outcome = try await self.probeRelayInstanceLiveness(
+                                        instanceUuid: inst.uuid,
+                                        timeoutInterval: perHostTimeout,
+                                        invalidateVerificationOnOffline: invalidateOnOffline
+                                    )
+                                    if outcome != .definitelyOffline { break }
+                                }
                             } else if outcome == .transientFailure && verifyEndToEnd {
                                 try await Task.sleep(nanoseconds: Self.explicitVerifyRetryDelayNanoseconds)
                                 outcome = try await self.probeRelayInstanceLiveness(
                                     instanceUuid: inst.uuid,
-                                    timeoutInterval: perHostTimeout
+                                    timeoutInterval: perHostTimeout,
+                                    invalidateVerificationOnOffline: invalidateOnOffline
                                 )
                             }
                             return (inst.uuid, outcome)
@@ -1260,7 +1291,9 @@ extension AntigravityRPCClient {
                         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: uuid)
                     case .definitelyOffline:
                         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: uuid)
-                        lastEndToEndVerifiedAtByUuid.removeValue(forKey: uuid)
+                        if !preserveLiveCacheOnOffline || !prevReachableIds.contains(uuid) {
+                            lastEndToEndVerifiedAtByUuid.removeValue(forKey: uuid)
+                        }
                         failedUuids.insert(uuid)
                         definitelyFailedUuids.insert(uuid)
                     case .transientFailure:
@@ -1269,14 +1302,18 @@ extension AntigravityRPCClient {
                         } else if verifyEndToEnd && !knownLiveIds.contains(uuid) {
                             // Explicit end-to-end verification of a never-verified host failed both initial probe and retry.
                             consecutiveTransientProbeFailuresByUuid.removeValue(forKey: uuid)
-                            lastEndToEndVerifiedAtByUuid.removeValue(forKey: uuid)
+                            if !preserveLiveCacheOnOffline || !prevReachableIds.contains(uuid) {
+                                lastEndToEndVerifiedAtByUuid.removeValue(forKey: uuid)
+                            }
                             failedUuids.insert(uuid)
                             transientFailedOnlineCandidates.insert(uuid)
                         } else {
                             let nextCount = (consecutiveTransientProbeFailuresByUuid[uuid] ?? 0) + 1
                             if nextCount >= Self.transientProbeOfflineThreshold {
                                 consecutiveTransientProbeFailuresByUuid.removeValue(forKey: uuid)
-                                lastEndToEndVerifiedAtByUuid.removeValue(forKey: uuid)
+                                if !preserveLiveCacheOnOffline || !prevReachableIds.contains(uuid) {
+                                    lastEndToEndVerifiedAtByUuid.removeValue(forKey: uuid)
+                                }
                                 failedUuids.insert(uuid)
                                 transientFailedOnlineCandidates.insert(uuid)
                             } else {
@@ -1293,7 +1330,7 @@ extension AntigravityRPCClient {
                     // transient ProxyCommand timeouts (not definitelyOffline), persist any confirmed-dead zombies
                     // without poisoning transiently-failed hosts to .disconnected, and surface a transient 504.
                     if !downgradedAllFailed.contains(where: \.status.isReachable) && !transientFailedOnlineCandidates.isEmpty {
-                        if !definitelyFailedUuids.isEmpty {
+                        if !definitelyFailedUuids.isEmpty && !preserveLiveCacheOnOffline {
                             let prunedConfirmedDead = instances.map { inst in
                                 definitelyFailedUuids.contains(inst.uuid) ? inst.withStatus(.disconnected) : inst
                             }
@@ -1309,7 +1346,16 @@ extension AntigravityRPCClient {
             }
 
             if !instances.isEmpty {
-                self.cachedRelayInstances = instances
+                if preserveLiveCacheOnOffline && !prevReachableByUuid.isEmpty {
+                    self.cachedRelayInstances = instances.map { inst in
+                        if !inst.status.isReachable, let prevLive = prevReachableByUuid[inst.uuid] {
+                            return prevLive
+                        }
+                        return inst
+                    }
+                } else {
+                    self.cachedRelayInstances = instances
+                }
             }
 
             let reachable = instances.filter(\.status.isReachable)
@@ -1353,7 +1399,7 @@ extension AntigravityRPCClient {
                 } else {
                     cloudReachable = try await probeDirectOnePlatformCloudLiveness(timeoutInterval: min(effectiveTimeout, 6.0))
                 }
-                if cloudReachable {
+                if cloudReachable || preserveLiveCacheOnOffline {
                     let effectiveInstances = instances.isEmpty ? cachedRelayInstances : instances
                     let newNamesByUuid = Dictionary(
                         effectiveInstances.map { ($0.uuid, $0.name) },
@@ -1371,7 +1417,7 @@ extension AntigravityRPCClient {
                         relayTopologyChanged: !prevReachableIds.isEmpty,
                         relayMetadataChanged: metadataChanged,
                         isSelectedHostOnline: false,
-                        isCloudReachable: true
+                        isCloudReachable: cloudReachable
                     )
                 }
                 throw AntigravityRPCError.httpError(

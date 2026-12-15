@@ -570,4 +570,122 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
         XCTAssertEqual(snapshot.activeSection, .projects)
         XCTAssertNil(snapshot.activeProjectId)
     }
+
+    func testSidebarTaskStatusHelperCountsOnlyActiveRunningConversations() {
+        let summaries = [
+            CascadeSummary(
+                cascadeId: "cas-running",
+                title: "Active task",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 4
+            ),
+            CascadeSummary(
+                cascadeId: "cas-pending",
+                title: "Queued task",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .pending,
+                stepCount: 1
+            ),
+            CascadeSummary(
+                cascadeId: "cas-waiting-approval",
+                title: "Needs approval",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 6,
+                pendingInteractionTitle: "Approve: git push"
+            ),
+            CascadeSummary(
+                cascadeId: "cas-failed-send",
+                title: "Failed send",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 2
+            ),
+            CascadeSummary(
+                cascadeId: "cas-retrying-send",
+                title: "Retrying send",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .pending,
+                stepCount: 2
+            ),
+            CascadeSummary(
+                cascadeId: "cas-done-read",
+                title: "Finished read task",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .done,
+                stepCount: 8,
+                isUnread: false
+            ),
+            CascadeSummary(
+                cascadeId: "cas-done-unread",
+                title: "Newly completed task",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .done,
+                stepCount: 5,
+                isUnread: true
+            ),
+            CascadeSummary(
+                cascadeId: "cas-waiting",
+                title: "Waiting task",
+                projectSlug: "demo-svc",
+                workspaceUri: "file:///Users/dev/code/demo-svc",
+                branchName: "main",
+                status: .waiting,
+                stepCount: 3,
+                isUnread: true
+            )
+        ]
+
+        XCTAssertEqual(SidebarTaskStatusHelper.classifyConversation(status: .inProgress), .running)
+        XCTAssertEqual(SidebarTaskStatusHelper.classifyConversation(status: .pending), .running)
+        XCTAssertEqual(
+            SidebarTaskStatusHelper.classifyConversation(status: .inProgress, pendingInteractionTitle: "Approve"),
+            .waiting
+        )
+        XCTAssertEqual(
+            SidebarTaskStatusHelper.classifyConversation(status: .waiting, isUnread: true),
+            .waiting
+        )
+        XCTAssertEqual(
+            SidebarTaskStatusHelper.classifyConversation(status: .done, isUnread: true),
+            .unreadDone
+        )
+        XCTAssertNil(SidebarTaskStatusHelper.classifyConversation(status: .done, isUnread: false))
+        XCTAssertNil(SidebarTaskStatusHelper.classifyConversation(status: .inProgress, hasFailedSend: true))
+        XCTAssertNil(SidebarTaskStatusHelper.classifyConversation(status: .pending, isRetryingSend: true))
+
+        let counts = SidebarTaskStatusHelper.countStatuses(
+            summaries,
+            failedCascadeIds: ["cas-failed-send"],
+            retryingCascadeIds: ["cas-retrying-send"]
+        )
+        XCTAssertEqual(counts, SidebarTaskStatusCounts(runningCount: 2, waitingCount: 2, unreadDoneCount: 1))
+        XCTAssertTrue(counts.hasAny)
+        XCTAssertEqual(counts.count(for: .running), 2)
+        XCTAssertEqual(counts.count(for: .waiting), 2)
+        XCTAssertEqual(counts.count(for: .unreadDone), 1)
+        XCTAssertEqual(
+            SidebarTaskStatusHelper.countRunningConversations(
+                summaries,
+                failedCascadeIds: ["cas-failed-send"],
+                retryingCascadeIds: ["cas-retrying-send"]
+            ),
+            2
+        )
+    }
 }

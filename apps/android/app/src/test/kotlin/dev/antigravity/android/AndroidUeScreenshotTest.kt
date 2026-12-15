@@ -268,7 +268,7 @@ class AndroidUeScreenshotTest {
         capturePortraitScreen(
             scene = EsddVerifySceneCase.SETTINGS,
             fileName = "UE15_SETTINGS",
-            touchTargetTags = listOf("btn-settings-back", "btn-scan-new-qr", "row-settings-language", "row-settings-more"),
+            touchTargetTags = listOf("btn-settings-back", "btn-scan-new-qr", "row-settings-hosts", "row-settings-appearance", "row-settings-language", "row-settings-permissions", "row-settings-about"),
         )
     }
 }

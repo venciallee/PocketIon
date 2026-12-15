@@ -1665,6 +1665,83 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: Sidebar Drawer (`UE01B`) — Collapsing projects surfaces right-aligned status counts (waiting/running/done),
+    /// and tapping the status summary bar filters & temporarily expands matching projects in place.
+    func testSidebarCollapsedProjectShowsStatusSignalsAndSummaryBarFiltersInPlace() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE01B_SIDEBAR_DRAWER"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+
+        // Global status summary bar must surface running, waiting, and unread completed counts.
+        let runningFilter = app.buttons["sidebar-status-filter-running"]
+        let waitingFilter = app.buttons["sidebar-status-filter-waiting"]
+        let doneFilter = app.buttons["sidebar-status-filter-done"]
+        XCTAssertTrue(runningFilter.waitForExistence(timeout: 8), "Status summary bar must show Running filter chip")
+        XCTAssertTrue(waitingFilter.waitForExistence(timeout: 4), "Status summary bar must show Needs you filter chip")
+        XCTAssertTrue(doneFilter.waitForExistence(timeout: 4), "Status summary bar must show Done filter chip")
+
+        // `web-console` has 1 running task (`cas-dark-mode-settings`, `.inProgress`) and 1 done task.
+        let webToggle = app.buttons["btn-toggle-project-web-console"]
+        let webCollapsedCount = app.descendants(matching: .any)["project-collapsed-count-web-console"].firstMatch
+        let webRunningSignal = app.descendants(matching: .any)["project-collapsed-running-web-console"].firstMatch
+        XCTAssertTrue(webToggle.waitForExistence(timeout: 4), "web-console toggle button must exist in sidebar")
+        XCTAssertFalse(webRunningSignal.exists, "Collapsed running signal must be hidden while project is expanded")
+
+        webToggle.tap()
+        XCTAssertTrue(
+            webCollapsedCount.waitForExistence(timeout: 4),
+            "Collapsed web-console header must display total count badge"
+        )
+        XCTAssertTrue(
+            webRunningSignal.waitForExistence(timeout: 4),
+            "Collapsed web-console header must display right-aligned running task indicator"
+        )
+
+        // `ledger-svc` has 1 waiting (`cas-rate-limiter`) + 1 unread done (`cas-flaky-settlement`) and 0 running.
+        let ledgerToggle = app.buttons["btn-toggle-project-ledger-svc"]
+        let ledgerWaitingSignal = app.descendants(matching: .any)["project-collapsed-waiting-ledger-svc"].firstMatch
+        let ledgerDoneSignal = app.descendants(matching: .any)["project-collapsed-done-ledger-svc"].firstMatch
+        let ledgerRunningSignal = app.descendants(matching: .any)["project-collapsed-running-ledger-svc"].firstMatch
+        XCTAssertTrue(ledgerToggle.waitForExistence(timeout: 4))
+        ledgerToggle.tap()
+        XCTAssertTrue(
+            ledgerWaitingSignal.waitForExistence(timeout: 4),
+            "Collapsed ledger-svc header must display waiting confirmation indicator"
+        )
+        XCTAssertTrue(
+            ledgerDoneSignal.waitForExistence(timeout: 4),
+            "Collapsed ledger-svc header must display unread completed indicator"
+        )
+        XCTAssertFalse(
+            ledgerRunningSignal.exists,
+            "Collapsed project with zero running tasks must not show a running indicator"
+        )
+
+        // Tapping Running filter temporarily auto-expands collapsed `web-console` and shows only running tasks.
+        runningFilter.tap()
+        let runningRow = app.buttons["drawer-conv-cas-dark-mode-settings"]
+        let doneRow = app.buttons["drawer-conv-cas-audit-bundle-size"]
+        XCTAssertTrue(
+            runningRow.waitForExistence(timeout: 4),
+            "Tapping Running filter must temporarily expand matching collapsed project and show its running task"
+        )
+        XCTAssertFalse(doneRow.exists, "Non-running conversations must be hidden while Running filter is active")
+
+        // Clearing filter restores original collapsed state & right-aligned signals.
+        let clearFilter = app.buttons["sidebar-status-filter-clear"]
+        XCTAssertTrue(clearFilter.waitForExistence(timeout: 4))
+        clearFilter.tap()
+        XCTAssertTrue(
+            waitForNonExistence(runningRow, timeout: 4),
+            "Clearing status filter must restore web-console back to collapsed state"
+        )
+        XCTAssertTrue(
+            webRunningSignal.waitForExistence(timeout: 4),
+            "Collapsed running signal must reappear after clearing status filter"
+        )
+    }
+
     /// Domain: Host Reachability / Offline Recovery + Settings (`UE15`) Copyright & Language.
     func testOfflineHostRecoveryAndSettingsAttribution() throws {
         let server = try EmbeddedDesktopMockServer()
@@ -1725,40 +1802,73 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
         settingsNav.tap()
 
+        let languageRow = app.buttons["row-settings-language"].firstMatch
+        XCTAssertTrue(languageRow.waitForExistence(timeout: 5), "Settings must render row-settings-language")
+        languageRow.tap()
         let langZhButton = app.buttons["btn-lang-zh-Hans"]
-        scrollUntilHittable(langZhButton, in: app, maxSwipes: 4)
-        XCTAssertTrue(langZhButton.waitForExistence(timeout: 5), "Settings must render Language switcher")
+        XCTAssertTrue(langZhButton.waitForExistence(timeout: 5), "Language subpage must render Simplified Chinese option")
         langZhButton.tap()
+        app.buttons["btn-settings-subpage-back"].tap()
         XCTAssertTrue(
             waitForTextContaining("设置", in: app, timeout: 5),
             "Tapping 简体中文 must immediately update Settings title to 设置 without app restart"
         )
         XCTAssertTrue(
             waitForTextContaining("语言", in: app, timeout: 5),
-            "Tapping 简体中文 must immediately update Language section label to 语言"
+            "Tapping 简体中文 must immediately update Language row label to 语言"
         )
         attachScreenshot(named: "03c_Settings_Chinese_Realtime")
 
+        let aboutEntry = app.buttons["row-settings-about"].firstMatch
+        scrollUntilHittable(aboutEntry, in: app, maxSwipes: 8)
+        XCTAssertTrue(
+            aboutEntry.waitForExistence(timeout: 5),
+            "Settings screen must render row-settings-about entry"
+        )
+        aboutEntry.tap()
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["screen-about-pocketion"].firstMatch.waitForExistence(timeout: 5),
+            "Tapping row-settings-about must open About PocketIon screen"
+        )
+        XCTAssertTrue(app.buttons["row-about-rate"].waitForExistence(timeout: 3), "About screen must render Rate PocketIon row")
+        XCTAssertTrue(app.buttons["row-about-features"].waitForExistence(timeout: 3), "About screen must render Features row")
+        XCTAssertTrue(app.buttons["row-about-check-update"].waitForExistence(timeout: 3), "About screen must render Check for Updates row")
+
         let copyrightCard = app.descendants(matching: .any)["card-about-copyright"].firstMatch
-        scrollUntilHittable(copyrightCard, in: app, maxSwipes: 8)
+        scrollUntilHittable(copyrightCard, in: app, maxSwipes: 4)
         XCTAssertTrue(
             copyrightCard.waitForExistence(timeout: 5),
-            "Settings screen must render card-about-copyright"
+            "About screen must render card-about-copyright"
         )
         XCTAssertTrue(
             waitForTextContaining("PocketIon", in: app, timeout: 5),
-            "Settings screen must display PocketIon display name in About & Copyright card"
+            "About screen must display PocketIon display name"
         )
         XCTAssertTrue(
             waitForTextContaining("Google LLC", in: app, timeout: 5),
-            "Settings screen must display Google LLC App Icon & Trademark copyright attribution"
+            "About screen must display Google LLC trademark attribution"
         )
 
+        app.buttons["row-about-features"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["screen-about-features"].firstMatch.waitForExistence(timeout: 5),
+            "Tapping Features row must open AboutFeaturesView"
+        )
+        app.buttons["btn-features-back"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["screen-about-pocketion"].firstMatch.waitForExistence(timeout: 5),
+            "Back from Features must return to About PocketIon"
+        )
+        app.buttons["btn-about-back"].tap()
+
         // Restore English so subsequent tests start cleanly in the default English locale
+        XCTAssertTrue(app.buttons["row-settings-language"].waitForExistence(timeout: 5))
+        app.buttons["row-settings-language"].tap()
         let langEnButton = app.buttons["btn-lang-en"]
-        scrollUntilHittable(langEnButton, in: app, maxSwipes: 8)
-        XCTAssertTrue(langEnButton.waitForExistence(timeout: 5), "Settings must render English language toggle")
+        XCTAssertTrue(langEnButton.waitForExistence(timeout: 5), "Language subpage must render English option")
         langEnButton.tap()
+        app.buttons["btn-settings-subpage-back"].tap()
         XCTAssertTrue(
             waitForTextContaining("Settings", in: app, timeout: 5),
             "Tapping English must immediately restore Settings title"
@@ -2235,76 +2345,84 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
         settingsNav.tap()
 
+        // 1. Open Appearance subpage and verify Appearance Mode controls exist
+        let appearanceRow = app.buttons["row-settings-appearance"].firstMatch
+        XCTAssertTrue(appearanceRow.waitForExistence(timeout: 6), "Settings must render row-settings-appearance")
+        appearanceRow.tap()
+
         let appearanceCard = app.descendants(matching: .any)["card-appearance-mode"].firstMatch
-        scrollUntilHittable(appearanceCard, in: app, avoidBottomInset: 40)
         XCTAssertTrue(
             appearanceCard.waitForExistence(timeout: 6),
-            "Settings must render card-appearance-mode"
+            "Appearance subpage must render card-appearance-mode"
         )
 
         let systemButton = app.buttons["appearance-mode-system"]
         let darkButton = app.buttons["appearance-mode-dark"]
         let lightButton = app.buttons["appearance-mode-light"]
-        XCTAssertTrue(systemButton.waitForExistence(timeout: 5), "appearance-mode-system must exist in Settings")
-        XCTAssertTrue(darkButton.waitForExistence(timeout: 5), "appearance-mode-dark must exist in Settings")
-        XCTAssertTrue(lightButton.waitForExistence(timeout: 5), "appearance-mode-light must exist in Settings")
+        XCTAssertTrue(systemButton.waitForExistence(timeout: 5), "appearance-mode-system must exist in Appearance")
+        XCTAssertTrue(darkButton.waitForExistence(timeout: 5), "appearance-mode-dark must exist in Appearance")
+        XCTAssertTrue(lightButton.waitForExistence(timeout: 5), "appearance-mode-light must exist in Appearance")
         XCTAssertFalse(app.buttons["theme-preset-obsidian"].exists, "Theme swatch presets must not render in Settings")
         XCTAssertFalse(app.buttons["theme-preset-nord"].exists, "Theme swatch presets must not render in Settings")
         XCTAssertFalse(app.buttons["theme-preset-everforest"].exists, "Theme swatch presets must not render in Settings")
 
-        // 2. Switch to Light Mode in Settings
-        scrollUntilHittable(lightButton, in: app, avoidBottomInset: 40)
+        // 2. Switch to Light Mode, Dark Mode, and back to Light Mode
         lightButton.tap()
         XCTAssertTrue(
             waitForAppearanceOptionSelected(lightButton, timeout: 4),
-            "Tapping appearance-mode-light must select Light Mode in Settings"
+            "Tapping appearance-mode-light must select Light Mode in Appearance"
         )
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         attachScreenshot(named: "06a_Settings_Light_Mode")
 
-        // 3. Verify Default Permissions (4 presets) and select Auto
-        let permissionsAutoButton = app.buttons["settings-permission-auto"]
-        scrollUntilHittable(permissionsAutoButton, in: app, maxSwipes: 6, avoidBottomInset: 40)
-        XCTAssertTrue(
-            permissionsAutoButton.waitForExistence(timeout: 5),
-            "Settings must render settings-permission-auto row"
-        )
-        permissionsAutoButton.tap()
-        XCTAssertTrue(
-            waitForAppearanceOptionSelected(permissionsAutoButton, timeout: 4),
-            "Tapping settings-permission-auto must select Auto in Settings"
-        )
-
-        // 4. Verify Notifications card renders both real switches
-        let notificationsToggle = app.descendants(matching: .any)["toggle-notifications-enabled"].firstMatch
-        scrollUntilHittable(notificationsToggle, in: app, maxSwipes: 6, avoidBottomInset: 40)
-        XCTAssertTrue(
-            notificationsToggle.waitForExistence(timeout: 5),
-            "Settings must render toggle-notifications-enabled"
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)["toggle-notifications-suppress-manual-stop"].firstMatch.waitForExistence(timeout: 4),
-            "Settings must render toggle-notifications-suppress-manual-stop"
-        )
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        attachScreenshot(named: "06b_Settings_Permissions_And_Notifications")
-
-        // 5. Switch to Dark Mode and back to Light Mode
-        scrollUntilHittable(darkButton, in: app, maxSwipes: 6, avoidBottomInset: 40)
         darkButton.tap()
         XCTAssertTrue(
             waitForAppearanceOptionSelected(darkButton, timeout: 4),
-            "Tapping appearance-mode-dark must select Dark Mode in Settings"
+            "Tapping appearance-mode-dark must select Dark Mode in Appearance"
         )
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         attachScreenshot(named: "06c_Settings_Dark_Mode")
 
-        scrollUntilHittable(lightButton, in: app, avoidBottomInset: 40)
         lightButton.tap()
         XCTAssertTrue(
             waitForAppearanceOptionSelected(lightButton, timeout: 4),
             "Tapping appearance-mode-light must switch back to Light Mode"
         )
+        app.buttons["btn-settings-subpage-back"].tap()
+
+        // 3. Open Permissions subpage (4 presets) and select Auto
+        let permissionsRow = app.buttons["row-settings-permissions"].firstMatch
+        XCTAssertTrue(permissionsRow.waitForExistence(timeout: 5), "Settings must render row-settings-permissions")
+        permissionsRow.tap()
+        let permissionsAutoButton = app.buttons["settings-permission-auto"]
+        scrollUntilHittable(permissionsAutoButton, in: app, maxSwipes: 4, avoidBottomInset: 40)
+        XCTAssertTrue(
+            permissionsAutoButton.waitForExistence(timeout: 5),
+            "Permissions subpage must render settings-permission-auto row"
+        )
+        permissionsAutoButton.tap()
+        XCTAssertTrue(
+            waitForAppearanceOptionSelected(permissionsAutoButton, timeout: 4),
+            "Tapping settings-permission-auto must select Auto in Permissions"
+        )
+        app.buttons["btn-settings-subpage-back"].tap()
+
+        // 4. Open Notifications subpage and verify both real switches
+        let notificationsRow = app.buttons["row-settings-notifications"].firstMatch
+        XCTAssertTrue(notificationsRow.waitForExistence(timeout: 5), "Settings must render row-settings-notifications")
+        notificationsRow.tap()
+        let notificationsToggle = app.descendants(matching: .any)["toggle-notifications-enabled"].firstMatch
+        XCTAssertTrue(
+            notificationsToggle.waitForExistence(timeout: 5),
+            "Notifications subpage must render toggle-notifications-enabled"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["toggle-notifications-suppress-manual-stop"].firstMatch.waitForExistence(timeout: 4),
+            "Notifications subpage must render toggle-notifications-suppress-manual-stop"
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        attachScreenshot(named: "06b_Settings_Permissions_And_Notifications")
+        app.buttons["btn-settings-subpage-back"].tap()
 
         // 6. Navigate back from Settings via top-left Liquid Glass Back button (never X close) -> Open Sidebar -> Open Cascade Chat in Light Mode and verify Permissions sync
         let settingsBackBtn = app.buttons["btn-settings-back"]
@@ -2381,22 +2499,27 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(settingsNav.waitForExistence(timeout: 5))
         settingsNav.tap()
 
+        XCTAssertTrue(app.buttons["row-settings-permissions"].waitForExistence(timeout: 5))
+        app.buttons["row-settings-permissions"].tap()
         let permissionsDefaultButton = app.buttons["settings-permission-default"]
-        scrollUntilHittable(permissionsDefaultButton, in: app, maxSwipes: 6, avoidBottomInset: 40)
+        scrollUntilHittable(permissionsDefaultButton, in: app, maxSwipes: 4, avoidBottomInset: 40)
         XCTAssertTrue(permissionsDefaultButton.waitForExistence(timeout: 5))
         permissionsDefaultButton.tap()
         XCTAssertTrue(
             waitForAppearanceOptionSelected(permissionsDefaultButton, timeout: 4),
             "Restoring Default permission must mark settings-permission-default as selected"
         )
+        app.buttons["btn-settings-subpage-back"].tap()
 
-        scrollUntilHittable(systemButton, in: app, maxSwipes: 6, avoidBottomInset: 40)
+        XCTAssertTrue(app.buttons["row-settings-appearance"].waitForExistence(timeout: 5))
+        app.buttons["row-settings-appearance"].tap()
         XCTAssertTrue(systemButton.waitForExistence(timeout: 5))
         systemButton.tap()
         XCTAssertTrue(
             waitForAppearanceOptionSelected(systemButton, timeout: 4),
             "Restoring System appearance mode must mark appearance-mode-system as selected"
         )
+        app.buttons["btn-settings-subpage-back"].tap()
 
         // 9. Verify native iOS left-edge AND content-area right-swipe pop pushed Settings back to Home
         performEdgeSwipeBack(in: app)

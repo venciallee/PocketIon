@@ -2193,17 +2193,27 @@ public actor AntigravityRPCClient {
             if !ignoreCachedOfflineStatus,
                self.isRelayInstanceKnownLive(initialTargetUuid),
                (firstIsUnregistered || (!isHeavyInteractiveWrite && firstIsRelay502Or503)) {
-                // Ride out Desktop's ~1.2-1.5s WebChannel drain/reconnect window transparently without
+                // Ride out Desktop's ~1.2-3.4s WebChannel drain/reconnect window transparently without
                 // poisoning a live host into dead-instance cooldown or flapping UI to Offline.
-                try await Task.sleep(nanoseconds: self.transientTunnelRetryDelayNanoseconds)
-                do {
-                    return try await sendOnce(to: initialTargetUuid)
-                } catch let retryErr {
-                    if retryErr is CancellationError {
-                        throw retryErr
+                // `INSTANCE_NOT_REGISTERED` is rejected by Google Cloud Relay before reaching Desktop,
+                // so a 2-step retry is 100% idempotent even for `StartCascade`/`SendUserCascadeMessage`.
+                var latestErr: Error = firstErr
+                let graceDelays = self.transientTunnelGraceRetryDelaysNanoseconds(allowSecondRetry: firstIsUnregistered)
+                for retryDelayNs in graceDelays {
+                    try await Task.sleep(nanoseconds: retryDelayNs)
+                    do {
+                        return try await sendOnce(to: initialTargetUuid)
+                    } catch let retryErr {
+                        if retryErr is CancellationError {
+                            throw retryErr
+                        }
+                        latestErr = retryErr
+                        if !ProtocolCompatibilityEngine.isInstanceNotRegisteredError(retryErr) {
+                            break
+                        }
                     }
-                    error = retryErr
                 }
+                error = latestErr
             } else {
                 error = firstErr
             }

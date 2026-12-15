@@ -936,6 +936,129 @@ public object DeviceGroupingHelper {
     }
 }
 
+/**
+ * Quick status filter category for the sidebar status summary bar & collapsed project indicators
+ * (parity with Swift `SidebarQuickStatusFilter`).
+ */
+public enum class SidebarQuickStatusFilter {
+    RUNNING,
+    WAITING,
+    UNREAD_DONE,
+}
+
+/**
+ * Aggregated counts of running, waiting-confirmation, and unread-completed conversations
+ * for a sidebar project/section or the global sidebar status summary bar.
+ */
+public data class SidebarTaskStatusCounts(
+    public val runningCount: Int = 0,
+    public val waitingCount: Int = 0,
+    public val unreadDoneCount: Int = 0,
+) {
+    public val hasAny: Boolean
+        get() = runningCount > 0 || waitingCount > 0 || unreadDoneCount > 0
+
+    public fun count(filter: SidebarQuickStatusFilter): Int = when (filter) {
+        SidebarQuickStatusFilter.RUNNING -> runningCount
+        SidebarQuickStatusFilter.WAITING -> waitingCount
+        SidebarQuickStatusFilter.UNREAD_DONE -> unreadDoneCount
+    }
+
+    public operator fun plus(other: SidebarTaskStatusCounts): SidebarTaskStatusCounts =
+        SidebarTaskStatusCounts(
+            runningCount = runningCount + other.runningCount,
+            waitingCount = waitingCount + other.waitingCount,
+            unreadDoneCount = unreadDoneCount + other.unreadDoneCount,
+        )
+
+    public companion object {
+        public val EMPTY: SidebarTaskStatusCounts = SidebarTaskStatusCounts()
+    }
+}
+
+/**
+ * Shared pure-Kotlin helper for classifying and counting running, waiting-confirmation,
+ * and unread-completed conversations in sidebar headers (parity with Swift `SidebarTaskStatusHelper`).
+ */
+public object SidebarTaskStatusHelper {
+    public fun classifyConversation(
+        status: CortexStepStatus,
+        pendingInteractionTitle: String? = null,
+        isUnread: Boolean = false,
+        hasFailedSend: Boolean = false,
+        isRetryingSend: Boolean = false,
+    ): SidebarQuickStatusFilter? {
+        if (hasFailedSend || isRetryingSend) return null
+        if (!pendingInteractionTitle.isNullOrBlank() ||
+            status == CortexStepStatus.WAITING ||
+            status == CortexStepStatus.BLOCKED
+        ) {
+            return SidebarQuickStatusFilter.WAITING
+        }
+        if (status == CortexStepStatus.IN_PROGRESS || status == CortexStepStatus.PENDING) {
+            return SidebarQuickStatusFilter.RUNNING
+        }
+        if (isUnread) {
+            return SidebarQuickStatusFilter.UNREAD_DONE
+        }
+        return null
+    }
+
+    public fun isRunningConversation(
+        status: CortexStepStatus,
+        pendingInteractionTitle: String? = null,
+        hasFailedSend: Boolean = false,
+        isRetryingSend: Boolean = false,
+    ): Boolean = classifyConversation(
+        status = status,
+        pendingInteractionTitle = pendingInteractionTitle,
+        isUnread = false,
+        hasFailedSend = hasFailedSend,
+        isRetryingSend = isRetryingSend,
+    ) == SidebarQuickStatusFilter.RUNNING
+
+    public fun countStatuses(
+        summaries: List<CascadeSummary>,
+        failedCascadeIds: Set<String> = emptySet(),
+        retryingCascadeIds: Set<String> = emptySet(),
+    ): SidebarTaskStatusCounts {
+        var running = 0
+        var waiting = 0
+        var unreadDone = 0
+        for (summary in summaries) {
+            when (
+                classifyConversation(
+                    status = summary.status,
+                    pendingInteractionTitle = summary.pendingInteractionTitle,
+                    isUnread = summary.isUnread,
+                    hasFailedSend = summary.cascadeId in failedCascadeIds,
+                    isRetryingSend = summary.cascadeId in retryingCascadeIds,
+                )
+            ) {
+                SidebarQuickStatusFilter.RUNNING -> running++
+                SidebarQuickStatusFilter.WAITING -> waiting++
+                SidebarQuickStatusFilter.UNREAD_DONE -> unreadDone++
+                null -> Unit
+            }
+        }
+        return SidebarTaskStatusCounts(
+            runningCount = running,
+            waitingCount = waiting,
+            unreadDoneCount = unreadDone,
+        )
+    }
+
+    public fun countRunningConversations(
+        summaries: List<CascadeSummary>,
+        failedCascadeIds: Set<String> = emptySet(),
+        retryingCascadeIds: Set<String> = emptySet(),
+    ): Int = countStatuses(
+        summaries = summaries,
+        failedCascadeIds = failedCascadeIds,
+        retryingCascadeIds = retryingCascadeIds,
+    ).runningCount
+}
+
 @Serializable(with = RemoteConnectionChannelSerializer::class)
 public enum class RemoteConnectionChannel(public val displayName: String) {
     CLOUD_RELAY("Google Cloud Relay"),

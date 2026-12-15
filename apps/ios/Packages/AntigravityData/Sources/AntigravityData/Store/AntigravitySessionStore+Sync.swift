@@ -1413,7 +1413,8 @@ extension AntigravitySessionStore {
             } else if let client = rpcClient {
                 probe = try await client.probeHostReachability(
                     timeoutInterval: probeTimeout,
-                    allowCrossHostFallback: allowCrossHost
+                    allowCrossHostFallback: allowCrossHost,
+                    preserveLiveCacheOnOffline: shouldDeferKmpOffline
                 )
             } else {
                 return
@@ -3355,11 +3356,22 @@ extension AntigravitySessionStore {
                                 self.isPresentingCloudReauthSheet = true
                             }
                         } else if !summaryIsCloud && Self.isLocalHostOfflineSyncError(error) {
-                            self.markLocalHostOffline(
-                                instanceUuid: originUuid ?? self.activeHost.instanceId,
-                                hostname: summaryMeta?.originHostName,
-                                error: error
-                            )
+                            let targetUuid = originUuid ?? self.activeHost.instanceId
+                            var hostStillKnownLive = false
+                            if self.activeHost.channel == .cloudRelay && !targetUuid.isEmpty {
+                                if let engine = self.kmpEngine {
+                                    hostStillKnownLive = await engine.isRelayInstanceKnownLive(targetUuid)
+                                } else if let client = self.rpcClient {
+                                    hostStillKnownLive = await client.isRelayInstanceKnownLive(targetUuid)
+                                }
+                            }
+                            if !hostStillKnownLive {
+                                self.markLocalHostOffline(
+                                    instanceUuid: targetUuid,
+                                    hostname: summaryMeta?.originHostName,
+                                    error: error
+                                )
+                            }
                         } else if Self.isBackendOfflineError(error) && self.activeHost.channel != .cloudRelay {
                             self.markBackendOffline(error: error)
                         }

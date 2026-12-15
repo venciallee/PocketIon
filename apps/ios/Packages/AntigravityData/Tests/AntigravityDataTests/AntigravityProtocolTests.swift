@@ -8846,6 +8846,112 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         store.summaryPollingTask = nil
     }
 
+    func testSoftOfflineProbePreservesLiveCacheAndTwoStepGraceAbsorbsSlowWebChannelReconnect() async throws {
+        let hostUuid = "demo-mac-swift-send-grace-v2"
+        let validKey = "AI" + "zaSySWIFTSENDGRACE00000000000000000"
+        let boqUnregistered = #"[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"#
+        let wsB64 = Data(#"{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"#.utf8).base64EncodedString()
+        let wsResp = ")]}'\n[\"\(wsB64)\",[[\"content-type\",\"application/json\"]]]"
+        let emptyOkResp = ")]}'\n[\"\(Data("{}".utf8).base64EncodedString())\",[[\"content-type\",\"application/json\"]]]"
+
+        final class MockState: @unchecked Sendable {
+            let lock = NSLock()
+            var listStatusCode: Int = 1
+            var sendFailCountRemaining: Int = 0
+            var sendAttempts: Int = 0
+        }
+        let state = MockState()
+
+        MockRelayURLProtocol.state.setResponder { urlString, _, _ in
+            if urlString.contains("/ListInstances") {
+                let code = state.lock.withLock { state.listStatusCode }
+                let body = ")]}'\n[[[\"\(hostUuid)\",[\"demo-mac\",\"2.40.0\",1],\(code),[1740000000,0]]],5]"
+                return (200, ["Content-Type": "application/json+protobuf"], Data(body.utf8))
+            }
+            if urlString.contains("/ProxyCommand") && urlString.contains("SendUserCascadeMessage") {
+                let shouldFail: Bool = state.lock.withLock {
+                    state.sendAttempts += 1
+                    if state.sendFailCountRemaining > 0 {
+                        state.sendFailCountRemaining -= 1
+                        return true
+                    }
+                    return false
+                }
+                if shouldFail {
+                    return (400, ["Content-Type": "application/json+protobuf"], Data(boqUnregistered.utf8))
+                }
+                return (200, ["Content-Type": "application/json+protobuf"], Data(emptyOkResp.utf8))
+            }
+            if urlString.contains("/ProxyCommand") {
+                return (200, ["Content-Type": "application/json+protobuf"], Data(wsResp.utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [MockRelayURLProtocol.self]
+        let mockSession = URLSession(configuration: sessionConfig)
+        defer {
+            MockRelayURLProtocol.state.setResponder(nil)
+            mockSession.invalidateAndCancel()
+        }
+
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "demo-mac",
+            version: "2.40.0",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sap; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: validKey,
+            urlSession: mockSession
+        )
+
+        // 1. Prime live status end-to-end
+        let initialWorkspaces = try await client.getWorkspaceInfos()
+        XCTAssertEqual(initialWorkspaces.count, 1)
+        let knownLiveBefore = await client.isRelayInstanceKnownLive(hostUuid)
+        XCTAssertTrue(knownLiveBefore)
+
+        // 2. Soft-offline probe (preserveLiveCacheOnOffline: true) must NOT poison cachedRelayInstances or known-live state
+        state.lock.withLock { state.listStatusCode = 2 }
+        let softProbe = try await client.probeHostReachability(
+            allowCrossHostFallback: false,
+            verifyEndToEnd: false,
+            preserveLiveCacheOnOffline: true
+        )
+        XCTAssertFalse(softProbe.isSelectedHostOnline)
+        let cachedAfterSoftProbe = await client.currentCachedRelayInstances()
+        XCTAssertEqual(
+            cachedAfterSoftProbe.first(where: { $0.uuid == hostUuid })?.status,
+            RelayInstanceStatus.connected,
+            "Soft-offline probe must preserve live cachedRelayInstances until confirmation recheck"
+        )
+        let knownLiveAfterSoftProbe = await client.isRelayInstanceKnownLive(hostUuid)
+        XCTAssertTrue(knownLiveAfterSoftProbe)
+
+        // 3. Concurrent SendUserCascadeMessage hitting 2 consecutive INSTANCE_NOT_REGISTERED errors recovers via 2-step grace
+        state.lock.withLock {
+            state.listStatusCode = 1
+            state.sendFailCountRemaining = 2
+            state.sendAttempts = 0
+        }
+        try await client.sendUserCascadeMessage(
+            cascadeId: "cas-swift-slow-webchannel-1",
+            message: "hello with image",
+            modelId: "MODEL_PLACEHOLDER_M37",
+            instanceUuidOverride: hostUuid
+        )
+        let totalAttempts = state.lock.withLock { state.sendAttempts }
+        XCTAssertEqual(totalAttempts, 3, "SendUserCascadeMessage must absorb 2 consecutive INSTANCE_NOT_REGISTERED via 2-step grace retry")
+    }
+
     @MainActor
     func testVpnTunnelInterfaceFingerprintAndForegroundResetDeferredSync() async {
         // 1. NWPath mapping must explicitly encode VPN / tunnel `.other` interfaces even when Wi-Fi or cellular

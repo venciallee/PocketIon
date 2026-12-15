@@ -638,7 +638,8 @@ extension AntigravitySessionStore {
                     probe = try await client.probeHostReachability(
                         timeoutInterval: min(syncTimeout, 10.0),
                         allowCrossHostFallback: allowCrossHostFallback,
-                        verifyEndToEnd: verifyRelayEndToEnd
+                        verifyEndToEnd: verifyRelayEndToEnd,
+                        preserveLiveCacheOnOffline: shouldDeferSoftOffline
                     )
                 }
                 guard self.hostSwitchGeneration == generation, !self.isNetworkingSuspended else { return }

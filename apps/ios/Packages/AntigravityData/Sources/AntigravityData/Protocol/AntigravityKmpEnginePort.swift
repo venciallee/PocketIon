@@ -249,6 +249,8 @@ public protocol AntigravityKmpEnginePort: Sendable {
         deferOfflineTransition: Bool
     ) async throws -> HostReachabilityProbeResult
 
+    func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool
+
     func refreshWorkspacesAndSummaries(
         hostScope: AgentsHostFilterScope,
         skipRelayListRefresh: Bool
@@ -461,6 +463,14 @@ public protocol AntigravityKmpEnginePort: Sendable {
     /// (`GetUserStatus` / `GetCascadeModelConfigData` / `GetCascadeModelConfigs` / `GetAvailableModels` / Cloud `ListAvailableModels`).
     func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult?
     func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult?
+
+    /// Checks for a newer PocketIon release via KMP (iTunes Lookup for App Store, GitHub Releases for TestFlight/dev).
+    func checkForAppUpdate(
+        currentVersion: String,
+        channel: AppDistributionChannel,
+        iosAppStoreId: String,
+        forceRefresh: Bool
+    ) async -> AppUpdateCheckResult?
 
     /// Resolves live GitHub Pull Request states (`OPEN` / `DRAFT` / `MERGED` / `CLOSED`) via KMP.
     func resolveGitHubPullRequests(
@@ -725,6 +735,12 @@ public extension AntigravityKmpEnginePort {
     func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
         await fetchModelCatalog(forceRefresh: forceRefresh)
     }
+    func checkForAppUpdate(
+        currentVersion: String,
+        channel: AppDistributionChannel,
+        iosAppStoreId: String,
+        forceRefresh: Bool
+    ) async -> AppUpdateCheckResult? { nil }
     func resolveGitHubPullRequests(
         _ pullRequests: [GitHubPullRequestInfo],
         forceRefresh: Bool
@@ -856,6 +872,10 @@ public extension AntigravityKmpEnginePort {
             allowCrossHostFallback: allowCrossHostFallback,
             verifyEndToEnd: verifyEndToEnd
         )
+    }
+
+    func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool {
+        false
     }
 
     func forceSyncSteps(

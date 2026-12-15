@@ -127,6 +127,11 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool {
+        let known = try? await coordinator.isRelayInstanceKnownLive(instanceUuid: instanceUuid)
+        return known?.boolValue ?? false
+    }
+
     public func refreshWorkspacesAndSummaries(
         hostScope: AntigravityData.AgentsHostFilterScope,
         skipRelayListRefresh: Bool
@@ -787,6 +792,25 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func checkForAppUpdate(
+        currentVersion: String,
+        channel: AntigravityData.AppDistributionChannel,
+        iosAppStoreId: String,
+        forceRefresh: Bool
+    ) async -> AntigravityData.AppUpdateCheckResult? {
+        do {
+            let result = try await coordinator.checkForAppUpdate(
+                currentVersion: currentVersion,
+                channel: KmpModelConverters.toKmpDistributionChannel(channel),
+                iosAppStoreId: iosAppStoreId,
+                forceRefresh: forceRefresh
+            )
+            return KmpModelConverters.toSwiftAppUpdateCheckResult(result)
+        } catch {
+            return nil
+        }
+    }
+
     public func resolveGitHubPullRequests(
         _ pullRequests: [AntigravityData.GitHubPullRequestInfo],
         forceRefresh: Bool
@@ -1192,6 +1216,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func probeHostReachability(allowCrossHostFallback: Bool) async throws -> AntigravityData.HostReachabilityProbeResult { throw AntigravityRPCError.invalidEndpoint }
     public func probeHostReachability(allowCrossHostFallback: Bool, verifyEndToEnd: Bool) async throws -> AntigravityData.HostReachabilityProbeResult { throw AntigravityRPCError.invalidEndpoint }
     public func probeHostReachability(allowCrossHostFallback: Bool, verifyEndToEnd: Bool, deferOfflineTransition: Bool) async throws -> AntigravityData.HostReachabilityProbeResult { throw AntigravityRPCError.invalidEndpoint }
+    public func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool { false }
     public func refreshWorkspacesAndSummaries(hostScope: AntigravityData.AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> AntigravityData.KmpFederatedSyncResult { throw AntigravityRPCError.invalidEndpoint }
     public func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [AntigravityData.CascadeStep] { [] }
     public func preloadSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?, requireRemoteRefresh: Bool) async throws -> [AntigravityData.CascadeStep] { [] }
@@ -1221,6 +1246,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func fetchUserDisplayName() async -> String? { nil }
     public func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? { nil }
     public func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityData.AntigravityRPCClient.LiveModelCatalogResult? { nil }
+    public func checkForAppUpdate(currentVersion: String, channel: AntigravityData.AppDistributionChannel, iosAppStoreId: String, forceRefresh: Bool) async -> AntigravityData.AppUpdateCheckResult? { nil }
     public func resolveGitHubPullRequests(_ pullRequests: [AntigravityData.GitHubPullRequestInfo], forceRefresh: Bool) async -> [AntigravityData.GitHubPullRequestInfo] { [] }
     public func markPullRequestOpenedExternally(_ pullRequest: AntigravityData.GitHubPullRequestInfo) {}
     #endif

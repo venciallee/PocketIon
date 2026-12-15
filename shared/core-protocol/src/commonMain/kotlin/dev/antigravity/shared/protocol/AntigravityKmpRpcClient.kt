@@ -2531,11 +2531,25 @@ public class AntigravityKmpRpcClient(
      * this remains true across idle periods > 2 min so a known-live host retains its 1.6s WebChannel
      * reconnect grace retry and avoids premature dead-cache poisoning on stream drops.
      */
-    private suspend fun isRelayInstanceKnownLive(uuid: String, nowMs: Long = currentTimeMillis()): Boolean =
+    @Throws(Throwable::class)
+    public suspend fun isRelayInstanceKnownLive(uuid: String, nowMs: Long = currentTimeMillis()): Boolean =
         stateMutex.withLock {
             lastEndToEndVerifiedAtMsByUuid.containsKey(uuid) &&
                 !isRelayInstanceInDeadCooldownLocked(uuid, nowMs)
         }
+
+    private fun transientTunnelGraceRetryDelaysMs(allowSecondRetry: Boolean): List<Long> {
+        val base = transientTunnelRetryDelayMs
+        if (base <= 0L) return emptyList()
+        if (!allowSecondRetry) return listOf(base)
+        return if (base >= 1_000L) {
+            // Staggered 1.2s + 2.2s (~3.4s total) absorbs both normal ~1.2-1.5s Desktop WebChannel
+            // reconnects and slower ~2-3.5s reconnects during heavy sends/image uploads or wakeups.
+            listOf(1_200L, 2_200L)
+        } else {
+            listOf(base, base)
+        }
+    }
 
     private suspend fun markDirectCloudVerified(nowMs: Long = currentTimeMillis()) {
         stateMutex.withLock {
@@ -2611,6 +2625,7 @@ public class AntigravityKmpRpcClient(
     private suspend fun probeRelayInstanceLiveness(
         instanceUuid: String,
         timeoutMs: Long = LIVENESS_PROBE_TIMEOUT_MS,
+        invalidateVerificationOnOffline: Boolean = true,
     ): RelayLivenessOutcome {
         return try {
             callCloudRelayProxyCommand(
@@ -2631,7 +2646,9 @@ public class AntigravityKmpRpcClient(
             throw e
         } catch (e: AntigravityRpcError.HttpError) {
             if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
-                invalidateRelayInstanceVerification(instanceUuid)
+                if (invalidateVerificationOnOffline) {
+                    invalidateRelayInstanceVerification(instanceUuid)
+                }
                 return RelayLivenessOutcome.DEFINITELY_OFFLINE
             }
             if (SapisidHashGenerator.isInvalidApiKeyError(e.statusCode, e.body)) {
@@ -2651,7 +2668,9 @@ public class AntigravityKmpRpcClient(
                         lower.contains("disconnect") ||
                         lower.contains("register")
                     if (isTunnelOffline) {
-                        invalidateRelayInstanceVerification(instanceUuid)
+                        if (invalidateVerificationOnOffline) {
+                            invalidateRelayInstanceVerification(instanceUuid)
+                        }
                         return RelayLivenessOutcome.DEFINITELY_OFFLINE
                     }
                     return RelayLivenessOutcome.TRANSIENT_FAILURE
@@ -3006,10 +3025,12 @@ public class AntigravityKmpRpcClient(
     public suspend fun probeHostReachability(
         allowCrossHostFallback: Boolean = true,
         verifyEndToEnd: Boolean = false,
+        preserveLiveCacheOnOffline: Boolean = false,
     ): HostReachabilityProbeResult {
         val startMs = currentTimeMillis()
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
             val prev = currentCachedRelayInstances()
+            val prevReachableByUuid = prev.filter { it.status.isReachable }.associateBy { it.uuid }
             val prevDisconnectedUuids = prev.filter { !it.status.isReachable }.map { it.uuid }.toSet()
             val currentActiveUuid = currentResolvedInstanceUuid()
                 ?.takeIf { it.isNotBlank() && !isWildcardRelayIdentifier(it) }
@@ -3041,13 +3062,25 @@ public class AntigravityKmpRpcClient(
             var selectedInst = resolution.selected
 
             // Prune end-to-end liveness timestamps & transient failure counters for instances no longer reported reachable.
-            // On explicit end-to-end verification (e.g. manual reconnect, foreground resume, or backoff recovery probe),
-            // clear stale dead/timeout cooldowns for instances ListInstances reports reachable so a recovered Mac is
-            // probed immediately instead of remaining suppressed.
+            // When `preserveLiveCacheOnOffline` is set (soft-offline first probe before the 2.5s confirmation recheck),
+            // preserve previously-reachable cache entries & known-live timestamps so concurrent sends/syncs do not hit
+            // a premature local 503 and the confirmation recheck retains its WebChannel reconnect grace retry.
             val reachableNowIds = updatedInstances.filter { it.status.isReachable }.map { it.uuid }.toSet()
             val (recentlyVerifiedIds, knownLiveIds) = stateMutex.withLock {
-                lastEndToEndVerifiedAtMsByUuid.keys.retainAll(reachableNowIds)
-                consecutiveTransientProbeFailuresByUuid.keys.retainAll(reachableNowIds)
+                if (preserveLiveCacheOnOffline && prevReachableByUuid.isNotEmpty()) {
+                    val preservedCache = cachedRelayInstances.map { inst ->
+                        val prevLive = prevReachableByUuid[inst.uuid]
+                        if (!inst.status.isReachable && prevLive != null) prevLive else inst
+                    }
+                    cachedRelayInstances = preservedCache
+                }
+                val retainedLiveIds = if (preserveLiveCacheOnOffline) {
+                    reachableNowIds + prevReachableByUuid.keys
+                } else {
+                    reachableNowIds
+                }
+                lastEndToEndVerifiedAtMsByUuid.keys.retainAll(retainedLiveIds)
+                consecutiveTransientProbeFailuresByUuid.keys.retainAll(retainedLiveIds)
                 if (verifyEndToEnd) {
                     for (uuid in reachableNowIds) {
                         deadInstanceUntilMsByUuid.remove(uuid)
@@ -3081,17 +3114,33 @@ public class AntigravityKmpRpcClient(
                 val probeOutcomes = coroutineScope {
                     toProbe.map { inst ->
                         async {
-                            var outcome = probeRelayInstanceLiveness(inst.uuid, timeoutMs = LIVENESS_PROBE_TIMEOUT_MS)
+                            val invalidateOnOffline = !preserveLiveCacheOnOffline || inst.uuid !in prevReachableByUuid
+                            var outcome = probeRelayInstanceLiveness(
+                                instanceUuid = inst.uuid,
+                                timeoutMs = LIVENESS_PROBE_TIMEOUT_MS,
+                                invalidateVerificationOnOffline = invalidateOnOffline,
+                            )
                             val allowUnregisteredGraceRetry = inst.uuid in knownLiveIds ||
                                 (verifyEndToEnd && inst.uuid !in prevDisconnectedUuids)
                             if (outcome == RelayLivenessOutcome.DEFINITELY_OFFLINE && allowUnregisteredGraceRetry) {
-                                // Ride out Desktop's ~1.2-1.5s WebChannel drain/reconnect window before
+                                // Ride out Desktop's ~1.2-3.4s WebChannel drain/reconnect window before
                                 // downgrading a host that was previously verified online (even if idle > 2 min).
-                                delay(transientTunnelRetryDelayMs)
-                                outcome = probeRelayInstanceLiveness(inst.uuid, timeoutMs = LIVENESS_PROBE_TIMEOUT_MS)
+                                for (retryDelayMs in transientTunnelGraceRetryDelaysMs(allowSecondRetry = true)) {
+                                    delay(retryDelayMs)
+                                    outcome = probeRelayInstanceLiveness(
+                                        instanceUuid = inst.uuid,
+                                        timeoutMs = LIVENESS_PROBE_TIMEOUT_MS,
+                                        invalidateVerificationOnOffline = invalidateOnOffline,
+                                    )
+                                    if (outcome != RelayLivenessOutcome.DEFINITELY_OFFLINE) break
+                                }
                             } else if (outcome == RelayLivenessOutcome.TRANSIENT_FAILURE && verifyEndToEnd) {
                                 delay(EXPLICIT_VERIFY_RETRY_DELAY_MS)
-                                outcome = probeRelayInstanceLiveness(inst.uuid, timeoutMs = LIVENESS_PROBE_TIMEOUT_MS)
+                                outcome = probeRelayInstanceLiveness(
+                                    instanceUuid = inst.uuid,
+                                    timeoutMs = LIVENESS_PROBE_TIMEOUT_MS,
+                                    invalidateVerificationOnOffline = invalidateOnOffline,
+                                )
                             }
                             inst.uuid to outcome
                         }
@@ -3109,7 +3158,9 @@ public class AntigravityKmpRpcClient(
                             }
                             RelayLivenessOutcome.DEFINITELY_OFFLINE -> {
                                 consecutiveTransientProbeFailuresByUuid.remove(uuid)
-                                lastEndToEndVerifiedAtMsByUuid.remove(uuid)
+                                if (!preserveLiveCacheOnOffline || uuid !in prevReachableByUuid) {
+                                    lastEndToEndVerifiedAtMsByUuid.remove(uuid)
+                                }
                                 failedUuids.add(uuid)
                                 definitelyFailedUuids.add(uuid)
                             }
@@ -3119,14 +3170,18 @@ public class AntigravityKmpRpcClient(
                                 } else if (verifyEndToEnd && uuid !in knownLiveIds) {
                                     // Explicit end-to-end verification of a never-verified host failed both initial probe and retry.
                                     consecutiveTransientProbeFailuresByUuid.remove(uuid)
-                                    lastEndToEndVerifiedAtMsByUuid.remove(uuid)
+                                    if (!preserveLiveCacheOnOffline || uuid !in prevReachableByUuid) {
+                                        lastEndToEndVerifiedAtMsByUuid.remove(uuid)
+                                    }
                                     failedUuids.add(uuid)
                                     transientFailedOnlineCandidates.add(uuid)
                                 } else {
                                     val nextCount = (consecutiveTransientProbeFailuresByUuid[uuid] ?: 0) + 1
                                     if (nextCount >= TRANSIENT_PROBE_OFFLINE_THRESHOLD) {
                                         consecutiveTransientProbeFailuresByUuid.remove(uuid)
-                                        lastEndToEndVerifiedAtMsByUuid.remove(uuid)
+                                        if (!preserveLiveCacheOnOffline || uuid !in prevReachableByUuid) {
+                                            lastEndToEndVerifiedAtMsByUuid.remove(uuid)
+                                        }
                                         failedUuids.add(uuid)
                                         transientFailedOnlineCandidates.add(uuid)
                                     } else {
@@ -3146,7 +3201,7 @@ public class AntigravityKmpRpcClient(
                     // transient ProxyCommand timeouts (not DEFINITELY_OFFLINE), persist any confirmed-dead zombies
                     // without poisoning the transiently-failed hosts to DISCONNECTED, and surface a transient 504.
                     if (downgradedAllFailed.none { it.status.isReachable } && transientFailedOnlineCandidates.isNotEmpty()) {
-                        if (definitelyFailedUuids.isNotEmpty()) {
+                        if (definitelyFailedUuids.isNotEmpty() && !preserveLiveCacheOnOffline) {
                             val prunedConfirmedDead = updatedInstances.map { inst ->
                                 if (inst.uuid in definitelyFailedUuids) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
                             }
@@ -3167,7 +3222,9 @@ public class AntigravityKmpRpcClient(
                         ?: updatedInstances.firstOrNull { it.uuid == selectedInst.uuid }
                         ?: selectedInst.copy(status = RelayInstanceStatus.DISCONNECTED)
                     selectedInst = nextSelected
-                    updateRelayCache(resolution.matchedAuthUser, selectedInst.uuid, updatedInstances)
+                    if (!preserveLiveCacheOnOffline) {
+                        updateRelayCache(resolution.matchedAuthUser, selectedInst.uuid, updatedInstances)
+                    }
                 }
             }
 
@@ -3732,15 +3789,25 @@ public class AntigravityKmpRpcClient(
                 isRelayInstanceKnownLive(initialTargetUuid) &&
                 (firstIsUnregistered || (!isHeavyInteractiveWrite && firstIsRelay502Or503))
             val e: Throwable = if (canGraceRetrySameHost) {
-                // Absorb Desktop's ~1.2-1.5s WebChannel drain/reconnect gap transparently without
+                // Absorb Desktop's ~1.2-3.4s WebChannel drain/reconnect gap transparently without
                 // poisoning a live host into dead-instance cooldown or flapping UI to Offline.
-                delay(transientTunnelRetryDelayMs)
-                try {
-                    return sendOnce(initialTargetUuid)
-                } catch (retryErr: Throwable) {
-                    if (retryErr is CancellationException) throw retryErr
-                    retryErr
+                // `INSTANCE_NOT_REGISTERED` is rejected by Google Cloud Relay before reaching Desktop,
+                // so a 2-step retry is 100% idempotent even for `StartCascade`/`SendUserCascadeMessage`.
+                var latestErr: Throwable = firstErr
+                val graceDelays = transientTunnelGraceRetryDelaysMs(allowSecondRetry = firstIsUnregistered)
+                for (retryDelayMs in graceDelays) {
+                    delay(retryDelayMs)
+                    try {
+                        return sendOnce(initialTargetUuid)
+                    } catch (retryErr: Throwable) {
+                        if (retryErr is CancellationException) throw retryErr
+                        latestErr = retryErr
+                        if (!ProtocolCompatibilityEngine.isInstanceNotRegisteredError(retryErr)) {
+                            break
+                        }
+                    }
                 }
+                latestErr
             } else {
                 firstErr
             }
@@ -9332,6 +9399,7 @@ public class AntigravityKmpRpcClient(
             variantIndex += 1
 
             var fieldStripRetries = 0
+            var unregisteredGraceRetries = 0
             var shouldBreakAllVariants = false
             var shouldReturnTimedOut = false
             var sawAnyStreamResponse = false
@@ -9620,13 +9688,22 @@ public class AntigravityKmpRpcClient(
                     throw e
                 } catch (e: Throwable) {
                     if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
-                        // Do not immediately poison a known-live host into DISCONNECTED cooldown
-                        // on a single stream drop (e.g. Desktop's ~1.2-1.5s WebChannel reconnect, even
-                        // after > 2 min idle); let debounced probes or unary grace-retries confirm offline.
-                        targetUuid?.let { uuid ->
-                            if (!isRelayInstanceKnownLive(uuid)) {
-                                markRelayInstanceDead(uuid, reasonIsUnregistered = true)
-                            }
+                        // Ride out Desktop's ~1.2-3.4s WebChannel drain/reconnect gap on known-live
+                        // hosts before giving up on the snapshot stream or poisoning the relay cache.
+                        val effectiveUuid = targetUuid ?: currentResolvedInstanceUuid()
+                        val isKnownLive = !effectiveUuid.isNullOrBlank() && isRelayInstanceKnownLive(effectiveUuid)
+                        val graceDelays = if (isKnownLive) {
+                            transientTunnelGraceRetryDelaysMs(allowSecondRetry = true)
+                        } else {
+                            emptyList()
+                        }
+                        if (unregisteredGraceRetries < graceDelays.size) {
+                            delay(graceDelays[unregisteredGraceRetries])
+                            unregisteredGraceRetries += 1
+                            continue
+                        }
+                        if (!effectiveUuid.isNullOrBlank() && !isKnownLive) {
+                            markRelayInstanceDead(effectiveUuid, reasonIsUnregistered = true)
                         }
                         lastError = e
                         shouldBreakAllVariants = true

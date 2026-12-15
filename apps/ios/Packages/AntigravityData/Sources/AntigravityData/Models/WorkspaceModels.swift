@@ -185,6 +185,166 @@ public enum DeviceGroupingHelper {
     }
 }
 
+/// Quick status filter category for the sidebar status summary bar & collapsed project indicators
+/// (parity with KMP `SidebarQuickStatusFilter`).
+public enum SidebarQuickStatusFilter: String, Sendable, Equatable, Hashable, CaseIterable {
+    case running
+    case waiting
+    case unreadDone
+}
+
+/// Aggregated counts of running, waiting-confirmation, and unread-completed conversations
+/// for a sidebar project/section or the global sidebar status summary bar.
+public struct SidebarTaskStatusCounts: Sendable, Equatable, Hashable {
+    public let runningCount: Int
+    public let waitingCount: Int
+    public let unreadDoneCount: Int
+
+    public static let empty = SidebarTaskStatusCounts()
+
+    public init(
+        runningCount: Int = 0,
+        waitingCount: Int = 0,
+        unreadDoneCount: Int = 0
+    ) {
+        self.runningCount = runningCount
+        self.waitingCount = waitingCount
+        self.unreadDoneCount = unreadDoneCount
+    }
+
+    public var hasAny: Bool {
+        runningCount > 0 || waitingCount > 0 || unreadDoneCount > 0
+    }
+
+    public func count(for filter: SidebarQuickStatusFilter) -> Int {
+        switch filter {
+        case .running: return runningCount
+        case .waiting: return waitingCount
+        case .unreadDone: return unreadDoneCount
+        }
+    }
+
+    public static func + (lhs: SidebarTaskStatusCounts, rhs: SidebarTaskStatusCounts) -> SidebarTaskStatusCounts {
+        SidebarTaskStatusCounts(
+            runningCount: lhs.runningCount + rhs.runningCount,
+            waitingCount: lhs.waitingCount + rhs.waitingCount,
+            unreadDoneCount: lhs.unreadDoneCount + rhs.unreadDoneCount
+        )
+    }
+}
+
+/// Shared pure-Swift helper for classifying and counting running, waiting-confirmation,
+/// and unread-completed conversations in sidebar headers (parity with KMP `SidebarTaskStatusHelper`).
+public enum SidebarTaskStatusHelper {
+    public static func classifyConversation(
+        status: CortexStepStatus,
+        hasPendingInteraction: Bool = false,
+        isUnread: Bool = false,
+        hasFailedSend: Bool = false,
+        isRetryingSend: Bool = false
+    ) -> SidebarQuickStatusFilter? {
+        if hasFailedSend || isRetryingSend { return nil }
+        if hasPendingInteraction || status == .waiting || status == .blocked {
+            return .waiting
+        }
+        if status == .inProgress || status == .pending {
+            return .running
+        }
+        if isUnread {
+            return .unreadDone
+        }
+        return nil
+    }
+
+    public static func classifyConversation(
+        status: CortexStepStatus,
+        pendingInteractionTitle: String?,
+        isUnread: Bool = false,
+        hasFailedSend: Bool = false,
+        isRetryingSend: Bool = false
+    ) -> SidebarQuickStatusFilter? {
+        let hasPending = !(pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return classifyConversation(
+            status: status,
+            hasPendingInteraction: hasPending,
+            isUnread: isUnread,
+            hasFailedSend: hasFailedSend,
+            isRetryingSend: isRetryingSend
+        )
+    }
+
+    public static func isRunningConversation(
+        status: CortexStepStatus,
+        hasPendingInteraction: Bool = false,
+        hasFailedSend: Bool = false,
+        isRetryingSend: Bool = false
+    ) -> Bool {
+        classifyConversation(
+            status: status,
+            hasPendingInteraction: hasPendingInteraction,
+            isUnread: false,
+            hasFailedSend: hasFailedSend,
+            isRetryingSend: isRetryingSend
+        ) == .running
+    }
+
+    public static func isRunningConversation(
+        status: CortexStepStatus,
+        pendingInteractionTitle: String?,
+        hasFailedSend: Bool = false,
+        isRetryingSend: Bool = false
+    ) -> Bool {
+        classifyConversation(
+            status: status,
+            pendingInteractionTitle: pendingInteractionTitle,
+            isUnread: false,
+            hasFailedSend: hasFailedSend,
+            isRetryingSend: isRetryingSend
+        ) == .running
+    }
+
+    public static func countStatuses(
+        _ summaries: [CascadeSummary],
+        failedCascadeIds: Set<String> = [],
+        retryingCascadeIds: Set<String> = []
+    ) -> SidebarTaskStatusCounts {
+        var running = 0
+        var waiting = 0
+        var unreadDone = 0
+        for summary in summaries {
+            switch classifyConversation(
+                status: summary.status,
+                pendingInteractionTitle: summary.pendingInteractionTitle,
+                isUnread: summary.isUnread,
+                hasFailedSend: failedCascadeIds.contains(summary.cascadeId),
+                isRetryingSend: retryingCascadeIds.contains(summary.cascadeId)
+            ) {
+            case .running: running += 1
+            case .waiting: waiting += 1
+            case .unreadDone: unreadDone += 1
+            case nil: break
+            }
+        }
+        return SidebarTaskStatusCounts(
+            runningCount: running,
+            waitingCount: waiting,
+            unreadDoneCount: unreadDone
+        )
+    }
+
+    public static func countRunningConversations(
+        _ summaries: [CascadeSummary],
+        failedCascadeIds: Set<String> = [],
+        retryingCascadeIds: Set<String> = []
+    ) -> Int {
+        countStatuses(
+            summaries,
+            failedCascadeIds: failedCascadeIds,
+            retryingCascadeIds: retryingCascadeIds
+        ).runningCount
+    }
+}
+
 /// Conversation sort field in `DisplayOptionsSheetView` (`UE02`).
 public enum ConversationSortField: String, ResilientStringEnum, CaseIterable, Identifiable {
     case lastUpdated = "Last Updated"

@@ -147,6 +147,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
+import dev.antigravity.android.core.ui.components.AntigravityRunningArcIndicator
 import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
@@ -173,6 +174,9 @@ import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
+import dev.antigravity.shared.model.SidebarQuickStatusFilter
+import dev.antigravity.shared.model.SidebarTaskStatusCounts
+import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppLocalizationFormatter
 import dev.antigravity.shared.model.CascadeSummary
@@ -2878,7 +2882,7 @@ private fun GlobalSearchModalSheet(
                                             StatusDot(color = colors.statusRunning, size = 9.dp, glow = false)
                                         }
                                         item.isUnread -> {
-                                            StatusDot(color = colorScheme.primary, size = 9.dp, glow = false)
+                                            StatusDot(color = colors.statusDone, size = 9.dp, glow = false)
                                         }
                                         else -> {
                                             Icon(
@@ -3056,6 +3060,7 @@ fun AgentsSidebarDrawerContent(
     )
     val scope = rememberCoroutineScope()
     var isPullRefreshing by remember { mutableStateOf(false) }
+    var activeStatusFilter by remember { mutableStateOf<SidebarQuickStatusFilter?>(null) }
     val pullRefreshState = rememberPullToRefreshState()
     val isDrawerSyncing = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
@@ -3407,33 +3412,139 @@ fun AgentsSidebarDrawerContent(
                 SidebarDrawerProjectionCache.putSections(coordinator, next)
             }
         }
-        val pinnedProjectGroups = sections.pinnedProjectGroups
-        val unpinnedGroups = sections.unpinnedGroups
-        val recentsItems = sections.recentsItems
+        val rawPinnedProjectGroups = sections.pinnedProjectGroups
+        val rawUnpinnedGroups = sections.unpinnedGroups
+        val rawRecentsItems = sections.recentsItems
         val recentsGroupId = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
         val recentsTargetProjectId = if (hostScope is AgentsHostFilterScope.AntigravityCloud) {
             "cloud:$recentsGroupId"
         } else {
             recentsGroupId
         }
-        val isRecentsCollapsed = recentsGroupId in workspaceState.collapsedProjectIds
+        val globalStatusCounts = remember(
+            visibleSummaries,
+            failedCascadeIds,
+            retryingCascadeIds,
+            displayOptions.archivedOnly,
+        ) {
+            if (displayOptions.archivedOnly) {
+                SidebarTaskStatusCounts.EMPTY
+            } else {
+                SidebarTaskStatusHelper.countStatuses(
+                    summaries = visibleSummaries,
+                    failedCascadeIds = failedCascadeIds,
+                    retryingCascadeIds = retryingCascadeIds,
+                )
+            }
+        }
+        val effectiveStatusFilter = activeStatusFilter?.takeIf {
+            !displayOptions.archivedOnly && globalStatusCounts.count(it) > 0
+        }
+        LaunchedEffect(effectiveStatusFilter) {
+            if (effectiveStatusFilter == null && activeStatusFilter != null) {
+                activeStatusFilter = null
+            }
+        }
+        val isStatusFiltered = effectiveStatusFilter != null
+        fun matchesStatusFilter(summary: CascadeSummary): Boolean {
+            val filter = effectiveStatusFilter ?: return true
+            return SidebarTaskStatusHelper.classifyConversation(
+                status = summary.status,
+                pendingInteractionTitle = summary.pendingInteractionTitle,
+                isUnread = summary.isUnread,
+                hasFailedSend = summary.cascadeId in failedCascadeIds,
+                isRetryingSend = summary.cascadeId in retryingCascadeIds,
+            ) == filter
+        }
+        val filteredPinnedItems = remember(pinnedItems, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
+            if (effectiveStatusFilter == null) pinnedItems else pinnedItems.filter(::matchesStatusFilter)
+        }
+        val pinnedProjectGroups = remember(rawPinnedProjectGroups, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
+            if (effectiveStatusFilter == null) {
+                rawPinnedProjectGroups
+            } else {
+                rawPinnedProjectGroups.mapNotNull { (proj, items) ->
+                    val matching = items.filter(::matchesStatusFilter)
+                    if (matching.isEmpty()) null else proj to matching
+                }
+            }
+        }
+        val unpinnedGroups = remember(rawUnpinnedGroups, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
+            if (effectiveStatusFilter == null) {
+                rawUnpinnedGroups
+            } else {
+                rawUnpinnedGroups.mapNotNull { (proj, items) ->
+                    val matching = items.filter(::matchesStatusFilter)
+                    if (matching.isEmpty()) null else proj to matching
+                }
+            }
+        }
+        val filteredRuntimeProjectSections = remember(
+            sections.runtimeProjectSections,
+            effectiveStatusFilter,
+            failedCascadeIds,
+            retryingCascadeIds,
+        ) {
+            if (effectiveStatusFilter == null) {
+                sections.runtimeProjectSections
+            } else {
+                sections.runtimeProjectSections.mapNotNull { deviceSection ->
+                    val filteredGroups = deviceSection.projectGroups.mapNotNull { (proj, items) ->
+                        val matching = items.filter(::matchesStatusFilter)
+                        if (matching.isEmpty()) null else proj to matching
+                    }
+                    if (filteredGroups.isEmpty()) null else deviceSection.copy(projectGroups = filteredGroups)
+                }
+            }
+        }
+        val filteredFlatItems = remember(sections.flatItems, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
+            if (effectiveStatusFilter == null) sections.flatItems else sections.flatItems.filter(::matchesStatusFilter)
+        }
+        val recentsItems = remember(rawRecentsItems, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
+            if (effectiveStatusFilter == null) rawRecentsItems else rawRecentsItems.filter(::matchesStatusFilter)
+        }
+        val isRecentsCollapsed = !isStatusFiltered && recentsGroupId in workspaceState.collapsedProjectIds
 
         val projectsById = remember(pinnedProjectGroups, unpinnedGroups) {
             (pinnedProjectGroups + unpinnedGroups).associate { (proj, items) -> proj.id to (proj to items) }
         }
 
-        val hasPinnedSection = pinnedItems.isNotEmpty() || pinnedProjectGroups.isNotEmpty()
-        val isPinnedCollapsed =
+        val hasPinnedSection = filteredPinnedItems.isNotEmpty() || pinnedProjectGroups.isNotEmpty()
+        val isPinnedCollapsed = !isStatusFiltered &&
             WorkspaceAndAutomationStore.PINNED_SECTION_COLLAPSE_ID in workspaceState.collapsedProjectIds
-        val pinnedEntryCount = pinnedItems.size + pinnedProjectGroups.size
+        val pinnedEntryCount = filteredPinnedItems.size + pinnedProjectGroups.size
+        val pinnedStatusCounts = remember(filteredPinnedItems, pinnedProjectGroups, failedCascadeIds, retryingCascadeIds) {
+            var total = SidebarTaskStatusHelper.countStatuses(
+                summaries = filteredPinnedItems,
+                failedCascadeIds = failedCascadeIds,
+                retryingCascadeIds = retryingCascadeIds,
+            )
+            for ((_, items) in pinnedProjectGroups) {
+                total += SidebarTaskStatusHelper.countStatuses(
+                    summaries = items,
+                    failedCascadeIds = failedCascadeIds,
+                    retryingCascadeIds = retryingCascadeIds,
+                )
+            }
+            total
+        }
+        val recentsStatusCounts = remember(recentsItems, failedCascadeIds, retryingCascadeIds) {
+            SidebarTaskStatusHelper.countStatuses(
+                summaries = recentsItems,
+                failedCascadeIds = failedCascadeIds,
+                retryingCascadeIds = retryingCascadeIds,
+            )
+        }
 
         // Memoize flat item list + sticky-section index map so drawer recompositions never
         // rebuild the full entry list or invalidate LazyColumn/sticky overlay keys.
         val (drawerListEntries, stickyIndexMap) = remember(
             sections,
-            pinnedItems,
+            filteredPinnedItems,
             pinnedProjectGroups,
             unpinnedGroups,
+            filteredRuntimeProjectSections,
+            filteredFlatItems,
             recentsItems,
             groupBy,
             workspaceState.collapsedProjectIds,
@@ -3442,7 +3553,14 @@ fun AgentsSidebarDrawerContent(
             hasPinnedSection,
             isPinnedCollapsed,
             pinnedEntryCount,
+            pinnedStatusCounts,
+            recentsStatusCounts,
             isRecentsCollapsed,
+            globalStatusCounts,
+            effectiveStatusFilter,
+            displayOptions.archivedOnly,
+            failedCascadeIds,
+            retryingCascadeIds,
         ) {
             val entries = mutableListOf<DrawerListEntry>()
             val stickySectionRanges = mutableListOf<DrawerStickySectionRange>()
@@ -3455,13 +3573,19 @@ fun AgentsSidebarDrawerContent(
                 isLastProjectInSection: Boolean,
                 isPinnedGroup: Boolean,
             ) {
-                val isCollapsed = project.id in workspaceState.collapsedProjectIds
+                val isCollapsed = !isStatusFiltered && project.id in workspaceState.collapsedProjectIds
                 val headerIndex = entries.size
                 val showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
                     project.name.trim().lowercase() in sections.duplicateLocalProjectNames
+                val statusCounts = SidebarTaskStatusHelper.countStatuses(
+                    summaries = projectItems,
+                    failedCascadeIds = failedCascadeIds,
+                    retryingCascadeIds = retryingCascadeIds,
+                )
                 entries += DrawerListEntry.ProjectHeader(
                     project = project,
                     projectItems = projectItems,
+                    statusCounts = statusCounts,
                     isCollapsed = isCollapsed,
                     nestedUnderRuntime = nestedUnderRuntime,
                     isLastProjectInSection = isLastProjectInSection,
@@ -3494,9 +3618,10 @@ fun AgentsSidebarDrawerContent(
                 entries += DrawerListEntry.PinnedSectionHeader(
                     isCollapsed = isPinnedCollapsed,
                     entryCount = pinnedEntryCount,
+                    statusCounts = pinnedStatusCounts,
                 )
                 if (!isPinnedCollapsed) {
-                    pinnedItems.forEach { summary ->
+                    filteredPinnedItems.forEach { summary ->
                         entries += DrawerListEntry.PinnedConversation(summary)
                     }
                     pinnedProjectGroups.forEach { (project, projectItems) ->
@@ -3521,6 +3646,12 @@ fun AgentsSidebarDrawerContent(
 
             val projectsHeaderIndex = entries.size
             entries += DrawerListEntry.ProjectsSectionHeader(groupBy = groupBy)
+            if (!displayOptions.archivedOnly && globalStatusCounts.hasAny) {
+                entries += DrawerListEntry.StatusSummaryBar(
+                    counts = globalStatusCounts,
+                    activeFilter = effectiveStatusFilter,
+                )
+            }
 
             when (groupBy) {
                 DisplayGroupBy.PROJECT -> {
@@ -3536,7 +3667,7 @@ fun AgentsSidebarDrawerContent(
                 }
 
                 DisplayGroupBy.HOST -> {
-                    sections.runtimeProjectSections.forEachIndexed { sectionIndex, deviceSection ->
+                    filteredRuntimeProjectSections.forEachIndexed { sectionIndex, deviceSection ->
                         entries += DrawerListEntry.RuntimeSectionHeader(
                             sectionKey = deviceSection.sectionKey,
                             title = deviceSection.title,
@@ -3558,7 +3689,7 @@ fun AgentsSidebarDrawerContent(
                 }
 
                 DisplayGroupBy.NONE -> {
-                    sections.flatItems.forEach { summary ->
+                    filteredFlatItems.forEach { summary ->
                         entries += DrawerListEntry.FlatConversation(summary)
                     }
                 }
@@ -3579,6 +3710,7 @@ fun AgentsSidebarDrawerContent(
                     recentsGroupId = recentsGroupId,
                     recentsTargetProjectId = recentsTargetProjectId,
                     recentsCount = recentsItems.size,
+                    statusCounts = recentsStatusCounts,
                     isCollapsed = isRecentsCollapsed,
                 )
                 if (!isRecentsCollapsed) {
@@ -3631,12 +3763,10 @@ fun AgentsSidebarDrawerContent(
             }
         }
 
-        val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
+        val hasAnyVisibleDrawerContent = filteredPinnedItems.isNotEmpty() ||
             pinnedProjectGroups.isNotEmpty() ||
             if (groupBy == DisplayGroupBy.NONE) {
-                visibleSummaries.any { s ->
-                    displayOptions.archivedOnly || !s.isPinned || s.cascadeId == esddProjectAnchoredId
-                }
+                filteredFlatItems.isNotEmpty()
             } else {
                 unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
             }
@@ -3678,6 +3808,9 @@ fun AgentsSidebarDrawerContent(
                             DrawerPinnedSectionHeader(
                                 isCollapsed = entry.isCollapsed,
                                 entryCount = entry.entryCount,
+                                statusCounts = entry.statusCounts,
+                                isStatusFiltered = isStatusFiltered,
+                                onClearStatusFilter = { activeStatusFilter = null },
                                 isSticky = false,
                                 coordinator = coordinator,
                                 modifier = Modifier.onSizeChanged { size ->
@@ -3721,6 +3854,18 @@ fun AgentsSidebarDrawerContent(
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] = size.height
                                     }
                                 },
+                            )
+                        }
+
+                        is DrawerListEntry.StatusSummaryBar -> {
+                            DrawerStatusSummaryBar(
+                                counts = entry.counts,
+                                activeFilter = entry.activeFilter,
+                                animated = !coordinator.isVerificationMode,
+                                onToggleFilter = { target ->
+                                    activeStatusFilter = if (activeStatusFilter == target) null else target
+                                },
+                                onClearFilter = { activeStatusFilter = null },
                             )
                         }
 
@@ -3786,7 +3931,10 @@ fun AgentsSidebarDrawerContent(
                             DrawerProjectHeaderRow(
                                 project = entry.project,
                                 projectItems = entry.projectItems,
+                                statusCounts = entry.statusCounts,
                                 isCollapsed = entry.isCollapsed,
+                                isStatusFiltered = isStatusFiltered,
+                                onClearStatusFilter = { activeStatusFilter = null },
                                 nestedUnderRuntime = entry.nestedUnderRuntime,
                                 isLastProjectInSection = entry.isLastProjectInSection,
                                 isPinnedGroup = entry.isPinnedGroup,
@@ -3865,7 +4013,10 @@ fun AgentsSidebarDrawerContent(
                                 recentsGroupId = entry.recentsGroupId,
                                 recentsTargetProjectId = entry.recentsTargetProjectId,
                                 recentsCount = entry.recentsCount,
+                                statusCounts = entry.statusCounts,
                                 isRecentsCollapsed = entry.isCollapsed,
+                                isStatusFiltered = isStatusFiltered,
+                                onClearStatusFilter = { activeStatusFilter = null },
                                 isSticky = false,
                                 coordinator = coordinator,
                                 onNewConversation = onNewConversation,
@@ -3969,10 +4120,14 @@ fun AgentsSidebarDrawerContent(
                 collapsedProjectIds = workspaceState.collapsedProjectIds,
                 isPinnedCollapsed = isPinnedCollapsed,
                 pinnedEntryCount = pinnedEntryCount,
+                pinnedStatusCounts = pinnedStatusCounts,
                 recentsGroupId = recentsGroupId,
                 recentsTargetProjectId = recentsTargetProjectId,
                 recentsCount = recentsItems.size,
+                recentsStatusCounts = recentsStatusCounts,
                 isRecentsCollapsed = isRecentsCollapsed,
+                isStatusFiltered = isStatusFiltered,
+                onClearStatusFilter = { activeStatusFilter = null },
                 isDrawerSyncing = isDrawerSyncing,
                 coordinator = coordinator,
                 onOpenDisplayOptions = onOpenDisplayOptions,
@@ -4098,7 +4253,11 @@ private fun Modifier.runtimeTreeGuide(
 private sealed interface DrawerListEntry {
     val key: String
 
-    data class PinnedSectionHeader(val isCollapsed: Boolean, val entryCount: Int) : DrawerListEntry {
+    data class PinnedSectionHeader(
+        val isCollapsed: Boolean,
+        val entryCount: Int,
+        val statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
+    ) : DrawerListEntry {
         override val key: String = "section-pinned"
     }
 
@@ -4110,6 +4269,13 @@ private sealed interface DrawerListEntry {
 
     data class ProjectsSectionHeader(val groupBy: DisplayGroupBy) : DrawerListEntry {
         override val key: String = "section-projects"
+    }
+
+    data class StatusSummaryBar(
+        val counts: SidebarTaskStatusCounts,
+        val activeFilter: SidebarQuickStatusFilter?,
+    ) : DrawerListEntry {
+        override val key: String = "section-status-summary-bar"
     }
 
     data class RuntimeSectionHeader(
@@ -4126,6 +4292,7 @@ private sealed interface DrawerListEntry {
     data class ProjectHeader(
         val project: ProjectWorkspace,
         val projectItems: List<CascadeSummary>,
+        val statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
         val isCollapsed: Boolean,
         val nestedUnderRuntime: Boolean,
         val isLastProjectInSection: Boolean,
@@ -4153,6 +4320,7 @@ private sealed interface DrawerListEntry {
         val recentsGroupId: String,
         val recentsTargetProjectId: String,
         val recentsCount: Int,
+        val statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
         val isCollapsed: Boolean,
     ) : DrawerListEntry {
         override val key: String = "section-recents"
@@ -4164,9 +4332,242 @@ private sealed interface DrawerListEntry {
 }
 
 @Composable
+private fun DrawerCollapsedStatusSignals(
+    counts: SidebarTaskStatusCounts,
+    animated: Boolean,
+    tagPrefix: String,
+    tagSuffix: String = "",
+) {
+    if (!counts.hasAny) return
+    val colors = MaterialTheme.antigravityColors
+    val suffix = if (tagSuffix.isEmpty()) "" else "-$tagSuffix"
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(end = 2.dp),
+    ) {
+        if (counts.waitingCount > 0) {
+            val waitingDesc = if (counts.waitingCount == 1) {
+                tr("1 task needs confirmation", "1 个任务待确认")
+            } else {
+                tr("${counts.waitingCount} tasks need confirmation", "${counts.waitingCount} 个任务待确认")
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) { contentDescription = waitingDesc }
+                    .testTag("$tagPrefix-waiting$suffix"),
+            ) {
+                StatusDot(color = colors.statusWaiting, size = 6.dp, glow = false)
+                Text(
+                    text = "${counts.waitingCount}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.statusWaiting,
+                )
+            }
+        }
+        if (counts.runningCount > 0) {
+            val runningDesc = if (counts.runningCount == 1) {
+                tr("1 running task", "1 个任务运行中")
+            } else {
+                tr("${counts.runningCount} running tasks", "${counts.runningCount} 个任务运行中")
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) { contentDescription = runningDesc }
+                    .testTag("$tagPrefix-running$suffix"),
+            ) {
+                AntigravityRunningArcIndicator(
+                    animated = animated,
+                    size = 11.dp,
+                )
+                Text(
+                    text = "${counts.runningCount}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.statusRunning,
+                )
+            }
+        }
+        if (counts.unreadDoneCount > 0) {
+            val doneDesc = if (counts.unreadDoneCount == 1) {
+                tr("1 newly completed task", "1 个新完成任务")
+            } else {
+                tr("${counts.unreadDoneCount} newly completed tasks", "${counts.unreadDoneCount} 个新完成任务")
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) { contentDescription = doneDesc }
+                    .testTag("$tagPrefix-done$suffix"),
+            ) {
+                StatusDot(color = colors.statusDone, size = 6.dp, glow = false)
+                Text(
+                    text = "${counts.unreadDoneCount}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.statusDone,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerStatusSummaryBar(
+    counts: SidebarTaskStatusCounts,
+    activeFilter: SidebarQuickStatusFilter?,
+    animated: Boolean,
+    onToggleFilter: (SidebarQuickStatusFilter) -> Unit,
+    onClearFilter: () -> Unit,
+) {
+    val colors = MaterialTheme.antigravityColors
+    val view = LocalView.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 12.dp, top = 1.dp, bottom = 6.dp)
+            .testTag("sidebar-status-summary-bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (counts.runningCount > 0) {
+            DrawerStatusSummaryChip(
+                filter = SidebarQuickStatusFilter.RUNNING,
+                count = counts.runningCount,
+                label = tr("Running", "运行中"),
+                tint = colors.statusRunning,
+                activeFilter = activeFilter,
+                testTag = "sidebar-status-filter-running",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onToggleFilter(SidebarQuickStatusFilter.RUNNING)
+                },
+                icon = {
+                    AntigravityRunningArcIndicator(
+                        animated = animated,
+                        size = 11.dp,
+                    )
+                },
+            )
+        }
+        if (counts.waitingCount > 0) {
+            DrawerStatusSummaryChip(
+                filter = SidebarQuickStatusFilter.WAITING,
+                count = counts.waitingCount,
+                label = tr("Needs you", "待确认"),
+                tint = colors.statusWaiting,
+                activeFilter = activeFilter,
+                testTag = "sidebar-status-filter-waiting",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onToggleFilter(SidebarQuickStatusFilter.WAITING)
+                },
+                icon = {
+                    StatusDot(color = colors.statusWaiting, size = 6.5.dp, glow = false)
+                },
+            )
+        }
+        if (counts.unreadDoneCount > 0) {
+            DrawerStatusSummaryChip(
+                filter = SidebarQuickStatusFilter.UNREAD_DONE,
+                count = counts.unreadDoneCount,
+                label = tr("Done", "新完成"),
+                tint = colors.statusDone,
+                activeFilter = activeFilter,
+                testTag = "sidebar-status-filter-done",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onToggleFilter(SidebarQuickStatusFilter.UNREAD_DONE)
+                },
+                icon = {
+                    StatusDot(color = colors.statusDone, size = 6.5.dp, glow = false)
+                },
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        if (activeFilter != null) {
+            Text(
+                text = tr("All", "全部"),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = colors.inkMuted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(100.dp))
+                    .clickable {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        onClearFilter()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .testTag("sidebar-status-filter-clear"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerStatusSummaryChip(
+    filter: SidebarQuickStatusFilter,
+    count: Int,
+    label: String,
+    tint: Color,
+    activeFilter: SidebarQuickStatusFilter?,
+    testTag: String,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.antigravityColors
+    val isSelected = activeFilter == filter
+    val isDimmed = activeFilter != null && !isSelected
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(100.dp))
+            .background(if (isSelected) tint.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .graphicsLayer { alpha = if (isDimmed) 0.55f else 1f }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .semantics { selected = isSelected }
+            .testTag(testTag),
+    ) {
+        icon()
+        Text(
+            text = "$count $label",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 12.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            color = if (isDimmed) colors.inkMuted else tint,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun DrawerPinnedSectionHeader(
     isCollapsed: Boolean,
     entryCount: Int,
+    statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
+    isStatusFiltered: Boolean = false,
+    onClearStatusFilter: () -> Unit = {},
     isSticky: Boolean,
     coordinator: AntigravityCoreCoordinator,
     modifier: Modifier = Modifier,
@@ -4176,9 +4577,13 @@ private fun DrawerPinnedSectionHeader(
     val pinnedLabel = tr("Pinned", "已置顶")
     val togglePinned = {
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        coordinator.workspaceStore.togglePinnedSectionCollapsed(
-            persist = !coordinator.isVerificationMode,
-        )
+        if (isStatusFiltered) {
+            onClearStatusFilter()
+        } else {
+            coordinator.workspaceStore.togglePinnedSectionCollapsed(
+                persist = !coordinator.isVerificationMode,
+            )
+        }
     }
     Row(
         modifier = modifier
@@ -4190,37 +4595,50 @@ private fun DrawerPinnedSectionHeader(
             }
             .testTag(if (isSticky) "sticky-section-pinned" else "sidebar-section-pinned"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = pinnedLabel,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = colors.inkSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
             modifier = Modifier.weight(1f),
-        )
-        if (isCollapsed) {
-            Surface(
-                shape = RoundedCornerShape(100.dp),
-                color = colors.surfaceActiveTab,
-                modifier = Modifier.testTag(
-                    if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = pinnedLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
                 ),
-            ) {
-                Text(
-                    text = "$entryCount",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
+                color = colors.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (isCollapsed) {
+                Surface(
+                    shape = RoundedCornerShape(100.dp),
+                    color = colors.surfaceActiveTab,
+                    modifier = Modifier.testTag(
+                        if (isSticky) "sticky-pinned-collapsed-count" else "sidebar-pinned-collapsed-count",
                     ),
-                    color = colors.inkMuted,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                )
+                ) {
+                    Text(
+                        text = "$entryCount",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = colors.inkMuted,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
             }
+        }
+        if (isCollapsed) {
+            DrawerCollapsedStatusSignals(
+                counts = statusCounts,
+                animated = !coordinator.isVerificationMode,
+                tagPrefix = if (isSticky) "sticky-sidebar-pinned-collapsed" else "sidebar-pinned-collapsed",
+            )
         }
         IconButton(
             onClick = togglePinned,
@@ -4335,7 +4753,10 @@ private fun DrawerRecentsSectionHeader(
     recentsGroupId: String,
     recentsTargetProjectId: String,
     recentsCount: Int,
+    statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     isRecentsCollapsed: Boolean,
+    isStatusFiltered: Boolean = false,
+    onClearStatusFilter: () -> Unit = {},
     isSticky: Boolean,
     coordinator: AntigravityCoreCoordinator,
     onNewConversation: (String) -> Unit,
@@ -4344,61 +4765,75 @@ private fun DrawerRecentsSectionHeader(
     val colors = MaterialTheme.antigravityColors
     var recentsMenuExpanded by remember { mutableStateOf(false) }
     val recentsLabel = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近")
+    val toggleRecents: () -> Unit = {
+        if (isStatusFiltered) {
+            onClearStatusFilter()
+        } else {
+            coordinator.workspaceStore.toggleProjectExpanded(
+                projectId = recentsGroupId,
+                persist = !coordinator.isVerificationMode,
+            )
+        }
+    }
     Box(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
-                    onClick = {
-                        coordinator.workspaceStore.toggleProjectExpanded(
-                            projectId = recentsGroupId,
-                            persist = !coordinator.isVerificationMode,
-                        )
-                    },
+                    onClick = toggleRecents,
                     onLongClick = { recentsMenuExpanded = true },
                 )
                 .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
                 .testTag(if (isSticky) "sticky-section-recents" else "project-header-$recentsGroupId"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = recentsLabel,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = colors.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier.weight(1f),
-            )
-            if (isRecentsCollapsed) {
-                Surface(
-                    shape = RoundedCornerShape(100.dp),
-                    color = colors.surfaceActiveTab,
-                    modifier = Modifier.testTag(
-                        if (isSticky) "sticky-project-collapsed-count-$recentsGroupId" else "project-collapsed-count-$recentsGroupId",
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = recentsLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
                     ),
-                ) {
-                    Text(
-                        text = "$recentsCount",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isRecentsCollapsed) {
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = colors.surfaceActiveTab,
+                        modifier = Modifier.testTag(
+                            if (isSticky) "sticky-project-collapsed-count-$recentsGroupId" else "project-collapsed-count-$recentsGroupId",
                         ),
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                    )
+                    ) {
+                        Text(
+                            text = "$recentsCount",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = colors.inkMuted,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
+            if (isRecentsCollapsed) {
+                DrawerCollapsedStatusSignals(
+                    counts = statusCounts,
+                    animated = !coordinator.isVerificationMode,
+                    tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
+                    tagSuffix = recentsGroupId,
+                )
+            }
             IconButton(
-                onClick = {
-                    coordinator.workspaceStore.toggleProjectExpanded(
-                        projectId = recentsGroupId,
-                        persist = !coordinator.isVerificationMode,
-                    )
-                },
+                onClick = toggleRecents,
                 modifier = Modifier
                     .size(34.dp)
                     .testTag(if (isSticky) "sticky-project-toggle-$recentsGroupId" else "project-toggle-$recentsGroupId"),
@@ -4470,10 +4905,14 @@ private fun DrawerStickyHeaderOverlay(
     collapsedProjectIds: Set<String>,
     isPinnedCollapsed: Boolean,
     pinnedEntryCount: Int,
+    pinnedStatusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     recentsGroupId: String,
     recentsTargetProjectId: String,
     recentsCount: Int,
+    recentsStatusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     isRecentsCollapsed: Boolean,
+    isStatusFiltered: Boolean = false,
+    onClearStatusFilter: () -> Unit = {},
     isDrawerSyncing: Boolean = false,
     coordinator: AntigravityCoreCoordinator,
     onOpenDisplayOptions: () -> Unit,
@@ -4550,6 +4989,8 @@ private fun DrawerStickyHeaderOverlay(
                     project = project,
                     projectItems = projectItems,
                     isCollapsed = false,
+                    isStatusFiltered = isStatusFiltered,
+                    onClearStatusFilter = onClearStatusFilter,
                     nestedUnderRuntime = activeProjectRange.nestedUnderRuntime,
                     isLastProjectInSection = false,
                     isPinnedGroup = activeProjectRange.isPinnedGroup,
@@ -4590,6 +5031,9 @@ private fun DrawerStickyHeaderOverlay(
                     DrawerPinnedSectionHeader(
                         isCollapsed = isPinnedCollapsed,
                         entryCount = pinnedEntryCount,
+                        statusCounts = pinnedStatusCounts,
+                        isStatusFiltered = isStatusFiltered,
+                        onClearStatusFilter = onClearStatusFilter,
                         isSticky = true,
                         coordinator = coordinator,
                         modifier = Modifier.onSizeChanged { size ->
@@ -4620,7 +5064,10 @@ private fun DrawerStickyHeaderOverlay(
                         recentsGroupId = recentsGroupId,
                         recentsTargetProjectId = recentsTargetProjectId,
                         recentsCount = recentsCount,
+                        statusCounts = recentsStatusCounts,
                         isRecentsCollapsed = isRecentsCollapsed,
+                        isStatusFiltered = isStatusFiltered,
+                        onClearStatusFilter = onClearStatusFilter,
                         isSticky = true,
                         coordinator = coordinator,
                         onNewConversation = onNewConversation,
@@ -4647,7 +5094,10 @@ private fun DrawerStickyHeaderOverlay(
 private fun DrawerProjectHeaderRow(
     project: ProjectWorkspace,
     projectItems: List<CascadeSummary>,
+    statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     isCollapsed: Boolean,
+    isStatusFiltered: Boolean = false,
+    onClearStatusFilter: () -> Unit = {},
     nestedUnderRuntime: Boolean,
     isLastProjectInSection: Boolean,
     isPinnedGroup: Boolean,
@@ -4703,7 +5153,9 @@ private fun DrawerProjectHeaderRow(
                 .fillMaxWidth()
                 .combinedClickable(
                     onClick = {
-                        if (projectItems.isNotEmpty()) {
+                        if (isStatusFiltered) {
+                            onClearStatusFilter()
+                        } else if (projectItems.isNotEmpty()) {
                             coordinator.workspaceStore.toggleProjectExpanded(
                                 projectId = project.id,
                                 persist = !coordinator.isVerificationMode,
@@ -4738,67 +5190,85 @@ private fun DrawerProjectHeaderRow(
             } else {
                 ""
             }
-            Column(
+            Row(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = displayProjectName,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (hostSubline.isNotEmpty()) {
-                    Text(
-                        text = hostSubline,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                        color = colors.inkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag(
-                            if (isSticky) "sticky-project-host-subline-${project.id}" else "project-host-subline-${project.id}",
-                        ),
-                    )
-                }
-            }
-            if (isPinnedGroup) {
-                Icon(
-                    imageVector = Icons.Rounded.PushPin,
-                    contentDescription = tr("Pinned project", "已置顶项目"),
-                    tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
-                    modifier = Modifier
-                        .size(13.dp)
-                        .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
-                )
-            }
-            if (isCollapsed && projectItems.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(100.dp),
-                    color = colors.surfaceActiveTab,
-                    modifier = Modifier.testTag(if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}"),
+                Column(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     Text(
-                        text = "${projectItems.size}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.5.sp,
+                        text = displayProjectName,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Medium,
                         ),
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (hostSubline.isNotEmpty()) {
+                        Text(
+                            text = hostSubline,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = colors.inkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(
+                                if (isSticky) "sticky-project-host-subline-${project.id}" else "project-host-subline-${project.id}",
+                            ),
+                        )
+                    }
+                }
+                if (isPinnedGroup) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = tr("Pinned project", "已置顶项目"),
+                        tint = colors.accentPeriwinkle.copy(alpha = 0.88f),
+                        modifier = Modifier
+                            .size(13.dp)
+                            .testTag(if (isSticky) "sticky-project-pinned-badge-${project.id}" else "project-pinned-badge-${project.id}"),
                     )
                 }
+                if (isCollapsed && projectItems.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = colors.surfaceActiveTab,
+                        modifier = Modifier.testTag(if (isSticky) "sticky-project-collapsed-count-${project.id}" else "project-collapsed-count-${project.id}"),
+                    ) {
+                        Text(
+                            text = "${projectItems.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = colors.inkMuted,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            if (isCollapsed && projectItems.isNotEmpty()) {
+                DrawerCollapsedStatusSignals(
+                    counts = statusCounts,
+                    animated = !coordinator.isVerificationMode,
+                    tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
+                    tagSuffix = project.id,
+                )
             }
             if (projectItems.isNotEmpty()) {
                 IconButton(
                     onClick = {
-                        coordinator.workspaceStore.toggleProjectExpanded(
-                            projectId = project.id,
-                            persist = !coordinator.isVerificationMode,
-                        )
+                        if (isStatusFiltered) {
+                            onClearStatusFilter()
+                        } else {
+                            coordinator.workspaceStore.toggleProjectExpanded(
+                                projectId = project.id,
+                                persist = !coordinator.isVerificationMode,
+                            )
+                        }
                     },
                     modifier = Modifier
                         .size(34.dp)
@@ -5055,7 +5525,7 @@ internal fun DrawerConversationTrailingIndicator(
         }
 
         summary.isUnread -> {
-            StatusDot(color = colors.statusRunning, size = 8.dp, glow = false)
+            StatusDot(color = colors.statusDone, size = 8.dp, glow = false)
         }
 
         else -> {
