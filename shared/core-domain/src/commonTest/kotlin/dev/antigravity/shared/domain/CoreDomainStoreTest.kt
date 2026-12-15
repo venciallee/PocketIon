@@ -11448,7 +11448,7 @@ class CoreDomainStoreTest {
     }
 
     @Test
-    fun hydratePrunesStaleFailedSendWhenDiskStepsAlreadyAdvancedBeyondFailedIndex() = runBlocking {
+    fun hydratePrunesStaleFailedSendWhenDiskStepsAlreadyAdvancedBeyondFailedIndex() = runTest {
         val storage = InMemoryProjectionStorage()
         val cid = "conv-stale-failed-disk"
         storage.saveSteps(
@@ -11485,7 +11485,7 @@ class CoreDomainStoreTest {
     }
 
     @Test
-    fun deleteConversationRemoteClearsPersistedFailedSend() = runBlocking {
+    fun deleteConversationRemoteClearsPersistedFailedSend() = runTest {
         val storage = InMemoryProjectionStorage()
         val cid = "conv-delete-clears-failed"
         storage.saveFailedSend(
@@ -11499,17 +11499,19 @@ class CoreDomainStoreTest {
             ),
         )
         val coordinator = AntigravityCoreCoordinator(
-            projectionStorage = storage,
-            secretStorage = InMemorySecretStorage(),
             preferencesStore = InMemoryPreferencesStore(),
-            isVerificationMode = true,
+            projectionStorage = storage,
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
         )
+        coordinator.isVerificationMode = true
         try {
             coordinator.conversationSyncStore.upsertSummary(
                 CascadeSummary(
                     cascadeId = cid,
                     title = "Will be deleted",
                     projectSlug = "sample-svc",
+                    workspaceUri = "file:///Users/dev/sample-svc",
                     status = CortexStepStatus.ERROR,
                     stepCount = 1,
                 ),
