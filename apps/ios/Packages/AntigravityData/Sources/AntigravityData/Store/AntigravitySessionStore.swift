@@ -52,6 +52,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
     case conversationOverview
     case sideQuestion
     case swarmBoard(stepIndex: Int)
+    case activityCenter(initialTab: ConversationActivityTab?, initialTaskId: String?)
     case richArtifactViewer(artifactPath: String)
     case fileDiffPreview(filePath: String, stepIndex: Int?)
     case customizationsSettings
@@ -74,6 +75,8 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
         case .conversationOverview: return "conversation-overview"
         case .sideQuestion: return "side-question"
         case .swarmBoard(let idx): return "swarm-board-\(idx)"
+        case .activityCenter(let tab, let taskId):
+            return "activity-center-\(tab?.rawValue ?? "auto")-\(taskId ?? "list")"
         case .richArtifactViewer(let path): return "rich-artifact-\(path)"
         case .fileDiffPreview(let path, let stepIndex): return "file-diff-\(path)-\(stepIndex ?? -1)"
         case .customizationsSettings: return "customizations-settings"
@@ -1273,6 +1276,9 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var summaryStreamSilenceRecycleCount: Int = 0
     @ObservationIgnored internal var summaryStreamFirstFrameTimeoutCount: Int = 0
     @ObservationIgnored internal var summaryStreamFastRecoveryCount: Int = 0
+    @ObservationIgnored internal var needsActiveChatCatchUpOnNextStreamFrame: Bool = false
+    @ObservationIgnored internal var lastStreamReconnectCatchUpAt: Date = .distantPast
+    @ObservationIgnored internal var streamReconnectCatchUpCount: Int = 0
     internal var hasReceivedCloudStreamEvent: Bool = false
     internal var summaryPollingTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var summaryPollingToken: UInt64 = 0
@@ -2623,6 +2629,7 @@ public final class AntigravitySessionStore {
                         merged.totalSteps = max(1, merged.stepCount)
                         merged.cloudProjectId = incoming.cloudProjectId ?? existing.cloudProjectId
                         merged.localProjectId = merged.isCloud ? nil : (incoming.localProjectId ?? existing.localProjectId)
+                        self.preserveStableLocalProjectIfUnindexed(merged: &merged, existing: existing)
 
                         if let optimisticExpiry = self.optimisticActiveUntilByCascadeId[preferredCid]
                             ?? self.optimisticActiveUntilByCascadeId[matchedKey],

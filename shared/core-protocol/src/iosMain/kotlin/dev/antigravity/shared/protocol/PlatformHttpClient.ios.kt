@@ -4,6 +4,7 @@ package dev.antigravity.shared.protocol
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
+import io.ktor.client.engine.darwin.DarwinHttpRequestException
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import okio.ByteString.Companion.toByteString
@@ -15,6 +16,10 @@ import platform.CoreFoundation.CFRelease
 import platform.Foundation.NSDate
 import platform.Foundation.NSURLAuthenticationMethodServerTrust
 import platform.Foundation.NSURLCredential
+import platform.Foundation.NSURLErrorCannotConnectToHost
+import platform.Foundation.NSURLErrorCannotFindHost
+import platform.Foundation.NSURLErrorDNSLookupFailed
+import platform.Foundation.NSURLErrorDomain
 import platform.Foundation.NSURLRequestReloadIgnoringLocalCacheData
 import platform.Foundation.NSURLSessionAuthChallengeCancelAuthenticationChallenge
 import platform.Foundation.NSURLSessionAuthChallengePerformDefaultHandling
@@ -31,6 +36,28 @@ public actual fun currentTimeMillis(): Long =
     (NSDate().timeIntervalSince1970 * 1000.0).toLong()
 
 public actual fun platformTransportEngineName(): String = "KMP-Darwin"
+
+public actual fun isPreConnectTransportError(error: Throwable): Boolean {
+    var cursor: Throwable? = error
+    var depth = 0
+    while (cursor != null && depth < 6) {
+        if (cursor is DarwinHttpRequestException) {
+            val nsErr = cursor.origin
+            if (nsErr.domain == NSURLErrorDomain) {
+                val code = nsErr.code
+                if (code == NSURLErrorCannotFindHost ||
+                    code == NSURLErrorDNSLookupFailed ||
+                    code == NSURLErrorCannotConnectToHost
+                ) {
+                    return true
+                }
+            }
+        }
+        cursor = cursor.cause
+        depth += 1
+    }
+    return false
+}
 
 internal actual fun logProtocolDiagnostic(message: String) {
     // Use pure Kotlin/Native stdout println (captured directly in Xcode Console) instead of

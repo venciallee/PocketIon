@@ -3174,6 +3174,38 @@ extension AntigravitySessionStore {
         resolveGitHubPullRequests(extractedPRs, forceRefresh: true)
     }
 
+    public var supportsActiveBackgroundTaskControl: Bool {
+        if isVerificationMode { return true }
+        return activeHostCapabilities.supportState(for: .backgroundTaskControl) == .supported
+    }
+
+    public func currentConversationActivitySnapshot(
+        preferredSwarmStepIndex: Int? = nil
+    ) -> ConversationActivitySnapshot {
+        let canControl = supportsActiveBackgroundTaskControl
+        return ConversationActivitySnapshot.build(
+            steps: activeSteps,
+            overview: conversationOverview,
+            preferredSwarmStepIndex: preferredSwarmStepIndex,
+            supportsStopSubagent: canControl,
+            supportsCancelBackgroundTask: canControl
+        )
+    }
+
+    public func prefillSwarmMentionInComposer(_ memberName: String) {
+        let trimmed = memberName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let mention = "@\(trimmed) "
+        let existing = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if existing.isEmpty {
+            composerDraftText = mention
+        } else if !composerDraftText.contains("@\(trimmed)") {
+            composerDraftText = composerDraftText.hasSuffix(" ")
+                ? composerDraftText + mention
+                : composerDraftText + " " + mention
+        }
+    }
+
     public func cancelBackgroundTask(_ taskId: String) {
         let previousTask = conversationOverview.backgroundTasks.first(where: { $0.id == taskId })
         if let idx = conversationOverview.backgroundTasks.firstIndex(where: { $0.id == taskId }) {

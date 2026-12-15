@@ -265,4 +265,176 @@ class ProjectRenameSyncTest {
         )
         assertTrue(stateAfterPartial.summaries.first { it.cascadeId == "cas-pinned-1" }.isPinned)
     }
+
+    @Test
+    fun renameTriggeredStreamDeltaWithStalePreRenameUriPreservesCurrentProject() = runTest {
+        val stableProjectId = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+        val store = ConversationSyncStore(
+            projectionStorage = InMemoryProjectionStorage(),
+            scope = backgroundScope,
+        )
+
+        // 1. Authoritative sync establishes renamed project `NewApp` with stable `localProjectId`.
+        store.applyHandshake(
+            host = testHost,
+            handshake = BackendHandshakeResult(
+                latencyMs = 10,
+                workspaces = listOf(
+                    WorkspaceInfo(
+                        workspaceUri = "file:///Users/dev/workspace/NewApp",
+                        displayName = "NewApp",
+                        activeBranch = "main",
+                        isCloud = false,
+                        localProjectId = stableProjectId,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                    ),
+                ),
+                summaries = listOf(
+                    CascadeSummary(
+                        cascadeId = "cas-rename-1",
+                        title = "Original Title",
+                        projectSlug = "NewApp",
+                        workspaceUri = "file:///Users/dev/workspace/NewApp",
+                        branchName = "main",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 4,
+                        updatedAtEpochMs = 1_740_000_100_000L,
+                        isCloud = false,
+                        localProjectId = stableProjectId,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                        hasResolvedTitle = true,
+                    ),
+                ),
+                succeededInstanceUuids = listOf(testHost.instanceId),
+                authoritativeSummaryInstanceUuids = listOf(testHost.instanceId),
+                authoritativeWorkspaceInstanceUuids = listOf(testHost.instanceId),
+            ),
+        )
+
+        // 2. Partial handshake without authoritative workspaces must preserve `localProjectId` on `NewApp`.
+        store.applyHandshake(
+            host = testHost,
+            handshake = BackendHandshakeResult(
+                latencyMs = 12,
+                workspaces = emptyList(),
+                summaries = emptyList(),
+                succeededInstanceUuids = listOf(testHost.instanceId),
+                authoritativeSummaryInstanceUuids = emptyList(),
+                authoritativeWorkspaceInstanceUuids = emptyList(),
+            ),
+        )
+        assertEquals(
+            stableProjectId,
+            store.state.value.projects.first { it.name == "NewApp" }.localProjectId,
+            "Preserved local project must retain localProjectId across partial workspace sync",
+        )
+
+        // 3. User renames conversation; Jetbox pushes an incremental delta with new title and stale pre-rename URI.
+        store.renameConversation("cas-rename-1", "Renamed Bug Title")
+        store.applyStreamEvent(
+            JsonStepAndSummaryDecoder.JetboxDecodedEvent(
+                summaries = listOf(
+                    CascadeSummary(
+                        cascadeId = "cas-rename-1",
+                        title = "Renamed Bug Title",
+                        projectSlug = "OldApp (2)",
+                        workspaceUri = "file:///Users/dev/workspace/OldApp (2)",
+                        branchName = "main",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 5,
+                        updatedAtEpochMs = 1_740_000_200_000L,
+                        isCloud = false,
+                        localProjectId = stableProjectId,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                        hasResolvedTitle = true,
+                    ),
+                ),
+            ),
+        )
+
+        val renamed = store.state.value.summaries.first { it.cascadeId == "cas-rename-1" }
+        assertEquals("Renamed Bug Title", renamed.title)
+        assertEquals("NewApp", renamed.projectSlug, "Conversation rename delta must not move chat to stale project")
+        assertEquals("file:///Users/dev/workspace/NewApp", renamed.workspaceUri)
+        assertEquals(listOf("NewApp"), store.state.value.projects.filterNot { it.isNoProject }.map { it.name })
+
+        // 4. Even if cached `projects` lack `localProjectId` (cold cache before ReadProject), a same-project
+        //    rename delta carrying an unknown pre-rename slug must preserve the existing known project.
+        val coldStore = ConversationSyncStore(
+            projectionStorage = InMemoryProjectionStorage(),
+            scope = backgroundScope,
+        )
+        coldStore.applyHandshake(
+            host = testHost,
+            handshake = BackendHandshakeResult(
+                latencyMs = 10,
+                workspaces = listOf(
+                    WorkspaceInfo(
+                        workspaceUri = "file:///Users/dev/workspace/NewApp",
+                        displayName = "NewApp",
+                        activeBranch = "main",
+                        isCloud = false,
+                        localProjectId = null,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                    ),
+                ),
+                summaries = listOf(
+                    CascadeSummary(
+                        cascadeId = "cas-cold-1",
+                        title = "Before Rename",
+                        projectSlug = "NewApp",
+                        workspaceUri = "file:///Users/dev/workspace/NewApp",
+                        branchName = "main",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 2,
+                        updatedAtEpochMs = 1_740_000_100_000L,
+                        isCloud = false,
+                        localProjectId = null,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                        hasResolvedTitle = true,
+                    ),
+                ),
+                succeededInstanceUuids = listOf(testHost.instanceId),
+                authoritativeSummaryInstanceUuids = listOf(testHost.instanceId),
+                authoritativeWorkspaceInstanceUuids = listOf(testHost.instanceId),
+            ),
+        )
+        // Project in cold cache has `localProjectId = null`, while summary learns `stableProjectId`
+        assertEquals(null, coldStore.state.value.projects.first { it.name == "NewApp" }.localProjectId)
+        coldStore.upsertSummary(
+            coldStore.state.value.summaries.first { it.cascadeId == "cas-cold-1" }.copy(
+                localProjectId = stableProjectId,
+            ),
+        )
+        coldStore.applyStreamEvent(
+            JsonStepAndSummaryDecoder.JetboxDecodedEvent(
+                summaries = listOf(
+                    CascadeSummary(
+                        cascadeId = "cas-cold-1",
+                        title = "After Rename",
+                        projectSlug = "OldApp (2)",
+                        workspaceUri = "file:///Users/dev/workspace/OldApp (2)",
+                        branchName = "main",
+                        status = CortexStepStatus.IN_PROGRESS,
+                        stepCount = 3,
+                        updatedAtEpochMs = 1_740_000_250_000L,
+                        isCloud = false,
+                        localProjectId = stableProjectId,
+                        originInstanceUuid = testHost.instanceId,
+                        originHostName = testHost.hostname,
+                        hasResolvedTitle = true,
+                    ),
+                ),
+            ),
+        )
+        val coldRenamed = coldStore.state.value.summaries.first { it.cascadeId == "cas-cold-1" }
+        assertEquals("After Rename", coldRenamed.title)
+        assertEquals("NewApp", coldRenamed.projectSlug)
+        assertEquals("file:///Users/dev/workspace/NewApp", coldRenamed.workspaceUri)
+    }
 }

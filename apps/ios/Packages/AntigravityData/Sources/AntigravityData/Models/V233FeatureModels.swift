@@ -297,26 +297,29 @@ public struct DynamicWorkflowPayload: Codable, Sendable, Equatable {
     }
 }
 
-public struct SwarmMemberItem: Codable, Sendable, Equatable, Identifiable {
+public struct SwarmMemberItem: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: String { name }
     public var name: String
     public var role: String
     public var modelLabel: String
     public var status: CortexStepStatus
     public var conversationId: String?
+    public var currentTask: String?
 
     public init(
         name: String,
         role: String,
         modelLabel: String = "Gemini 4 Neon",
         status: CortexStepStatus = .inProgress,
-        conversationId: String? = nil
+        conversationId: String? = nil,
+        currentTask: String? = nil
     ) {
         self.name = name
         self.role = role
         self.modelLabel = modelLabel
         self.status = status
         self.conversationId = conversationId
+        self.currentTask = currentTask
     }
 }
 

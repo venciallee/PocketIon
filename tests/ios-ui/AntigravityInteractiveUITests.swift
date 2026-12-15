@@ -1553,23 +1553,29 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "03_Opened_Live_Conversation_From_Sidebar")
 
-        // 4. Verify simplified Antigravity Browser-aligned chat `...` menu (no redundant legacy actions)
+        // 4. Verify dedicated top-right Artifacts button + concise single-line `•••` menu
+        let chatArtifactsButton = app.buttons["btn-chat-artifacts"]
+        XCTAssertTrue(
+            chatArtifactsButton.waitForExistence(timeout: 5),
+            "Chat header must expose dedicated top-right Artifacts button"
+        )
         let chatMoreButton = app.buttons["btn-chat-more"]
         XCTAssertTrue(
             chatMoreButton.waitForExistence(timeout: 5),
             "Chat header must expose top-right overflow menu button"
         )
         chatMoreButton.tap()
-        let overviewMenuItem = app.buttons["Conversation Overview"]
+        let renameMenuItem = app.buttons["Rename"]
         XCTAssertTrue(
-            overviewMenuItem.waitForExistence(timeout: 4),
-            "Chat overflow menu must include Conversation Overview"
+            renameMenuItem.waitForExistence(timeout: 4),
+            "Chat overflow menu must include Rename"
         )
-        XCTAssertTrue(app.buttons["Rename"].exists, "Chat overflow menu must include Rename")
         XCTAssertTrue(app.buttons["Pin"].exists || app.buttons["Unpin"].exists, "Chat overflow menu must include Pin/Unpin")
         XCTAssertTrue(app.buttons["Archive"].exists || app.buttons["Unarchive"].exists, "Chat overflow menu must include Archive/Unarchive")
-        XCTAssertTrue(app.buttons["Copy Conversation ID"].exists, "Chat overflow menu must include Copy Conversation ID")
+        XCTAssertTrue(app.buttons["Copy ID"].exists, "Chat overflow menu must include concise single-line Copy ID")
         for removedTitle in [
+            "Conversation Overview",
+            "Copy Conversation ID",
             "Start Voice Mode",
             "Open Implementation Plan",
             "Review Turn Changes",
@@ -1579,27 +1585,34 @@ final class AntigravityInteractiveUITests: XCTestCase {
         ] {
             XCTAssertFalse(
                 app.buttons[removedTitle].exists,
-                "Simplified chat overflow menu must not contain legacy item '\(removedTitle)'"
+                "Simplified chat overflow menu must not contain '\(removedTitle)'"
             )
         }
-        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Overview sheet and close cleanly
+        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts sheet directly from header and close cleanly
         if app.buttons["Pin"].exists {
             app.buttons["Pin"].tap()
-            XCTAssertTrue(waitForNonExistence(overviewMenuItem, timeout: 3))
+            XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
             chatMoreButton.tap()
             XCTAssertTrue(
                 app.buttons["Unpin"].waitForExistence(timeout: 4),
                 "Tapping Pin in chat overflow menu must flip the action to Unpin"
             )
+            // Dismiss menu via Copy ID so the header button is unobstructed
+            app.buttons["Copy ID"].tap()
+            XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
+        } else {
+            app.buttons["Copy ID"].tap()
+            XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
         }
-        app.buttons["Conversation Overview"].tap()
-        let overviewSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
+
+        chatArtifactsButton.tap()
+        let artifactsSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
-            overviewSheet.waitForExistence(timeout: 5),
-            "Tapping Conversation Overview in chat overflow menu must present Conversation Overview sheet"
+            artifactsSheet.waitForExistence(timeout: 5),
+            "Tapping top-right Artifacts button must present Artifacts sheet"
         )
-        app.buttons["Done"].firstMatch.tap()
-        XCTAssertTrue(waitForNonExistence(overviewSheet, timeout: 4))
+        app.buttons["btn-close-overview"].firstMatch.tap()
+        XCTAssertTrue(waitForNonExistence(artifactsSheet, timeout: 4))
 
         performEdgeSwipeBack(in: app)
         XCTAssertTrue(

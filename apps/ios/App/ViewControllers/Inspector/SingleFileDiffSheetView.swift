@@ -18,6 +18,8 @@ public struct SingleFileDiffSheetView: View {
     public let stepIndex: Int?
     /// `false` when opened from the multi-file review page itself, so the sheet does not offer to go back there.
     public let showsReviewAllFiles: Bool
+    /// `true` when pushed inside the Artifacts sheet's `NavigationStack` so back navigation returns to Artifacts.
+    public let isEmbeddedInNavigationStack: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var displayMode: DisplayMode = .diff
@@ -32,12 +34,14 @@ public struct SingleFileDiffSheetView: View {
         store: AntigravitySessionStore,
         filePath: String,
         stepIndex: Int? = nil,
-        showsReviewAllFiles: Bool = true
+        showsReviewAllFiles: Bool = true,
+        isEmbeddedInNavigationStack: Bool = false
     ) {
         self.store = store
         self.filePath = filePath
         self.stepIndex = stepIndex
         self.showsReviewAllFiles = showsReviewAllFiles
+        self.isEmbeddedInNavigationStack = isEmbeddedInNavigationStack
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
@@ -199,63 +203,89 @@ public struct SingleFileDiffSheetView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if hasValidFilePath || additionsCount > 0 || deletionsCount > 0 || canToggleDiffAndContent {
-                    compactPathStrip
-
-                    Divider()
-                        .overlay(AntigravityTheme.subtleDivider)
-                }
-
-                contentBody
-
-                if showsReviewAllFiles && totalChangedFilesCount > 1 {
-                    Divider()
-                        .overlay(AntigravityTheme.subtleDivider)
-                    openFullReviewFooter
-                }
-            }
-            .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-            .navigationTitle(fileName)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                if !copyablePayload.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            copyText(copyablePayload)
-                            withAnimation(.easeInOut(duration: 0.16)) { didCopy = true }
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                                withAnimation(.easeInOut(duration: 0.16)) { didCopy = false }
+        Group {
+            if isEmbeddedInNavigationStack {
+                diffBodyStack
+                    .navigationTitle(fileName)
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+                    #endif
+                    .toolbar {
+                        if !copyablePayload.isEmpty {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                copyToolbarButton
                             }
-                        } label: {
-                            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(didCopy ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
                         }
-                        .accessibilityLabel(lang.t("Copy", "复制"))
-                        .accessibilityIdentifier("btn-single-file-copy")
                     }
-                }
+            } else {
+                NavigationStack {
+                    diffBodyStack
+                        .navigationTitle(fileName)
+                        #if os(iOS)
+                        .navigationBarTitleDisplayMode(.inline)
+                        #endif
+                        .toolbar {
+                            if !copyablePayload.isEmpty {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    copyToolbarButton
+                                }
+                            }
 
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(lang.t("Done", "完成")) {
-                        store.presentedSheet = nil
-                        dismiss()
-                    }
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .accessibilityIdentifier("btn-single-file-done")
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(lang.t("Done", "完成")) {
+                                    store.presentedSheet = nil
+                                    dismiss()
+                                }
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                .accessibilityIdentifier("btn-single-file-done")
+                            }
+                        }
                 }
-            }
-            .task(id: "\(filePath)#\(stepIndex ?? -1)") {
-                await loadIfNeeded(forceTurnDiffReload: false)
             }
         }
+        .task(id: "\(filePath)#\(stepIndex ?? -1)") {
+            await loadIfNeeded(forceTurnDiffReload: false)
+        }
         .accessibilityIdentifier("sheet-single-file-diff")
+    }
+
+    private var diffBodyStack: some View {
+        VStack(spacing: 0) {
+            if hasValidFilePath || additionsCount > 0 || deletionsCount > 0 || canToggleDiffAndContent {
+                compactPathStrip
+
+                Divider()
+                    .overlay(AntigravityTheme.subtleDivider)
+            }
+
+            contentBody
+
+            if showsReviewAllFiles && totalChangedFilesCount > 1 {
+                Divider()
+                    .overlay(AntigravityTheme.subtleDivider)
+                openFullReviewFooter
+            }
+        }
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+    }
+
+    private var copyToolbarButton: some View {
+        Button {
+            copyText(copyablePayload)
+            withAnimation(.easeInOut(duration: 0.16)) { didCopy = true }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                withAnimation(.easeInOut(duration: 0.16)) { didCopy = false }
+            }
+        } label: {
+            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(didCopy ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
+        }
+        .accessibilityLabel(lang.t("Copy", "复制"))
+        .accessibilityIdentifier("btn-single-file-copy")
     }
 
     private func loadIfNeeded(forceTurnDiffReload: Bool) async {

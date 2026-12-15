@@ -71,6 +71,7 @@ import dev.antigravity.android.ui.automations.AutomationEditScreen
 import dev.antigravity.android.ui.automations.AutomationsScreen
 import dev.antigravity.android.ui.chat.AddContextSheetScreen
 import dev.antigravity.android.ui.chat.CascadeChatScreen
+import dev.antigravity.android.ui.chat.ConversationActivitySheet
 import dev.antigravity.android.ui.chat.ConversationOverviewSheet
 import dev.antigravity.android.ui.chat.ModelAndModeSheetScreen
 import dev.antigravity.android.ui.chat.PermissionsPresetOverlayScreen
@@ -154,6 +155,7 @@ private enum class ChatOverlaySheet {
     OVERVIEW,
     SIDE_QUESTION,
     SWARM_BOARD,
+    ACTIVITY_CENTER,
 }
 
 enum class AndroidShowcaseScene(val rawValue: String) {
@@ -1211,6 +1213,10 @@ fun AntigravityAppRoot(
                                     dismissKeyboard()
                                     activeChatOverlay = ChatOverlaySheet.SWARM_BOARD
                                 },
+                                onOpenActivityCenter = {
+                                    dismissKeyboard()
+                                    activeChatOverlay = ChatOverlaySheet.ACTIVITY_CENTER
+                                },
                                 onOpenCustomizations = {
                                     dismissKeyboard()
                                     activeChatOverlay = ChatOverlaySheet.NONE
@@ -1350,6 +1356,13 @@ fun AntigravityAppRoot(
 
                                 ChatOverlaySheet.SWARM_BOARD -> {
                                     SwarmBoardSheet(
+                                        coordinator = coordinator,
+                                        onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
+                                    )
+                                }
+
+                                ChatOverlaySheet.ACTIVITY_CENTER -> {
+                                    ConversationActivitySheet(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
                                     )

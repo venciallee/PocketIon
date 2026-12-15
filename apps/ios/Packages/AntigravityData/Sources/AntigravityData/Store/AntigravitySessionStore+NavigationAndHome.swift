@@ -1468,6 +1468,7 @@ extension AntigravitySessionStore {
                             activeCascadeCount: ws.activeCascadeCount,
                             indexedFiles: ws.indexedFiles,
                             isCloud: false,
+                            localProjectId: ws.localProjectId,
                             originInstanceUuid: targetId,
                             originHostName: (ws.originHostName?.isEmpty == false) ? ws.originHostName : targetName
                         )
@@ -1739,6 +1740,7 @@ extension AntigravitySessionStore {
                         activeBranch: existingProj.activeBranch,
                         worktrees: existingProj.worktrees,
                         isCloud: false,
+                        localProjectId: existingProj.localProjectId,
                         originInstanceUuid: existingProj.originInstanceUuid,
                         originHostName: existingProj.hostName
                     )

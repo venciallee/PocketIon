@@ -290,11 +290,15 @@ class StreamSilenceWatchdogTest {
                 summaryStreamDegradedRetryDelayMs = 15_000L
             }
 
+            val reconnectedTargets = mutableListOf<String?>()
             try {
                 store.startSummarySubscriptionStream(
                     client = client,
                     host = host,
                     relayTargets = listOf(hostUuid to "demo-mac"),
+                    onStreamReconnected = { uuid ->
+                        reconnectedTargets.add(uuid)
+                    },
                 )
                 // 1. 3 consecutive 0-byte blackholed streams fail fast via TTFB watchdog into HTTPS short-polling fallback
                 val degradeDeadline = dev.antigravity.shared.protocol.currentTimeMillis() + 4_000L
@@ -327,6 +331,11 @@ class StreamSilenceWatchdogTest {
                     store.summaryStreamFastRecoveryCount >= 1,
                     "2 consecutive fast core successes must accelerate recovery out of 15s degraded backoff",
                 )
+                assertTrue(
+                    store.summaryStreamReconnectCatchUpCount >= 1,
+                    "Stream reconnect after TTFB timeout/degradation must trigger silent active-chat catch-up",
+                )
+                assertTrue(reconnectedTargets.contains(hostUuid))
                 assertTrue(store.state.value.isStreamHealthy)
                 assertFalse(store.state.value.isUsingShortPollingFallback)
             } finally {

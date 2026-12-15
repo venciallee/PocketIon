@@ -60,6 +60,14 @@ public expect fun currentTimeMillis(): Long
 
 public expect fun platformTransportEngineName(): String
 
+/**
+ * Returns `true` ONLY when [error] is strictly confirmed to have failed BEFORE a TCP connection
+ * was established (DNS failure or TCP connect refusal / unreachable route — 0 bytes of the HTTP
+ * request body ever left the device). Strictly returns `false` for post-send / ambiguous failures
+ * such as socket read timeouts, connection-reset-after-send, EOF, or HTTP 5xx responses.
+ */
+public expect fun isPreConnectTransportError(error: Throwable): Boolean
+
 internal expect fun logProtocolDiagnostic(message: String)
 
 internal class ManagedPlatformHttpClient(

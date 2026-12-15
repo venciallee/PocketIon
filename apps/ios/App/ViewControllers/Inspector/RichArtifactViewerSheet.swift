@@ -15,6 +15,7 @@ import UIKit
 public struct RichArtifactViewerSheet: View {
     @Bindable private var store: AntigravitySessionStore
     private let artifactPath: String
+    private let isEmbeddedInNavigationStack: Bool
     @State private var showRawNotebook: Bool = false
     @State private var commentDraft: String = ""
     @State private var selectedRegion: CGRect? = nil
@@ -24,9 +25,14 @@ public struct RichArtifactViewerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(store: AntigravitySessionStore, artifactPath: String) {
+    public init(
+        store: AntigravitySessionStore,
+        artifactPath: String,
+        isEmbeddedInNavigationStack: Bool = false
+    ) {
         self.store = store
         self.artifactPath = artifactPath
+        self.isEmbeddedInNavigationStack = isEmbeddedInNavigationStack
     }
 
     private var lang: AppLanguage { store.appearancePreferences.language }
@@ -37,41 +43,30 @@ public struct RichArtifactViewerSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            Group {
-                if let art = artifact {
-                    switch art.kind {
-                    case .pdfDocument:
-                        pdfArtifactView(art)
-                    case .jupyterNotebook:
-                        jupyterArtifactView(art)
-                    case .imageAsset:
-                        imageAnnotationArtifactView(art)
-                    case .videoAsset:
-                        videoArtifactView(art)
-                    case .generativeUIHTML, .urlBookmark:
-                        webArtifactView(art)
-                    case .unsupportedAsset:
-                        unsupportedArtifactView(art)
-                    default:
-                        markdownFallbackView(art)
-                    }
-                } else {
-                    Text(lang.t("Artifact not found: \(artifactPath)", "未找到产物：\(artifactPath)"))
-                        .font(.system(size: 14))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-            }
-            .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-            .navigationTitle(artifact?.title ?? lang.t("Artifact Viewer", "产物查看器"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(lang.t("Done", "完成")) {
-                        store.presentedSheet = nil
-                        dismiss()
-                    }
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+        Group {
+            if isEmbeddedInNavigationStack {
+                viewerContent
+                    .navigationTitle(artifact?.title ?? lang.t("Artifact Viewer", "产物查看器"))
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.visible, for: .navigationBar)
+                    #endif
+            } else {
+                NavigationStack {
+                    viewerContent
+                        .navigationTitle(artifact?.title ?? lang.t("Artifact Viewer", "产物查看器"))
+                        #if os(iOS)
+                        .navigationBarTitleDisplayMode(.inline)
+                        #endif
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(lang.t("Done", "完成")) {
+                                    store.presentedSheet = nil
+                                    dismiss()
+                                }
+                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                            }
+                        }
                 }
             }
         }
@@ -87,6 +82,35 @@ public struct RichArtifactViewerSheet: View {
             defer { isLoadingResource = false }
             resolvedResource = await store.resolveEmbedResource(uri: art.artifactPath)
         }
+    }
+
+    private var viewerContent: some View {
+        Group {
+            if let art = artifact {
+                switch art.kind {
+                case .pdfDocument:
+                    pdfArtifactView(art)
+                case .jupyterNotebook:
+                    jupyterArtifactView(art)
+                case .imageAsset:
+                    imageAnnotationArtifactView(art)
+                case .videoAsset:
+                    videoArtifactView(art)
+                case .generativeUIHTML, .urlBookmark:
+                    webArtifactView(art)
+                case .unsupportedAsset:
+                    unsupportedArtifactView(art)
+                default:
+                    markdownFallbackView(art)
+                }
+            } else {
+                Text(lang.t("Artifact not found: \(artifactPath)", "未找到产物：\(artifactPath)"))
+                    .font(.system(size: 14))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
     }
 
     // MARK: - PDF Viewer (`PDFKit`)
