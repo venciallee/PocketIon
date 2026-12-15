@@ -764,7 +764,8 @@ fun SideQuestionSheet(
 }
 
 /**
- * `/swarm` Agent Swarm Board Sheet surfacing Specialist Roster, `@member` filter pills, and posts.
+ * `/swarm` Agent Swarm Board Sheet backed by the unified Material 3 [ConversationActivitySheet]
+ * with in-sheet specialist drill-down and discussion board navigation.
  */
 @Composable
 fun SwarmBoardSheet(
@@ -772,146 +773,12 @@ fun SwarmBoardSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
-    val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
-    val board = orchState.swarmBoard
-    val memberFilter = orchState.swarmMemberFilter
-
-    Surface(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("sheet-swarm-board"),
-        color = colors.canvasObsidian,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(start = 6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeviceHub,
-                        contentDescription = null,
-                        tint = colors.accentPeriwinkle,
-                    )
-                    Text(
-                        text = board?.title ?: tr("Agent Swarm Board", "智能体协作群看板"),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(tr("Done", "完成"), color = colors.accentPeriwinkle)
-                }
-            }
-
-            HorizontalDivider(color = colors.subtleDivider)
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (board == null) {
-                    Text(
-                        text = tr("No active Agent Swarm board in this conversation.", "此对话中暂无活跃的智能体协作群看板。"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.inkSecondary,
-                    )
-                } else {
-                    SectionHeaderLabel(title = tr("SWARM ROSTER", "协作群成员"), count = board.members.size)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AntigravityChip(
-                            label = tr("All", "全部"),
-                            selected = memberFilter == null,
-                            onClick = { coordinator.orchestrationStore.setSwarmMemberFilter(null) },
-                        )
-                        board.members.forEach { member ->
-                            val isSelected = memberFilter == member.name
-                            AntigravityChip(
-                                label = "@${member.name} · ${member.role}",
-                                selected = isSelected,
-                                leadingDotColor = colors.statusColorFor(member.status),
-                                onClick = {
-                                    coordinator.orchestrationStore.setSwarmMemberFilter(
-                                        if (isSelected) null else member.name,
-                                    )
-                                },
-                                modifier = Modifier.testTag("swarm-member-${member.name}"),
-                            )
-                        }
-                    }
-
-                    val filteredPosts = board.posts.filter { post ->
-                        memberFilter == null ||
-                            post.author.equals(memberFilter, ignoreCase = true) ||
-                            post.body.contains("@$memberFilter", ignoreCase = true)
-                    }
-
-                    SectionHeaderLabel(title = tr("DISCUSSION BOARD", "讨论区"), count = filteredPosts.size)
-                    if (filteredPosts.isEmpty()) {
-                        Text(
-                            text = tr("No swarm posts matching @$memberFilter.", "没有匹配 @$memberFilter 的讨论记录。"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.inkSecondary,
-                        )
-                    } else {
-                        filteredPosts.forEach { post ->
-                            AntigravitySurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "@${post.author} · #${post.channel}",
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        color = colors.accentPeriwinkle,
-                                    )
-                                    Text(
-                                        text = post.timestampLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.inkMuted,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = post.body,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = colors.inkReading,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    ConversationActivitySheet(
+        coordinator = coordinator,
+        onDismiss = onDismiss,
+        initialTab = dev.antigravity.shared.model.ConversationActivityTab.SWARM,
+        rootTestTag = "sheet-swarm-board",
+        modifier = modifier,
+    )
 }
 

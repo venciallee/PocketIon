@@ -613,6 +613,14 @@ public struct AntigravityRootContainerView: View {
                         SideQuestionSheetView(store: store)
                     case .swarmBoard(let stepIndex):
                         SwarmBoardSheetView(store: store, stepIndex: stepIndex)
+                            .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                    case .activityCenter(let initialTab, let initialTaskId):
+                        ConversationActivitySheetView(
+                            store: store,
+                            initialTab: initialTab,
+                            initialTaskId: initialTaskId
+                        )
+                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
                     case .richArtifactViewer(let artifactPath):
                         RichArtifactViewerSheet(store: store, artifactPath: artifactPath)
                     case .fileDiffPreview(let filePath, let stepIndex):

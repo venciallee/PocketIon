@@ -1,0 +1,137 @@
+import XCTest
+@testable import AntigravityData
+
+final class ConversationActivityModelsTests: XCTestCase {
+    func testTasksOnlySessionHidesTabSwitcherAndOrdersWaitingRunningFinished() {
+        let steps: [CascadeStep] = [
+            CascadeStep(
+                cascadeId: "cas-1",
+                stepIndex: 1,
+                type: .runCommand,
+                status: .done,
+                runCommand: RunCommandPayload(
+                    commandId: "cmd-done",
+                    commandLine: "curl -sL https://example.com | python3 parse.py",
+                    cwd: "/tmp/demo",
+                    exitCode: 0,
+                    outputPreview: "ok",
+                    durationMs: 4_200
+                ),
+                fallbackSummary: "Fetch product metadata"
+            ),
+            CascadeStep(
+                cascadeId: "cas-1",
+                stepIndex: 2,
+                type: .runCommand,
+                status: .inProgress,
+                runCommand: RunCommandPayload(
+                    commandId: "cmd-running",
+                    commandLine: "swift test --package-path apps/ios/Packages/AntigravityData",
+                    cwd: "/Users/dev/project",
+                    durationMs: 18_000
+                )
+            ),
+            CascadeStep(
+                cascadeId: "cas-1",
+                stepIndex: 3,
+                type: .subagentInvocation,
+                status: .waiting,
+                subagent: SubagentPayload(
+                    subagentId: "sub-wait",
+                    role: "Build Verifier",
+                    typeName: "self",
+                    modelLabel: "Gemini 4 Flash",
+                    status: .waiting,
+                    waitingApprovalTitle: "Allow running lintDebug?"
+                )
+            )
+        ]
+
+        let snapshot = ConversationActivitySnapshot.build(steps: steps)
+        XCTAssertTrue(snapshot.hasAnyActivity)
+        XCTAssertTrue(snapshot.hasTasks)
+        XCTAssertFalse(snapshot.hasSwarm)
+        XCTAssertFalse(snapshot.showsTabSwitcher)
+        XCTAssertEqual(snapshot.defaultTab, .tasks)
+        XCTAssertEqual(snapshot.badgeCount, 3)
+        XCTAssertEqual(snapshot.activeCount, 2)
+        XCTAssertEqual(snapshot.waitingCount, 1)
+        XCTAssertEqual(snapshot.tasks.map(\.id), ["sub-sub-wait", "cmd-cmd-running", "cmd-cmd-done"])
+        XCTAssertEqual(snapshot.tasks.last?.title, "Fetch product metadata")
+        XCTAssertEqual(snapshot.tasks.last?.durationLabel, "4s")
+        XCTAssertEqual(snapshot.tasks.first?.canStop, false)
+    }
+
+    func testSwarmAndTasksCoexistenceShowsTabSwitcherAndPrioritizesWaitingSwarm() {
+        let board = SwarmBoardPayload(
+            swarmId: "swarm-1",
+            title: "Release Audit",
+            members: [
+                SwarmMemberItem(name: "ios-dev", role: "iOS UI", status: .inProgress, currentTask: "Update sheet"),
+                SwarmMemberItem(name: "android-dev", role: "Android UI", status: .waiting, currentTask: "Verify lint"),
+                SwarmMemberItem(name: "qa-bot", role: "QA", status: .done)
+            ],
+            posts: [
+                SwarmBoardPost(id: "p1", authorName: "coordinator", mentions: ["ios-dev", "android-dev"], bodyMarkdown: "@ios-dev @android-dev align on 28pt circles")
+            ]
+        )
+        let steps: [CascadeStep] = [
+            CascadeStep(
+                cascadeId: "cas-2",
+                stepIndex: 1,
+                type: .runCommand,
+                status: .done,
+                runCommand: RunCommandPayload(commandId: "c1", commandLine: "swift test", cwd: ".", exitCode: 0, durationMs: 65_000)
+            ),
+            CascadeStep(
+                cascadeId: "cas-2",
+                stepIndex: 2,
+                type: .swarmBoard,
+                status: .inProgress,
+                swarmBoard: board
+            )
+        ]
+
+        let snapshot = ConversationActivitySnapshot.build(steps: steps)
+        XCTAssertTrue(snapshot.hasTasks)
+        XCTAssertTrue(snapshot.hasSwarm)
+        XCTAssertTrue(snapshot.showsTabSwitcher)
+        XCTAssertEqual(snapshot.defaultTab, .swarm)
+        XCTAssertEqual(snapshot.waitingSwarmMemberCount, 1)
+        XCTAssertEqual(snapshot.tasks.first?.durationLabel, "1m 5s")
+        XCTAssertEqual(
+            ConversationActivitySnapshot.extractMentions(from: "@ios-dev @android-dev align"),
+            ["ios-dev", "android-dev"]
+        )
+    }
+
+    func testDeduplicatesOverviewTasksAndRespectsStopCapabilities() {
+        let steps: [CascadeStep] = [
+            CascadeStep(
+                cascadeId: "cas-3",
+                stepIndex: 1,
+                type: .subagentInvocation,
+                status: .inProgress,
+                subagent: SubagentPayload(subagentId: "sub-1", role: "Researcher", typeName: "research", status: .inProgress)
+            )
+        ]
+        let overview = ConversationOverviewSnapshot(
+            subagents: [
+                SubagentPayload(subagentId: "sub-1", role: "Researcher", typeName: "research", status: .inProgress)
+            ],
+            backgroundTasks: [
+                BackgroundTaskItem(id: "bg-1", title: "Watch CI", commandSummary: "gh run watch", status: .inProgress, elapsedLabel: "30s", canCancel: true)
+            ]
+        )
+
+        let gated = ConversationActivitySnapshot.build(
+            steps: steps,
+            overview: overview,
+            supportsStopSubagent: true,
+            supportsCancelBackgroundTask: false
+        )
+        XCTAssertEqual(gated.tasks.count, 2)
+        XCTAssertEqual(gated.tasks.first(where: { $0.id == "sub-sub-1" })?.canStop, true)
+        XCTAssertEqual(gated.tasks.first(where: { $0.id == "bg-bg-1" })?.canStop, false)
+    }
+}

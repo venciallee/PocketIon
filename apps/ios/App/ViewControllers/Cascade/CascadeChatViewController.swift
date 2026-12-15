@@ -2056,6 +2056,13 @@ public struct CascadeChatViewController: View {
                 }
                 .antigravityDuoToolbarVisibilityPriority(.automatic)
 
+                if activePendingDraft == nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        ChatHeaderActivityToolbarButton(store: store)
+                    }
+                    .antigravityDuoToolbarVisibilityPriority(.automatic)
+                }
+
                 if activePendingDraft == nil && !store.activeCascadeId.isEmpty {
                     #if ANTIGRAVITY_IOS27_SDK && os(iOS)
                     if #available(iOS 27.0, *) {
@@ -3085,32 +3092,40 @@ public struct CascadeChatViewController: View {
                     .accessibilityIdentifier("chat-diff-pill")
                 }
 
-                // `•••` Overflow Menu (aligned with Antigravity Browser titlebar-more-actions + Overview)
-                Menu {
-                    Button {
-                        // Defer sheet presentation past UIKit's UIMenu collapse animation on iOS 26
-                        // so presenting the modal never races with menu dismissal.
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(140))
-                            store.presentedSheet = .conversationOverview
+                // Top-Right Liquid Glass Capsule unifying Activity Ring + `•••` Overflow Menu
+                ChatHeaderActivityMenuCluster(
+                    store: store,
+                    hasPersistedConversation: hasPersistedConversation,
+                    showActivityRing: activePendingDraft == nil,
+                    menuContent: {
+                        Button {
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(140))
+                                store.presentedSheet = .conversationOverview
+                            }
+                        } label: {
+                            Label(lang.t("Conversation Overview", "对话概览"), systemImage: "sidebar.right")
                         }
-                    } label: {
-                        Label(lang.t("Conversation Overview", "对话概览"), systemImage: "sidebar.right")
-                    }
-                    .accessibilityIdentifier("chat-menu-overview")
+                        .accessibilityIdentifier("chat-menu-overview")
 
-                    if hasPersistedConversation {
-                        Divider()
-                        chatOverflowMenuActions
+                        if activePendingDraft == nil {
+                            Button {
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(140))
+                                    store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+                                }
+                            } label: {
+                                Label(lang.t("Background Tasks & Swarm", "后台任务与协作"), systemImage: "terminal")
+                            }
+                            .accessibilityIdentifier("chat-menu-activity")
+                        }
+
+                        if hasPersistedConversation {
+                            Divider()
+                            chatOverflowMenuActions
+                        }
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt)
-                }
-                .accessibilityLabel(lang.t("More options", "更多操作"))
-                .accessibilityIdentifier("btn-chat-more")
+                )
             }
         }
         .padding(.leading, 12)

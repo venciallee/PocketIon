@@ -253,6 +253,7 @@ import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
+import dev.antigravity.shared.model.ConversationActivitySnapshot
 import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
@@ -583,6 +584,7 @@ fun CascadeChatScreen(
     onOpenOverview: () -> Unit,
     onOpenSideQuestion: () -> Unit,
     onOpenSwarmBoard: () -> Unit,
+    onOpenActivityCenter: () -> Unit = {},
     onOpenVoiceMode: () -> Unit = {},
     onOpenCustomizations: () -> Unit = {},
     onOpenConversation: (String) -> Unit = {},
@@ -1763,6 +1765,29 @@ fun CascadeChatScreen(
                 val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
                 val isPinned = activeSummary?.isPinned == true
                 val isArchived = activeSummary?.isArchived == true
+                val headerActivitySnapshot = remember(
+                    activePendingDraft,
+                    chatState.activeSteps,
+                    orchState.overview,
+                    orchState.swarmBoard,
+                ) {
+                    if (activePendingDraft != null) {
+                        ConversationActivitySnapshot.empty
+                    } else {
+                        ConversationActivitySnapshot.build(
+                            steps = chatState.activeSteps,
+                            overview = orchState.overview,
+                            fallbackSwarmBoard = orchState.swarmBoard,
+                        )
+                    }
+                }
+
+                if (headerActivitySnapshot.hasAnyActivity) {
+                    ChatHeaderActivityCapsuleButton(
+                        snapshot = headerActivitySnapshot,
+                        onClick = onOpenActivityCenter,
+                    )
+                }
 
                 Box {
                     IconButton(
@@ -1809,6 +1834,30 @@ fun CascadeChatScreen(
                             },
                             modifier = Modifier.testTag("chat-menu-overview"),
                         )
+
+                        if (activePendingDraft == null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr("Background Tasks & Swarm", "后台任务与协作"),
+                                        color = colors.inkReading,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Terminal,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    isHeaderMoreMenuExpanded = false
+                                    onOpenActivityCenter()
+                                },
+                                modifier = Modifier.testTag("chat-menu-activity"),
+                            )
+                        }
 
                         if (hasPersistedConversation) {
                             HorizontalDivider(color = colors.subtleDivider)
