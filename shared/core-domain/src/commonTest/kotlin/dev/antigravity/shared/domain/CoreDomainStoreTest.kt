@@ -2813,6 +2813,11 @@ class CoreDomainStoreTest {
             )
             val summaryAfterErr = coordinator.syncState.value.summaries.firstOrNull { it.cascadeId == cid }
             assertEquals(CortexStepStatus.ERROR, summaryAfterErr?.status)
+            assertEquals(
+                0,
+                coordinator.connectionStore.activeClient()?.streamingPoolResetCount,
+                "Watchdog recovery on a stream that already received frames must NOT tear down the shared streaming pool",
+            )
 
             // Tapping Retry on the error turn re-sends the failed user prompt and restarts the live stream cleanly
             val streamCountBeforeRetry = streamOpenCount

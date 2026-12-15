@@ -267,6 +267,8 @@ public class AntigravityKmpRpcClient(
             "GetUnleashData",
             "JetboxReadUserConfig",
             "GetPermissionSettings",
+            "ListProjects",
+            "ReadProject",
         )
         private val TRAJECTORY_READ_METHODS: Set<String> = setOf(
             "GetCascadeTrajectorySteps",
@@ -969,6 +971,7 @@ public class AntigravityKmpRpcClient(
     private val cachedLocalProjectsByHostAndId: LinkedHashMap<String, CachedLocalProjectInfo> = linkedMapOf()
     private val observedLocalProjectUpdatedMsByHostAndUri: LinkedHashMap<String, Long> = linkedMapOf()
     private val lastLocalProjectFetchMsByHost: LinkedHashMap<String, Long> = linkedMapOf()
+    private val lastLocalProjectBudgetAttemptMsByHost: LinkedHashMap<String, Long> = linkedMapOf()
     private var lastLocalProjectFetchMs: Long = 0L
 
     public fun shouldFallbackCloudToDesktopRelay(): Boolean {
@@ -4309,11 +4312,12 @@ public class AntigravityKmpRpcClient(
             }
             val isInstanceUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
             val isTransportTimeout = isTransportTimeoutError(e)
+            val isTightBudgetTimeout = isTransportTimeout && perCallTimeoutMs != null && perCallTimeoutMs < 5_000L
             val isNonCriticalMetadataRpc = method in NON_CRITICAL_METADATA_RPC_METHODS
             val isTransientRelayTransportError = isTransportTimeout ||
                 e !is AntigravityRpcError ||
                 (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
-            if (isTransientRelayTransportError && !isNonCriticalMetadataRpc) {
+            if (isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isTightBudgetTimeout) {
                 recordCoreRelayTransportFailure()
             }
             if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
@@ -4322,11 +4326,12 @@ public class AntigravityKmpRpcClient(
                 !ignoreCachedOfflineStatus &&
                 !isHeavyInteractiveWrite &&
                 !isNonCriticalMetadataRpc &&
+                !isTightBudgetTimeout &&
                 method !in TRAJECTORY_READ_METHODS
             ) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtMsByUuid`
                 // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads
-                // timing out over VPN poison overall Desktop host liveness.
+                // or sub-5s tight budget caps timing out over VPN poison overall Desktop host liveness.
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = false)
             }
             if (!isNonCriticalMetadataRpc) {
@@ -4336,7 +4341,7 @@ public class AntigravityKmpRpcClient(
                     "ProxyCommand fail method=$method target=${initialTargetUuid.take(8)} err=$errTag t=${currentTimeMillis() - callStartMs}ms"
                 )
             }
-            if (isTransportTimeout && !isNonCriticalMetadataRpc) {
+            if (isTransportTimeout && !isNonCriticalMetadataRpc && !isTightBudgetTimeout) {
                 resetTransportConnectionPool(
                     reason = "proxy_timeout_$method",
                     force = false,
@@ -9048,6 +9053,7 @@ public class AntigravityKmpRpcClient(
             }
             val tailWindow = when {
                 channel != RemoteConnectionChannel.CLOUD_RELAY -> 48
+                preferTailOnly && existingStepsCount == 0 && knownStepCount >= 300 -> 24
                 preferTailOnly -> 48
                 else -> 24
             }
@@ -9263,6 +9269,9 @@ public class AntigravityKmpRpcClient(
                 }
 
                 var loadTrajectoryConfirmedNotFound = false
+                var loadTrajectoryServerFailed = false
+                val priorErrorWasNotFound = tailHitTrajectoryNotFound ||
+                    (lastError != null && ProtocolCompatibilityEngine.isTrajectoryNotFoundError(lastError!!))
                 if (shouldWakeAndRetryProto && !isBinaryProtobufStepsUnsupported(targetUuid)) {
                     didAttemptWake = true
                     try {
@@ -9275,10 +9284,15 @@ public class AntigravityKmpRpcClient(
                         if (ProtocolCompatibilityEngine.isTrajectoryNotFoundError(e)) {
                             loadTrajectoryConfirmedNotFound = true
                             lastError = e
+                        } else if (priorErrorWasNotFound && e is AntigravityRpcError.HttpError && e.statusCode >= 500) {
+                            // Desktop explicitly returned HTTP 5xx trying to load a trajectory that
+                            // just returned 404 not_found; skip redundant immediate proto/stream retries.
+                            loadTrajectoryServerFailed = true
+                            lastError = e
                         }
-                        // Best-effort wake; skip redundant proto retry when LoadTrajectory confirmed 404.
+                        // Best-effort wake; skip redundant proto retry when LoadTrajectory confirmed 404/5xx.
                     }
-                    if (!loadTrajectoryConfirmedNotFound) {
+                    if (!loadTrajectoryConfirmedNotFound && !loadTrajectoryServerFailed) {
                         val useTailAfterWake = shouldAttemptTailFirst &&
                             preferTailOnly &&
                             channel == RemoteConnectionChannel.CLOUD_RELAY &&
@@ -9418,11 +9432,11 @@ public class AntigravityKmpRpcClient(
                 // so multi-window peer failover or bare-UUID Direct Cloud recovery runs without burning ~4.5s.
                 val confirmedNotFoundErr = lastError
                 if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                    loadTrajectoryConfirmedNotFound &&
+                    (loadTrajectoryConfirmedNotFound || loadTrajectoryServerFailed) &&
                     cachedTailSteps.isEmpty() &&
                     !isBinaryProtobufStepsUnsupported(targetUuid) &&
                     confirmedNotFoundErr != null &&
-                    ProtocolCompatibilityEngine.isTrajectoryNotFoundError(confirmedNotFoundErr)
+                    (loadTrajectoryServerFailed || ProtocolCompatibilityEngine.isTrajectoryNotFoundError(confirmedNotFoundErr))
                 ) {
                     throw confirmedNotFoundErr
                 }
@@ -15449,6 +15463,7 @@ public class AntigravityKmpRpcClient(
                 k.startsWith("$hostKey|") && v == projectId
             }
             lastLocalProjectFetchMsByHost.remove(hostKey)
+            lastLocalProjectBudgetAttemptMsByHost.remove(hostKey)
         }
     }
 
@@ -15495,17 +15510,26 @@ public class AntigravityKmpRpcClient(
             val listUnsupported = profile != null && profile.isMethodKnownUnsupported("ListProjects")
             val lastHostFetch = lastLocalProjectFetchMsByHost[hostKey] ?: 0L
             val hostFresh = !forceRefresh && lastHostFetch > 0L && (nowMs - lastHostFetch) < 30_000L
+            val lastBudgetAttempt = lastLocalProjectBudgetAttemptMsByHost[hostKey] ?: 0L
+            val budgetCooldownActive = !forceRefresh &&
+                totalBudgetMs != null &&
+                lastBudgetAttempt > 0L &&
+                (nowMs - lastBudgetAttempt) < 20_000L
             val legacyFresh = !forceRefresh &&
                 instanceUuidOverride == null &&
                 lastLocalProjectFetchMs > 0L &&
                 (nowMs - lastLocalProjectFetchMs) < 30_000L &&
                 cachedLocalProjectNameById.isNotEmpty()
-            listUnsupported || hostFresh || (legacyFresh && lastHostFetch > 0L)
+            listUnsupported || hostFresh || budgetCooldownActive || (legacyFresh && lastHostFetch > 0L)
         }
         if (shouldSkip) return
+        if (totalBudgetMs != null) {
+            stateMutex.withLock { lastLocalProjectBudgetAttemptMsByHost[hostKey] = nowMs }
+        }
+        val minRemainingForBudgetCallMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 1_500L else 500L
         val listTimeoutMs = if (deadlineMs != null) {
             val rem = deadlineMs - currentTimeMillis()
-            if (rem <= 150L) return
+            if (rem < minRemainingForBudgetCallMs) return
             minOf(perCallTimeoutMs, rem)
         } else {
             perCallTimeoutMs
@@ -15555,7 +15579,7 @@ public class AntigravityKmpRpcClient(
         for (batch in ids.chunked(4)) {
             val batchCallTimeoutMs = if (deadlineMs != null) {
                 val rem = deadlineMs - currentTimeMillis()
-                if (rem <= 150L) {
+                if (rem < minRemainingForBudgetCallMs) {
                     completedAllBatches = false
                     break
                 }

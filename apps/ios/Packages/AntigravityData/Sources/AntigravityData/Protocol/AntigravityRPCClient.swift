@@ -1090,7 +1090,9 @@ public actor AntigravityRPCClient {
         "GetCommandModelConfigs",
         "GetUnleashData",
         "JetboxReadUserConfig",
-        "GetPermissionSettings"
+        "GetPermissionSettings",
+        "ListProjects",
+        "ReadProject"
     ]
 
     public init(
@@ -2327,6 +2329,7 @@ public actor AntigravityRPCClient {
                 "GetCascadeTrajectorySteps", "GetCascadeTrajectory", "GetUserStatus",
                 "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
                 "GetAvailableModels", "GetAllCustomAgentConfigs",
+                "ListProjects", "ReadProject",
             ].contains(method)
         if isMutatingWrite {
             invalidateReadMicroCache(targetUuid: initialTargetUuid)
@@ -2662,8 +2665,9 @@ public actor AntigravityRPCClient {
                 }
                 return false
             }()
+            let isTightBudgetTimeout = isTransportTimeout && (timeoutInterval ?? 0) > 0 && (timeoutInterval ?? 0) < 5.0
             let isNonCriticalMetadataRpc = Self.nonCriticalMetadataRpcMethods.contains(method)
-            if isTransientRelayTransportError && !isNonCriticalMetadataRpc {
+            if isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isTightBudgetTimeout {
                 self.recordCoreRelayTransportFailure()
             }
             if isInstanceUnregistered && !ignoreCachedOfflineStatus {
@@ -2672,10 +2676,11 @@ public actor AntigravityRPCClient {
                 && !ignoreCachedOfflineStatus
                 && !isHeavyInteractiveWrite
                 && !isNonCriticalMetadataRpc
+                && !isTightBudgetTimeout
                 && !Self.trajectoryReadMethods.contains(method) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtByUuid`
                 // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads
-                // timing out over VPN poison overall Desktop host liveness.
+                // or sub-5s tight budget caps timing out over VPN poison overall Desktop host liveness.
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: false)
             }
             if !isNonCriticalMetadataRpc {
@@ -2688,7 +2693,7 @@ public actor AntigravityRPCClient {
                 let elapsedMs = Int(Date().timeIntervalSince(callStartedAt) * 1000)
                 Self.logStepSyncDiagnostic("ProxyCommand fail method=\(method) target=\(String(initialTargetUuid.prefix(8))) err=\(errTag) t=\(elapsedMs)ms")
             }
-            if isTransportTimeout && !isNonCriticalMetadataRpc {
+            if isTransportTimeout && !isNonCriticalMetadataRpc && !isTightBudgetTimeout {
                 self.resetTransportConnectionPool(
                     reason: "proxy_timeout_\(method)",
                     force: false,

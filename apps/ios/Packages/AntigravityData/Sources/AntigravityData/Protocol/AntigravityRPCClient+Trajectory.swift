@@ -3069,7 +3069,11 @@ extension AntigravityRPCClient {
             var tailHitTimeout = false
 
             let tailMinSteps = (channel == .cloudRelay) ? (preferTailOnly ? 60 : 50) : 80
-            let tailWindow = (channel == .cloudRelay) ? (preferTailOnly ? 48 : 32) : 48
+            let tailWindow: Int = {
+                if channel != .cloudRelay { return 48 }
+                if preferTailOnly && existingStepsCount == 0 && knownStepCount >= 300 { return 24 }
+                return preferTailOnly ? 48 : 32
+            }()
             let maxIncrementalGap = (channel == .cloudRelay) ? 80 : 250
             let hasLargeStaleCacheGap = existingStepsCount > 0
                 && knownStepCount >= tailMinSteps
@@ -3286,6 +3290,9 @@ extension AntigravityRPCClient {
                 }
 
                 var loadTrajectoryConfirmedNotFound = false
+                var loadTrajectoryServerFailed = false
+                let priorErrorWasNotFound = tailHitTrajectoryNotFound
+                    || (lastError != nil && ProtocolCompatibilityEngine.isTrajectoryNotFoundError(lastError!))
                 if shouldWakeAndRetryProto && !isBinaryProtobufStepsUnsupported(for: targetUuid) {
                     didAttemptWake = true
                     do {
@@ -3298,10 +3305,15 @@ extension AntigravityRPCClient {
                         if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
                             loadTrajectoryConfirmedNotFound = true
                             lastError = error
+                        } else if priorErrorWasNotFound,
+                                  case let AntigravityRPCError.httpError(code, _) = error,
+                                  code >= 500 {
+                            loadTrajectoryServerFailed = true
+                            lastError = error
                         }
-                        // Best-effort wake; skip redundant proto retry when LoadTrajectory confirmed 404.
+                        // Best-effort wake; skip redundant proto retry when LoadTrajectory confirmed 404/5xx.
                     }
-                    if !loadTrajectoryConfirmedNotFound {
+                    if !loadTrajectoryConfirmedNotFound && !loadTrajectoryServerFailed {
                         let useTailAfterWake = shouldAttemptTailFirst
                             && preferTailOnly
                             && channel == .cloudRelay
@@ -3447,11 +3459,11 @@ extension AntigravityRPCClient {
                 // Fail fast immediately (skipping 3.5s `StreamAgentStateUpdates` timeout and `Path2(json)` 404)
                 // so multi-window peer failover or bare-UUID Direct Cloud recovery runs without burning ~4.5s.
                 if channel == .cloudRelay,
-                   loadTrajectoryConfirmedNotFound,
+                   (loadTrajectoryConfirmedNotFound || loadTrajectoryServerFailed),
                    cachedTailSteps.isEmpty,
                    !isBinaryProtobufStepsUnsupported(for: targetUuid),
                    let notFoundErr = lastError,
-                   ProtocolCompatibilityEngine.isTrajectoryNotFoundError(notFoundErr) {
+                   (loadTrajectoryServerFailed || ProtocolCompatibilityEngine.isTrajectoryNotFoundError(notFoundErr)) {
                     throw notFoundErr
                 }
             }

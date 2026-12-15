@@ -7717,14 +7717,14 @@ class AdaptiveTrajectorySyncTest {
                                         requestedOffsets.add(offset)
                                         Triple(failAllProtoWith504, fail48TailWith504, growingUserInputMode)
                                     }
-                                    if (failAll || (fail48 && offset == 1652)) {
+                                    if (failAll || (fail48 && offset == 1676)) {
                                         respond(
                                             content = """[4,"deadline_exceeded: timed out"]""",
                                             status = HttpStatusCode.GatewayTimeout,
                                             headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
                                         )
                                     } else if (growUser) {
-                                        // Desktop grew from 1700 -> 1760; step 1652 happens to be USER_INPUT.
+                                        // Desktop grew from 1700 -> 1760; step 1676 happens to be USER_INPUT.
                                         val sliceBytes = buildRangeBytes(offset until 1760, firstAsUserInput = true)
                                         val b64Resp = sliceBytes.toByteString().base64()
                                         respond(
@@ -7769,7 +7769,7 @@ class AdaptiveTrajectorySyncTest {
             )
             client.listRelayInstances()
 
-            // 1. 48-step tail (offset 1652) times out -> must immediately shrink to 16-step tail (offset 1684)
+            // 1. 24-step long-chat tail (offset 1676) times out -> must immediately shrink to 16-step tail (offset 1684)
             //    and return 16 steps without hitting stepOffset=0 or Path 2 JSON.
             val compactSteps = client.fetchAllTrajectorySteps(
                 cascadeId = "cas-giant-1700",
@@ -7781,11 +7781,11 @@ class AdaptiveTrajectorySyncTest {
             assertEquals(16, compactSteps.size)
             assertEquals(1684, compactSteps.first().stepIndex)
             assertEquals(1699, compactSteps.last().stepIndex)
-            assertEquals(listOf(1652, 1684), mutex.withLock { requestedOffsets.toList() })
+            assertEquals(listOf(1676, 1684), mutex.withLock { requestedOffsets.toList() })
             assertEquals(0, mutex.withLock { jsonFallbackCalls })
 
-            // 2. Growing chat (1700 -> 1760) where tailOffset 1652 lands on USER_INPUT must NOT falsely mark
-            //    stepOffsetIgnoredHosts or re-index steps to 0..107.
+            // 2. Growing chat (1700 -> 1760) where tailOffset 1676 lands on USER_INPUT must NOT falsely mark
+            //    stepOffsetIgnoredHosts or re-index steps to 0..83.
             mutex.withLock {
                 requestedOffsets.clear()
                 fail48TailWith504 = false
@@ -7798,8 +7798,8 @@ class AdaptiveTrajectorySyncTest {
                 instanceUuidOverride = instanceUuid,
                 preferTailOnly = true,
             )
-            assertEquals(108, grownSteps.size)
-            assertEquals(1652, grownSteps.first().stepIndex, "Must preserve offset 1652 when growing chat lands on USER_INPUT")
+            assertEquals(84, grownSteps.size)
+            assertEquals(1676, grownSteps.first().stepIndex, "Must preserve offset 1676 when growing chat lands on USER_INPUT")
             assertEquals(1759, grownSteps.last().stepIndex)
 
             // Verify host was NOT poisoned: next chat still starts with tailOffset > 0.
@@ -7814,9 +7814,9 @@ class AdaptiveTrajectorySyncTest {
                 instanceUuidOverride = instanceUuid,
                 preferTailOnly = true,
             )
-            assertEquals(48, followUpSteps.size)
-            assertEquals(1652, followUpSteps.first().stepIndex)
-            assertEquals(listOf(1652), mutex.withLock { requestedOffsets.toList() })
+            assertEquals(24, followUpSteps.size)
+            assertEquals(1676, followUpSteps.first().stepIndex)
+            assertEquals(listOf(1676), mutex.withLock { requestedOffsets.toList() })
 
             // 3. When BOTH 48-step and 16-step Binary Protobuf tails time out, must fail fast without
             //    burning 30-40s on Path 2 JSON (`GetCascadeTrajectorySteps`/`GetCascadeTrajectory`).
@@ -7944,6 +7944,131 @@ class AdaptiveTrajectorySyncTest {
                 trace.any { it.contains("interactive-write bypass") && it.contains("HandleCascadeUserInteraction") },
                 "Protocol diagnostic trace must record interactive-write bypass for Copy Diagnostics: $trace",
             )
+        }
+    }
+
+    @Test
+    fun testListProjectsAndReadProjectTimeoutsNeverMarkHostDeadOrResetPoolAndLoad500SkipsRedundantRetries() = runTest {
+        withContext(Dispatchers.Default) {
+            val instanceUuid = "a1b2c3d4-0001-4000-8000-0000000000a1-v2"
+            val mutex = Mutex()
+            var stepCalls = 0
+            var loadCalls = 0
+            var streamCalls = 0
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$instanceUuid","demo-mac",1,null,null,null,"2.36.0"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> {
+                        mutex.withLock { streamCalls += 1 }
+                        respond(
+                            content = """[5,"not_found"]""",
+                            status = HttpStatusCode.NotFound,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = Json.parseToJsonElement(bodyText) as kotlinx.serialization.json.JsonArray
+                        val rpcPath = (arr[1] as JsonPrimitive).content
+                        when (rpcPath.substringAfterLast('/')) {
+                            "ListProjects", "ReadProject" -> respond(
+                                content = """[4,"deadline_exceeded: timed out"]""",
+                                status = HttpStatusCode.GatewayTimeout,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            "GetCascadeTrajectorySteps" -> {
+                                mutex.withLock { stepCalls += 1 }
+                                respond(
+                                    content = """[5,"not_found: trajectory missing"]""",
+                                    status = HttpStatusCode.NotFound,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "LoadTrajectory" -> {
+                                mutex.withLock { loadCalls += 1 }
+                                respond(
+                                    content = """[13,"internal: failed to load trajectory"]""",
+                                    status = HttpStatusCode.InternalServerError,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            else -> respond(
+                                content = encodeJspbProxyResponse("""{"workspaceInfos":[]}"""),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = instanceUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$instanceUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = instanceUuid,
+                relayApiKey = "AI" + "zaSyPROJTIMEOUT000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.resolveCloudRelayInstance()
+
+            // 1. Multiple ListProjects / ReadProject 504 timeouts must NEVER reset the HTTP/2 pool,
+            //    open metadata shedding, or mark the online host dead.
+            repeat(3) {
+                runCatching {
+                    client.callUnaryJson(
+                        method = "ListProjects",
+                        body = JsonObject(emptyMap()),
+                        instanceUuidOverride = instanceUuid,
+                        perCallTimeoutMs = 2_500L,
+                    )
+                }
+                runCatching {
+                    client.callUnaryJson(
+                        method = "ReadProject",
+                        body = buildJsonObject { put("id", "proj-1") },
+                        instanceUuidOverride = instanceUuid,
+                        perCallTimeoutMs = 300L,
+                    )
+                }
+            }
+            assertEquals(0, client.transportPoolResetCount, "ListProjects/ReadProject 504 must never reset unary pool")
+            assertFalse(client.isMetadataSheddingActive(), "ListProjects/ReadProject 504 must never trip metadata shedding")
+            assertTrue(
+                client.recentProtocolDiagnosticsSnapshot().none { it.contains("RelayHealth markDead") },
+                "ListProjects/ReadProject 504 must never mark online host dead",
+            )
+
+            // 2. When GetCascadeTrajectorySteps hits 404 and LoadTrajectory fails with HTTP 500,
+            //    must short-circuit without firing redundant GetCascadeTrajectorySteps or StreamAgentStateUpdates.
+            var fetchErr: Throwable? = null
+            try {
+                client.fetchAllTrajectorySteps(
+                    cascadeId = "cas-broken-load-500",
+                    knownStepCount = 12,
+                    isCloud = false,
+                    instanceUuidOverride = instanceUuid,
+                    preferTailOnly = true,
+                )
+            } catch (e: Throwable) {
+                fetchErr = e
+            }
+            assertNotNull(fetchErr, "Must propagate LoadTrajectory 500 failure cleanly")
+            assertEquals(1, mutex.withLock { stepCalls }, "Must not repeat doomed GetCascadeTrajectorySteps after LoadTrajectory 500")
+            assertEquals(1, mutex.withLock { loadCalls })
+            assertEquals(0, mutex.withLock { streamCalls }, "Must not open doomed StreamAgentStateUpdates after LoadTrajectory 500")
         }
     }
 }

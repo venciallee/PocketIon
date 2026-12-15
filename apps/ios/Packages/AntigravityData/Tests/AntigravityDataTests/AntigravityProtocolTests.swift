@@ -10035,7 +10035,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                     }
                     let offset = decodeOffset(from: rawReq)
                     let flags = recorder.recordOffset(offset)
-                    if flags.failAll || (flags.fail48 && offset == 1652) {
+                    if flags.failAll || (flags.fail48 && offset == 1676) {
                         return makeResp(504, "application/json+protobuf", #"[4,"deadline_exceeded: timed out"]"#)
                     }
                     let total = flags.growUser ? 1760 : 1700
@@ -10067,7 +10067,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         )
         _ = try await client.listRelayInstances()
 
-        // 1. 48-step tail (1652) times out -> immediately shrinks to 16-step tail (1684)
+        // 1. 24-step long-chat tail (1676) times out -> immediately shrinks to 16-step tail (1684)
         let compactSteps = try await client.fetchAllTrajectorySteps(
             cascadeId: "cas-swift-giant-1700",
             knownStepCount: 1700,
@@ -10079,10 +10079,10 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(compactSteps.count, 16)
         XCTAssertEqual(compactSteps.first?.stepIndex, 1684)
         XCTAssertEqual(compactSteps.last?.stepIndex, 1699)
-        XCTAssertEqual(stats1.offsets, [1652, 1684])
+        XCTAssertEqual(stats1.offsets, [1676, 1684])
         XCTAssertEqual(stats1.jsonFallbacks, 0)
 
-        // 2. Growing chat (1700 -> 1760) where tailOffset 1652 lands on USER_INPUT must NOT poison stepOffsetIgnoredHosts
+        // 2. Growing chat (1700 -> 1760) where tailOffset 1676 lands on USER_INPUT must NOT poison stepOffsetIgnoredHosts
         recorder.configure(failAll: false, fail48: false, growUser: true)
         let grownSteps = try await client.fetchAllTrajectorySteps(
             cascadeId: "cas-swift-giant-growing",
@@ -10091,8 +10091,8 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             instanceUuidOverride: instanceUuid,
             preferTailOnly: true
         )
-        XCTAssertEqual(grownSteps.count, 108)
-        XCTAssertEqual(grownSteps.first?.stepIndex, 1652)
+        XCTAssertEqual(grownSteps.count, 84)
+        XCTAssertEqual(grownSteps.first?.stepIndex, 1676)
         XCTAssertEqual(grownSteps.last?.stepIndex, 1759)
 
         recorder.configure(failAll: false, fail48: false, growUser: false)
@@ -10103,9 +10103,9 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             instanceUuidOverride: instanceUuid,
             preferTailOnly: true
         )
-        XCTAssertEqual(followUpSteps.count, 48)
-        XCTAssertEqual(followUpSteps.first?.stepIndex, 1652)
-        XCTAssertEqual(recorder.snapshot().offsets, [1652])
+        XCTAssertEqual(followUpSteps.count, 24)
+        XCTAssertEqual(followUpSteps.first?.stepIndex, 1676)
+        XCTAssertEqual(recorder.snapshot().offsets, [1676])
 
         // 3. When both 48-step and 16-step Binary Protobuf tails time out, must skip doomed Path 2 JSON
         recorder.configure(failAll: true, fail48: true, growUser: false)
@@ -10238,6 +10238,126 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             trace.contains(where: { $0.contains("interactive-write bypass") && $0.contains("HandleCascadeUserInteraction") }),
             "Swift protocol diagnostic trace must capture interactive-write bypass: \(trace)"
         )
+    }
+
+    func testSwiftProjectMetadata504NeverResetsPoolOrMarksDeadAndLoad500ShortCircuits() async throws {
+        let instanceUuid = "a1b2c3d4-0001-4000-8000-0000000000a2-v2"
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var stepCalls = 0
+            var loadCalls = 0
+            var streamCalls = 0
+
+            func incStep() { lock.lock(); stepCalls += 1; lock.unlock() }
+            func incLoad() { lock.lock(); loadCalls += 1; lock.unlock() }
+            func incStream() { lock.lock(); streamCalls += 1; lock.unlock() }
+            func snapshot() -> (steps: Int, loads: Int, streams: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (stepCalls, loadCalls, streamCalls)
+            }
+        }
+        let recorder = Recorder()
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let path = url.path
+            let makeResp: (Int, String, String) -> (HTTPURLResponse, Data) = { code, contentType, body in
+                let resp = HTTPURLResponse(
+                    url: url,
+                    statusCode: code,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": contentType]
+                )!
+                return (resp, Data(body.utf8))
+            }
+            if path.hasSuffix("/ListInstances") {
+                return makeResp(200, "application/json+protobuf", #"[[["\#(instanceUuid)","demo-mac",1,null,null,null,"2.36.0"]]]"#)
+            }
+            if path.hasSuffix("/StreamProxyCommand") {
+                recorder.incStream()
+                return makeResp(404, "application/json+protobuf", #"[5,"not_found"]"#)
+            }
+            if path.hasSuffix("/ProxyCommand") {
+                let body = HostIsolationMockRelayURLProtocol.readBody(from: request)
+                let arr = (try? JSONSerialization.jsonObject(with: body)) as? [Any]
+                let rpcPath = (arr?.count ?? 0) > 1 ? (arr?[1] as? String ?? "") : ""
+                if rpcPath.hasSuffix("/ListProjects") || rpcPath.hasSuffix("/ReadProject") {
+                    return makeResp(504, "application/json+protobuf", #"[4,"deadline_exceeded: timed out"]"#)
+                }
+                if rpcPath.hasSuffix("/GetCascadeTrajectorySteps") {
+                    recorder.incStep()
+                    return makeResp(404, "application/json+protobuf", #"[5,"not_found: trajectory missing"]"#)
+                }
+                if rpcPath.hasSuffix("/LoadTrajectory") {
+                    recorder.incLoad()
+                    return makeResp(500, "application/json+protobuf", #"[13,"internal: failed to load trajectory"]"#)
+                }
+            }
+            let okB64 = Data(#"{"workspaceInfos":[]}"#.utf8).base64EncodedString()
+            return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+        }
+        defer { HostIsolationMockRelayURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: instanceUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(instanceUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: instanceUuid,
+            relayApiKey: "AI" + "zaSySWIFTPROJ5040000000000000000000",
+            urlSession: session
+        )
+        _ = try await client.resolveCloudRelayInstance(preferredIdentifier: "demo-mac")
+
+        // 1. Tight-budget ListProjects / ReadProject 504 timeouts must never reset the pool or mark host dead.
+        for _ in 0..<3 {
+            _ = try? await client.callUnaryJSON(
+                method: "ListProjects",
+                body: [:],
+                instanceUuidOverride: instanceUuid,
+                timeoutInterval: 2.5
+            )
+            _ = try? await client.callUnaryJSON(
+                method: "ReadProject",
+                body: ["id": .string("proj-1")],
+                instanceUuidOverride: instanceUuid,
+                timeoutInterval: 0.3
+            )
+        }
+        let resets = await client.transportPoolResetCount
+        let shedding = await client.isMetadataSheddingActive()
+        let reachable = await client.selectReachableRelayUuid(preferred: instanceUuid, allowCrossHostFailover: false)
+        XCTAssertEqual(resets, 0, "ListProjects/ReadProject 504 must never reset unary pool")
+        XCTAssertFalse(shedding, "ListProjects/ReadProject 504 must never trip metadata shedding")
+        XCTAssertEqual(reachable, instanceUuid, "Online host must remain reachable after project metadata 504s")
+
+        // 2. LoadTrajectory 500 after GetCascadeTrajectorySteps 404 must short-circuit redundant retries.
+        do {
+            _ = try await client.fetchAllTrajectorySteps(
+                cascadeId: "cas-swift-load-500",
+                knownStepCount: 12,
+                isCloud: false,
+                instanceUuidOverride: instanceUuid,
+                preferTailOnly: true
+            )
+            XCTFail("Expected LoadTrajectory 500 to propagate")
+        } catch {
+            // Expected
+        }
+        let stats = recorder.snapshot()
+        XCTAssertEqual(stats.steps, 1, "Must not repeat doomed GetCascadeTrajectorySteps after LoadTrajectory 500")
+        XCTAssertEqual(stats.loads, 1)
+        XCTAssertEqual(stats.streams, 0, "Must not open doomed StreamAgentStateUpdates after LoadTrajectory 500")
     }
 }
 

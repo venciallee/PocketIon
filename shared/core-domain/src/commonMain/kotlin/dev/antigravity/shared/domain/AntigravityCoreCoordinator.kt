@@ -2450,7 +2450,7 @@ public class AntigravityCoreCoordinator(
                         var streamUnsupported = false
                         val monitor = LiveStreamAttemptMonitor(attemptStartedMs = currentTimeMillis())
                         val activeStallPollMs = liveStreamActiveStallPollMsOverride ?: run {
-                            val base = if (isRelay) 3_500L else 2_500L
+                            val base = if (isRelay) 8_000L else 2_500L
                             if (isLowPower) (base * 3L) / 2L else base
                         }
                         val idleCatchUpPollMs = liveStreamIdleCatchUpPollMsOverride ?: run {
@@ -2617,7 +2617,7 @@ public class AntigravityCoreCoordinator(
                                         val stallThresholdMs = if (activelyRunning) activeStallPollMs else idleCatchUpPollMs
                                         val nowMs = currentTimeMillis()
                                         if ((nowMs - monitor.lastMeaningfulUpdateMs) >= stallThresholdMs) {
-                                            val beforeSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                                            val catchUpStartedMs = currentTimeMillis()
                                             val latestKnownCount = conversationSyncStore.state.value.summaries
                                                 .firstOrNull { it.cascadeId == cascadeId }?.stepCount ?: 0
                                             val caughtUp = try {
@@ -2637,10 +2637,24 @@ public class AntigravityCoreCoordinator(
                                             } catch (_: Throwable) {
                                                 null
                                             }
-                                            val changed = !caughtUp.isNullOrEmpty() && caughtUp != beforeSteps
+                                            // If the live stream itself delivered meaningful updates while
+                                            // performLiveTailCatchUp was in flight over VPN, the stream is
+                                            // alive — never kill it as stale.
+                                            val streamDeliveredDuringCatchUp = monitor.lastMeaningfulUpdateMs > catchUpStartedMs
+                                            val latestStepsNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                                            val currentExtent = CascadeStep.coveredStepExtent(latestStepsNow)
+                                            val caughtUpExtent = caughtUp?.let { CascadeStep.coveredStepExtent(it) } ?: 0
+                                            val currentTerminal = CascadeStep.latestTurnTerminalStatus(latestStepsNow)
+                                            val caughtUpTerminal = caughtUp?.let { CascadeStep.latestTurnTerminalStatus(it) }
+                                            val newlyReachedTerminal = caughtUpTerminal != null && currentTerminal == null
+                                            val tailProgressed = !caughtUp.isNullOrEmpty() && (
+                                                caughtUpExtent > currentExtent ||
+                                                    newlyReachedTerminal ||
+                                                    (caughtUp.size >= latestStepsNow.size && caughtUp.lastOrNull() != latestStepsNow.lastOrNull())
+                                                )
                                             val reachedTerminal = !caughtUp.isNullOrEmpty() &&
                                                 CascadeStep.hasTerminalTurnOutcome(caughtUp)
-                                            if (changed || (activelyRunning && reachedTerminal)) {
+                                            if (!streamDeliveredDuringCatchUp && (tailProgressed || (activelyRunning && reachedTerminal))) {
                                                 val resolvedSteps = caughtUp!!
                                                 val derivedRun = derivedTerminalRunStatus(resolvedSteps)
                                                 chatStore.applyLiveSteps(cascadeId, resolvedSteps)
@@ -2698,17 +2712,21 @@ public class AntigravityCoreCoordinator(
                             if (!isActive) break
                             val isStillRunning = isConversationActivelyRunning(cascadeId)
                             if (monitor.watchdogTriggeredReconnect) {
-                                // Evict the stalled streaming HTTP/2 socket before reopening so a half-open
-                                // VPN/CG-NAT connection does not immediately stall the next stream attempt too.
-                                try {
-                                    client.resetTransportConnectionPool(
-                                        reason = "live_stream_stall",
-                                        force = false,
-                                        includeStreaming = true,
-                                    )
-                                } catch (cancelErr: CancellationException) {
-                                    throw cancelErr
-                                } catch (_: Throwable) {
+                                // Only reset the shared streaming HTTP/2 pool when the socket never
+                                // delivered a single frame (genuine half-open VPN/CG-NAT socket).
+                                // When this stream already received frames, reopening StreamAgentStateUpdates
+                                // directly avoids tearing down the healthy JetboxSubscribeToSummaries push stream.
+                                if (!monitor.receivedAnyFrame) {
+                                    try {
+                                        client.resetTransportConnectionPool(
+                                            reason = "live_stream_stall",
+                                            force = false,
+                                            includeStreaming = true,
+                                        )
+                                    } catch (cancelErr: CancellationException) {
+                                        throw cancelErr
+                                    } catch (_: Throwable) {
+                                    }
                                 }
                                 if (monitor.watchdogRecoveredSteps) {
                                     consecutiveStreamFailures = 0
