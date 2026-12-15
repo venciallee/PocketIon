@@ -35,18 +35,11 @@ public struct QueuedMessagesSheetView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Sheet Header
-            ZStack {
-                Text(
-                    items.count == 1
-                        ? lang.t("Queued Message", "排队消息")
-                        : lang.t("Queued (\(items.count))", "排队消息 (\(items.count))")
-                )
-                    .font(.system(size: 17.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-
-                HStack {
-                    if items.count >= 2 {
+            PocketIonSheetHeaderBar(
+                title: lang.t("Queued · \(items.count)", "排队消息 · \(items.count)"),
+                horizontalPadding: PocketIonSpacing.s14,
+                leading: {
+                    if !items.isEmpty {
                         Button {
                             AntigravityHaptics.lightImpact()
                             let ids = items.map(\.id)
@@ -57,74 +50,71 @@ public struct QueuedMessagesSheetView: View {
                             }
                             onDismiss?()
                         } label: {
-                            Text(lang.t("Clear All", "清空"))
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.statusError)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 34)
+                            Text(lang.t("Clear all", "清空"))
+                                .pocketIonFont(.calloutSemibold, maxPointSize: 17)
+                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                                .padding(.horizontal, PocketIonSpacing.s6)
+                                .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(AntigravityTactileButtonStyle())
                         .accessibilityLabel(lang.t("Clear all queued messages", "清空全部排队消息"))
                         .accessibilityIdentifier("btn-queued-clear-all")
                     }
-
-                    Spacer()
-
-                    AntigravityGlassCapsuleButton(
-                        title: lang.t("Done", "完成"),
-                        foregroundColor: AntigravityTheme.accentPeriwinkle,
+                },
+                trailing: {
+                    PocketIonSheetNestedIconButton(
+                        systemImage: "checkmark",
+                        diameter: 40,
+                        iconSize: 15,
+                        iconWeight: .bold,
+                        accessibilityLabel: lang.t("Done", "完成"),
                         accessibilityIdentifier: "btn-queued-sheet-done"
                     ) {
                         onDismiss?()
                     }
                 }
-            }
-            .frame(height: 44)
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 6)
+            )
+            .padding(.top, PocketIonSpacing.s10)
+            .padding(.bottom, PocketIonSpacing.s6)
 
             Text(
                 isStreaming
                     ? lang.t(
-                        "Sent in order after the current turn, or tap Steer to inject at the next step.",
-                        "当前轮结束后按顺序发送，或点击引导在下一步立即插入。"
+                        "Sent in order after this turn. Steer sends one at the next step.",
+                        "当前轮结束后按顺序发送。点击引导可在下一步立即插入。"
                     )
                     : lang.t(
                         "Waiting to send in order. Tap Send to dispatch immediately or edit in composer.",
                         "等待按顺序发送。可点击立即发送，或回填到输入框编辑。"
                     )
             )
-            .font(.system(size: 12.5))
+            .pocketIonFont(.footnote, maxPointSize: 15)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.bottom, PocketIonSpacing.s12)
 
             if items.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
+                VStack(spacing: PocketIonSpacing.s8) {
+                    AntigravityIconBadge(systemName: "checkmark.circle.fill", slot: .emerald)
                     Text(lang.t("No queued messages", "暂无排队消息"))
-                        .font(.system(size: 14.5, weight: .medium))
+                        .pocketIonFont(.subheadSemibold, maxPointSize: 17)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.bottom, 32)
+                .padding(.bottom, PocketIonSpacing.s32)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 10) {
+                    VStack(spacing: PocketIonSpacing.s12) {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             queuedItemCard(item: item, index: index)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 24)
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.top, PocketIonSpacing.s2)
+                    .padding(.bottom, PocketIonSpacing.s24)
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 .antigravitySoftVerticalScrollEdges()
             }
         }
@@ -150,120 +140,96 @@ public struct QueuedMessagesSheetView: View {
                 : lang.t("\(count) attachments", "\(count) 个附件")
         }()
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 11, weight: .semibold))
+        PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                HStack(spacing: PocketIonSpacing.s8) {
                     Text(
                         index == 0
-                            ? lang.t("#1 · Next", "#1 · 下一条")
+                            ? lang.t("NEXT", "下一条")
                             : "#\(index + 1)"
                     )
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .pocketIonFont(.caption1Bold, maxPointSize: 13)
+                    .tracking(0.5)
                     .monospacedDigit()
-                }
-                .foregroundStyle(index == 0 ? AntigravityTheme.statusWaiting : AntigravityTheme.inkSecondary)
-
-                if !item.attachments.isEmpty {
-                    HStack(spacing: 3) {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text("\(item.attachments.count)")
-                            .font(.system(size: 11, weight: .medium))
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(AntigravityTheme.surfaceElevated, in: Capsule())
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            Text(previewBody)
-                .font(.system(size: 14.5))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
-
-            HStack(spacing: 10) {
-                Button {
-                    AntigravityHaptics.selection()
-                    onEditItem?(item.id)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "pencil")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text(lang.t("Edit", "编辑"))
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(AntigravityTheme.surfaceElevated, in: Capsule())
+
+                    if !item.attachments.isEmpty {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("\(item.attachments.count)")
+                                .pocketIonFont(.caption2, maxPointSize: 13)
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .padding(.horizontal, PocketIonSpacing.s8)
+                        .padding(.vertical, PocketIonSpacing.s2)
+                        .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+                    }
+
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityLabel(lang.t("Edit queued message", "编辑排队消息"))
-                .accessibilityIdentifier("btn-sheet-edit-queued-\(item.id)")
 
-                Spacer(minLength: 4)
+                Text(previewBody)
+                    .pocketIonFont(.subhead, maxPointSize: 19)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
 
-                Button {
-                    AntigravityHaptics.lightImpact()
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        store.removeQueuedMessage(id: item.id)
+                HStack(spacing: PocketIonSpacing.s8) {
+                    PocketIonSheetNestedIconButton(
+                        systemImage: "pencil",
+                        diameter: 36,
+                        iconSize: 14,
+                        iconWeight: .semibold,
+                        iconTint: AntigravityTheme.inkReading,
+                        accessibilityLabel: lang.t("Edit queued message", "编辑排队消息"),
+                        accessibilityIdentifier: "btn-sheet-edit-queued-\(item.id)"
+                    ) {
+                        onEditItem?(item.id)
                     }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .frame(width: 32, height: 32)
-                        .background(AntigravityTheme.surfaceElevated, in: Circle())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityLabel(lang.t("Remove queued message", "删除排队消息"))
-                .accessibilityIdentifier("btn-sheet-remove-queued-\(item.id)")
 
-                Button {
-                    AntigravityHaptics.lightImpact()
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        store.steerOrSendQueuedMessage(id: item.id)
+                    PocketIonSheetNestedIconButton(
+                        systemImage: "trash",
+                        diameter: 36,
+                        iconSize: 14,
+                        iconWeight: .semibold,
+                        iconTint: AntigravityTheme.inkSecondary,
+                        accessibilityLabel: lang.t("Remove queued message", "删除排队消息"),
+                        accessibilityIdentifier: "btn-sheet-remove-queued-\(item.id)"
+                    ) {
+                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                            store.removeQueuedMessage(id: item.id)
+                        }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: isStreaming ? "bolt.fill" : "arrow.up")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(isStreaming ? lang.t("Steer", "引导") : lang.t("Send", "发送"))
-                            .font(.system(size: 12.5, weight: .semibold))
+
+                    Spacer(minLength: PocketIonSpacing.s4)
+
+                    PocketIonSheetNestedPillButton(
+                        isStreaming ? lang.t("Steer", "引导") : lang.t("Send", "发送"),
+                        leadingSystemImage: isStreaming ? "bolt.fill" : "arrow.up",
+                        leadingIconColor: isStreaming ? PocketIonAccentSlot.amber.glyphColor : AntigravityTheme.inkReading,
+                        foregroundColor: AntigravityTheme.inkReading,
+                        height: PocketIonMetrics.Button.compactHeight,
+                        accessibilityIdentifier: "btn-sheet-steer-queued-\(item.id)"
+                    ) {
+                        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                            store.steerOrSendQueuedMessage(id: item.id)
+                        }
                     }
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(AntigravityTheme.accentPeriwinkle.opacity(0.16), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(AntigravityTheme.accentPeriwinkle.opacity(0.32), lineWidth: 0.75)
+                    .accessibilityLabel(
+                        isStreaming
+                            ? lang.t("Steer agent with queued message", "用该消息立即引导代理")
+                            : lang.t("Send queued message now", "立即发送该排队消息")
                     )
                 }
-                .buttonStyle(AntigravityTactileButtonStyle())
-                .accessibilityLabel(
-                    isStreaming
-                        ? lang.t("Steer agent with queued message", "用该消息立即引导代理")
-                        : lang.t("Send queued message now", "立即发送该排队消息")
-                )
-                .accessibilityIdentifier("btn-sheet-steer-queued-\(item.id)")
+                .padding(.top, PocketIonSpacing.s2)
             }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s14)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .antigravityGlassSheetCard(cornerRadius: 18)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sheet-queued-row-\(item.id)")
     }
