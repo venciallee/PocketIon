@@ -1115,29 +1115,40 @@ class AndroidInteractiveE2eTest {
         }
 
         composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings-host-macbook-pro-local").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings-host-version-macbook-pro-local").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithTag("settings-subpage-hosts").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings-host-macbook-pro-local").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings-host-version-macbook-pro-local").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Ver 2.33.1").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+
+        composeRule.onNodeWithTag("row-settings-appearance").performClick()
+        composeRule.onNodeWithTag("settings-subpage-appearance").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("theme-preset-obsidian").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("theme-preset-nord").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("theme-preset-everforest_dark").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("appearance-mode-dark").performClick()
         assertEquals(AppAppearanceMode.DARK, coordinator.settingsStore.state.value.appearance.appearanceMode)
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         composeRule.onNodeWithTag("row-settings-language").performClick()
         composeRule.onNodeWithTag("language-option-zh_hans").performClick()
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
-        composeRule.onNodeWithText("版本 2.33.1").assertIsDisplayed()
 
-        // Open Permissions & notifications subpage
-        composeRule.onNodeWithTag("row-settings-more").performClick()
-        composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
+        // Verify localized version badge inside Hosts & Diagnostics subpage
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.onNodeWithText("版本 2.33.1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+
+        // Open Mid-Turn Messages subpage
+        composeRule.onNodeWithTag("row-settings-midturn").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings-subpage-midturn").assertIsDisplayed()
         composeRule.onNodeWithTag("option-midturn-steer").performScrollTo().performClick()
         assertEquals(
             dev.antigravity.shared.model.MessageDeliveryStrategy.NEXT_INVOCATION,
             coordinator.settingsStore.state.value.appearance.queuedMessageDeliveryStrategy,
         )
-        composeRule.onNodeWithTag("btn-settings-more-back").performClick()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
         // Open About PocketIon subpage (WeChat-inspired: Rate, Features, Check for Updates)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
@@ -2113,10 +2124,10 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Initial English baseline renders Settings, Language, and Scan New QR
+        // 1. Initial English baseline renders Settings, Language, and Scan QR pill
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan New QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan QR").assertIsDisplayed()
 
         // 2. Switch to Simplified Chinese -> UI recomposes in real time without recreating Activity
         composeRule.onNodeWithTag("row-settings-language").performClick()
@@ -2124,14 +2135,13 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("语言").assertIsDisplayed()
-        composeRule.onNodeWithText("扫描新二维码").assertIsDisplayed()
+        composeRule.onNodeWithText("扫码配对").assertIsDisplayed()
 
-        // 3. Navigate into More subpage -> Chinese labels preserved
-        composeRule.onNodeWithTag("row-settings-more").performClick()
-        composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
+        // 3. Navigate into Permissions subpage -> Chinese labels preserved
+        composeRule.onNodeWithTag("row-settings-permissions").performClick()
+        composeRule.onNodeWithTag("settings-subpage-permissions").assertIsDisplayed()
         composeRule.onNodeWithText("权限").assertIsDisplayed()
-        // Material 3 TopAppBar stays pinned while scrolled down
-        composeRule.onNodeWithTag("btn-settings-more-back").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").assertIsDisplayed().performClick()
 
         // 3b. Navigate into About PocketIon -> Chinese rows + Google LLC trademark attribution preserved
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
@@ -2148,7 +2158,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ENGLISH, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Language").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan New QR").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan QR").assertIsDisplayed()
 
         // 5. Cold-start persistence across live coordinator instances sharing preferences store
         val sharedPrefs = dev.antigravity.shared.platform.InMemoryPreferencesStore()
@@ -2869,7 +2879,7 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        composeRule.onNodeWithTag("row-settings-more").performClick()
+        composeRule.onNodeWithTag("row-settings-permissions").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings-permissions-scope-local").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings-permissions-scope-remote").performScrollTo().assertIsDisplayed()
@@ -2923,9 +2933,11 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("host-switcher-pill").assertIsDisplayed()
         composeRule.onNodeWithText("All Hosts · Offline", useUnmergedTree = true).assertIsDisplayed()
 
-        // Navigate into Settings via Sidebar -> Hero Card must show Host Offline + Reconnect button (not hardcoded Connected)
+        // Navigate into Settings via Sidebar -> Offline alert banner + Hosts & Diagnostics subpage must show Host Offline + Reconnect button
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
+        composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.onNodeWithText("Host Offline: MacBook Pro", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
     }
