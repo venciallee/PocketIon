@@ -1,0 +1,787 @@
+package dev.antigravity.android.core.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
+import dev.antigravity.android.core.ui.theme.tr
+
+/**
+ * Position of a row inside an Android 16 Material 3 Expressive segmented group (Boards 005, 027,
+ * 051, 098, 099, 100, 133): outer corners `20dp`, inner corners `4dp`, separated by `2dp` gaps
+ * with zero divider lines.
+ */
+enum class PocketIonSegmentedPosition {
+    SINGLE,
+    TOP,
+    MIDDLE,
+    BOTTOM,
+    ;
+
+    companion object {
+        fun forIndex(index: Int, count: Int): PocketIonSegmentedPosition = when {
+            count <= 1 -> SINGLE
+            index == 0 -> TOP
+            index >= count - 1 -> BOTTOM
+            else -> MIDDLE
+        }
+    }
+}
+
+/**
+ * Resolves the exact Android 16 Material 3 Expressive segmented corner shape for [position] using
+ * Stage 1 [PocketIonRadii] tokens (`outer = 20dp`, `inner = 4dp`).
+ */
+@Composable
+fun pocketIonSegmentedShape(
+    position: PocketIonSegmentedPosition,
+    outerRadius: Dp = LocalPocketIonStyle.current.radii.card,
+    innerRadius: Dp = LocalPocketIonStyle.current.radii.xs4,
+): Shape = when (position) {
+    PocketIonSegmentedPosition.SINGLE -> RoundedCornerShape(outerRadius)
+    PocketIonSegmentedPosition.TOP -> RoundedCornerShape(
+        topStart = outerRadius,
+        topEnd = outerRadius,
+        bottomStart = innerRadius,
+        bottomEnd = innerRadius,
+    )
+    PocketIonSegmentedPosition.MIDDLE -> RoundedCornerShape(innerRadius)
+    PocketIonSegmentedPosition.BOTTOM -> RoundedCornerShape(
+        topStart = innerRadius,
+        topEnd = innerRadius,
+        bottomStart = outerRadius,
+        bottomEnd = outerRadius,
+    )
+}
+
+/**
+ * Vertical segmented card container (`2dp` gap, zero dividers, Board 005 Android 16 spec).
+ */
+@Composable
+fun PocketIonSegmentedGroup(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(style.spacing.androidSegmentedRowGap),
+        content = content,
+    )
+}
+
+/**
+ * Solid grouped card container (`20dp` Android / `18dp` compact corners, 1dp hairline border)
+ * for classic grouped lists with inset dividers (Board 001 + Board 002).
+ */
+@Composable
+fun PocketIonGroupedCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = LocalPocketIonStyle.current.colors.surfaceCard,
+    borderColor: Color = LocalPocketIonStyle.current.colors.cardBorder,
+    cornerRadius: Dp = LocalPocketIonStyle.current.profile.cardCornerRadius,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        border = if (borderColor.alpha > 0f) BorderStroke(style.metrics.dividerThickness, borderColor) else null,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            content = content,
+        )
+    }
+}
+
+/**
+ * Single-source divider inset presets matching Board 005 exact text-edge alignment.
+ */
+enum class PocketIonDividerInset {
+    /** Android 16 M3 row text edge (`16 + 40 + 16 = 72dp`). */
+    ANDROID_ROW,
+
+    /** Compact 34×28 capsule badge text edge (`16 + 34 + 12 = 62dp`). */
+    CAPSULE_BADGE,
+
+    /** Text-only leading inset (`16dp`). */
+    TEXT_ONLY,
+
+    /** Full-width hairline divider (`0dp`). */
+    FULL,
+}
+
+/**
+ * Single-source 1dp inset hairline divider aligned to Board 005 text edges.
+ */
+@Composable
+fun PocketIonInsetDivider(
+    modifier: Modifier = Modifier,
+    inset: PocketIonDividerInset = PocketIonDividerInset.CAPSULE_BADGE,
+    color: Color = LocalPocketIonStyle.current.colors.subtleDivider,
+) {
+    val style = LocalPocketIonStyle.current
+    val startPadding = when (inset) {
+        PocketIonDividerInset.ANDROID_ROW -> style.spacing.androidRowTextStartX
+        PocketIonDividerInset.CAPSULE_BADGE -> style.spacing.compactRowDividerInset
+        PocketIonDividerInset.TEXT_ONLY -> style.spacing.androidRowLeadingInset
+        PocketIonDividerInset.FULL -> 0.dp
+    }
+    HorizontalDivider(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = startPadding),
+        thickness = style.metrics.dividerThickness,
+        color = color,
+    )
+}
+
+/**
+ * Android 16 Material 3 Expressive `40×40dp` `r12` leading icon container (Board 005 + `v2-ds-standard`)
+ * with custom glyph content slot. Uses [PocketIonAccentSlot.androidIconBoxFill] (`16%` dark / `12%` light,
+ * or neutral `androidIconBoxNeutral`).
+ */
+@Composable
+fun PocketIonLeadingIconBox(
+    slot: PocketIonAccentSlot,
+    modifier: Modifier = Modifier,
+    containerColor: Color? = null,
+    content: @Composable () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val shape = RoundedCornerShape(style.radii.androidIconBox)
+    val resolvedBg = containerColor ?: slot.androidIconBoxFill(colors)
+
+    Box(
+        modifier = modifier
+            .size(style.metrics.androidIconBoxSize)
+            .clip(shape)
+            .background(resolvedBg),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+/**
+ * Android 16 Material 3 Expressive `40×40dp` `r12` leading icon container with a `20dp` glyph
+ * tinted in the slot's WCAG AA foreground color.
+ */
+@Composable
+fun PocketIonLeadingIconBox(
+    icon: ImageVector,
+    slot: PocketIonAccentSlot,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = LocalPocketIonStyle.current.metrics.androidIconBoxGlyphSize,
+    containerColor: Color? = null,
+    iconTint: Color? = null,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    PocketIonLeadingIconBox(
+        slot = slot,
+        modifier = modifier,
+        containerColor = containerColor,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint ?: slot.textColor(colors),
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * Row layout rhythm mode matching Board 005:
+ * - [ANDROID_M3]: `16dp` inset, `40dp` lead slot, `16dp` gap (`text x = 72dp`), `56dp` / `72dp` height.
+ * - [COMPACT_CAPSULE]: `16dp` inset, `34dp` lead slot, `12dp` gap (`text x = 62dp`), `54dp` / `60dp` height.
+ */
+enum class PocketIonRowRhythm {
+    ANDROID_M3,
+    COMPACT_CAPSULE,
+}
+
+/**
+ * Unified PocketIon v2 list row enforcing Board 005 vertical text-edge alignment and exact M3 heights:
+ * - Guarantees a single lead slot width down an entire stack (`40dp` Android M3 or `34dp` compact capsule)
+ * - Supports segmented card position ([segmentPosition]), selected surface highlight ([selected]),
+ *   destructive coral title ([isDestructive]), trailing value + chevron, or custom trailing content
+ * - Tactile spring press scale honoring `LocalReducedMotion`.
+ */
+@Composable
+fun PocketIonListRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailingValue: String? = null,
+    rhythm: PocketIonRowRhythm = PocketIonRowRhythm.ANDROID_M3,
+    segmentPosition: PocketIonSegmentedPosition? = null,
+    containerColor: Color? = null,
+    selected: Boolean = false,
+    isDestructive: Boolean = false,
+    showChevron: Boolean = false,
+    showCheckmark: Boolean = false,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val reducedMotion = style.reducedMotion
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val hasSubtitle = !subtitle.isNullOrBlank()
+    val leadingInset = when (rhythm) {
+        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowLeadingInset
+        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowLeadingInset
+    }
+    val trailingInset = when (rhythm) {
+        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowTrailingInset
+        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowTrailingInset
+    }
+    val leadSlotWidth = when (rhythm) {
+        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowLeadSlotWidth
+        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowLeadSlotWidth
+    }
+    val leadGap = when (rhythm) {
+        PocketIonRowRhythm.ANDROID_M3 -> spacing.androidRowLeadToTextGap
+        PocketIonRowRhythm.COMPACT_CAPSULE -> spacing.compactRowLeadToTextGap
+    }
+    val minHeight = when (rhythm) {
+        PocketIonRowRhythm.ANDROID_M3 ->
+            if (hasSubtitle) spacing.androidRowTwoLineHeight else spacing.androidRowSingleLineHeight
+        PocketIonRowRhythm.COMPACT_CAPSULE ->
+            if (hasSubtitle) spacing.compactRowTwoLineHeight else spacing.compactRowSingleLineHeight
+    }
+
+    val resolvedBg by animateColorAsState(
+        targetValue = when {
+            containerColor != null -> containerColor
+            selected -> colors.surfaceSelectionTint
+            segmentPosition != null -> colors.surfaceElevated
+            else -> Color.Transparent
+        },
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
+        label = "listRowBg",
+    )
+
+    val titleColor = when {
+        !enabled -> colors.inkMuted
+        isDestructive -> colors.destructiveForeground
+        else -> colors.inkReading
+    }
+
+    val rowShape = segmentPosition?.let { pocketIonSegmentedShape(it) }
+    val baseModifier = modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = minHeight)
+        .then(if (rowShape != null) Modifier.clip(rowShape) else Modifier)
+        .background(resolvedBg)
+        .then(
+            if (onClick != null) {
+                Modifier
+                    .antigravityTactilePress(
+                        interactionSource = interactionSource,
+                        pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
+                    )
+                    .clickable(
+                        enabled = enabled,
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+            } else {
+                Modifier
+            },
+        )
+        .padding(
+            start = leadingInset,
+            end = trailingInset,
+            top = spacing.s8,
+            bottom = spacing.s8,
+        )
+
+    Row(
+        modifier = baseModifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(leadGap),
+    ) {
+        if (leadingContent != null) {
+            Box(
+                modifier = Modifier.width(leadSlotWidth),
+                contentAlignment = Alignment.Center,
+            ) {
+                leadingContent()
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(spacing.s2),
+        ) {
+            Text(
+                text = title,
+                style = style.typography.rowTitle.copy(
+                    fontWeight = if (rhythm == PocketIonRowRhythm.COMPACT_CAPSULE) {
+                        FontWeight.SemiBold
+                    } else {
+                        FontWeight.Medium
+                    },
+                ),
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (hasSubtitle) {
+                Text(
+                    text = subtitle.orEmpty(),
+                    style = style.typography.rowSubtitle,
+                    color = colors.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (trailingContent != null || !trailingValue.isNullOrBlank() || showCheckmark || showChevron) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+            ) {
+                if (!trailingValue.isNullOrBlank()) {
+                    Text(
+                        text = trailingValue,
+                        style = style.typography.bodyMedium,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                if (trailingContent != null) {
+                    trailingContent()
+                }
+                if (showCheckmark) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = colors.inkReading,
+                        modifier = Modifier.size(style.iconSizes.row),
+                    )
+                }
+                if (showChevron) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.toolbar),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Nested surface card (Board 002, Board 051, Board 054): outer tonal elevated card (`surfacePopover` /
+ * `surfaceElevated`, `24dp`/`20dp` outer radius, 1dp hairline border, zero offscreen shadow) enclosing
+ * a header slot, nested inner well/code surface (`surfaceCodeBlock` / `surfaceWell`, `12dp`/`14dp`),
+ * and optional footer action slot.
+ */
+@Composable
+fun PocketIonNestedSurfaceCard(
+    modifier: Modifier = Modifier,
+    outerContainerColor: Color = LocalPocketIonStyle.current.colors.surfacePopover,
+    innerContainerColor: Color = LocalPocketIonStyle.current.colors.surfaceCodeBlock,
+    borderColor: Color = LocalPocketIonStyle.current.colors.cardBorder,
+    outerCornerRadius: Dp = LocalPocketIonStyle.current.radii.drawer,
+    innerCornerRadius: Dp = LocalPocketIonStyle.current.radii.codeBlock,
+    contentPadding: PaddingValues = PaddingValues(LocalPocketIonStyle.current.spacing.s16),
+    header: (@Composable ColumnScope.() -> Unit)? = null,
+    innerContent: (@Composable ColumnScope.() -> Unit)? = null,
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(outerCornerRadius),
+        color = outerContainerColor,
+        border = if (borderColor.alpha > 0f) BorderStroke(style.metrics.dividerThickness, borderColor) else null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(spacing.s12),
+        ) {
+            if (header != null) {
+                header()
+            }
+            if (innerContent != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(innerCornerRadius),
+                    color = innerContainerColor,
+                    border = BorderStroke(style.metrics.dividerThickness, style.colors.cardBorder),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        content = innerContent,
+                    )
+                }
+            }
+            if (footer != null) {
+                footer()
+            }
+        }
+    }
+}
+
+/**
+ * Reusable collapsible disclosure container matching Board 157 (Expand & Collapse):
+ * - Header stays anchored in place; chevron rotates `0° → 180°` in `200ms` (`Disclosure.chevronSpec`)
+ * - Body height expands with spring `.32/.90` (`expandEnterTransition`) and collapses with snappy
+ *   no-bounce spring `.24/1.0` (`collapseExitTransition`)
+ * - Under `LocalReducedMotion`, height snaps cleanly and revealed content cross-fades in `120ms`.
+ */
+@Composable
+fun PocketIonCollapsibleDisclosureCard(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    header: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = LocalPocketIonStyle.current.colors.surfaceElevated,
+    borderColor: Color = LocalPocketIonStyle.current.colors.cardBorder,
+    cornerRadius: Dp = LocalPocketIonStyle.current.radii.segmentedRow,
+    showDividerWhenExpanded: Boolean = true,
+    toggleContentDescription: String = if (expanded) tr("Collapse", "收起") else tr("Expand", "展开"),
+    expandedContent: @Composable ColumnScope.() -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val profile = style.profile
+    val reducedMotion = style.reducedMotion
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AntigravityMotion.Disclosure.chevronSpec(reducedMotion = reducedMotion),
+        label = "disclosureChevronRotation",
+    )
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        border = if (borderColor.alpha > 0f) BorderStroke(style.metrics.dividerThickness, borderColor) else null,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
+                    .clickable(role = Role.Button, onClick = onToggle)
+                    .padding(horizontal = spacing.s16, vertical = spacing.s10),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+            ) {
+                header()
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = toggleContentDescription,
+                    tint = colors.inkSecondary,
+                    modifier = Modifier
+                        .size(style.iconSizes.toolbar)
+                        .graphicsLayer { rotationZ = chevronRotation },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = AntigravityMotion.Disclosure.expandEnterTransition(profile, reducedMotion),
+                exit = AntigravityMotion.Disclosure.collapseExitTransition(reducedMotion),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (showDividerWhenExpanded) {
+                        HorizontalDivider(
+                            thickness = style.metrics.dividerThickness,
+                            color = colors.subtleDivider,
+                        )
+                    }
+                    expandedContent()
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Collapsible code/command preview well (Board 054 + Board 157): renders a bottom fade mask and
+ * centered `"Show all N lines"` pill when collapsed, revealing full content cleanly when expanded.
+ */
+@Composable
+fun PocketIonCollapsibleCodeWell(
+    expanded: Boolean,
+    toggleLabel: String,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    showTogglePill: Boolean = true,
+    codeContent: @Composable () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val reducedMotion = style.reducedMotion
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AntigravityMotion.Disclosure.chevronSpec(reducedMotion = reducedMotion),
+        label = "codeWellChevronRotation",
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(style.radii.codeBlock))
+            .background(colors.surfaceCodeBlock)
+            .border(style.metrics.dividerThickness, colors.cardBorder, RoundedCornerShape(style.radii.codeBlock)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = spacing.s12,
+                    end = spacing.s12,
+                    top = spacing.s10,
+                    bottom = if (!expanded && showTogglePill) spacing.s32 else spacing.s10,
+                ),
+        ) {
+            codeContent()
+        }
+
+        if (!expanded && showTogglePill) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(spacing.s48)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, colors.surfaceCodeBlock),
+                        ),
+                    ),
+            )
+        }
+
+        if (showTogglePill) {
+            Surface(
+                onClick = onToggle,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = spacing.s8),
+                shape = RoundedCornerShape(style.radii.capsule),
+                color = colors.tonalButtonBackground.copy(alpha = 0.94f),
+                border = BorderStroke(style.metrics.dividerThickness, style.glass.controlBorder),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(style.metrics.attachmentChipHeight)
+                        .padding(horizontal = spacing.s12),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = colors.inkReading,
+                        modifier = Modifier
+                            .size(style.iconSizes.badge)
+                            .graphicsLayer { rotationZ = chevronRotation },
+                    )
+                    Text(
+                        text = toggleLabel,
+                        style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.inkReading,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Pill segmented radio control (Board 099 & Board 160: Reasoning Effort `Low · Medium · High · Extra High`,
+ * `40dp` height, `20dp` capsule outline, hairline separators, animated selected tint + checkmark).
+ */
+@Composable
+fun <T> PocketIonSegmentedControl(
+    options: List<T>,
+    selectedOption: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val metrics = style.metrics
+    val reducedMotion = style.reducedMotion
+    val shape = RoundedCornerShape(style.radii.buttonSmall)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(metrics.buttonSmallHeight)
+            .clip(shape)
+            .border(metrics.dividerThickness, colors.cardBorder, shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEachIndexed { index, option ->
+            val isSelected = option == selectedOption
+            val segmentBg by animateColorAsState(
+                targetValue = if (isSelected) {
+                    colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = reducedMotion),
+                label = "segmentedControlBg",
+            )
+            val segmentFg = if (isSelected) {
+                if (colors.isDark) colors.inkReading else colors.slotIonBlueText
+            } else {
+                colors.inkBody
+            }
+
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .width(metrics.dividerThickness)
+                        .height(metrics.buttonSmallHeight)
+                        .background(colors.cardBorder),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(metrics.buttonSmallHeight)
+                    .background(segmentBg)
+                    .clickable(
+                        role = Role.RadioButton,
+                        onClick = { onSelect(option) },
+                    )
+                    .semantics { selected = isSelected }
+                    .padding(horizontal = style.spacing.s4),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(style.spacing.s4, Alignment.CenterHorizontally),
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = segmentFg,
+                        modifier = Modifier.size(style.iconSizes.badge),
+                    )
+                }
+                Text(
+                    text = labelFor(option),
+                    style = style.typography.labelLarge.copy(
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = segmentFg,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 3-segment Permission Risk Ramp indicator (Board 001 & Board 100):
+ * Emerald (`Request Review`) · Ion Blue (`Auto`) · Amber (`Turbo`).
+ */
+@Composable
+fun PocketIonPermissionRiskRamp(
+    modifier: Modifier = Modifier,
+    activeIndex: Int? = null,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val rampColors = listOf(colors.slotEmerald, colors.slotIonBlue, colors.slotAmber)
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(style.metrics.progressSegmentGap),
+    ) {
+        rampColors.forEachIndexed { idx, color ->
+            val effectiveAlpha = if (activeIndex == null || activeIndex == idx) 1f else 0.35f
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(style.metrics.progressSegmentHeight)
+                    .clip(RoundedCornerShape(style.radii.full))
+                    .background(color.copy(alpha = effectiveAlpha)),
+            )
+        }
+    }
+}
