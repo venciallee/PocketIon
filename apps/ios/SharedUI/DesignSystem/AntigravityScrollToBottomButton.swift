@@ -122,44 +122,50 @@ public struct AntigravityLiquidGlassSurfaceModifier<GlassShape: InsettableShape>
                     y: colorScheme == .dark ? 4 : 3
                 )
         } else {
-            let tintOverlay: Color = {
-                if let tint {
-                    return tint
-                }
-                return colorScheme == .dark
-                    ? AntigravityTheme.surfaceElevated.opacity(0.72)
-                    : Color.white.opacity(0.46)
-            }()
-            let topSpecular = colorScheme == .dark
-                ? Color.white.opacity(0.16)
-                : Color.white.opacity(0.88)
-            let bottomRim = colorScheme == .dark
-                ? Color.white.opacity(0.06)
-                : Color.black.opacity(0.10)
+            let gradientTop = tint ?? AntigravityTheme.composerSurfaceTop
+            let gradientBottom = tint ?? AntigravityTheme.composerSurfaceBottom
 
             content
                 .background(
                     shape
                         .fill(.ultraThinMaterial)
-                        .overlay(shape.fill(tintOverlay))
+                        .overlay(
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [gradientTop, gradientBottom],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        )
                 )
                 .overlay(
                     shape.strokeBorder(
-                        LinearGradient(
-                            colors: [topSpecular, bottomRim],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1
+                        AntigravityTheme.glassControlBorder,
+                        lineWidth: PocketIonMetrics.GlassControl.borderLineWidth
                     )
                 )
+                .overlay(
+                    shape
+                        .inset(by: 0.75)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [AntigravityTheme.specularRimTop, Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                )
                 .shadow(
-                    color: colorScheme == .dark
-                        ? Color.black.opacity(0.42)
-                        : Color.black.opacity(0.12),
-                    radius: colorScheme == .dark ? 12 : 10,
+                    color: AntigravityTheme.glassShadow,
+                    radius: colorScheme == .dark
+                        ? PocketIonMetrics.GlassControl.darkShadowRadius
+                        : PocketIonMetrics.GlassControl.lightShadowRadius,
                     x: 0,
-                    y: colorScheme == .dark ? 4 : 3
+                    y: colorScheme == .dark
+                        ? PocketIonMetrics.GlassControl.darkShadowY
+                        : PocketIonMetrics.GlassControl.lightShadowY
                 )
         }
     }
@@ -292,6 +298,7 @@ public struct AntigravityBottomOcclusionTrackerModifier: ViewModifier {
 /// Overlays a horizontally centered `AntigravityScrollToBottomButton` at the bottom edge of a
 /// scrollable container with spring appearance/disappearance motion.
 public struct AntigravityScrollToBottomOverlayModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var isVisible: Bool
     public var bottomPadding: CGFloat
     public var systemImage: String
@@ -319,6 +326,10 @@ public struct AntigravityScrollToBottomOverlayModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
+        let transition: AnyTransition = reduceMotion
+            ? .opacity
+            : .scale(scale: 0.82).combined(with: .opacity).combined(with: .offset(y: 8))
+
         content
             .overlay(alignment: .bottom) {
                 if isVisible {
@@ -329,15 +340,11 @@ public struct AntigravityScrollToBottomOverlayModifier: ViewModifier {
                         action: onScrollToBottom
                     )
                     .padding(.bottom, bottomPadding)
-                    .transition(
-                        .scale(scale: 0.82)
-                            .combined(with: .opacity)
-                            .combined(with: .offset(y: 8))
-                    )
+                    .transition(transition)
                 }
             }
             .animation(
-                isAnimated ? .spring(response: 0.28, dampingFraction: 0.82) : nil,
+                isAnimated ? AntigravityMotion.popoverPresent(reduceMotion: reduceMotion) : nil,
                 value: isVisible
             )
     }
