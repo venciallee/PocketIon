@@ -1201,7 +1201,7 @@ private final class QRCameraScannerViewController: UIViewController {
         let ring = UIView(frame: CGRect(x: 0, y: 0, width: 68, height: 68))
         ring.backgroundColor = .clear
         ring.layer.borderWidth = 2.0
-        ring.layer.borderColor = UIColor(red: 0x8E / 255.0, green: 0xB4 / 255.0, blue: 1.0, alpha: 0.95).cgColor
+        ring.layer.borderColor = PocketIonPalette.ionBlueDark.uiColor.withAlphaComponent(0.95).cgColor
         ring.layer.cornerRadius = 14
         ring.alpha = 0
         ring.isUserInteractionEnabled = false

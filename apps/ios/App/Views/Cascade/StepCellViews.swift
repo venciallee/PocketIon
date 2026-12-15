@@ -1222,7 +1222,7 @@ public struct InlineCommandApprovalCardView: View {
             PocketIonApprovalActionPair(
                 denyTitle: lang.t("Deny", "拒绝"),
                 allowTitle: lang.t("Allow", "允许"),
-                allowSystemImage: "faceid",
+                allowSystemImage: "checkmark",
                 denyAccessibilityIdentifier: "btn-command-deny",
                 allowAccessibilityIdentifier: "btn-command-allow-faceid",
                 onDeny: {

@@ -226,12 +226,12 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
     private var canvasUIColor: UIColor {
         if mode == .fullscreenInteractive {
             return isDarkMode
-                ? UIColor(red: 0x0B / 255.0, green: 0x0C / 255.0, blue: 0x0E / 255.0, alpha: 1)
-                : UIColor(red: 0xF6 / 255.0, green: 0xF7 / 255.0, blue: 0xF9 / 255.0, alpha: 1)
+                ? PocketIonPalette.codeDark.uiColor
+                : PocketIonPalette.codeLight.uiColor
         }
         return isDarkMode
-            ? UIColor(red: 0x0E / 255.0, green: 0x0F / 255.0, blue: 0x11 / 255.0, alpha: 1)
-            : UIColor(red: 0xF9 / 255.0, green: 0xFA / 255.0, blue: 0xFB / 255.0, alpha: 1)
+            ? PocketIonPalette.drawerSheetDark.uiColor
+            : PocketIonPalette.drawerSheetLight.uiColor
     }
 
     func makeCoordinator() -> Coordinator {
