@@ -1271,6 +1271,155 @@ public struct CascadeChatViewController: View {
     }
     #endif
 
+    private func handleStreamingFollowChange(
+        scrollProxy: ScrollViewProxy,
+        tailWindow: ChatTailWindowResolution,
+        allDisplayItemsCount: Int
+    ) {
+        let didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
+        let didGrowTotalCount = allDisplayItemsCount > lastTotalDisplayItemCount
+        windowStateCascadeId = store.activeCascadeId
+        anchoredTopItemId = tailWindow.nextAnchoredTopItemId
+        anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
+        lastTotalDisplayItemCount = allDisplayItemsCount
+
+        guard !isStaticESDDFixtureView,
+              !scrollBookkeeping.isUserScrolling,
+              store.isAutoScrollPinnedToBottom else { return }
+
+        if didBackfillHistoryPrepend {
+            scrollBookkeeping.olderMessagesLoadTask?.cancel()
+            scrollBookkeeping.olderMessagesLoadTask = nil
+            isLoadingOlderMessages = false
+            scrollToBottom(
+                scrollProxy: scrollProxy,
+                forceSettle: true
+            )
+            if !isAwaitingHistoricalPrefix {
+                anchoredCascadeId = store.activeCascadeId
+                hasSettledInitialScroll = true
+                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
+            }
+            return
+        }
+
+        guard !isLoadingOlderMessages else { return }
+        if !hasSettledInitialScroll {
+            if didGrowTotalCount
+                || store.isCascadeStreaming
+                || scrollOverlayState.isContentOccludedBelowComposer
+                || scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
+                snapToBottomEdge(scrollProxy: scrollProxy)
+            }
+            if !isAwaitingHistoricalPrefix && !store.isLoadingSteps {
+                anchoredCascadeId = store.activeCascadeId
+                hasSettledInitialScroll = true
+                scrollBookkeeping.hasSettledInitialScrollSnapshot = true
+            }
+            return
+        }
+        if !store.isCascadeStreaming
+            && !didGrowTotalCount
+            && !scrollOverlayState.isContentOccludedBelowComposer
+            && !scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
+            return
+        }
+        scrollToBottom(
+            scrollProxy: scrollProxy,
+            forceSettle: false
+        )
+    }
+
+    private func runOfflineReconnectWatch() async {
+        guard !store.isVerificationMode,
+              !isActiveSessionCloud,
+              store.hasPairedBackend,
+              store.isDeviceNetworkReachable,
+              !isActiveSessionHostOnline,
+              store.activeSteps.isEmpty,
+              activePendingDraft == nil,
+              !store.isBrandNewEmptyCascade(store.activeCascadeId) else {
+            return
+        }
+        let intervalNs: UInt64 = store.isLowPowerModeEnabled
+            ? 25_000_000_000
+            : 10_000_000_000
+        while !Task.isCancelled
+            && store.isDeviceNetworkReachable
+            && !isActiveSessionHostOnline
+            && store.activeSteps.isEmpty {
+            if store.activeHost.channel == .cloudRelay {
+                await store.refreshAvailableRelayHostsIfStale(
+                    minIntervalSeconds: 8.0,
+                    verifyEndToEnd: false
+                )
+            }
+            if Task.isCancelled || isActiveSessionHostOnline || !store.activeSteps.isEmpty {
+                break
+            }
+            try? await Task.sleep(nanoseconds: intervalNs)
+        }
+    }
+
+    private func runIdleEarlierHistoryPreload(
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool
+    ) async {
+        let targetCid = store.activeCascadeId
+        guard !targetCid.isEmpty else { return }
+        let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
+        let eligibleNow = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+            hasSettledInitialScroll: hasSettledInitialScroll,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            firstStepIndex: firstStepIdx,
+            isCascadeStreaming: store.isCascadeStreaming,
+            isLoadingSteps: store.isLoadingSteps,
+            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+            isLoadingOlderMessages: isLoadingOlderMessages,
+            isPullRefreshing: isPullRefreshing,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+            isLowPowerMode: store.isLowPowerModeEnabled,
+            isVerificationMode: store.isVerificationMode,
+            isCloudSession: isActiveSessionCloud,
+            hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
+            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+        )
+        guard eligibleNow else { return }
+        try? await Task.sleep(nanoseconds: ChatEarlierServerHistoryAutoLoadPolicy.idlePreloadDelayNanoseconds)
+        guard !Task.isCancelled, store.activeCascadeId == targetCid else { return }
+        let settledFirstIdx = store.activeSteps.first?.stepIndex ?? 0
+        let stillEligible = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
+            hasSettledInitialScroll: hasSettledInitialScroll,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            firstStepIndex: settledFirstIdx,
+            isCascadeStreaming: store.isCascadeStreaming,
+            isLoadingSteps: store.isLoadingSteps,
+            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+            isLoadingOlderMessages: isLoadingOlderMessages,
+            isPullRefreshing: isPullRefreshing,
+            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+            isLowPowerMode: store.isLowPowerModeEnabled,
+            isVerificationMode: store.isVerificationMode,
+            isCloudSession: isActiveSessionCloud,
+            hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
+            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+        )
+        guard stillEligible else { return }
+        idlePreloadedCascadeId = targetCid
+        store.loadFullHistoryForCascade(targetCid, silentBackgroundPreload: true)
+    }
+
+    private func idleEarlierHistoryTaskKey(
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool
+    ) -> String {
+        "\(store.activeCascadeId)|\(hasSettledInitialScroll)|\(hasUnloadedServerHistoryPrefix)|\(hiddenPrefixCount)|\(store.isCascadeStreaming)"
+    }
+
     private var activeWorkspaceHasUri: Bool {
         if let ws = activeProjectWorkspace?.workspaceUri,
            !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1555,65 +1704,10 @@ public struct CascadeChatViewController: View {
                             )
                         }
                         .onChange(of: streamingFollowSignature) { _, _ in
-                            let didBackfillHistoryPrepend = tailWindow.didBackfillHistoryPrepend
-                            let didGrowTotalCount = allDisplayItems.count > lastTotalDisplayItemCount
-                            windowStateCascadeId = store.activeCascadeId
-                            anchoredTopItemId = tailWindow.nextAnchoredTopItemId
-                            anchoredHiddenPrefixCount = tailWindow.nextAnchoredHiddenPrefixCount
-                            lastTotalDisplayItemCount = allDisplayItems.count
-
-                            guard !isStaticESDDFixtureView,
-                                  !scrollBookkeeping.isUserScrolling,
-                                  store.isAutoScrollPinnedToBottom else { return }
-
-                            if didBackfillHistoryPrepend {
-                                // Historical messages arrived above a freshly sent optimistic message
-                                // (e.g. 1 -> 60+ items). Cancel any spurious top pagination and snap
-                                // directly to the bottom without animation so LazyVStack materializes
-                                // the tail cleanly instead of overshooting into a blank viewport.
-                                scrollBookkeeping.olderMessagesLoadTask?.cancel()
-                                scrollBookkeeping.olderMessagesLoadTask = nil
-                                isLoadingOlderMessages = false
-                                scrollToBottom(
-                                    scrollProxy: scrollProxy,
-                                    forceSettle: true
-                                )
-                                if !isAwaitingHistoricalPrefix {
-                                    anchoredCascadeId = store.activeCascadeId
-                                    hasSettledInitialScroll = true
-                                    scrollBookkeeping.hasSettledInitialScrollSnapshot = true
-                                }
-                                return
-                            }
-
-                            guard !isLoadingOlderMessages else { return }
-                            if !hasSettledInitialScroll {
-                                // Steps arrived/updated while initial entry scroll is still settling
-                                // (e.g. fresh server sync replacing cached steps). Only snap when
-                                // occluded or new items were added so unchanged idle syncs never flash.
-                                if didGrowTotalCount
-                                    || store.isCascadeStreaming
-                                    || scrollOverlayState.isContentOccludedBelowComposer
-                                    || scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
-                                    snapToBottomEdge(scrollProxy: scrollProxy)
-                                }
-                                if !isAwaitingHistoricalPrefix && !store.isLoadingSteps {
-                                    anchoredCascadeId = store.activeCascadeId
-                                    hasSettledInitialScroll = true
-                                    scrollBookkeeping.hasSettledInitialScrollSnapshot = true
-                                }
-                                return
-                            }
-                            if !store.isCascadeStreaming
-                                && !didGrowTotalCount
-                                && !scrollOverlayState.isContentOccludedBelowComposer
-                                && !scrollBookkeeping.latestScrollLayoutSnapshot.isOccluded {
-                                // Already flush at the bottom on an idle sync update; skip redundant scroll.
-                                return
-                            }
-                            scrollToBottom(
+                            handleStreamingFollowChange(
                                 scrollProxy: scrollProxy,
-                                forceSettle: false
+                                tailWindow: tailWindow,
+                                allDisplayItemsCount: allDisplayItems.count
                             )
                         }
                         .onDisappear {
@@ -1635,82 +1729,18 @@ public struct CascadeChatViewController: View {
                             }
                         }
                         .task(id: offlineReconnectWatchKey) {
-                            guard !store.isVerificationMode,
-                                  !isActiveSessionCloud,
-                                  store.hasPairedBackend,
-                                  store.isDeviceNetworkReachable,
-                                  !isActiveSessionHostOnline,
-                                  store.activeSteps.isEmpty,
-                                  activePendingDraft == nil,
-                                  !store.isBrandNewEmptyCascade(store.activeCascadeId) else {
-                                return
-                            }
-                            let intervalNs: UInt64 = store.isLowPowerModeEnabled
-                                ? 25_000_000_000
-                                : 10_000_000_000
-                            while !Task.isCancelled
-                                && store.isDeviceNetworkReachable
-                                && !isActiveSessionHostOnline
-                                && store.activeSteps.isEmpty {
-                                if store.activeHost.channel == .cloudRelay {
-                                    await store.refreshAvailableRelayHostsIfStale(
-                                        minIntervalSeconds: 8.0,
-                                        verifyEndToEnd: false
-                                    )
-                                }
-                                if Task.isCancelled || isActiveSessionHostOnline || !store.activeSteps.isEmpty {
-                                    break
-                                }
-                                try? await Task.sleep(nanoseconds: intervalNs)
-                            }
+                            await runOfflineReconnectWatch()
                         }
-                        .task(id: "\(store.activeCascadeId)|\(hasSettledInitialScroll)|\(hasUnloadedServerHistoryPrefix)|\(hiddenPrefixCount)|\(store.isCascadeStreaming)") {
-                            let targetCid = store.activeCascadeId
-                            guard !targetCid.isEmpty else { return }
-                            let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
-                            let eligibleNow = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
-                                hasSettledInitialScroll: hasSettledInitialScroll,
+                        .task(
+                            id: idleEarlierHistoryTaskKey(
                                 hiddenPrefixCount: hiddenPrefixCount,
-                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                firstStepIndex: firstStepIdx,
-                                isCascadeStreaming: store.isCascadeStreaming,
-                                isLoadingSteps: store.isLoadingSteps,
-                                isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-                                isLoadingOlderMessages: isLoadingOlderMessages,
-                                isPullRefreshing: isPullRefreshing,
-                                isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-                                isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-                                isLowPowerMode: store.isLowPowerModeEnabled,
-                                isVerificationMode: store.isVerificationMode,
-                                isCloudSession: isActiveSessionCloud,
-                                hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
-                                failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
                             )
-                            guard eligibleNow else { return }
-                            try? await Task.sleep(nanoseconds: ChatEarlierServerHistoryAutoLoadPolicy.idlePreloadDelayNanoseconds)
-                            guard !Task.isCancelled, store.activeCascadeId == targetCid else { return }
-                            let settledFirstIdx = store.activeSteps.first?.stepIndex ?? 0
-                            let stillEligible = ChatEarlierServerHistoryAutoLoadPolicy.shouldIdlePreload(
-                                hasSettledInitialScroll: hasSettledInitialScroll,
+                        ) {
+                            await runIdleEarlierHistoryPreload(
                                 hiddenPrefixCount: hiddenPrefixCount,
-                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                firstStepIndex: settledFirstIdx,
-                                isCascadeStreaming: store.isCascadeStreaming,
-                                isLoadingSteps: store.isLoadingSteps,
-                                isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-                                isLoadingOlderMessages: isLoadingOlderMessages,
-                                isPullRefreshing: isPullRefreshing,
-                                isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-                                isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-                                isLowPowerMode: store.isLowPowerModeEnabled,
-                                isVerificationMode: store.isVerificationMode,
-                                isCloudSession: isActiveSessionCloud,
-                                hasAlreadyIdlePreloaded: idlePreloadedCascadeId == targetCid,
-                                failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                                hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix
                             )
-                            guard stillEligible else { return }
-                            idlePreloadedCascadeId = targetCid
-                            store.loadFullHistoryForCascade(targetCid, silentBackgroundPreload: true)
                         }
                     }
 
