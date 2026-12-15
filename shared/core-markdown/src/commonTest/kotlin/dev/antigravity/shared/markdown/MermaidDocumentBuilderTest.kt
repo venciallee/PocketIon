@@ -89,4 +89,17 @@ class MermaidDocumentBuilderTest {
         assertTrue(html.contains("wrappingWidth: 240"))
         assertTrue(html.contains("useMaxWidth: false"))
     }
+
+    @Test
+    fun buildFullscreenHtmlUsesUnifiedPinchZoomWithoutLeftEdgeClipping() {
+        val html = MermaidDocumentBuilder.buildHtmlDocument(
+            source = "flowchart LR\n  A --> B --> C --> D --> E",
+            isDarkMode = true,
+            mode = MermaidRenderMode.FULLSCREEN_INTERACTIVE,
+        )
+        assertTrue(html.contains("user-scalable=no"))
+        assertTrue(html.contains("width: max-content"))
+        assertTrue(html.contains("finishPinchIfNeeded"))
+        assertTrue(html.contains("window.scrollBy"))
+    }
 }

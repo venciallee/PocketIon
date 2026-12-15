@@ -277,11 +277,12 @@ private fun MermaidInteractiveWebView(
                     allowFileAccessFromFileURLs = false
                     @Suppress("DEPRECATION")
                     allowUniversalAccessFromFileURLs = false
-                    setSupportZoom(isFullscreen)
-                    builtInZoomControls = isFullscreen
+                    // Disable native WebView zoom controls so the unified crisp-vector pinch + toolbar zoom never double-scales.
+                    setSupportZoom(false)
+                    builtInZoomControls = false
                     displayZoomControls = false
                     useWideViewPort = true
-                    loadWithOverviewMode = isFullscreen
+                    loadWithOverviewMode = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 }
                 val bridge = MermaidJsBridge(mainHandler) { rawJson ->

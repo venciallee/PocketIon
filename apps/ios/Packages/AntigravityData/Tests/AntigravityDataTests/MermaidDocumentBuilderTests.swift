@@ -76,4 +76,16 @@ final class MermaidDocumentBuilderTests: XCTestCase {
         XCTAssertTrue(html.contains("wrappingWidth: 240"))
         XCTAssertTrue(html.contains("useMaxWidth: false"))
     }
+
+    func testBuildFullscreenHtmlUsesUnifiedPinchZoomWithoutLeftEdgeClipping() {
+        let html = MermaidDocumentBuilder.buildHtmlDocument(
+            source: "flowchart LR\n  A --> B --> C --> D --> E",
+            isDarkMode: true,
+            mode: .fullscreenInteractive
+        )
+        XCTAssertTrue(html.contains("user-scalable=no"))
+        XCTAssertTrue(html.contains("width: max-content"))
+        XCTAssertTrue(html.contains("finishPinchIfNeeded"))
+        XCTAssertTrue(html.contains("window.scrollBy"))
+    }
 }

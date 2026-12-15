@@ -289,7 +289,8 @@ internal struct MermaidInteractiveWebView: UIViewRepresentable {
             webView.scrollView.alwaysBounceVertical = true
             webView.scrollView.showsHorizontalScrollIndicator = true
             webView.scrollView.showsVerticalScrollIndicator = true
-            webView.scrollView.pinchGestureRecognizer?.isEnabled = true
+            // Disable native scrollView pinch so the unified crisp-vector pinch + toolbar zoom never double-scales.
+            webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         } else {
             // Option A inline card: smooth horizontal pan while vertical drags pass through to chat scroll.
             webView.scrollView.isScrollEnabled = true

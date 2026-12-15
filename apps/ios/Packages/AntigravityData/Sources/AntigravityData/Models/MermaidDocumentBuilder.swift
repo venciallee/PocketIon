@@ -270,9 +270,9 @@ public enum MermaidDocumentBuilder {
         let noteBg = isDarkMode ? "#222634" : "#F8FAFC"
         let colorScheme = isDarkMode ? "dark" : "light"
         let isFullscreen = mode == .fullscreenInteractive
-        let viewportMeta = isFullscreen
-            ? "width=device-width, initial-scale=1.0, minimum-scale=0.35, maximum-scale=4.0, user-scalable=yes"
-            : "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+        // Always lock browser viewport scaling; fullscreen uses our unified crisp-vector pinch + toolbar engine
+        // so two-finger pinch, double-tap, and toolbar buttons stay 100% in sync without fighting each other.
+        let viewportMeta = "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
 
         let sourceLiteral = escapeForJsStringLiteral(source.trimmingCharacters(in: .whitespacesAndNewlines))
         let hasCachedSvg = !(cachedSvg?.isEmpty ?? true)
@@ -300,10 +300,9 @@ public enum MermaidDocumentBuilder {
               -webkit-overflow-scrolling: touch;
             }
             #stage {
-              width: 100%;
               \(isFullscreen
-                ? "min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 24px;"
-                : "padding: 12px; display: flex; justify-content: flex-start; align-items: center;")
+                ? "min-width: 100%; width: max-content; min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 24px 24px 88px 24px;"
+                : "width: 100%; padding: 12px; display: flex; justify-content: flex-start; align-items: center;")
             }
             #stage.centered { justify-content: center; }
             #diagram {
@@ -384,6 +383,7 @@ public enum MermaidDocumentBuilder {
               var SOURCE = \(sourceLiteral);
               var lastScrollState = '';
               var currentZoom = 1.0;
+              var committedZoom = 1.0;
 
               function emit(payload) {
                 try {
@@ -455,23 +455,41 @@ public enum MermaidDocumentBuilder {
 
               function computeFitZoom() {
                 var vw = Math.max(200, (document.documentElement.clientWidth || window.innerWidth || 360) - 48);
-                var vh = Math.max(200, (document.documentElement.clientHeight || window.innerHeight || 560) - 120);
+                var vh = Math.max(200, (document.documentElement.clientHeight || window.innerHeight || 560) - 132);
                 if (naturalW <= 0 || naturalH <= 0) return 1.0;
                 return Math.max(0.35, Math.min(1.0, Math.min(vw / naturalW, vh / naturalH)));
               }
 
-              function applyFullscreenZoom(scale) {
+              function applyFullscreenZoom(scale, focusX, focusY) {
                 if (!IS_FULLSCREEN) return;
-                var svg = document.querySelector('#diagram svg');
+                var diagram = document.getElementById('diagram');
+                var svg = diagram ? diagram.querySelector('svg') : null;
                 if (!svg || naturalW <= 0 || naturalH <= 0) return;
+                var vw = document.documentElement.clientWidth || window.innerWidth || 360;
+                var vh = document.documentElement.clientHeight || window.innerHeight || 560;
+                var fx = (typeof focusX === 'number' && isFinite(focusX)) ? focusX : (vw / 2);
+                var fy = (typeof focusY === 'number' && isFinite(focusY)) ? focusY : (vh / 2);
+                var prevRect = diagram.getBoundingClientRect();
+                var relX = prevRect.width > 1 ? (fx - prevRect.left) / prevRect.width : 0.5;
+                var relY = prevRect.height > 1 ? (fy - prevRect.top) / prevRect.height : 0.5;
+
                 var clamped = Math.max(0.35, Math.min(4.0, scale));
                 currentZoom = clamped;
+                committedZoom = clamped;
+                diagram.style.transform = '';
                 var w = Math.ceil(naturalW * clamped);
                 var h = Math.ceil(naturalH * clamped);
                 svg.style.width = w + 'px';
                 svg.style.height = h + 'px';
                 svg.setAttribute('width', String(w));
                 svg.setAttribute('height', String(h));
+
+                var nextRect = diagram.getBoundingClientRect();
+                var dx = (nextRect.left + relX * nextRect.width) - fx;
+                var dy = (nextRect.top + relY * nextRect.height) - fy;
+                if (isFinite(dx) && isFinite(dy) && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
+                  window.scrollBy(dx, dy);
+                }
                 emit({ type: 'zoom', zoom: clamped });
               }
 
@@ -529,32 +547,130 @@ public enum MermaidDocumentBuilder {
               window.__agyMermaidZoom = {
                 set: function(scale) { applyFullscreenZoom(scale); },
                 step: function(delta) { applyFullscreenZoom(currentZoom + delta); },
-                fit: function() { applyFullscreenZoom(computeFitZoom()); },
+                fit: function() {
+                  applyFullscreenZoom(computeFitZoom());
+                  window.scrollTo(0, 0);
+                },
                 reset100: function() { applyFullscreenZoom(1.0); },
-                toggleFitOr100: function() {
+                toggleFitOr100: function(focusX, focusY) {
                   var fit = computeFitZoom();
-                  if (Math.abs(currentZoom - 1.0) < 0.08) {
-                    applyFullscreenZoom(fit);
+                  if (Math.abs(currentZoom - fit) < 0.08) {
+                    var target = fit >= 0.9 ? Math.min(2.0, fit * 1.75) : 1.0;
+                    applyFullscreenZoom(target, focusX, focusY);
                   } else {
-                    applyFullscreenZoom(1.0);
+                    applyFullscreenZoom(fit, focusX, focusY);
+                    window.scrollTo(0, 0);
                   }
                 }
               };
 
-              var lastTap = 0;
-              document.addEventListener('touchend', function(ev) {
-                if (ev.touches && ev.touches.length > 0) return;
-                var now = Date.now();
-                if (now - lastTap < 300 && now - lastTap > 40) {
-                  lastTap = 0;
-                  if (IS_FULLSCREEN) {
-                    window.__agyMermaidZoom.toggleFitOr100();
-                  } else {
-                    emit({ type: 'requestFullscreen' });
-                  }
-                } else {
-                  lastTap = now;
+              var tapStartX = 0, tapStartY = 0, tapStartTime = 0, tapMoved = false;
+              var lastTapTime = 0, lastTapX = 0, lastTapY = 0;
+              var pinchActive = false, pinchStartDist = 0, pinchStartZoom = 1.0;
+              var pinchStartMidX = 0, pinchStartMidY = 0, pinchLastMidX = 0, pinchLastMidY = 0;
+              var pinchStartRectLeft = 0, pinchStartRectTop = 0, lastZoomEmitMs = 0;
+
+              function touchDistance(t1, t2) {
+                var dx = t1.clientX - t2.clientX;
+                var dy = t1.clientY - t2.clientY;
+                return Math.sqrt(dx * dx + dy * dy);
+              }
+
+              document.addEventListener('touchstart', function(ev) {
+                if (IS_FULLSCREEN && ev.touches && ev.touches.length === 2) {
+                  var diagram = document.getElementById('diagram');
+                  if (!diagram) return;
+                  pinchActive = true;
+                  tapMoved = true;
+                  var t1 = ev.touches[0], t2 = ev.touches[1];
+                  pinchStartDist = Math.max(10, touchDistance(t1, t2));
+                  pinchStartZoom = committedZoom;
+                  pinchStartMidX = (t1.clientX + t2.clientX) / 2;
+                  pinchStartMidY = (t1.clientY + t2.clientY) / 2;
+                  pinchLastMidX = pinchStartMidX;
+                  pinchLastMidY = pinchStartMidY;
+                  var rect = diagram.getBoundingClientRect();
+                  pinchStartRectLeft = rect.left;
+                  pinchStartRectTop = rect.top;
+                  return;
                 }
+                if (ev.touches && ev.touches.length === 1) {
+                  tapStartX = ev.touches[0].clientX;
+                  tapStartY = ev.touches[0].clientY;
+                  tapStartTime = Date.now();
+                  tapMoved = false;
+                } else {
+                  tapMoved = true;
+                }
+              }, { passive: true });
+
+              document.addEventListener('touchmove', function(ev) {
+                if (IS_FULLSCREEN && pinchActive && ev.touches && ev.touches.length === 2) {
+                  ev.preventDefault();
+                  var diagram = document.getElementById('diagram');
+                  if (!diagram) return;
+                  var t1 = ev.touches[0], t2 = ev.touches[1];
+                  var dist = touchDistance(t1, t2);
+                  var curMidX = (t1.clientX + t2.clientX) / 2;
+                  var curMidY = (t1.clientY + t2.clientY) / 2;
+                  pinchLastMidX = curMidX;
+                  pinchLastMidY = curMidY;
+                  var nextZoom = Math.max(0.35, Math.min(4.0, pinchStartZoom * (dist / pinchStartDist)));
+                  currentZoom = nextZoom;
+                  var ratio = nextZoom / Math.max(0.01, committedZoom);
+                  var localX = pinchStartMidX - pinchStartRectLeft;
+                  var localY = pinchStartMidY - pinchStartRectTop;
+                  var tx = (curMidX - pinchStartMidX) + localX * (1 - ratio);
+                  var ty = (curMidY - pinchStartMidY) + localY * (1 - ratio);
+                  diagram.style.transform = 'translate3d(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px,0) scale(' + ratio.toFixed(4) + ')';
+                  var now = Date.now();
+                  if (now - lastZoomEmitMs >= 60) {
+                    lastZoomEmitMs = now;
+                    emit({ type: 'zoom', zoom: nextZoom });
+                  }
+                  return;
+                }
+                if (!tapMoved && ev.touches && ev.touches.length === 1) {
+                  var dx = ev.touches[0].clientX - tapStartX;
+                  var dy = ev.touches[0].clientY - tapStartY;
+                  if (dx * dx + dy * dy > 64) {
+                    tapMoved = true;
+                  }
+                }
+              }, { passive: false });
+
+              function finishPinchIfNeeded(ev) {
+                if (!pinchActive) return false;
+                if (ev.touches && ev.touches.length >= 2) return true;
+                pinchActive = false;
+                applyFullscreenZoom(currentZoom, pinchLastMidX, pinchLastMidY);
+                return true;
+              }
+
+              document.addEventListener('touchend', function(ev) {
+                if (finishPinchIfNeeded(ev)) return;
+                if (ev.touches && ev.touches.length > 0) return;
+                var elapsed = Date.now() - tapStartTime;
+                if (tapMoved || elapsed > 300) return;
+                if (!IS_FULLSCREEN) {
+                  emit({ type: 'requestFullscreen' });
+                  return;
+                }
+                var now = Date.now();
+                var distSq = (tapStartX - lastTapX) * (tapStartX - lastTapX) + (tapStartY - lastTapY) * (tapStartY - lastTapY);
+                if (now - lastTapTime < 320 && now - lastTapTime > 30 && distSq < 1600) {
+                  lastTapTime = 0;
+                  window.__agyMermaidZoom.toggleFitOr100(tapStartX, tapStartY);
+                } else {
+                  lastTapTime = now;
+                  lastTapX = tapStartX;
+                  lastTapY = tapStartY;
+                }
+              }, { passive: true });
+
+              document.addEventListener('touchcancel', function(ev) {
+                finishPinchIfNeeded(ev);
+                tapMoved = true;
               }, { passive: true });
 
               window.addEventListener('scroll', reportScrollEdge, { passive: true });
