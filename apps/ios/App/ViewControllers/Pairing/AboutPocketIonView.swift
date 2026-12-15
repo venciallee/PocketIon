@@ -528,7 +528,7 @@ public struct AboutPocketIonView: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(Capsule().fill(AntigravityTheme.accentCobaltCta))
+                            .background(Capsule().fill(AntigravityTheme.accentCobaltCTA))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("btn-about-open-update")
@@ -589,7 +589,7 @@ public struct AboutPocketIonView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Capsule().fill(AntigravityTheme.accentCobaltCta))
+                    .background(Capsule().fill(AntigravityTheme.accentCobaltCTA))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("btn-about-rate-github")
