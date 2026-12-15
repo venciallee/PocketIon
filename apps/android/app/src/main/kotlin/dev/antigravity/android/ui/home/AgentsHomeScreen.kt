@@ -3805,6 +3805,11 @@ fun AgentsSidebarDrawerContent(
             } else {
                 unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
             }
+        // Keep at most one loading indicator visible in the drawer:
+        // - Pull-to-refresh owns its own top orb spinner.
+        // - Empty initial load shows the centered `Loading conversations...` state without duplicating `Syncing` in the header.
+        // - Populated background sync shows the subtle inline `Syncing` badge next to `Projects`.
+        val showHeaderSyncingBadge = isDrawerSyncing && hasAnyVisibleDrawerContent && !isPullRefreshing
 
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,
@@ -3881,7 +3886,7 @@ fun AgentsSidebarDrawerContent(
                             DrawerProjectsSectionHeader(
                                 groupBy = entry.groupBy,
                                 isSticky = false,
-                                isDrawerSyncing = isDrawerSyncing,
+                                isDrawerSyncing = showHeaderSyncingBadge,
                                 onOpenDisplayOptions = onOpenDisplayOptions,
                                 onOpenNewProject = onOpenNewProject,
                                 modifier = Modifier.onSizeChanged { size ->
@@ -4083,28 +4088,30 @@ fun AgentsSidebarDrawerContent(
                     }
                 }
                 if (isDrawerSyncing && !hasAnyVisibleDrawerContent) {
-                    item(key = "sidebar-loading-state") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 36.dp)
-                                .testTag("sidebar-loading-state"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.2.dp,
-                                color = colors.accentPeriwinkle,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Text(
-                                text = tr("Loading conversations...", "正在加载对话..."),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = colors.inkSecondary,
-                            )
+                    if (!isPullRefreshing) {
+                        item(key = "sidebar-loading-state") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp)
+                                    .testTag("sidebar-loading-state"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.2.dp,
+                                    color = colors.accentPeriwinkle,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = tr("Loading conversations...", "正在加载对话..."),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = colors.inkSecondary,
+                                )
+                            }
                         }
                     }
                 } else if (!hasAnyVisibleDrawerContent && (displayOptions.archivedOnly || displayOptions.filterScopeLabel != "All conversations")) {
@@ -4163,7 +4170,7 @@ fun AgentsSidebarDrawerContent(
                 isRecentsCollapsed = isRecentsCollapsed,
                 isStatusFiltered = isStatusFiltered,
                 onClearStatusFilter = { activeStatusFilter = null },
-                isDrawerSyncing = isDrawerSyncing,
+                isDrawerSyncing = showHeaderSyncingBadge,
                 coordinator = coordinator,
                 onOpenDisplayOptions = onOpenDisplayOptions,
                 onOpenNewProject = onOpenNewProject,

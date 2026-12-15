@@ -916,7 +916,7 @@ class AndroidSidebarDrawerGestureTest {
     }
 
     @Test
-    fun sidebarDrawerShowsSyncingAndLoadingStateWhenConnectingAndEmpty() {
+    fun sidebarDrawerShowsSingleLoadingIndicatorAcrossEmptyAndPopulatedSyncStates() {
         val loadingHost = RemoteHostInstance(
             instanceId = "inst-loading-1",
             hostname = "dev-mac",
@@ -953,8 +953,48 @@ class AndroidSidebarDrawerGestureTest {
         }
         composeRule.mainClock.advanceTimeByFrame()
 
-        composeRule.onNodeWithTag("sidebar-syncing-indicator").assertIsDisplayed()
+        // Empty + syncing: only the centered loading state is visible (no duplicate header `Syncing` spinner).
         composeRule.onNodeWithTag("sidebar-loading-state").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-syncing-indicator").fetchSemanticsNodes().size)
+
+        // Populated + syncing: once conversations arrive, centered loader hides and inline header `Syncing` takes over.
+        val sampleProject = ProjectWorkspace(
+            id = "demo-app",
+            name = "demo-app",
+            pathDisplay = "~/demo-app",
+            workspaceUri = "file:///Users/dev/demo-app",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = loadingHost.hostname,
+            originInstanceUuid = loadingHost.instanceId,
+        )
+        val sampleSummary = CascadeSummary(
+            cascadeId = "cas-loaded-1",
+            title = "Initial conversation",
+            projectSlug = sampleProject.id,
+            workspaceUri = sampleProject.workspaceUri,
+            status = CortexStepStatus.DONE,
+            stepCount = 2,
+            updatedAtEpochMs = 1_900_000L,
+            originInstanceUuid = loadingHost.instanceId,
+            originHostName = loadingHost.hostname,
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = listOf(sampleProject),
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = sampleProject.id,
+        )
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = listOf(sampleProject),
+            summaries = listOf(sampleSummary),
+        )
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-loading-state").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("sidebar-syncing-indicator").assertIsDisplayed()
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 }

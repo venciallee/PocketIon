@@ -1806,6 +1806,7 @@ public struct AgentsSidebarDrawerPanelView: View {
 
     @State private var isSearchExpanded: Bool = false
     @State private var searchQuery: String = ""
+    @State private var isPullRefreshing: Bool = false
     @State private var activeStatusFilter: SidebarQuickStatusFilter? = nil
     @State private var renameTargetRow: DrawerConversationRow? = nil
     @State private var renameDraftTitle: String = ""
@@ -3142,6 +3143,16 @@ public struct AgentsSidebarDrawerPanelView: View {
             // shrinking the list (e.g., enabling Archived Only while scrolled down) never leaves
             // the LazyVStack viewport stranded on a blank offset.
             let drawerScrollResetKey = "\(store.displayOptions.archivedOnly)|\(store.displayOptions.filterScopeLabel)|\(store.displayOptions.groupBy.rawValue)"
+            let hasAnyVisibleDrawerContent = !pinnedRows.isEmpty
+                || !pinnedProjectGroups.isEmpty
+                || (groupBy == .none
+                    ? !flatRows.isEmpty
+                    : (!unpinnedProjects.isEmpty || !recentsRows.isEmpty))
+            // Keep at most one loading indicator visible in the drawer:
+            // - Pull-to-refresh owns its own native orb spinner at the top.
+            // - Empty initial load shows the centered `Loading conversations...` state instead of duplicating `Syncing` in the header.
+            // - Populated background sync shows the subtle inline `Syncing` badge next to `Projects`.
+            let suppressHeaderSyncingBadge = isPullRefreshing || (!hasAnyVisibleDrawerContent && searchQuery.isEmpty)
 
             // Single flat LazyVStack (zero nested LazyVStacks) to avoid SwiftUI iOS 18+/26 lazy virtualization
             // collapse / blank-viewport bugs while scrolling long lists. Sticky headers track per-row frames.
@@ -3149,7 +3160,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(flatLayout.entries) { entry in
-                            drawerFlatEntryView(entry, isStatusFiltered: effectiveStatusFilter != nil)
+                            drawerFlatEntryView(
+                                entry,
+                                isStatusFiltered: effectiveStatusFilter != nil,
+                                suppressHeaderSyncingBadge: suppressHeaderSyncingBadge
+                            )
                         }
 
                     // Zero-height bottom sentinel anchoring the trailing edge of the final section/project
@@ -3164,24 +3179,20 @@ public struct AgentsSidebarDrawerPanelView: View {
                             )
                         )
 
-                    let hasAnyVisibleDrawerContent = !pinnedRows.isEmpty
-                        || !pinnedProjectGroups.isEmpty
-                        || (groupBy == .none
-                            ? !flatRows.isEmpty
-                            : (!unpinnedProjects.isEmpty || !recentsRows.isEmpty))
-
-                    if !hasAnyVisibleDrawerContent && searchQuery.isEmpty && store.isDrawerSyncing {
-                        VStack(spacing: 10) {
-                            ProgressView()
-                                .tint(AntigravityTheme.accentPeriwinkle)
-                            Text(lang.t("Loading conversations...", "正在加载对话..."))
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
+                    if !hasAnyVisibleDrawerContent && searchQuery.isEmpty && (isPullRefreshing || store.isDrawerSyncing) {
+                        if !isPullRefreshing {
+                            VStack(spacing: 10) {
+                                ProgressView()
+                                    .tint(AntigravityTheme.accentPeriwinkle)
+                                Text(lang.t("Loading conversations...", "正在加载对话..."))
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(AntigravityTheme.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 36)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("sidebar-loading-state")
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 36)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("sidebar-loading-state")
                     } else if !hasAnyVisibleDrawerContent && searchQuery.isEmpty && (store.displayOptions.archivedOnly || store.displayOptions.filterScopeLabel != "All conversations") {
                         VStack(spacing: 10) {
                             Image(systemName: store.displayOptions.archivedOnly ? "archivebox" : "line.3.horizontal.decrease.circle")
@@ -3224,6 +3235,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             .antigravityRefreshable(isEnabled: usesLiveData && store.hasPairedBackend) {
                 guard usesLiveData, store.hasPairedBackend else { return }
+                isPullRefreshing = true
+                defer { isPullRefreshing = false }
                 if store.isLiveBackendConnected || store.isCloudOnline {
                     _ = await store.refreshConversationsForHostScope(store.selectedHostScope, forceFullSync: true)
                 } else {
@@ -3272,7 +3285,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                                 }
                             )
                         case .projects:
-                            drawerProjectsSectionHeader(groupBy: groupBy, isSticky: true)
+                            drawerProjectsSectionHeader(
+                                groupBy: groupBy,
+                                isSticky: true,
+                                suppressSyncingBadge: suppressHeaderSyncingBadge
+                            )
                         case .recents:
                             drawerRecentsSectionHeader(
                                 recentsGroupId: recentsGroupId,
@@ -3787,14 +3804,22 @@ public struct AgentsSidebarDrawerPanelView: View {
         .padding(.bottom, 4)
     }
 
-    private func drawerProjectsSectionHeader(groupBy: DisplayGroupBy, isSticky: Bool) -> some View {
+    private func drawerProjectsSectionHeader(
+        groupBy: DisplayGroupBy,
+        isSticky: Bool,
+        suppressSyncingBadge: Bool = false
+    ) -> some View {
         HStack(spacing: 8) {
             Text(groupBy == .none ? lang.t("Conversations", "对话") : lang.t("Projects", "项目"))
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(AntigravityTheme.textSecondary)
                 .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-projects" : "sidebar-section-projects")
 
-            DrawerSyncingBadgeView(store: store, isSticky: isSticky)
+            DrawerSyncingBadgeView(
+                store: store,
+                isSticky: isSticky,
+                isSuppressed: suppressSyncingBadge
+            )
 
             Spacer()
 
@@ -3975,7 +4000,11 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     @ViewBuilder
-    private func drawerFlatEntryView(_ entry: DrawerFlatEntry, isStatusFiltered: Bool) -> some View {
+    private func drawerFlatEntryView(
+        _ entry: DrawerFlatEntry,
+        isStatusFiltered: Bool,
+        suppressHeaderSyncingBadge: Bool
+    ) -> some View {
         switch entry {
         case .sectionSpacer(let id, let height):
             Color.clear
@@ -4015,7 +4044,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                 }
 
         case .projectsSectionHeader(let groupBy):
-            drawerProjectsSectionHeader(groupBy: groupBy, isSticky: false)
+            drawerProjectsSectionHeader(
+                groupBy: groupBy,
+                isSticky: false,
+                suppressSyncingBadge: suppressHeaderSyncingBadge
+            )
                 .modifier(
                     DrawerStickyHeaderBoundsModifier(
                         entryId: entry.id,
@@ -4596,9 +4629,10 @@ public struct AgentsSidebarDrawerPanelView: View {
 private struct DrawerSyncingBadgeView: View {
     @Bindable var store: AntigravitySessionStore
     let isSticky: Bool
+    var isSuppressed: Bool = false
 
     var body: some View {
-        if store.isDrawerSyncing {
+        if !isSuppressed && store.isDrawerSyncing {
             HStack(spacing: 5) {
                 ProgressView()
                     .controlSize(.mini)
