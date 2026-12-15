@@ -981,6 +981,74 @@ public struct CascadeChatViewController: View {
     }
     #endif
 
+    private func hasInlineFailedBubble(lastUserStepIndex: Int?) -> Bool {
+        guard let failed = store.activeFailedSend else { return false }
+        let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.activeSteps.contains { step in
+            guard step.type == .userInput else { return false }
+            if step.stepIndex == failed.stepIndex { return true }
+            return step.stepIndex == lastUserStepIndex
+                && !trimmedFailed.isEmpty
+                && step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedFailed
+        }
+    }
+
+    private func chatInlineErrorBanner(errText: String) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Circle()
+                .fill(AntigravityTheme.statusError)
+                .frame(width: 7, height: 7)
+            Text(errText)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(AntigravityTheme.statusError)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            HStack(spacing: 10) {
+                Button(lang.t("Retry", "重试")) {
+                    if store.activeFailedSend != nil {
+                        store.retryLastFailedSend()
+                    } else {
+                        store.stepLoadErrorText = nil
+                        store.syncStepsForCascade(
+                            store.activeCascadeId,
+                            pollUntilIdle: true,
+                            forceRefresh: true,
+                            showLatestSyncIndicator: true
+                        )
+                    }
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-inline-error-retry")
+
+                Button(lang.t("Dismiss", "关闭")) {
+                    if store.activeFailedSend != nil {
+                        store.dismissFailedSend()
+                    } else {
+                        store.stepLoadErrorText = nil
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AntigravityTheme.textSecondary)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-inline-error-dismiss")
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(AntigravityTheme.surfaceCard)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+    }
+
     public var body: some View {
         let allDisplayItems = store.displayItems
         let allItemIds = allDisplayItems.map(\.id)
@@ -1597,18 +1665,7 @@ public struct CascadeChatViewController: View {
                     desktopOnlyLinkNotice = kind
                 }
 
-                let hasInlineFailedBubble: Bool = {
-                    guard let failed = store.activeFailedSend else { return false }
-                    let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let lastUserIdx = store.activeSteps.last(where: { $0.type == .userInput })?.stepIndex
-                    return store.activeSteps.contains { step in
-                        guard step.type == .userInput else { return false }
-                        if step.stepIndex == failed.stepIndex { return true }
-                        return step.stepIndex == lastUserIdx
-                            && !trimmedFailed.isEmpty
-                            && step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedFailed
-                    }
-                }()
+                let hasInlineFailed = hasInlineFailedBubble(lastUserStepIndex: lastUserStepIndex)
                 if store.isForkingConversation {
                     let progressText: String = {
                         switch store.forkProgressTarget {
@@ -1688,60 +1745,8 @@ public struct CascadeChatViewController: View {
                     && store.pendingWaitingStep.flatMap { store.approvalFailureMessage(for: $0) } != nil
                 let shouldHideDuplicateApprovalBanner = hasInlineDockedApprovalFailure
                     && (store.stepLoadErrorText?.hasPrefix("Approval failed:") == true)
-                if !allDisplayItems.isEmpty, !hasInlineFailedBubble, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
-                    HStack(alignment: .center, spacing: 8) {
-                        Circle()
-                            .fill(AntigravityTheme.statusError)
-                            .frame(width: 7, height: 7)
-                        Text(errText)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.statusError)
-                            .lineLimit(4)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        HStack(spacing: 10) {
-                            Button(lang.t("Retry", "重试")) {
-                                if store.activeFailedSend != nil {
-                                    store.retryLastFailedSend()
-                                } else {
-                                    store.stepLoadErrorText = nil
-                                    store.syncStepsForCascade(
-                                        store.activeCascadeId,
-                                        pollUntilIdle: true,
-                                        forceRefresh: true,
-                                        showLatestSyncIndicator: true
-                                    )
-                                }
-                            }
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-inline-error-retry")
-
-                            Button(lang.t("Dismiss", "关闭")) {
-                                if store.activeFailedSend != nil {
-                                    store.dismissFailedSend()
-                                } else {
-                                    store.stepLoadErrorText = nil
-                                }
-                            }
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-inline-error-dismiss")
-                        }
-                        .fixedSize()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(AntigravityTheme.surfaceCard)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(AntigravityTheme.statusError.opacity(0.35), lineWidth: 1)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 14)
-                    .padding(.top, 4)
+                if !allDisplayItems.isEmpty, !hasInlineFailed, !shouldHideDuplicateApprovalBanner, let errText = store.stepLoadErrorText {
+                    chatInlineErrorBanner(errText: errText)
                 }
 
                 // Above-Composer Approval Dock / Status Strip:
