@@ -1321,6 +1321,12 @@ fun AntigravityAppRoot(
                                                 ),
                                             )
                                         },
+                                        onOpenModelSheet = {
+                                            activeChatOverlay = ChatOverlaySheet.MODEL_AND_MODE
+                                        },
+                                        onOpenPermissionsSheet = {
+                                            activeChatOverlay = ChatOverlaySheet.PERMISSIONS_PRESET
+                                        },
                                     )
                                 }
 
@@ -1439,6 +1445,8 @@ fun AntigravityAppRoot(
                                     ),
                                 )
                             },
+                            onOpenModelSheet = { navigateTo(AppRoute.ModelAndMode) },
+                            onOpenPermissionsSheet = { navigateTo(AppRoute.PermissionsPreset(isRemote = false)) },
                         )
                     }
 
@@ -1537,6 +1545,8 @@ fun AntigravityAppRoot(
                             ?: connectionState.activeHost?.endpointUrl?.takeIf { it.startsWith("https://") }
                         val canDirectRetry = (!connectionState.errorText.isNullOrBlank() || isWelcomeSessionExpired) &&
                             !retryTargetUrl.isNullOrBlank()
+                        val pairingHostName = connectionState.activeHost?.hostname
+                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
                         WelcomeAndPairingScreen(
                             onScanQr = { showRemoteLinkDialog = true },
                             onCloudRelaySignIn = {
@@ -1604,12 +1614,19 @@ fun AntigravityAppRoot(
                                 null
                             },
                             initialShowConnectSheet = initialShowcaseScene == AndroidShowcaseScene.CONNECT_HOST,
+                            hostName = pairingHostName,
                         )
                     }
 
                     is AppRoute.CloudRelaySignIn -> {
+                        val signInHostName = connectionState.activeHost?.hostname
+                            ?.takeIf { it.isNotBlank() && !it.equals("cloud", ignoreCase = true) }
+                            ?: RemoteHostInstance.parseRemoteControlTarget(route.targetRelayUrl)
+                                ?.instanceId
+                                ?.takeIf { it.isNotBlank() }
                         CloudRelaySignInScreen(
                             targetRelayUrl = route.targetRelayUrl,
+                            hostName = signInHostName,
                             onAuthenticated = { captured ->
                                 val effectiveUrl = RemoteHostInstance.resolveEffectiveRelayTarget(
                                     scannedInput = route.targetRelayUrl,

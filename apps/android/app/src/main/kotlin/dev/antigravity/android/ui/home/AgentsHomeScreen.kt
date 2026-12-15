@@ -4,8 +4,6 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -168,6 +166,7 @@ import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -1572,7 +1571,11 @@ fun AgentsHomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                                .animateContentSize(
+                                    animationSpec = AntigravityMotion.Springs.defaultSpatial(
+                                        reducedMotion = style.reducedMotion,
+                                    ),
+                                )
                                 .padding(horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2469,6 +2472,14 @@ fun AgentsHomeScreen(
                     coordinator.chatStore.setComposerWorkflowCommand("/browser")
                 },
                 onOpenDriveSetup = onOpenCustomizations,
+                onOpenModelSheet = {
+                    isAddContextOverlayOpen = false
+                    onOpenModelPicker()
+                },
+                onOpenPermissionsSheet = {
+                    isAddContextOverlayOpen = false
+                    onOpenPermissionsPreset(isSelectedProjectCloud)
+                },
             )
         }
 
