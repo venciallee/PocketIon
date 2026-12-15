@@ -28,6 +28,7 @@ public struct RemotePairingViewController: View {
     public var onConnected: (() -> Void)?
     public var onBack: (() -> Void)?
     public var onDismiss: (() -> Void)?
+    public var onOpenAbout: (() -> Void)?
     public var onModalPresentationChanged: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,6 +40,7 @@ public struct RemotePairingViewController: View {
     @State private var selectedPermissionsScopeRemote: Bool = false
     @State private var isDiagnosticsExpanded: Bool = false
     @State private var didCopyDiagnostics: Bool = false
+    @State private var isShowingAboutLocal: Bool = false
 
     public init(
         store: AntigravitySessionStore,
@@ -46,6 +48,7 @@ public struct RemotePairingViewController: View {
         onConnected: (() -> Void)? = nil,
         onBack: (() -> Void)? = nil,
         onDismiss: (() -> Void)? = nil,
+        onOpenAbout: (() -> Void)? = nil,
         onModalPresentationChanged: ((Bool) -> Void)? = nil
     ) {
         self.store = store
@@ -53,6 +56,7 @@ public struct RemotePairingViewController: View {
         self.onConnected = onConnected
         self.onBack = onBack
         self.onDismiss = onDismiss
+        self.onOpenAbout = onOpenAbout
         self.onModalPresentationChanged = onModalPresentationChanged
     }
 
@@ -717,6 +721,8 @@ public struct RemotePairingViewController: View {
                 notificationsCard
                 midTurnMessagesCard
 
+                aboutPocketIonEntryCard
+
                 if store.hasPairedBackend || store.isLiveBackendConnected || store.isVerificationMode {
                     Button {
                         Task {
@@ -742,8 +748,6 @@ public struct RemotePairingViewController: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("btn-disconnect-host")
                 }
-
-                aboutAndCopyrightCard
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -848,6 +852,12 @@ public struct RemotePairingViewController: View {
         }
         .onDisappear {
             onModalPresentationChanged?(false)
+        }
+        .navigationDestination(isPresented: $isShowingAboutLocal) {
+            AboutPocketIonView(
+                store: store,
+                onBack: { isShowingAboutLocal = false }
+            )
         }
         .sheet(
             item: $activeModalSheet,
@@ -1500,119 +1510,68 @@ public struct RemotePairingViewController: View {
         .accessibilityIdentifier("card-midturn-messages-preferences")
     }
 
-    private var appVersionLabel: String {
-        let info = Bundle.main.infoDictionary
-        let version = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
-        let build = (info?["CFBundleVersion"] as? String) ?? "1"
-        return "v\(version) (\(build))"
+    private var appShortVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
     }
 
-    private var aboutAndCopyrightCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(lang.t("ABOUT & COPYRIGHT · 版权与商标声明", "关于与版权 · 版权与商标声明"))
+    private var aboutPocketIonEntryCard: some View {
+        let hasUpdate = store.latestAppUpdateResult?.isUpdateAvailable == true
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(lang.t("ABOUT", "关于"))
                 .font(.system(size: 11.5, weight: .semibold))
                 .tracking(0.8)
                 .foregroundStyle(AntigravityTheme.textMuted)
 
-            VStack(alignment: .leading, spacing: 12) {
+            Button {
+                AntigravityHaptics.selection()
+                if let onOpenAbout {
+                    onOpenAbout()
+                } else {
+                    isShowingAboutLocal = true
+                }
+            } label: {
                 HStack(spacing: 12) {
-                    AntigravityBrandAppIconView(size: 48, cornerRadius: 11)
+                    AntigravityBrandAppIconView(size: 28, cornerRadius: 7)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                         )
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            HStack(alignment: .center, spacing: 0.5) {
-                                Text("Pocket")
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.textPrimary)
-                                Canvas { context, size in
-                                    let barH = max(1.6, size.height * 0.145)
-                                    let stemW = max(1.8, size.width * 0.27)
-                                    let barW = size.width * 0.88
-                                    let barX = (size.width - barW) / 2
-                                    let stemX = (size.width - stemW) / 2
-                                    let topRect = CGRect(x: barX, y: 0, width: barW, height: barH)
-                                    let stemRect = CGRect(x: stemX, y: 0, width: stemW, height: size.height)
-                                    let bottomRect = CGRect(x: barX, y: size.height - barH, width: barW, height: barH)
-                                    let ink = GraphicsContext.Shading.color(AntigravityTheme.textPrimary)
-                                    context.fill(Path(roundedRect: topRect, cornerRadius: 0.5), with: ink)
-                                    context.fill(Path(stemRect), with: ink)
-                                    context.fill(Path(roundedRect: bottomRect, cornerRadius: 0.5), with: ink)
-                                }
-                                .frame(width: 7.5, height: 11.4)
-                                .padding(.horizontal, 0.6)
-                                .offset(y: 0.2)
-                                Text("on")
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.textPrimary)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("PocketIon")
-                            Text(appVersionLabel)
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        Text(lang.t("Companion for Antigravity", "Antigravity 移动伴侣"))
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                    }
-                }
-
-                if let privacyURL = URL(string: "https://github.com/venciallee/PocketIon/blob/main/PRIVACY.md") {
-                    Link(destination: privacyURL) {
-                        HStack(spacing: 8) {
-                            Text(lang.t("Privacy Policy", "隐私政策"))
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            Spacer()
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("btn-privacy-policy")
-                }
-
-                Rectangle()
-                    .fill(AntigravityTheme.subtleDivider)
-                    .frame(height: 1)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(lang.t(
-                        "Original App Icon & Client Code © 2026 PocketIon Contributors.",
-                        "原创应用图标与客户端代码 © 2026 PocketIon Contributors。"
-                    ))
-                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(lang.t("About PocketIon", "关于 PocketIon"))
+                        .font(.system(size: 15.5, weight: .medium))
                         .foregroundStyle(AntigravityTheme.textPrimary)
 
-                    Text("PocketIon is an independent, unofficial third-party companion client and is not affiliated with, endorsed by, or sponsored by Google LLC. \"Google\" and \"Antigravity\" are trademarks of Google LLC, referenced solely to describe compatibility with user-hosted Antigravity Desktop and Cloud instances.")
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
 
-                    Text("原创 7 段轨道应用图标与客户端代码版权归 © 2026 PocketIon Contributors 所有（不含任何第三方官方品牌图形资产）。“Google” 与 “Antigravity” 为 Google LLC 的商标，仅用于说明伴侣客户端兼容性，与 Google LLC 无隶属或官方背书关系。")
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        if hasUpdate {
+                            Circle()
+                                .fill(AntigravityTheme.accentPeriwinkle)
+                                .frame(width: 7, height: 7)
+                        }
+                        Text(lang.t("Version \(appShortVersion)", "版本 \(appShortVersion)"))
+                            .font(.system(size: 13.5, weight: .regular))
+                            .foregroundStyle(AntigravityTheme.textSecondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.textMuted)
+                    }
                 }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 54)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(AntigravityTheme.surfaceCard)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AntigravityTheme.surfaceCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("card-about-copyright")
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-settings-about")
         }
         .padding(.top, 4)
     }

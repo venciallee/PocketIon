@@ -1129,7 +1129,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(AppLanguage.ZH_HANS, coordinator.settingsStore.state.value.appearance.language)
         composeRule.onNodeWithText("版本 2.33.1").assertIsDisplayed()
 
-        // Open Permissions, notifications & about subpage
+        // Open Permissions & notifications subpage
         composeRule.onNodeWithTag("row-settings-more").performClick()
         composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
         composeRule.onNodeWithTag("option-midturn-steer").performScrollTo().performClick()
@@ -1137,8 +1137,27 @@ class AndroidInteractiveE2eTest {
             dev.antigravity.shared.model.MessageDeliveryStrategy.NEXT_INVOCATION,
             coordinator.settingsStore.state.value.appearance.queuedMessageDeliveryStrategy,
         )
+        composeRule.onNodeWithTag("btn-settings-more-back").performClick()
+
+        // Open About PocketIon subpage (WeChat-inspired: Rate, Features, Check for Updates)
+        composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+        composeRule.onNodeWithText("PocketIon").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-rate").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-features").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-check-update").assertIsDisplayed()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("PocketIon").performScrollTo().assertIsDisplayed()
+
+        // Navigate into Features & What's New and back
+        composeRule.onNodeWithTag("row-about-features").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-features").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-features-back").performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+
+        // Trigger Check for Updates in verification mode (zero network, deterministic up-to-date)
+        composeRule.onNodeWithTag("row-about-check-update").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-about-back").performClick()
     }
 
     @Test
@@ -2107,13 +2126,21 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("语言").assertIsDisplayed()
         composeRule.onNodeWithText("扫描新二维码").assertIsDisplayed()
 
-        // 3. Navigate into More subpage -> Chinese labels + Google LLC trademark attribution preserved
+        // 3. Navigate into More subpage -> Chinese labels preserved
         composeRule.onNodeWithTag("row-settings-more").performClick()
         composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
         composeRule.onNodeWithText("权限").assertIsDisplayed()
-        composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
-        // Material 3 TopAppBar stays pinned while scrolled down to the bottom
+        // Material 3 TopAppBar stays pinned while scrolled down
         composeRule.onNodeWithTag("btn-settings-more-back").assertIsDisplayed().performClick()
+
+        // 3b. Navigate into About PocketIon -> Chinese rows + Google LLC trademark attribution preserved
+        composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+        composeRule.onNodeWithText("去评分").assertIsDisplayed()
+        composeRule.onNodeWithText("功能介绍").assertIsDisplayed()
+        composeRule.onNodeWithText("版本更新").assertIsDisplayed()
+        composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-about-back").assertIsDisplayed().performClick()
 
         // 4. Switch back to English -> UI immediately restores English labels
         composeRule.onNodeWithTag("row-settings-language").performClick()

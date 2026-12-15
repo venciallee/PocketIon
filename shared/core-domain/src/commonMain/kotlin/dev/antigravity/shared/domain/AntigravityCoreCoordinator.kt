@@ -58,6 +58,12 @@ import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.platform.SilentCookieRenewalResult
 import dev.antigravity.shared.platform.StaticPowerStateProvider
 import dev.antigravity.shared.protocol.AgentStateLiveUpdate
+import dev.antigravity.shared.model.AppDistributionChannel
+import dev.antigravity.shared.model.AppUpdateCheckResult
+import dev.antigravity.shared.model.AppUpdateStatus
+import dev.antigravity.shared.model.PocketIonAppMetadata
+import dev.antigravity.shared.model.SemanticVersionComparator
+import dev.antigravity.shared.protocol.AppReleaseUpdateChecker
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
@@ -274,6 +280,10 @@ public class AntigravityCoreCoordinator(
     }
     private val githubPrStatusClient = GitHubPullRequestStatusClient()
     internal var githubPrStatusClientOverride: GitHubPullRequestStatusClient? = null
+    private val appReleaseUpdateChecker = AppReleaseUpdateChecker()
+    internal var appReleaseUpdateCheckerOverride: AppReleaseUpdateChecker? = null
+    private val _latestAppUpdateResult = MutableStateFlow<AppUpdateCheckResult?>(null)
+    public val latestAppUpdateResult: StateFlow<AppUpdateCheckResult?> = _latestAppUpdateResult.asStateFlow()
     private val externallyOpenedPrKeys = MutableStateFlow<Set<String>>(emptySet())
 
     private val workDispatcher: CoroutineDispatcher =
@@ -281,6 +291,9 @@ public class AntigravityCoreCoordinator(
 
     private val effectiveGithubPrStatusClient: GitHubPullRequestStatusClient
         get() = githubPrStatusClientOverride ?: githubPrStatusClient
+
+    private val effectiveAppReleaseUpdateChecker: AppReleaseUpdateChecker
+        get() = appReleaseUpdateCheckerOverride ?: appReleaseUpdateChecker
 
     public val connectionStore: ConnectionDomainStore = ConnectionDomainStore(
         secretStore = secretStore,
@@ -6697,6 +6710,37 @@ public class AntigravityCoreCoordinator(
 
     public fun markPullRequestOpenedExternally(pr: GitHubPullRequestInfo) {
         externallyOpenedPrKeys.update { it + pr.canonicalKey }
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun checkForAppUpdate(
+        currentVersion: String,
+        channel: AppDistributionChannel,
+        iosAppStoreId: String = "",
+        forceRefresh: Boolean = false,
+    ): AppUpdateCheckResult = withContext(workDispatcher) {
+        if (isVerificationMode) {
+            val normalized = SemanticVersionComparator.normalize(currentVersion).ifEmpty { currentVersion.trim() }
+            val result = AppUpdateCheckResult(
+                status = AppUpdateStatus.UP_TO_DATE,
+                currentVersion = normalized,
+                latestVersion = normalized,
+                releasePageUrl = PocketIonAppMetadata.GITHUB_RELEASES_URL,
+                sourceLabel = "GitHub Releases",
+            )
+            _latestAppUpdateResult.value = result
+            return@withContext result
+        }
+        val result = effectiveAppReleaseUpdateChecker.checkForUpdate(
+            currentVersion = currentVersion,
+            channel = channel,
+            iosAppStoreId = iosAppStoreId,
+            forceRefresh = forceRefresh,
+        )
+        if (result.status != AppUpdateStatus.FAILED) {
+            _latestAppUpdateResult.value = result
+        }
+        result
     }
 
     @Throws(Throwable::class)

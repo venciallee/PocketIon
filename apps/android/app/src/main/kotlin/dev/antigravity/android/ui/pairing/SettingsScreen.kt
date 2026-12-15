@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RadioButtonChecked
@@ -76,12 +76,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -115,9 +112,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val PRIVACY_POLICY_URL: String =
-    "https://github.com/venciallee/PocketIon/blob/main/PRIVACY.md"
-
 /**
  * Flattened Material 3 Mobile Settings screen (`UE15_SETTINGS`) aligned with
  * `docs/ue/android/and-settings.png` and `docs/ue/android/and-settings-more.png`.
@@ -138,9 +132,11 @@ fun SettingsAndCustomizationsScreen(
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+    val latestAppUpdate by coordinator.latestAppUpdateResult.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var showMoreSubpage by rememberSaveable { mutableStateOf(false) }
+    var showAboutSubpage by rememberSaveable { mutableStateOf(false) }
     var languageMenuExpanded by remember { mutableStateOf(false) }
     var selectedHostId by rememberSaveable(connectionState.activeHost?.instanceId) {
         mutableStateOf(connectionState.activeHost?.instanceId ?: "macbook-pro-local")
@@ -235,8 +231,21 @@ fun SettingsAndCustomizationsScreen(
         }
     }
 
-    BackHandler(enabled = showMoreSubpage) {
-        showMoreSubpage = false
+    BackHandler(enabled = showMoreSubpage || showAboutSubpage) {
+        if (showAboutSubpage) {
+            showAboutSubpage = false
+        } else {
+            showMoreSubpage = false
+        }
+    }
+
+    if (showAboutSubpage) {
+        AboutPocketIonScreen(
+            coordinator = coordinator,
+            onBack = { showAboutSubpage = false },
+            modifier = modifier,
+        )
+        return
     }
 
     if (showMoreSubpage) {
@@ -1150,7 +1159,7 @@ fun SettingsAndCustomizationsScreen(
         HorizontalDivider(color = colors.subtleDivider)
         Spacer(modifier = Modifier.height(6.dp))
 
-        // 5. Permissions, notifications & about drill-down row
+        // 5. Permissions & notifications drill-down row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1162,18 +1171,66 @@ fun SettingsAndCustomizationsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = tr("Permissions, notifications & about", "权限、通知与关于"),
+                text = tr("Permissions & notifications", "权限与通知"),
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
                 color = colors.inkReading,
                 modifier = Modifier.weight(1f),
             )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(20.dp),
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        HorizontalDivider(color = colors.subtleDivider)
+
+        // 6. About PocketIon entry row (WeChat-inspired)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 54.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { showAboutSubpage = true }
+                .padding(vertical = 8.dp)
+                .testTag("row-settings-about"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AntigravityBrandIconBadge(
+                iconResId = R.drawable.ic_brand_badge,
+                size = 28.dp,
+                cornerRadius = 7.dp,
+                surfaceColor = colors.surfaceCard,
+                borderColor = colors.cardBorder,
+            )
+            Text(
+                text = tr("About PocketIon", "关于 PocketIon"),
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                color = colors.inkReading,
+                modifier = Modifier.weight(1f),
+            )
+            if (latestAppUpdate?.isUpdateAvailable == true) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentPeriwinkle),
                 )
             }
+            Text(
+                text = tr("Version ${BuildConfig.VERSION_NAME}", "版本 ${BuildConfig.VERSION_NAME}"),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
+                color = colors.inkSecondary,
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         }
     }
 }
@@ -1194,7 +1251,6 @@ private fun SettingsMoreSubpage(
 ) {
     val colors = MaterialTheme.antigravityColors
     val lang = LocalAppLanguage.current
-    val uriHandler = LocalUriHandler.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val scope = rememberCoroutineScope()
     var isRemoteScope by rememberSaveable { mutableStateOf(false) }
@@ -1625,132 +1681,6 @@ private fun SettingsMoreSubpage(
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // About (App Store / Play Compliance)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("card-about-copyright"),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = tr("About", "关于"),
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                color = colors.accentPeriwinkle,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AntigravityBrandIconBadge(
-                    iconResId = R.drawable.ic_brand_badge,
-                    size = 44.dp,
-                    cornerRadius = 11.dp,
-                    surfaceColor = colors.surfaceCard,
-                    borderColor = colors.cardBorder,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clearAndSetSemantics {
-                            text = AnnotatedString("PocketIon")
-                        },
-                    ) {
-                        Text(
-                            text = "Pocket",
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkReading,
-                        )
-                        androidx.compose.foundation.Canvas(
-                            modifier = Modifier
-                                .padding(horizontal = 0.8.dp)
-                                .size(width = 7.5.dp, height = 11.5.dp),
-                        ) {
-                            val barH = (size.height * 0.145f).coerceAtLeast(1.6f)
-                            val stemW = (size.width * 0.27f).coerceAtLeast(1.8f)
-                            val barW = size.width * 0.88f
-                            val barX = (size.width - barW) / 2f
-                            val stemX = (size.width - stemW) / 2f
-                            drawRoundRect(
-                                color = colors.inkReading,
-                                topLeft = androidx.compose.ui.geometry.Offset(barX, 0f),
-                                size = androidx.compose.ui.geometry.Size(barW, barH),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f, 1f),
-                            )
-                            drawRect(
-                                color = colors.inkReading,
-                                topLeft = androidx.compose.ui.geometry.Offset(stemX, 0f),
-                                size = androidx.compose.ui.geometry.Size(stemW, size.height),
-                            )
-                            drawRoundRect(
-                                color = colors.inkReading,
-                                topLeft = androidx.compose.ui.geometry.Offset(barX, size.height - barH),
-                                size = androidx.compose.ui.geometry.Size(barW, barH),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f, 1f),
-                            )
-                        }
-                        Text(
-                            text = "on",
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkReading,
-                        )
-                    }
-                    Text(
-                        text = tr("Companion for Antigravity", "Antigravity 移动伴侣客户端"),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = colors.inkSecondary,
-                    )
-                }
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = colors.inkSecondary,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { runCatching { uriHandler.openUri(PRIVACY_POLICY_URL) } }
-                    .padding(vertical = 8.dp)
-                    .testTag("btn-privacy-policy"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = tr("Privacy Policy", "隐私政策"),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = colors.accentPeriwinkle,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
-                    contentDescription = null,
-                    tint = colors.accentPeriwinkle,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            Text(
-                text = tr(
-                    "Independent third-party client, not affiliated with Google LLC.",
-                    "独立第三方客户端，与 Google LLC 无隶属或官方关联关系。",
-                ),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                color = colors.inkMuted,
-            )
         }
         }
     }

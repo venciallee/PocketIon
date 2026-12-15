@@ -462,6 +462,14 @@ public protocol AntigravityKmpEnginePort: Sendable {
     func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult?
     func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult?
 
+    /// Checks for a newer PocketIon release via KMP (iTunes Lookup for App Store, GitHub Releases for TestFlight/dev).
+    func checkForAppUpdate(
+        currentVersion: String,
+        channel: AppDistributionChannel,
+        iosAppStoreId: String,
+        forceRefresh: Bool
+    ) async -> AppUpdateCheckResult?
+
     /// Resolves live GitHub Pull Request states (`OPEN` / `DRAFT` / `MERGED` / `CLOSED`) via KMP.
     func resolveGitHubPullRequests(
         _ pullRequests: [GitHubPullRequestInfo],
@@ -720,6 +728,12 @@ public extension AntigravityKmpEnginePort {
     func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
         await fetchModelCatalog(forceRefresh: forceRefresh)
     }
+    func checkForAppUpdate(
+        currentVersion: String,
+        channel: AppDistributionChannel,
+        iosAppStoreId: String,
+        forceRefresh: Bool
+    ) async -> AppUpdateCheckResult? { nil }
     func resolveGitHubPullRequests(
         _ pullRequests: [GitHubPullRequestInfo],
         forceRefresh: Bool

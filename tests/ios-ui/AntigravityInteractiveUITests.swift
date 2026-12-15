@@ -1739,20 +1739,48 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "03c_Settings_Chinese_Realtime")
 
+        let aboutEntry = app.buttons["row-settings-about"].firstMatch
+        scrollUntilHittable(aboutEntry, in: app, maxSwipes: 8)
+        XCTAssertTrue(
+            aboutEntry.waitForExistence(timeout: 5),
+            "Settings screen must render row-settings-about entry"
+        )
+        aboutEntry.tap()
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["screen-about-pocketion"].firstMatch.waitForExistence(timeout: 5),
+            "Tapping row-settings-about must open About PocketIon screen"
+        )
+        XCTAssertTrue(app.buttons["row-about-rate"].waitForExistence(timeout: 3), "About screen must render Rate PocketIon row")
+        XCTAssertTrue(app.buttons["row-about-features"].waitForExistence(timeout: 3), "About screen must render Features row")
+        XCTAssertTrue(app.buttons["row-about-check-update"].waitForExistence(timeout: 3), "About screen must render Check for Updates row")
+
         let copyrightCard = app.descendants(matching: .any)["card-about-copyright"].firstMatch
-        scrollUntilHittable(copyrightCard, in: app, maxSwipes: 8)
+        scrollUntilHittable(copyrightCard, in: app, maxSwipes: 4)
         XCTAssertTrue(
             copyrightCard.waitForExistence(timeout: 5),
-            "Settings screen must render card-about-copyright"
+            "About screen must render card-about-copyright"
         )
         XCTAssertTrue(
             waitForTextContaining("PocketIon", in: app, timeout: 5),
-            "Settings screen must display PocketIon display name in About & Copyright card"
+            "About screen must display PocketIon display name"
         )
         XCTAssertTrue(
             waitForTextContaining("Google LLC", in: app, timeout: 5),
-            "Settings screen must display Google LLC App Icon & Trademark copyright attribution"
+            "About screen must display Google LLC trademark attribution"
         )
+
+        app.buttons["row-about-features"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["screen-about-features"].firstMatch.waitForExistence(timeout: 5),
+            "Tapping Features row must open AboutFeaturesView"
+        )
+        app.buttons["btn-features-back"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["screen-about-pocketion"].firstMatch.waitForExistence(timeout: 5),
+            "Back from Features must return to About PocketIon"
+        )
+        app.buttons["btn-about-back"].tap()
 
         // Restore English so subsequent tests start cleanly in the default English locale
         let langEnButton = app.buttons["btn-lang-en"]

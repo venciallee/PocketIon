@@ -229,6 +229,8 @@ public struct AntigravityRootContainerView: View {
         case automationDetail(String)
         case rulesAndSkills
         case settings
+        case aboutPocketIon
+        case aboutFeatures
         case planReview
         case turnDiffReview
     }
@@ -1110,6 +1112,23 @@ public struct AntigravityRootContainerView: View {
             )
         case .settings:
             settingsDestinationView
+        case .aboutPocketIon:
+            AboutPocketIonView(
+                store: store,
+                onOpenFeatures: {
+                    navigationPath.append(.aboutFeatures)
+                },
+                onBack: {
+                    popTopDestination()
+                }
+            )
+        case .aboutFeatures:
+            AboutFeaturesView(
+                store: store,
+                onBack: {
+                    popTopDestination()
+                }
+            )
         case .planReview:
             ImplementationPlanReviewViewController(store: store)
         case .turnDiffReview:
@@ -1153,7 +1172,9 @@ public struct AntigravityRootContainerView: View {
             }
         case .pairingSettings:
             activeInspectorDestination = nil
-            if navigationPath.last == .settings {
+            if navigationPath.last == .settings
+                || navigationPath.last == .aboutPocketIon
+                || navigationPath.last == .aboutFeatures {
                 return
             }
             if let existingIndex = navigationPath.lastIndex(of: .settings) {
@@ -1259,7 +1280,7 @@ public struct AntigravityRootContainerView: View {
             if store.activeRoute != .rulesAndSkills {
                 store.activeRoute = .rulesAndSkills
             }
-        case .settings:
+        case .settings, .aboutPocketIon, .aboutFeatures:
             if store.activeRoute != .pairingSettings {
                 store.activeRoute = .pairingSettings
             }
@@ -1289,6 +1310,9 @@ public struct AntigravityRootContainerView: View {
             },
             onBack: {
                 popTopDestination()
+            },
+            onOpenAbout: {
+                navigationPath.append(.aboutPocketIon)
             }
         )
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
