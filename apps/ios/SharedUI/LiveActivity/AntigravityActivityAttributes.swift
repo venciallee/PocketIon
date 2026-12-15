@@ -2,14 +2,74 @@ import Foundation
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
+import AntigravityData
+
+// MARK: - Shared App Group Live Activity Preferences (Board 127 & Board 141)
+
+/// Cross-process preferences mirror between Settings (`ios-settings-auto`),
+/// `LiveActivityCoordinator`, and `PocketIonLiveActivity` WidgetKit extension.
+/// Uses the shared App Group `UserDefaults` suite with `UserDefaults.standard` fallback.
+public enum PocketIonLiveActivityPreferences {
+    public static let liveActivitiesEnabledKey = "pocketion.live_activities.enabled.v1"
+    public static let showCommandInIslandKey = "pocketion.live_activities.show_command_in_island.v1"
+
+    public static func isLiveActivitiesEnabled(
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName
+    ) -> Bool {
+        if let suiteDefaults = UserDefaults(suiteName: suiteName),
+           suiteDefaults.object(forKey: liveActivitiesEnabledKey) != nil {
+            return suiteDefaults.bool(forKey: liveActivitiesEnabledKey)
+        }
+        if UserDefaults.standard.object(forKey: liveActivitiesEnabledKey) != nil {
+            return UserDefaults.standard.bool(forKey: liveActivitiesEnabledKey)
+        }
+        return true
+    }
+
+    public static func setLiveActivitiesEnabled(
+        _ enabled: Bool,
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName
+    ) {
+        if let suiteDefaults = UserDefaults(suiteName: suiteName) {
+            suiteDefaults.set(enabled, forKey: liveActivitiesEnabledKey)
+        }
+        UserDefaults.standard.set(enabled, forKey: liveActivitiesEnabledKey)
+    }
+
+    public static func showCommandInDynamicIsland(
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName
+    ) -> Bool {
+        if let suiteDefaults = UserDefaults(suiteName: suiteName),
+           suiteDefaults.object(forKey: showCommandInIslandKey) != nil {
+            return suiteDefaults.bool(forKey: showCommandInIslandKey)
+        }
+        if UserDefaults.standard.object(forKey: showCommandInIslandKey) != nil {
+            return UserDefaults.standard.bool(forKey: showCommandInIslandKey)
+        }
+        return false
+    }
+
+    public static func setShowCommandInDynamicIsland(
+        _ enabled: Bool,
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName
+    ) {
+        if let suiteDefaults = UserDefaults(suiteName: suiteName) {
+            suiteDefaults.set(enabled, forKey: showCommandInIslandKey)
+        }
+        UserDefaults.standard.set(enabled, forKey: showCommandInIslandKey)
+    }
+}
+
+// MARK: - ActivityKit Live Activity Attributes (Board 141 & Board 156)
 
 /// Shared ActivityKit payload for Dynamic Island (`Compact`, `Minimal`, `Expanded`),
-/// Lock Screen Multi-Agent Banner, and Apple Watch Smart Stack (`UE13_LIVE_ACTIVITY_SPEC`).
+/// Lock Screen Single/Multi-Agent Banner, and Apple Watch Smart Stack (`Board 141` / `Board 156`).
 public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
     public enum Phase: String, Codable, Sendable, Hashable {
         case running
         case waitingApproval
         case completed
+        case failed
     }
 
     public enum UserActionKind: String, Codable, Sendable, Hashable {
@@ -24,19 +84,31 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var subtitle: String
         public var phase: Phase
         public var trailingLabel: String
+        public var currentStepIndex: Int?
+        public var totalSteps: Int?
+        public var isCloud: Bool?
+        public var hostName: String?
 
         public init(
             id: String,
             title: String,
             subtitle: String,
             phase: Phase,
-            trailingLabel: String
+            trailingLabel: String,
+            currentStepIndex: Int? = nil,
+            totalSteps: Int? = nil,
+            isCloud: Bool? = nil,
+            hostName: String? = nil
         ) {
             self.id = id
             self.title = title
             self.subtitle = subtitle
             self.phase = phase
             self.trailingLabel = trailingLabel
+            self.currentStepIndex = currentStepIndex
+            self.totalSteps = totalSteps
+            self.isCloud = isCloud
+            self.hostName = hostName
         }
     }
 
@@ -59,6 +131,15 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var actionFeedback: String?
         public var actionFeedbackIsError: Bool?
         public var preferredLanguageCode: String?
+        /// Up to 2 urgency-sorted agents for the grouped Lock Screen card (Board 141).
+        public var topAgents: [AgentSummaryItem]?
+        /// Privacy gate synced from Board 127 (`Show command in Dynamic Island`, default `false`).
+        /// Lock Screen NEVER shows raw commands regardless of this setting.
+        public var showCommandInDynamicIsland: Bool?
+        /// True when the pending approval is a shell command (used for privacy-safe Lock Screen copy even when command text is stripped).
+        public var hasPendingCommandApproval: Bool?
+        /// Transient 4-second checkmark state immediately following an `Allow` action (Board 156).
+        public var isJustAllowed: Bool?
 
         public init(
             statusRaw: String,
@@ -78,7 +159,11 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             focusCascadeId: String? = nil,
             actionFeedback: String? = nil,
             actionFeedbackIsError: Bool? = nil,
-            preferredLanguageCode: String? = nil
+            preferredLanguageCode: String? = nil,
+            topAgents: [AgentSummaryItem]? = nil,
+            showCommandInDynamicIsland: Bool? = nil,
+            hasPendingCommandApproval: Bool? = nil,
+            isJustAllowed: Bool? = nil
         ) {
             self.statusRaw = statusRaw
             self.currentStepIndex = currentStepIndex
@@ -98,19 +183,25 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.actionFeedback = actionFeedback
             self.actionFeedbackIsError = actionFeedbackIsError
             self.preferredLanguageCode = preferredLanguageCode
+            self.topAgents = topAgents
+            self.showCommandInDynamicIsland = showCommandInDynamicIsland
+            self.hasPendingCommandApproval = hasPendingCommandApproval
+            self.isJustAllowed = isJustAllowed
         }
 
         public var phase: Phase {
             let lower = statusRaw.lowercased()
-            if pendingApprovalCommand != nil || lower.contains("wait") || lower.contains("block") {
+            if pendingApprovalCommand != nil || hasPendingCommandApproval == true || lower.contains("wait") || lower.contains("block") {
                 return .waitingApproval
+            }
+            if lower.contains("error") || lower.contains("fail") {
+                return .failed
             }
             if lower.contains("done")
                 || lower.contains("complete")
                 || lower.contains("idle")
                 || lower.contains("unspecified")
-                || lower.contains("cancel")
-                || lower.contains("error") {
+                || lower.contains("cancel") {
                 return .completed
             }
             return .running
@@ -128,22 +219,21 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             max(0, completedTaskCount ?? (phase == .completed ? 1 : 0))
         }
 
-        /// Number of non-completed tasks carried into the calm stale Dynamic Island pill
-        /// (`1 任务` / `1 task`, `2 任务` / `2 tasks`) once iOS background live sync ends.
         public var effectiveStaleTaskCount: Int {
             max(1, effectiveWaitingCount + effectiveRunningCount)
         }
 
-        /// True when we have a mixed batch of completed + active tasks (e.g. 1 done, 2 running)
-        /// whose completion ratio represents real task progress.
         public var hasCompletedAndActiveBatch: Bool {
             effectiveCompletedCount > 0 && (effectiveRunningCount > 0 || effectiveWaitingCount > 0)
         }
 
-        /// True when multiple tasks are represented in the summary breakdown.
         public var hasTaskPortfolioBreakdown: Bool {
             let total = effectiveWaitingCount + effectiveRunningCount + effectiveCompletedCount
             return hasCompletedAndActiveBatch || total > 1
+        }
+
+        public var isGroupedMultiAgentLockScreen: Bool {
+            (topAgents?.count ?? 0) >= 2
         }
 
         /// True when the agent has a finite planned step total (e.g. from `TaskBoundary`
@@ -157,9 +247,6 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return true
         }
 
-        /// True only when progress represents a real known completion ratio (completed,
-        /// mixed multi-task batch, or finite planned step count). False for open-ended runs
-        /// so the UI never fabricates a static progress arc or bar.
         public var hasDeterminateProgress: Bool {
             phase == .completed || hasCompletedAndActiveBatch || hasDeterminateTotal
         }
@@ -169,8 +256,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return min(1.0, max(0.0, Double(currentStepIndex) / Double(totalSteps)))
         }
 
-        /// Visual segment count for the expanded progress bar:
-        /// prefers real multi-task batch count or determinate `TaskBoundary` count (capped at 12).
+        /// Visual segment count for the expanded / Lock Screen progress bar (Board 141: 7 segments default, capped at 12).
         public var displaySegmentCount: Int {
             if hasCompletedAndActiveBatch {
                 let batchTotal = effectiveCompletedCount + effectiveRunningCount + effectiveWaitingCount
@@ -182,7 +268,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return 7
         }
 
-        /// Number of lit segments in the expanded progress bar.
+        /// Number of completed (Ion Blue `#8EB4FF`) segments before the active segment.
         public var displayFilledSegments: Int {
             let count = displaySegmentCount
             if phase == .completed {
@@ -202,12 +288,17 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 }
                 return min(count, max(1, Int((progressFraction * Double(count)).rounded())))
             }
-            return 2
+            return 0
         }
 
-        /// Visual progress arc fraction for `AntigravityProgressRingGlyph`.
-        /// Uses real `TaskBoundary` progress or real multi-task completion ratio when known;
-        /// otherwise returns a non-zero fallback value (callers gate arc rendering on `hasDeterminateProgress`).
+        /// Index of the currently active in-progress/waiting segment (`#F0F1F4` when running, `#F2B866` when waiting), or `nil` if completed/failed.
+        public var displayActiveSegmentIndex: Int? {
+            guard phase == .running || phase == .waitingApproval else { return nil }
+            let filled = displayFilledSegments
+            guard filled < displaySegmentCount else { return max(0, displaySegmentCount - 1) }
+            return filled
+        }
+
         public var ringProgressFraction: Double {
             if phase == .completed {
                 return 1.0
@@ -222,60 +313,67 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return 0.68
         }
 
-        /// Self-explanatory compact Dynamic Island trailing text (e.g. `"运行中"` / `"Running"`,
-        /// `"运行 13"` / `"13 running"`, `"完成 1/3"` / `"1/3 done"`, `"待确认"` / `"Approve"`,
-        /// `"已完成"` / `"Done"`).
-        /// Returns `nil` only when the widget should render colored `+add -del` diff counters
-        /// (single completed task with code changes).
+        /// Strict Board 141 compact trailing label (`<= 3` glyphs for 393-class `52.33pt` HIG budget).
+        /// Returns `nil` when the widget should render a dedicated glyph (amber terminal badge for waiting,
+        /// emerald checkmark for done/just-allowed, coral dot for failed).
         public func compactTrailingText(isChinese: Bool) -> String? {
+            if isJustAllowed == true {
+                return nil
+            }
             switch phase {
-            case .waitingApproval:
-                if effectiveWaitingCount > 1 {
-                    return isChinese
-                        ? "待确认 \(effectiveWaitingCount)"
-                        : "\(effectiveWaitingCount) Approve"
-                }
-                return isChinese ? "待确认" : "Approve"
+            case .waitingApproval, .completed, .failed:
+                return nil
             case .running:
                 if hasCompletedAndActiveBatch {
                     let batchTotal = effectiveCompletedCount + effectiveRunningCount
-                    return isChinese
-                        ? "完成 \(effectiveCompletedCount)/\(batchTotal)"
-                        : "\(effectiveCompletedCount)/\(batchTotal) done"
+                    return "\(effectiveCompletedCount)/\(batchTotal)"
                 }
                 if hasDeterminateTotal {
                     return "\(currentStepIndex)/\(totalSteps)"
                 }
                 if effectiveRunningCount > 1 {
-                    return isChinese
-                        ? "运行 \(effectiveRunningCount)"
-                        : "\(effectiveRunningCount) running"
-                }
-                return isChinese ? "运行中" : "Running"
-            case .completed:
-                if effectiveCompletedCount > 1 {
-                    return isChinese
-                        ? "完成 \(effectiveCompletedCount)"
-                        : "\(effectiveCompletedCount) done"
-                }
-                if additions == 0 && deletions == 0 {
-                    return isChinese ? "已完成" : "Done"
+                    return "\(effectiveRunningCount)"
                 }
                 return nil
             }
         }
 
-        /// Localizes generic fallback status subtitles (e.g. `"Running"`, `"Working..."`) while
-        /// preserving real command lines and tool descriptions verbatim.
+        /// Compact Dynamic Island trailing text taking staleness into account (kept <= 3 glyphs).
+        public func effectiveCompactTrailingText(isChinese: Bool, isStale: Bool) -> String? {
+            if isStale && phase != .completed && phase != .failed {
+                let count = effectiveStaleTaskCount
+                return "\(count)"
+            }
+            return compactTrailingText(isChinese: isChinese)
+        }
+
+        /// Step fraction label shown on Expanded Running trailing line (`"5 of 7"` / `"第 5/7 步"`).
+        public func expandedStepCounterLabel(isChinese: Bool) -> String? {
+            guard hasDeterminateTotal else { return nil }
+            let activeStep = min(totalSteps, max(1, currentStepIndex + (phase == .running && currentStepIndex < totalSteps ? 1 : 0)))
+            return isChinese ? "\(activeStep)/\(totalSteps)" : "\(activeStep) of \(totalSteps)"
+        }
+
+        /// Privacy-checked command text for Expanded Dynamic Island ONLY.
+        /// Returns `nil` unless `showCommandInDynamicIsland == true` (Board 127 default OFF).
+        public var dynamicIslandVisibleCommand: String? {
+            guard showCommandInDynamicIsland == true else { return nil }
+            let trimmed = pendingApprovalCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        /// Localizes generic fallback status subtitles while preserving real tool commands verbatim.
         public func localizedToolAction(isChinese: Bool) -> String {
             let trimmed = activeToolAction.trimmingCharacters(in: .whitespacesAndNewlines)
             let lower = trimmed.lowercased()
             if trimmed.isEmpty || lower == "running" || lower == "working..." || lower == "in progress" {
                 switch phase {
                 case .waitingApproval:
-                    return isChinese ? "等待你的确认" : "Waiting for your confirmation"
+                    return isChinese ? "等待你的确认" : "Waiting for approval"
                 case .completed:
-                    return isChinese ? "任务已完成" : "Completed"
+                    return isChinese ? "任务已完成" : "Done"
+                case .failed:
+                    return isChinese ? "运行失败" : "Failed"
                 case .running:
                     return isChinese ? "任务执行中..." : "Working..."
                 }
@@ -286,6 +384,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                     return "等待你的确认"
                 case "completed", "done":
                     return "任务已完成"
+                case "failed", "error":
+                    return "运行失败"
                 case "idle":
                     return "空闲"
                 default:
@@ -295,18 +395,18 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return trimmed
         }
 
-        /// Scannable portfolio breakdown for Expanded Dynamic Island and Lock Screen cards,
-        /// e.g. `"已完成 1 · 进行中 2"` / `"1 done · 2 running"`.
+        /// Scannable portfolio header for Lock Screen multi-agent card (`PocketIon · 2 running · 1 needs you`).
         public func portfolioSummaryLabel(isChinese: Bool) -> String? {
             var parts: [String] = []
+            let activeTotal = effectiveRunningCount + effectiveWaitingCount
+            if activeTotal > 0 {
+                parts.append(isChinese ? "\(activeTotal) 运行中" : "\(activeTotal) running")
+            }
             if effectiveWaitingCount > 0 {
-                parts.append(isChinese ? "待确认 \(effectiveWaitingCount)" : "\(effectiveWaitingCount) waiting")
+                parts.append(isChinese ? "\(effectiveWaitingCount) 等你处理" : "\(effectiveWaitingCount) needs you")
             }
-            if effectiveRunningCount > 0 {
-                parts.append(isChinese ? "进行中 \(effectiveRunningCount)" : "\(effectiveRunningCount) running")
-            }
-            if effectiveCompletedCount > 0 {
-                parts.append(isChinese ? "已完成 \(effectiveCompletedCount)" : "\(effectiveCompletedCount) done")
+            if effectiveCompletedCount > 0 && activeTotal == 0 {
+                parts.append(isChinese ? "\(effectiveCompletedCount) 已完成" : "\(effectiveCompletedCount) done")
             }
             let total = effectiveWaitingCount + effectiveRunningCount + effectiveCompletedCount
             if total <= 1 && effectiveCompletedCount == 0 {
@@ -315,83 +415,67 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
 
-        /// Step/progress subtitle for expanded Dynamic Island and Lock Screen card.
-        /// Never displays meaningless historical cumulative counts like `step 53`.
         public func expandedProgressSubtitle(isChinese: Bool) -> String {
             if let portfolio = portfolioSummaryLabel(isChinese: isChinese) {
                 return portfolio
             }
             if hasDeterminateTotal {
                 return isChinese
-                    ? "第 \(currentStepIndex)/\(totalSteps) 步"
-                    : "step \(currentStepIndex) of \(totalSteps)"
+                    ? "已完成 \(currentStepIndex)/\(totalSteps)"
+                    : "\(currentStepIndex) of \(totalSteps) done"
             }
             switch phase {
             case .waitingApproval:
-                return isChinese ? "需要你确认" : "needs confirmation"
+                return isChinese ? "需要你确认" : "needs approval"
             case .completed:
-                return isChinese ? "已完成" : "completed"
+                return isChinese ? "已完成" : "done"
+            case .failed:
+                return isChinese ? "运行失败" : "failed"
             case .running:
-                return isChinese ? "任务进行中" : "in progress"
+                return isChinese ? "进行中" : "running"
             }
         }
 
-        /// Live stopwatch timers are disabled in Dynamic Island / Lock Screen / Watch Live Activities
-        /// because local observation timers are confusing and do not reflect remote agent duration.
+        /// True when a real `startedAt` timestamp is present and the activity is actively running/waiting (not stale).
         public func shouldShowLiveTimer(isStale: Bool) -> Bool {
-            false
+            !isStale && startedAt != nil && (phase == .running || phase == .waitingApproval)
         }
 
-        /// Compact Dynamic Island trailing text taking staleness into account.
-        /// Uses a calm task count (`1 任务` / `1 task`) instead of `Paused` so users never
-        /// mistake ended iOS background sync for a paused remote agent.
-        public func effectiveCompactTrailingText(isChinese: Bool, isStale: Bool) -> String? {
-            if isStale && phase != .completed {
-                let count = effectiveStaleTaskCount
-                if isChinese {
-                    return "\(count) 任务"
-                }
-                return count == 1 ? "1 task" : "\(count) tasks"
-            }
-            return compactTrailingText(isChinese: isChinese)
-        }
-
-        /// Detail line for Lock Screen & Watch Smart Stack cards without repeating the top header's
-        /// `portfolioSummaryLabel` (e.g. avoids showing `"进行中 4"` twice on the same card).
+        /// STRICTLY PRIVACY-SAFE Lock Screen & Watch Smart Stack subtitle (Board 141 & Board 143).
+        /// NEVER renders raw `pendingApprovalCommand` text on the Lock Screen.
         public func lockScreenDetailSubtitle(
             hostName: String,
             isChinese: Bool,
             isStale: Bool = false
         ) -> String {
-            if isStale && phase != .completed {
-                return isChinese ? "后台未实时同步 · 点击查看最新进度" : "Not live in background · Tap to check"
+            if isStale && phase != .completed && phase != .failed {
+                return isChinese ? "后台未实时同步 · 点击查看" : "Not live in background · Tap to check"
             }
             if let feedback = actionFeedback?.trimmingCharacters(in: .whitespacesAndNewlines), !feedback.isEmpty {
                 return feedback
             }
             switch phase {
             case .waitingApproval:
-                if let cmd = pendingApprovalCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty {
-                    return "\(isChinese ? "待确认" : "Approve"): \(cmd)"
+                if hasPendingCommandApproval == true || pendingApprovalCommand != nil {
+                    return isChinese ? "执行命令？\n解锁以查看" : "Run a command?\nUnlock to see it"
                 }
-                return isChinese ? "等待你的确认" : "Waiting for your confirmation"
+                return isChinese ? "需要你的确认\n解锁以查看" : "Needs your approval\nUnlock to see it"
             case .completed:
-                if additions > 0 || deletions > 0 {
-                    return "\(hostName) · +\(additions) -\(deletions)"
-                }
-                return "\(hostName) · \(isChinese ? "任务已完成" : "Completed")"
+                return isChinese ? "\(hostName) · 已完成" : "\(hostName) · Done"
+            case .failed:
+                return isChinese ? "\(hostName) · 运行失败" : "\(hostName) · Failed"
             case .running:
                 if hasDeterminateTotal {
                     let stepLabel = isChinese
-                        ? "第 \(currentStepIndex)/\(totalSteps) 步"
-                        : "step \(currentStepIndex) of \(totalSteps)"
+                        ? "已完成 \(currentStepIndex)/\(totalSteps)"
+                        : "\(currentStepIndex) of \(totalSteps) done"
                     return "\(hostName) · \(stepLabel)"
                 }
                 return "\(hostName) · \(localizedToolAction(isChinese: isChinese))"
             }
         }
 
-        /// Deterministic immediate Live Activity state transition after the user taps Approve, Deny,
+        /// Deterministic immediate Live Activity state transition after the user taps Allow, Deny,
         /// or Stop directly inside Dynamic Island / Lock Screen / Watch Smart Stack.
         public func applyingUserAction(
             _ action: UserActionKind,
@@ -412,10 +496,12 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.runningTaskCount = nextRunning
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.hasPendingCommandApproval = false
+                next.isJustAllowed = rpcSucceeded
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
-                next.startedAt = now
+                next.startedAt = next.startedAt ?? now
                 let label = rpcSucceeded
-                    ? (isChinese ? "已确认 · 继续执行" : "Approved · Continuing")
+                    ? (isChinese ? "已允许" : "Allowed")
                     : (isChinese ? "已排队确认 · 打开 App 同步" : "Approval queued · Open app to sync")
                 next.actionFeedback = label
                 next.activeToolAction = label
@@ -425,6 +511,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.waitingTaskCount = remainingWaiting
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.hasPendingCommandApproval = false
+                next.isJustAllowed = false
                 if currentRunning > 0 {
                     next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
                 } else {
@@ -442,6 +530,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.runningTaskCount = remainingRunning
                 next.pendingApprovalCommand = nil
                 next.pendingApprovalStepIndex = nil
+                next.hasPendingCommandApproval = false
+                next.isJustAllowed = false
                 if remainingRunning == 0 && currentWaiting == 0 {
                     next.statusRaw = "CORTEX_STEP_STATUS_DONE"
                     next.startedAt = nil
@@ -456,8 +546,8 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         }
 
         public var formattedElapsed: String {
-            let mins = elapsedSeconds / 60
-            let secs = elapsedSeconds % 60
+            let mins = max(0, elapsedSeconds) / 60
+            let secs = max(0, elapsedSeconds) % 60
             return String(format: "%d:%02d", mins, secs)
         }
     }
@@ -486,3 +576,203 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
 #if canImport(ActivityKit)
 extension AntigravityActivityAttributes: ActivityAttributes {}
 #endif
+
+// MARK: - iOS Home Screen / Lock Screen Widget & Share Destination Snapshot (Board 143 & v2-ios-share)
+
+/// Privacy-safe conversation summary persisted for iOS WidgetKit (`.systemSmall`, `.systemMedium`,
+/// `.accessoryCircular`, `.accessoryRectangular`, `.accessoryInline`).
+/// NEVER stores raw shell commands or credentials.
+public struct PocketIonWidgetConversationItem: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var title: String
+    public var shortTitle: String
+    public var phase: AntigravityActivityAttributes.Phase
+    public var currentStepIndex: Int
+    public var totalSteps: Int
+    public var isCloud: Bool
+    public var hostName: String
+    public var workspaceName: String
+    public var updatedAt: Date
+
+    public init(
+        id: String,
+        title: String,
+        shortTitle: String? = nil,
+        phase: AntigravityActivityAttributes.Phase,
+        currentStepIndex: Int,
+        totalSteps: Int,
+        isCloud: Bool,
+        hostName: String,
+        workspaceName: String,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.shortTitle = shortTitle ?? title
+        self.phase = phase
+        self.currentStepIndex = currentStepIndex
+        self.totalSteps = totalSteps
+        self.isCloud = isCloud
+        self.hostName = hostName
+        self.workspaceName = workspaceName
+        self.updatedAt = updatedAt
+    }
+
+    public var stepFractionText: String? {
+        guard totalSteps > 0 else { return nil }
+        return "\(min(currentStepIndex, totalSteps))/\(totalSteps)"
+    }
+}
+
+/// Cached destination project/host option for `PocketIonShare` Extension (`v2-ios-share.png`).
+public struct PocketIonShareDestination: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var workspaceName: String
+    public var hostName: String
+    public var isCloud: Bool
+
+    public init(
+        id: String,
+        workspaceName: String,
+        hostName: String,
+        isCloud: Bool = false
+    ) {
+        self.id = id
+        self.workspaceName = workspaceName
+        self.hostName = hostName
+        self.isCloud = isCloud
+    }
+}
+
+/// Credential-free snapshot shared between the main `PocketIon` app, `PocketIonLiveActivity` widgets,
+/// and `PocketIonShare` extension via the App Group container.
+public struct PocketIonWidgetSnapshot: Codable, Sendable, Hashable {
+    public var generatedAt: Date
+    public var activeHostName: String
+    public var isHostOnline: Bool
+    public var hostOfflineSince: Date?
+    public var runningCount: Int
+    public var waitingCount: Int
+    public var items: [PocketIonWidgetConversationItem]
+    public var destinations: [PocketIonShareDestination]
+    public var preferredLanguageCode: String?
+
+    public init(
+        generatedAt: Date = Date(),
+        activeHostName: String,
+        isHostOnline: Bool,
+        hostOfflineSince: Date? = nil,
+        runningCount: Int,
+        waitingCount: Int,
+        items: [PocketIonWidgetConversationItem],
+        destinations: [PocketIonShareDestination] = [],
+        preferredLanguageCode: String? = nil
+    ) {
+        self.generatedAt = generatedAt
+        self.activeHostName = activeHostName
+        self.isHostOnline = isHostOnline
+        self.hostOfflineSince = hostOfflineSince
+        self.runningCount = runningCount
+        self.waitingCount = waitingCount
+        self.items = items
+        self.destinations = destinations
+        self.preferredLanguageCode = preferredLanguageCode
+    }
+
+    public static var samplePreview: PocketIonWidgetSnapshot {
+        let now = Date()
+        return PocketIonWidgetSnapshot(
+            generatedAt: now,
+            activeHostName: "MacBook Pro",
+            isHostOnline: true,
+            hostOfflineSince: nil,
+            runningCount: 2,
+            waitingCount: 1,
+            items: [
+                PocketIonWidgetConversationItem(
+                    id: "cas-rate-limiter",
+                    title: "Add rate limiter",
+                    shortTitle: "Rate limiter",
+                    phase: .waitingApproval,
+                    currentStepIndex: 4,
+                    totalSteps: 7,
+                    isCloud: false,
+                    hostName: "MacBook Pro",
+                    workspaceName: "ledger-svc",
+                    updatedAt: now
+                ),
+                PocketIonWidgetConversationItem(
+                    id: "cas-dark-settings",
+                    title: "Dark mode for settings",
+                    shortTitle: "Dark settings",
+                    phase: .running,
+                    currentStepIndex: 2,
+                    totalSteps: 5,
+                    isCloud: true,
+                    hostName: "Cloud",
+                    workspaceName: "pocketion",
+                    updatedAt: now.addingTimeInterval(-120)
+                ),
+                PocketIonWidgetConversationItem(
+                    id: "cas-flaky-test",
+                    title: "Fix flaky test",
+                    shortTitle: "Flaky test",
+                    phase: .completed,
+                    currentStepIndex: 5,
+                    totalSteps: 5,
+                    isCloud: false,
+                    hostName: "MacBook Pro",
+                    workspaceName: "ledger-svc",
+                    updatedAt: now.addingTimeInterval(-360)
+                )
+            ],
+            destinations: [
+                PocketIonShareDestination(id: "dest-ledger", workspaceName: "ledger-svc", hostName: "MacBook Pro", isCloud: false)
+            ],
+            preferredLanguageCode: nil
+        )
+    }
+}
+
+/// Synchronous, credential-free snapshot store bridging `PocketIon`, `PocketIonAgentsWidget`,
+/// and `PocketIonShare`. Extension-safe, zero credentials, `< 8 KB` payload.
+public enum PocketIonWidgetSnapshotStore {
+    public static let snapshotKey = "pocketion.ios.widget_snapshot.v2"
+
+    public static func save(
+        _ snapshot: PocketIonWidgetSnapshot,
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName
+    ) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
+            let fileURL = groupURL.appendingPathComponent("\(snapshotKey).json")
+            try? data.write(to: fileURL, options: .atomic)
+        }
+        if let suiteDefaults = UserDefaults(suiteName: suiteName) {
+            suiteDefaults.set(data, forKey: snapshotKey)
+        }
+        UserDefaults.standard.set(data, forKey: snapshotKey)
+    }
+
+    public static func load(
+        suiteName: String = SharedAppGroupBridge.appGroupSuiteName
+    ) -> PocketIonWidgetSnapshot? {
+        if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
+            let fileURL = groupURL.appendingPathComponent("\(snapshotKey).json")
+            if let data = try? Data(contentsOf: fileURL),
+               let decoded = try? JSONDecoder().decode(PocketIonWidgetSnapshot.self, from: data) {
+                return decoded
+            }
+        }
+        if let suiteDefaults = UserDefaults(suiteName: suiteName),
+           let data = suiteDefaults.data(forKey: snapshotKey),
+           let decoded = try? JSONDecoder().decode(PocketIonWidgetSnapshot.self, from: data) {
+            return decoded
+        }
+        if let data = UserDefaults.standard.data(forKey: snapshotKey),
+           let decoded = try? JSONDecoder().decode(PocketIonWidgetSnapshot.self, from: data) {
+            return decoded
+        }
+        return nil
+    }
+}

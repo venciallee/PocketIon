@@ -7,6 +7,7 @@ import ActivityKit
 struct AntigravityLiveActivityBundle: WidgetBundle {
     var body: some Widget {
         AntigravityLiveActivityWidget()
+        PocketIonAgentsWidget()
     }
 }
 #endif
