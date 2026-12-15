@@ -1269,7 +1269,10 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var hasReceivedLocalStreamEvent: Bool = false
     @ObservationIgnored internal var activeStreamSilenceWatchdogSeconds: TimeInterval = ConnectionPowerPolicy.streamActiveSilenceWatchdogSeconds
     @ObservationIgnored internal var idleStreamSilenceProbeSeconds: TimeInterval = ConnectionPowerPolicy.streamIdleSilenceProbeSeconds
+    @ObservationIgnored internal var streamFirstFrameTimeoutSeconds: TimeInterval = ConnectionPowerPolicy.streamFirstFrameTimeoutSeconds
     @ObservationIgnored internal var summaryStreamSilenceRecycleCount: Int = 0
+    @ObservationIgnored internal var summaryStreamFirstFrameTimeoutCount: Int = 0
+    @ObservationIgnored internal var summaryStreamFastRecoveryCount: Int = 0
     internal var hasReceivedCloudStreamEvent: Bool = false
     internal var summaryPollingTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var summaryPollingToken: UInt64 = 0

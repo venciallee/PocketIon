@@ -1079,8 +1079,18 @@ extension AntigravityRPCClient {
                 return .notFound("http-400\(msgTag)")
             }
             lastResult = .unavailable("http-\(http.statusCode)\(msgTag)")
+            let directRetryAfterSec: TimeInterval? = (http.statusCode == 429 || http.statusCode == 503)
+                ? Self.extractRetryAfterDelaySeconds(from: http)
+                : nil
+            if let directRetryAfterSec {
+                self.recordRateLimitOrOverloadHint(retryAfterSeconds: directRetryAfterSec)
+            }
             if Self.isRetryableDirectOnePlatformStatusCode(http.statusCode) && attempt < effectiveMaxRetries {
-                try await delayDirectCloudRetryBackoff(retryAttempt: attempt + 1)
+                if let directRetryAfterSec, !hasCustomURLSessionOverride {
+                    try await Task.sleep(nanoseconds: UInt64(directRetryAfterSec * 1_000_000_000))
+                } else {
+                    try await delayDirectCloudRetryBackoff(retryAttempt: attempt + 1)
+                }
                 continue
             }
             return lastResult

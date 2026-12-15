@@ -615,6 +615,9 @@ extension AntigravitySessionStore {
         backgroundPollCounter += 1
         let isRelay = (activeHost.channel == .cloudRelay)
         let effectiveScope = targetScope ?? selectedHostScope
+        if forceFullSync {
+            await client.invalidateReadMicroCache()
+        }
         if isRelay && forceFullSync && effectiveScope == .antigravityCloud {
             await clearDirectCloudNegativeCacheAndResetClient()
         }

@@ -1823,6 +1823,9 @@ public class AntigravityCoreCoordinator(
             else -> activeHost
         }
         val topologyEpochAtStart = relayTopologyEpoch.value
+        if (!skipRelayListRefresh) {
+            client.invalidateReadMicroCache()
+        }
         if (!skipRelayListRefresh && effectiveScope is AgentsHostFilterScope.AntigravityCloud) {
             connectionStore.clearDirectCloudNegativeCacheAndResetClient()
         }
@@ -3339,6 +3342,11 @@ public class AntigravityCoreCoordinator(
     ): List<CascadeStep> = withContext(workDispatcher) {
         val client = connectionStore.activeClient()
             ?: return@withContext chatStore.loadCachedSteps(cascadeId)
+        if (!requireRemoteRefresh && client.isWeakNetworkLink()) {
+            // Pause background silent preloads during weak-network/high-RTT VPN congestion
+            // so 100% of tunnel bandwidth remains reserved for active chat and message sends.
+            return@withContext chatStore.loadCachedSteps(cascadeId)
+        }
         val steps = chatStore.preloadSteps(
             client = client,
             cascadeId = cascadeId,

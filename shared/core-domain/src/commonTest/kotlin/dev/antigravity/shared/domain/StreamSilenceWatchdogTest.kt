@@ -219,4 +219,122 @@ class StreamSilenceWatchdogTest {
             }
         }
     }
+
+    @Test
+    fun firstFrameTtfbTimeoutDegradesToShortPollAndFastCoreSuccessesAccelerateRecovery() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-stream-ttfb-v1"
+            val validKey = "AI" + "zaSySTREAMTTFB0000000000000000000000"
+            val listPayload = """[[["$hostUuid",["demo-mac","2.40.0",true],1,[1740000000,0]]],5]"""
+            val healthySummaryJson = """{"updates":{"cas-ttfb-1":{"summary":"Recovered Task","status":"CASCADE_RUN_STATUS_IDLE","stepCount":2,"lastModifiedTime":"2026-04-01T10:00:00Z","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+            val healthyFrame = ConnectEnvelope.encode(healthySummaryJson.encodeToByteArray())
+            val healthyPrefix = """[["${ByteString.of(*healthyFrame).base64()}",[["content-type","application/connect+json"]]],""".encodeToByteArray()
+
+            val lock = Mutex()
+            var blackholeStream = true
+            var streamOpens = 0
+            val openChannels = mutableListOf<ByteChannel>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = listPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/StreamProxyCommand") -> {
+                        val ch = ByteChannel(autoFlush = true)
+                        val shouldBlackhole = lock.withLock {
+                            streamOpens += 1
+                            openChannels.add(ch)
+                            blackholeStream
+                        }
+                        if (!shouldBlackhole) {
+                            ch.writeFully(healthyPrefix)
+                        }
+                        respond(
+                            content = ch,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val host = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo-mac",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                isOnline = true,
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val store = ConversationSyncStore(
+                scope = scope,
+                projectionStorage = InMemoryProjectionStorage(),
+            ).apply {
+                streamFirstFrameTimeoutMs = 70L
+                activeStreamSilenceWatchdogMs = 5_000L
+                idleStreamSilenceProbeMs = 5_000L
+                summaryStreamRetryDelaysMs = longArrayOf(20L, 20L)
+                summaryStreamDegradedRetryDelayMs = 15_000L
+            }
+
+            try {
+                store.startSummarySubscriptionStream(
+                    client = client,
+                    host = host,
+                    relayTargets = listOf(hostUuid to "demo-mac"),
+                )
+                // 1. 3 consecutive 0-byte blackholed streams fail fast via TTFB watchdog into HTTPS short-polling fallback
+                val degradeDeadline = dev.antigravity.shared.protocol.currentTimeMillis() + 4_000L
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < degradeDeadline &&
+                    !store.state.value.isUsingShortPollingFallback
+                ) {
+                    delay(30L)
+                }
+                assertTrue(
+                    store.summaryStreamFirstFrameTimeoutCount >= 3,
+                    "Blackholed 0-byte streams must trigger first-frame TTFB timeout",
+                )
+                assertTrue(
+                    store.state.value.isUsingShortPollingFallback,
+                    "3 consecutive first-frame timeouts must degrade cleanly into HTTPS short-polling fallback",
+                )
+
+                // 2. Flip stream healthy and record 2 fast (<2s) core HTTPS successes -> must accelerate recovery well before 15s
+                lock.withLock { blackholeStream = false }
+                client.recordTestEwmaSampleMs(120L)
+                client.recordTestEwmaSampleMs(140L)
+
+                val recoverDeadline = dev.antigravity.shared.protocol.currentTimeMillis() + 4_000L
+                while (dev.antigravity.shared.protocol.currentTimeMillis() < recoverDeadline &&
+                    !store.state.value.isStreamHealthy
+                ) {
+                    delay(30L)
+                }
+                assertTrue(
+                    store.summaryStreamFastRecoveryCount >= 1,
+                    "2 consecutive fast core successes must accelerate recovery out of 15s degraded backoff",
+                )
+                assertTrue(store.state.value.isStreamHealthy)
+                assertFalse(store.state.value.isUsingShortPollingFallback)
+            } finally {
+                store.stopSummarySubscriptionStream()
+                scope.cancel()
+                lock.withLock { openChannels.forEach { it.cancel(null) } }
+                client.close()
+            }
+        }
+    }
 }

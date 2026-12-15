@@ -706,13 +706,75 @@ public actor AntigravityRPCClient {
     internal var metadataSheddingCooldownSeconds: TimeInterval = ConnectionPowerPolicy.metadataSheddingCooldownSeconds
     internal var coalescedReadHitCount: Int = 0
     internal var shedMetadataRpcCount: Int = 0
+    internal var ewmaRttSeconds: TimeInterval? = nil
+    internal var consecutiveFastCoreSuccesses: Int = 0
+    internal var lastObservedRetryAfterSeconds: TimeInterval? = nil
+    internal var enablePostResetPreWarm: Bool = false
+    internal var postResetPreWarmWaitCapSeconds: TimeInterval = ConnectionPowerPolicy.postResetPreWarmWaitCapSeconds
+    private var needsPostResetPreWarm: Bool = false
+    private var isPreWarmInFlight: Bool = false
+    private var preWarmWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
+    internal var preWarmWaitedRequestCount: Int = 0
 
-    internal func recordCoreRelayTransportSuccess() {
+    internal struct ReadMicroCacheEntry: Sendable {
+        let payload: Data
+        let headers: [String: String]
+        let targetUuid: String
+        let storedAt: Date
+    }
+
+    internal var enableReadMicroCache: Bool = false
+    private var readMicroCache: [String: ReadMicroCacheEntry] = [:]
+    internal var readMicroCacheHitCount: Int = 0
+
+    private static func microCacheTtlSeconds(for method: String) -> TimeInterval? {
+        switch method {
+        case "GetWorkspaceInfos":
+            return ConnectionPowerPolicy.workspaceInfosMicroCacheTtlSeconds
+        case "GetPermissionSettings", "GetUserStatus":
+            return ConnectionPowerPolicy.lowVolatilityMetadataMicroCacheTtlSeconds
+        default:
+            return nil
+        }
+    }
+
+    public func invalidateReadMicroCache(targetUuid: String? = nil) {
+        if let targetUuid {
+            readMicroCache = readMicroCache.filter { $0.value.targetUuid != targetUuid }
+        } else {
+            readMicroCache.removeAll(keepingCapacity: true)
+        }
+    }
+
+    internal func setReadMicroCacheEnabledForTesting(_ enabled: Bool) {
+        enableReadMicroCache = enabled
+    }
+
+    internal func setPostResetPreWarmEnabledForTesting(_ enabled: Bool, waitCapSeconds: TimeInterval? = nil) {
+        enablePostResetPreWarm = enabled
+        if let waitCapSeconds {
+            postResetPreWarmWaitCapSeconds = waitCapSeconds
+        }
+    }
+
+    internal func recordCoreRelayTransportSuccess(elapsedSeconds: TimeInterval? = nil) {
         consecutiveCoreRelayTransportFailures = 0
         metadataSheddingUntil = nil
+        if let elapsedSeconds, elapsedSeconds >= 0 {
+            ewmaRttSeconds = ConnectionPowerPolicy.updateEwmaRttSeconds(
+                previousEwmaSeconds: ewmaRttSeconds,
+                sampleRttSeconds: elapsedSeconds
+            )
+            if elapsedSeconds < ConnectionPowerPolicy.streamFastRecoveryMaxRttSeconds {
+                consecutiveFastCoreSuccesses += 1
+            } else {
+                consecutiveFastCoreSuccesses = 0
+            }
+        }
     }
 
     internal func recordCoreRelayTransportFailure(now: Date = Date()) {
+        consecutiveFastCoreSuccesses = 0
         consecutiveCoreRelayTransportFailures += 1
         if consecutiveCoreRelayTransportFailures >= ConnectionPowerPolicy.metadataSheddingFailureThreshold {
             let nextUntil = now.addingTimeInterval(metadataSheddingCooldownSeconds)
@@ -722,6 +784,92 @@ public actor AntigravityRPCClient {
                 metadataSheddingUntil = nextUntil
             }
         }
+    }
+
+    internal func recordRateLimitOrOverloadHint(retryAfterSeconds: TimeInterval, now: Date = Date()) {
+        consecutiveFastCoreSuccesses = 0
+        lastObservedRetryAfterSeconds = retryAfterSeconds
+        let cooldown = max(retryAfterSeconds, metadataSheddingCooldownSeconds)
+        let nextUntil = now.addingTimeInterval(cooldown)
+        if let existing = metadataSheddingUntil {
+            metadataSheddingUntil = max(existing, nextUntil)
+        } else {
+            metadataSheddingUntil = nextUntil
+        }
+    }
+
+    internal func currentEwmaRttSeconds() -> TimeInterval? {
+        ewmaRttSeconds
+    }
+
+    internal func adaptiveDefaultProxyTimeoutSeconds() -> TimeInterval {
+        ConnectionPowerPolicy.adaptiveUnaryTimeoutSeconds(
+            ewmaRttSeconds: ewmaRttSeconds,
+            defaultTimeoutSeconds: 12.0
+        )
+    }
+
+    public func isWeakNetworkLink(now: Date = Date()) -> Bool {
+        if isMetadataSheddingActive(now: now) {
+            return true
+        }
+        if let ewma = ewmaRttSeconds, ewma >= ConnectionPowerPolicy.ewmaWeakNetworkRttSeconds {
+            return true
+        }
+        return false
+    }
+
+    internal func hasFastHealthyLinkForStreamRecovery(now: Date = Date()) -> Bool {
+        !isMetadataSheddingActive(now: now)
+            && consecutiveFastCoreSuccesses >= ConnectionPowerPolicy.streamFastRecoverySuccessThreshold
+    }
+
+    internal func recordTestEwmaSampleSeconds(_ seconds: TimeInterval) {
+        recordCoreRelayTransportSuccess(elapsedSeconds: seconds)
+    }
+
+    internal func acquirePostResetPreWarmLeader() async -> Bool {
+        guard enablePostResetPreWarm else { return false }
+        if isPreWarmInFlight {
+            preWarmWaitedRequestCount += 1
+            let waiterId = UUID()
+            let capNs = UInt64(max(0.01, postResetPreWarmWaitCapSeconds) * 1_000_000_000)
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                preWarmWaiters.append((id: waiterId, continuation: continuation))
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: capNs)
+                    await self?.resumePreWarmWaiterIfPending(id: waiterId)
+                }
+            }
+            return false
+        }
+        if needsPostResetPreWarm {
+            needsPostResetPreWarm = false
+            isPreWarmInFlight = true
+            return true
+        }
+        return false
+    }
+
+    private func resumePreWarmWaiterIfPending(id: UUID) {
+        guard let idx = preWarmWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let entry = preWarmWaiters.remove(at: idx)
+        entry.continuation.resume()
+    }
+
+    internal func releasePostResetPreWarmLeader(_ isLeader: Bool) {
+        guard isLeader else { return }
+        isPreWarmInFlight = false
+        let waiters = preWarmWaiters
+        preWarmWaiters.removeAll(keepingCapacity: true)
+        for waiter in waiters {
+            waiter.continuation.resume()
+        }
+    }
+
+    internal static func extractRetryAfterDelaySeconds(from response: HTTPURLResponse) -> TimeInterval? {
+        let raw = response.value(forHTTPHeaderField: "Retry-After")
+        return ConnectionPowerPolicy.parseRetryAfterDelaySeconds(raw)
     }
 
     internal func isMetadataSheddingActive(now: Date = Date()) -> Bool {
@@ -1003,11 +1151,15 @@ public actor AntigravityRPCClient {
         )
         if let urlSession {
             self.hasCustomURLSessionOverride = true
+            self.enablePostResetPreWarm = false
+            self.enableReadMicroCache = false
             self.directCloudRetryBaseDelayMs = 10
             self.urlSession = urlSession
             self.streamingURLSession = urlSession
             self.interactiveStreamURLSession = urlSession
         } else {
+            self.enablePostResetPreWarm = true
+            self.enableReadMicroCache = true
             self.urlSession = Self.makeDefaultURLSession(
                 for: baseURL,
                 pinnedFingerprintSHA256: pinnedFingerprintSHA256,
@@ -1087,7 +1239,15 @@ public actor AntigravityRPCClient {
         if includeStreaming {
             streamingPoolResetCount += 1
             consecutiveCoreRelayTransportFailures = 0
+            consecutiveFastCoreSuccesses = 0
             metadataSheddingUntil = nil
+            readMicroCache.removeAll(keepingCapacity: true)
+            if enablePostResetPreWarm {
+                needsPostResetPreWarm = true
+            }
+            if isPreWarmInFlight {
+                releasePostResetPreWarmLeader(true)
+            }
         }
         Self.logStepSyncDiagnostic(
             "Transport pool reset reason=\(reason) includeStreaming=\(includeStreaming) custom=\(hasCustomURLSessionOverride) count=\(transportPoolResetCount)"
@@ -2081,6 +2241,34 @@ public actor AntigravityRPCClient {
             )
         }
 
+        let isMutatingWrite = !Self.nonCriticalMetadataRpcMethods.contains(method)
+            && ![
+                "GetWorkspaceInfos", "GetAllCascadeTrajectories", "GetWorkingDirectories",
+                "GetCascadeTrajectorySteps", "GetCascadeTrajectory", "GetUserStatus",
+                "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
+                "GetAvailableModels", "GetAllCustomAgentConfigs",
+            ].contains(method)
+        if isMutatingWrite {
+            invalidateReadMicroCache(targetUuid: initialTargetUuid)
+        }
+
+        if enableReadMicroCache,
+           !ignoreCachedOfflineStatus,
+           timeoutInterval == nil,
+           let cacheTtl = Self.microCacheTtlSeconds(for: method) {
+            let cacheKey = "mc|\(method)|\(initialTargetUuid)|\(contentType)|\(payload.base64EncodedString())"
+            let now = Date()
+            if let entry = readMicroCache[cacheKey] {
+                let age = now.timeIntervalSince(entry.storedAt)
+                if age >= 0 && age <= cacheTtl {
+                    readMicroCacheHitCount += 1
+                    return (entry.payload, entry.headers, entry.targetUuid)
+                } else {
+                    readMicroCache.removeValue(forKey: cacheKey)
+                }
+            }
+        }
+
         if Self.singleFlightCoalescedProxyMethods.contains(method) {
             let coalescingKey = "proxy|\(method)|\(initialTargetUuid)|\(contentType)|\(ignoreCachedOfflineStatus)|\(payload.base64EncodedString())"
             if let existing = inFlightCoalescedProxyTasks[coalescingKey] {
@@ -2133,7 +2321,11 @@ public actor AntigravityRPCClient {
         timeoutInterval: TimeInterval?,
         ignoreCachedOfflineStatus: Bool
     ) async throws -> (payload: Data, headers: [String: String], targetUuid: String) {
+        let isPreWarmLeader = await acquirePostResetPreWarmLeader()
+        defer { releasePostResetPreWarmLeader(isPreWarmLeader) }
         let originStr = SAPISIDHashGenerator.normalizeOrigin(relayOriginURL.absoluteString)
+        let effectiveRequestTimeout = timeoutInterval ?? adaptiveDefaultProxyTimeoutSeconds()
+        let callStartedAt = Date()
         guard var comps = URLComponents(string: "\(originStr)\(SAPISIDHashGenerator.apiServicePrefix)/ProxyCommand") else {
             throw AntigravityRPCError.invalidEndpoint
         }
@@ -2177,9 +2369,7 @@ public actor AntigravityRPCClient {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            if let timeoutInterval {
-                request.timeoutInterval = timeoutInterval
-            }
+            request.timeoutInterval = effectiveRequestTimeout
             #if os(iOS) || os(macOS)
             request.assumesHTTP3Capable = false
             #endif
@@ -2233,6 +2423,24 @@ public actor AntigravityRPCClient {
                 throw AntigravityRPCError.invalidEndpoint
             }
             await self.recordResponseSetCookies(from: http, originURL: self.relayOriginURL)
+            if http.statusCode == 429 || http.statusCode == 503 {
+                if let retryAfter = Self.extractRetryAfterDelaySeconds(from: http) {
+                    self.recordRateLimitOrOverloadHint(retryAfterSeconds: retryAfter)
+                    if !didRetryTransportReset && isIdempotentReadMethod && hasHandshakeBudgetAtLeast(2.5) {
+                        if !self.hasCustomURLSessionOverride {
+                            let bounded = remainingHandshakeBudget(min: 0.25, max: retryAfter)
+                            try await Task.sleep(nanoseconds: UInt64(bounded * 1_000_000_000))
+                        }
+                        return try await sendOnce(
+                            to: targetUuid,
+                            authUserOverride: authUserOverride,
+                            didRetryInvalidApiKey: didRetryInvalidApiKey,
+                            didRetrySilentRenewal: didRetrySilentRenewal,
+                            didRetryTransportReset: true
+                        )
+                    }
+                }
+            }
             if !didRetryInvalidApiKey && (http.statusCode == 400 || http.statusCode == 403) {
                 let text = String(data: data, encoding: .utf8) ?? ""
                 if SAPISIDHashGenerator.isInvalidApiKeyError(statusCode: http.statusCode, responseBody: text),
@@ -2268,7 +2476,23 @@ public actor AntigravityRPCClient {
             )
             self.clearRelayInstanceHealthCooldown(targetUuid)
             if !Self.nonCriticalMetadataRpcMethods.contains(method) {
-                self.recordCoreRelayTransportSuccess()
+                self.recordCoreRelayTransportSuccess(elapsedSeconds: max(0, Date().timeIntervalSince(callStartedAt)))
+            }
+            if enableReadMicroCache,
+               !ignoreCachedOfflineStatus,
+               timeoutInterval == nil,
+               Self.microCacheTtlSeconds(for: method) != nil {
+                let cacheKey = "mc|\(method)|\(targetUuid)|\(contentType)|\(payload.base64EncodedString())"
+                if readMicroCache.count >= 32 && readMicroCache[cacheKey] == nil,
+                   let firstKey = readMicroCache.keys.first {
+                    readMicroCache.removeValue(forKey: firstKey)
+                }
+                readMicroCache[cacheKey] = ReadMicroCacheEntry(
+                    payload: decoded.payload,
+                    headers: decoded.headers,
+                    targetUuid: targetUuid,
+                    storedAt: Date()
+                )
             }
             return (decoded.payload, decoded.headers, targetUuid)
         }

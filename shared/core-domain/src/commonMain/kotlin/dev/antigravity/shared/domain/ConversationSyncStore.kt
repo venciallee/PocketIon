@@ -94,8 +94,15 @@ public class ConversationSyncStore(
     internal var summaryStreamDegradedRetryDelayMs: Long = ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADED_RETRY_MS
     internal var activeStreamSilenceWatchdogMs: Long = ConnectionPowerPolicy.STREAM_ACTIVE_SILENCE_WATCHDOG_MS
     internal var idleStreamSilenceProbeMs: Long = ConnectionPowerPolicy.STREAM_IDLE_SILENCE_PROBE_MS
+    internal var streamFirstFrameTimeoutMs: Long = ConnectionPowerPolicy.STREAM_FIRST_FRAME_TIMEOUT_MS
     @kotlin.concurrent.Volatile
     internal var summaryStreamSilenceRecycleCount: Int = 0
+        private set
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamFirstFrameTimeoutCount: Int = 0
+        private set
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamFastRecoveryCount: Int = 0
         private set
     private val refreshTracker = MutableStateFlow(RefreshConcurrencyTracker())
     private val protectedSummaryExpiryMs = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -476,8 +483,10 @@ public class ConversationSyncStore(
                             var wasDegraded = false
                             while (isActive) {
                                 var receivedFrame = false
-                                var lastFrameAtMs = currentTimeMillis()
+                                val streamOpenedAtMs = currentTimeMillis()
+                                var lastFrameAtMs = streamOpenedAtMs
                                 var recycledByWatchdog = false
+                                var firstFrameTimedOut = false
                                 var collectorFailure: Throwable? = null
                                 try {
                                     coroutineScope {
@@ -533,7 +542,7 @@ public class ConversationSyncStore(
                                                     }
                                                 }
                                             } catch (ce: CancellationException) {
-                                                if (!recycledByWatchdog) throw ce
+                                                if (!recycledByWatchdog && !firstFrameTimedOut) throw ce
                                             } catch (err: Throwable) {
                                                 collectorFailure = err
                                             }
@@ -547,11 +556,34 @@ public class ConversationSyncStore(
                                                             (targetUuid == null || s.originInstanceUuid == targetUuid)
                                                     }
                                                     val thresholdMs = if (hasRunning) activeStreamSilenceWatchdogMs else idleStreamSilenceProbeMs
-                                                    val checkIntervalMs = minOf(activeStreamSilenceWatchdogMs, idleStreamSilenceProbeMs, 5_000L).coerceAtLeast(20L)
+                                                    val firstFrameCapMs = if (streamFirstFrameTimeoutMs > 0L) streamFirstFrameTimeoutMs else Long.MAX_VALUE
+                                                    val checkIntervalMs = minOf(
+                                                        activeStreamSilenceWatchdogMs,
+                                                        idleStreamSilenceProbeMs,
+                                                        firstFrameCapMs,
+                                                        5_000L,
+                                                    ).coerceAtLeast(20L)
                                                     delay(checkIntervalMs)
                                                     if (!isActive || !collectorJob.isActive) break
-                                                    if (!receivedFrame) continue
-                                                    val silentMs = currentTimeMillis() - lastFrameAtMs
+                                                    val nowMs = currentTimeMillis()
+                                                    if (!receivedFrame) {
+                                                        // First-frame (TTFB) watchdog: if a VPN proxy blackholes the stream
+                                                        // before byte 0, fail fast into HTTPS short-polling fallback instead of waiting 180s.
+                                                        if (streamFirstFrameTimeoutMs > 0L &&
+                                                            (nowMs - streamOpenedAtMs) >= streamFirstFrameTimeoutMs
+                                                        ) {
+                                                            firstFrameTimedOut = true
+                                                            summaryStreamFirstFrameTimeoutCount += 1
+                                                            collectorFailure = AntigravityRpcError.HttpError(
+                                                                504,
+                                                                "Summary stream first-frame TTFB timed out after ${streamFirstFrameTimeoutMs}ms",
+                                                            )
+                                                            collectorJob.cancel()
+                                                            break
+                                                        }
+                                                        continue
+                                                    }
+                                                    val silentMs = nowMs - lastFrameAtMs
                                                     if (silentMs < thresholdMs) continue
                                                     val stillHasRunning = _state.value.summaries.any { s ->
                                                         s.status == CortexStepStatus.IN_PROGRESS &&
@@ -706,16 +738,29 @@ public class ConversationSyncStore(
                                         } catch (_: Throwable) {
                                         }
                                     }
-                                    val backoffMs = if (enterShortPollingFallback) {
-                                        summaryStreamDegradedRetryDelayMs
+                                    if (enterShortPollingFallback) {
+                                        // Sleep in short slices while in degraded HTTPS short-polling fallback so
+                                        // 2 consecutive fast (<2s) core HTTPS successes accelerate stream recovery
+                                        // without waiting the full 60s timer.
+                                        var remainingMs = summaryStreamDegradedRetryDelayMs.coerceAtLeast(0L)
+                                        val sliceMs = minOf(remainingMs, 1_000L).coerceAtLeast(25L)
+                                        while (isActive && remainingMs > 0L) {
+                                            val step = minOf(remainingMs, sliceMs)
+                                            delay(step)
+                                            remainingMs -= step
+                                            if (isActive && client.hasFastHealthyLinkForStreamRecovery()) {
+                                                summaryStreamFastRecoveryCount += 1
+                                                break
+                                            }
+                                        }
                                     } else {
                                         val idx = (consecutiveErrors - 1).coerceIn(
                                             0,
                                             summaryStreamRetryDelaysMs.lastIndex.coerceAtLeast(0),
                                         )
-                                        summaryStreamRetryDelaysMs.getOrElse(idx) { 5_000L }
+                                        val backoffMs = summaryStreamRetryDelaysMs.getOrElse(idx) { 5_000L }
+                                        delay(backoffMs)
                                     }
-                                    delay(backoffMs)
                                 }
                             }
                         }
