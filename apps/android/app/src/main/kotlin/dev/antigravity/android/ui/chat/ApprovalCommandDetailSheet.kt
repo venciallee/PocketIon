@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -697,7 +696,7 @@ internal fun ApprovalCommandDetailBottomSheet(
                         onDismiss()
                         preview.onAllowOnce?.invoke()
                     },
-                    allowIcon = if (preview.requiresBiometric) Icons.Rounded.Fingerprint else null,
+                    allowIcon = if (preview.requiresBiometric) Icons.Rounded.Check else null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),

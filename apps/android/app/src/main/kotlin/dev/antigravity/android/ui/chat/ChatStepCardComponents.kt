@@ -48,7 +48,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -1909,7 +1908,7 @@ private fun CommandApprovalCard(
                     allowText = tr("Allow", "允许"),
                     onDeny = onDeny,
                     onAllow = onApprove,
-                    allowIcon = if (isVerificationMode) Icons.Rounded.Fingerprint else Icons.Rounded.Check,
+                    allowIcon = Icons.Rounded.Check,
                     denyTestTag = "btn-command-deny",
                     allowTestTag = "btn-command-allow-biometric",
                 )
@@ -2431,7 +2430,7 @@ internal fun GenericFallbackInteractionCard(
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
                 enabled = !isSubmitting,
                 isAllowLoading = isSubmitting,
-                allowIcon = if (isCommandLike) Icons.Rounded.Fingerprint else null,
+                allowIcon = if (isCommandLike) Icons.Rounded.Check else null,
                 buttonSize = if (isDocked) PocketIonButtonSize.REGULAR_48 else PocketIonButtonSize.SMALL_40,
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
