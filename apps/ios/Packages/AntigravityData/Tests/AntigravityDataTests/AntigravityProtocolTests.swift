@@ -8933,5 +8933,135 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             "Chat open during foreground transport reset must remain in loading state instead of flashing empty history"
         )
     }
+
+    func testProxyCommandDnsGlitchRetriesIdempotentReadsButNeverNonIdempotentWrites() async throws {
+        let hostUuid = "demo-mac-dns-glitch-v1"
+        let validKey = "AI" + "zaSyDNSGLITCHTEST00000000000000000000"
+        let wsB64 = Data(#"{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"#.utf8).base64EncodedString()
+        let wsResp = ")]}'\n[\"\(wsB64)\",[[\"content-type\",\"application/json\"]]]"
+
+        final class DnsTestBox: @unchecked Sendable {
+            let lock = NSLock()
+            var nextError: URLError.Code? = nil
+            var wsCalls: Int = 0
+            var startCascadeCalls: Int = 0
+        }
+        let box = DnsTestBox()
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let urlString = url.absoluteString
+            if urlString.contains("/ListInstances") {
+                let payload = ")]}'\n[[[\"\(hostUuid)\",[\"demo-mac\",\"2.40.0\",1],1,[1740000000,0]]],5]"
+                let http = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json+protobuf"]
+                )!
+                return (http, Data(payload.utf8))
+            }
+            if urlString.contains("/ProxyCommand") {
+                if urlString.contains("GetWorkspaceInfos") {
+                    let injectedError: URLError.Code? = box.lock.withLock {
+                        box.wsCalls += 1
+                        let err = box.nextError
+                        box.nextError = nil
+                        return err
+                    }
+                    if let injectedError {
+                        throw URLError(injectedError)
+                    }
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(wsResp.utf8))
+                }
+                if urlString.contains("StartCascade") {
+                    let injectedError: URLError.Code? = box.lock.withLock {
+                        box.startCascadeCalls += 1
+                        let err = box.nextError
+                        box.nextError = nil
+                        return err
+                    }
+                    if let injectedError {
+                        throw URLError(injectedError)
+                    }
+                }
+            }
+            let http = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!
+            return (http, Data())
+        }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let mockSession = URLSession(configuration: sessionConfig)
+        defer {
+            HostIsolationMockRelayURLProtocol.storage.setHandler(nil)
+            mockSession.invalidateAndCancel()
+        }
+
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: validKey,
+            urlSession: mockSession
+        )
+
+        // 1. Prime cached relay instances
+        let initialWs = try await client.getWorkspaceInfos()
+        XCTAssertEqual(initialWs.count, 1)
+
+        // 2. Idempotent read absorbs 1-shot .cannotFindHost via unary pool reset + retry
+        box.lock.withLock {
+            box.wsCalls = 0
+            box.nextError = .cannotFindHost
+        }
+        let recovered1 = try await client.getWorkspaceInfos()
+        XCTAssertEqual(recovered1.count, 1)
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 2)
+        let unaryResets1 = await client.unaryPoolResetCount
+        let streamResets1 = await client.streamingPoolResetCount
+        XCTAssertEqual(unaryResets1, 1)
+        XCTAssertEqual(streamResets1, 0)
+
+        // 3. Idempotent read absorbs 1-shot .dnsLookupFailed via unary pool reset + retry
+        box.lock.withLock {
+            box.wsCalls = 0
+            box.nextError = .dnsLookupFailed
+        }
+        let recovered2 = try await client.getWorkspaceInfos()
+        XCTAssertEqual(recovered2.count, 1)
+        XCTAssertEqual(box.lock.withLock { box.wsCalls }, 2)
+        let unaryResets2 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets2, 2)
+
+        // 4. Non-idempotent StartCascade MUST NOT retry on DNS error (prevents duplicate Untitled Conversations)
+        box.lock.withLock {
+            box.startCascadeCalls = 0
+            box.nextError = .cannotFindHost
+        }
+        do {
+            _ = try await client.startCascade(workspaceUri: "file:///Users/dev/sample-svc")
+            XCTFail("Expected URLError(.cannotFindHost) for StartCascade without retry")
+        } catch let err as URLError {
+            XCTAssertEqual(err.code, .cannotFindHost)
+        }
+        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 1)
+        let unaryResets3 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets3, 2, "StartCascade must never trigger transport pool-reset auto-retry")
+    }
 }
 

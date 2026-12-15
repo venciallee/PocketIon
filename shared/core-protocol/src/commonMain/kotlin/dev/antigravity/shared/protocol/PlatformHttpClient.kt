@@ -11,7 +11,7 @@ public data class TlsEngineConfig(
     public val allowLocalSelfSignedTofu: Boolean = true,
     public val bypassProxyForLocalHosts: Boolean = true,
     public val requestTimeoutMs: Long = 20_000L,
-    public val connectTimeoutMs: Long = 10_000L,
+    public val connectTimeoutMs: Long = 8_000L,
     public val isStreaming: Boolean = false,
 ) {
     public val normalizedPinnedHex: String?

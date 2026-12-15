@@ -6355,6 +6355,11 @@ public class AntigravityKmpRpcClient(
                 if (attempt < effectiveMaxRetries) {
                     val reason = (lastResult as DirectOnePlatformUnaryResult.Unavailable).reason
                     if (isRetryableDirectOnePlatformReason(reason)) {
+                        resetTransportConnectionPool(
+                            reason = "direct_cloud_transport_retry",
+                            force = true,
+                            includeStreaming = false,
+                        )
                         delayDirectCloudRetryBackoff(attempt + 1)
                         continue
                     }
@@ -6377,6 +6382,11 @@ public class AntigravityKmpRpcClient(
                     )
                 }
                 if (attempt < effectiveMaxRetries) {
+                    resetTransportConnectionPool(
+                        reason = "direct_cloud_body_transport_retry",
+                        force = true,
+                        includeStreaming = false,
+                    )
                     delayDirectCloudRetryBackoff(attempt + 1)
                     continue
                 }

@@ -66,6 +66,8 @@ internal actual fun createManagedPlatformHttpClient(
                 HTTPShouldSetCookies = false
                 HTTPCookieStorage = null
                 URLCache = null
+                // Fail fast on dead VPN routes instead of silently suspending requests until connectivity callbacks.
+                waitsForConnectivity = false
                 if (config.bypassProxyForLocalHosts && isLocalHost) {
                     connectionProxyDictionary = emptyMap<Any?, Any>()
                 }

@@ -5,12 +5,17 @@ import io.ktor.client.engine.okhttp.OkHttp
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.Dispatcher
+import okhttp3.Dns
 import okio.ByteString.Companion.toByteString
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
@@ -32,12 +37,14 @@ internal actual fun createManagedPlatformHttpClient(
     val pinnedHex = config.normalizedPinnedHex
     val isLocalHost = LocalHostClassifier.isPrivateOrTailscaleHost(endpointHost)
     val pool = ConnectionPool(5, 5, TimeUnit.MINUTES)
+    val fallbackDns = VpnSafeFallbackDns()
 
     val client = HttpClient(OkHttp) {
         expectSuccess = false
         engine {
             config {
                 connectionPool(pool)
+                dns(fallbackDns)
                 dispatcher(
                     Dispatcher().apply {
                         maxRequests = 64
@@ -92,8 +99,91 @@ internal actual fun createManagedPlatformHttpClient(
     }
     return ManagedPlatformHttpClient(
         client = client,
-        onEvictIdleConnections = { pool.evictAll() },
+        onEvictIdleConnections = {
+            pool.evictAll()
+            fallbackDns.clearCache()
+        },
     )
+}
+
+/**
+ * VPN-safe OkHttp [Dns] wrapper:
+ * 1. Always queries [delegate] (`Dns.SYSTEM`) first so VPN domain rules & FakeIP routing stay intact.
+ * 2. Orders IPv4 ahead of IPv6 (without dropping IPv6) to avoid broken IPv6 blackholes on flaky VPN/cellular links.
+ * 3. Keeps a short-TTL (60s) stale-on-error fallback cache for non-FakeIP (`!198.18.0.0/15`) answers only,
+ *    and purges immediately on [clearCache] (invoked whenever the connection pool resets on VPN/network switches).
+ */
+internal class VpnSafeFallbackDns(
+    private val delegate: Dns = Dns.SYSTEM,
+    private val fallbackTtlMs: Long = DEFAULT_FALLBACK_TTL_MS,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+) : Dns {
+    private data class CacheEntry(
+        val addresses: List<InetAddress>,
+        val resolvedAtMs: Long,
+    )
+
+    private val cache = ConcurrentHashMap<String, CacheEntry>()
+
+    override fun lookup(hostname: String): List<InetAddress> {
+        val key = hostname.trim().lowercase()
+        return try {
+            val resolved = orderIpv4First(delegate.lookup(hostname))
+            if (resolved.isNotEmpty() && resolved.none(::isFakeIpAddress)) {
+                if (cache.size >= maxEntries && !cache.containsKey(key)) {
+                    cache.clear()
+                }
+                cache[key] = CacheEntry(
+                    addresses = resolved,
+                    resolvedAtMs = clockMs(),
+                )
+            } else {
+                // Never retain a pre-VPN real IP if the hostname now resolves to a FakeIP range.
+                cache.remove(key)
+            }
+            resolved
+        } catch (err: UnknownHostException) {
+            val cached = cache[key]
+            if (cached != null) {
+                val ageMs = clockMs() - cached.resolvedAtMs
+                if (ageMs in 0..fallbackTtlMs) {
+                    return cached.addresses
+                }
+                cache.remove(key)
+            }
+            throw err
+        }
+    }
+
+    fun clearCache() {
+        cache.clear()
+    }
+
+    internal fun cachedHostCount(): Int = cache.size
+
+    internal companion object {
+        internal const val DEFAULT_FALLBACK_TTL_MS: Long = 60_000L
+        internal const val DEFAULT_MAX_ENTRIES: Int = 64
+
+        internal fun orderIpv4First(addresses: List<InetAddress>): List<InetAddress> {
+            if (addresses.size <= 1) return addresses
+            val ipv4 = addresses.filterIsInstance<Inet4Address>()
+            if (ipv4.isEmpty() || ipv4.size == addresses.size) return addresses
+            val others = addresses.filterNot { it is Inet4Address }
+            return ipv4 + others
+        }
+
+        internal fun isFakeIpAddress(address: InetAddress): Boolean {
+            val ipv4 = address as? Inet4Address ?: return false
+            val raw = ipv4.address
+            if (raw.size != 4) return false
+            val b0 = raw[0].toInt() and 0xFF
+            val b1 = raw[1].toInt() and 0xFF
+            // RFC 2544 benchmark range (198.18.0.0/15), widely used as FakeIP by Clash/Surge/Shadowrocket/Sing-box.
+            return b0 == 198 && (b1 == 18 || b1 == 19)
+        }
+    }
 }
 
 private fun defaultSystemTrustManager(): X509TrustManager {

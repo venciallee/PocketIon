@@ -964,6 +964,11 @@ extension AntigravityRPCClient {
                     : "transport:\(String(error.localizedDescription.prefix(64)))"
                 lastResult = .unavailable(reason)
                 if attempt < effectiveMaxRetries && Self.isRetryableDirectOnePlatformReason(reason) {
+                    self.resetTransportConnectionPool(
+                        reason: "direct_cloud_transport_retry",
+                        force: true,
+                        includeStreaming: false
+                    )
                     try await delayDirectCloudRetryBackoff(retryAttempt: attempt + 1)
                     continue
                 }

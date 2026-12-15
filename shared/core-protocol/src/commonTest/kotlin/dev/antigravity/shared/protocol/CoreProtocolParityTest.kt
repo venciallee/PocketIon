@@ -256,6 +256,7 @@ class CoreProtocolParityTest {
             (0..5).map { ConnectionPowerPolicy.offlineBackoffBaseDelaySeconds(it, isLowPowerMode = true) },
         )
         assertFalse(TlsEngineConfig().isStreaming)
+        assertEquals(8_000L, TlsEngineConfig().connectTimeoutMs)
         assertTrue(TlsEngineConfig(isStreaming = true).isStreaming)
         assertEquals(
             1,

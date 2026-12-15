@@ -971,7 +971,7 @@ public actor AntigravityRPCClient {
                 for: baseURL,
                 pinnedFingerprintSHA256: pinnedFingerprintSHA256,
                 allowLocalSelfSignedTOFU: true,
-                requestTimeout: 300,
+                requestTimeout: 180,
                 resourceTimeout: 3600,
                 maxConnectionsPerHost: 12
             )
@@ -994,6 +994,8 @@ public actor AntigravityRPCClient {
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCache = nil
+        // Fail fast on dead VPN routes instead of silently waiting for OS connectivity callbacks.
+        config.waitsForConnectivity = false
         let host = (endpointURL.host ?? "").lowercased()
         let isLocalOrPrivateHost =
             host == "localhost" ||
@@ -1059,7 +1061,7 @@ public actor AntigravityRPCClient {
                 for: endpointURL,
                 pinnedFingerprintSHA256: pinnedFingerprintSHA256,
                 allowLocalSelfSignedTOFU: allowLocalSelfSignedTOFU,
-                requestTimeout: 300,
+                requestTimeout: 180,
                 resourceTimeout: 3600,
                 maxConnectionsPerHost: 12
             )
@@ -2035,8 +2037,8 @@ public actor AntigravityRPCClient {
             switch method {
             case "GetWorkspaceInfos", "GetAllCascadeTrajectories", "GetWorkingDirectories",
                  "GetCascadeTrajectorySteps", "GetCascadeTrajectory", "GetUserStatus",
-                 "GetPermissionSettings", "GetCascadeModelConfigs", "GetAvailableModels",
-                 "GetAllCustomAgentConfigs":
+                 "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
+                 "GetAvailableModels", "GetAllCustomAgentConfigs":
                 return true
             default:
                 return false
@@ -2094,14 +2096,21 @@ public actor AntigravityRPCClient {
                 where !didRetryTransportReset
                     && ((isTimeoutRetryableMethod && urlErr.code == .timedOut)
                         || (isIdempotentReadMethod
-                            && (urlErr.code == .networkConnectionLost || urlErr.code == .cannotConnectToHost))) {
+                            && (urlErr.code == .networkConnectionLost
+                                || urlErr.code == .cannotConnectToHost
+                                || urlErr.code == .cannotFindHost
+                                || urlErr.code == .dnsLookupFailed))) {
+                let isDnsGlitch = urlErr.code == .cannotFindHost || urlErr.code == .dnsLookupFailed
                 self.resetTransportConnectionPool(
                     reason: urlErr.code == .timedOut
                         ? "proxy_timeout_retry_\(method)"
-                        : "proxy_transport_retry_\(method)",
+                        : (isDnsGlitch ? "proxy_dns_retry_\(method)" : "proxy_transport_retry_\(method)"),
                     force: true,
                     includeStreaming: false
                 )
+                if isDnsGlitch && !self.hasCustomURLSessionOverride {
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                }
                 return try await sendOnce(
                     to: targetUuid,
                     authUserOverride: authUserOverride,
