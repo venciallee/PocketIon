@@ -2839,6 +2839,153 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun testCompletedStepPlanChipsRenderAllSemanticStatesAndExpandCards() {
+        val coordinator = AntigravityCoreCoordinator(
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = dev.antigravity.shared.domain.InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+        )
+        coordinator.isVerificationMode = false
+        val cid = "cas-step-plan-status-colors"
+        coordinator.conversationSyncStore.upsertSummary(
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = cid,
+                title = "Step plan semantic states",
+                workspaceUri = "file:///Users/dev/demo-repo",
+                status = CortexStepStatus.DONE,
+                stepCount = 9,
+            )
+        )
+        coordinator.chatStore.seedFixtureSteps(
+            stepsByCascade = mapOf(
+                cid to listOf(
+                    // Turn 1: Failed plan (1/3 steps)
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 0,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Run release check",
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 1,
+                        type = CortexStepType.EPHEMERAL_MESSAGE,
+                        status = CortexStepStatus.DONE,
+                        stepPlan = dev.antigravity.shared.model.StepPlanPayload(
+                            steps = listOf(
+                                dev.antigravity.shared.model.StepPlanItem("Compile", dev.antigravity.shared.model.StepPlanStatus.DONE),
+                                dev.antigravity.shared.model.StepPlanItem("Run tests", dev.antigravity.shared.model.StepPlanStatus.FAILED),
+                                dev.antigravity.shared.model.StepPlanItem("Upload", dev.antigravity.shared.model.StepPlanStatus.PENDING),
+                            )
+                        ),
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 2,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Tests failed."),
+                    ),
+                    // Turn 2: Partial / paused plan (1/2 steps)
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 3,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Fix and retry",
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 4,
+                        type = CortexStepType.EPHEMERAL_MESSAGE,
+                        status = CortexStepStatus.DONE,
+                        stepPlan = dev.antigravity.shared.model.StepPlanPayload(
+                            steps = listOf(
+                                dev.antigravity.shared.model.StepPlanItem("Patch failure", dev.antigravity.shared.model.StepPlanStatus.DONE),
+                                dev.antigravity.shared.model.StepPlanItem("Re-run suite", dev.antigravity.shared.model.StepPlanStatus.IN_PROGRESS),
+                            )
+                        ),
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 5,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Paused before re-run."),
+                    ),
+                    // Turn 3: Completed with skipped (1/2 steps)
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 6,
+                        type = CortexStepType.USER_INPUT,
+                        status = CortexStepStatus.DONE,
+                        userInput = "Finish cleanup",
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 7,
+                        type = CortexStepType.EPHEMERAL_MESSAGE,
+                        status = CortexStepStatus.DONE,
+                        stepPlan = dev.antigravity.shared.model.StepPlanPayload(
+                            steps = listOf(
+                                dev.antigravity.shared.model.StepPlanItem("Verify build", dev.antigravity.shared.model.StepPlanStatus.DONE),
+                                dev.antigravity.shared.model.StepPlanItem("Optional lint", dev.antigravity.shared.model.StepPlanStatus.SKIPPED),
+                            )
+                        ),
+                    ),
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = 8,
+                        type = CortexStepType.PLANNER_RESPONSE,
+                        status = CortexStepStatus.DONE,
+                        plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(response = "Cleanup done."),
+                    ),
+                )
+            ),
+            questions = emptyList(),
+        )
+        coordinator.chatStore.setActiveCascade(cid)
+
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.chat.CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
+        listOf(
+            "$cid-group-1" to "Run tests",
+            "$cid-group-4" to "Re-run suite",
+            "$cid-group-7" to "Optional lint",
+        ).forEach { (groupId, expectedRowTitle) ->
+            if (listExists) {
+                composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("chip-step-plan-$groupId"))
+            }
+            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("card-step-plan-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText(expectedRowTitle, useUnmergedTree = true).assertIsDisplayed()
+        }
+
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
     fun testExpandedLargeEvidenceGroupVirtualizesRowsAndSurvivesStreamingAppend() {
         val coordinator = AntigravityCoreCoordinator(
             preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),

@@ -387,4 +387,53 @@ struct ChatTailWindowPolicyTests {
         store.activeCascadeId = "cas-unrelated-bg-update"
         #expect(store.activeSummary?.cascadeId == "cas-unrelated-bg-update")
     }
+
+    @Test
+    func stepPlanOverallStatusAndIsAllDoneMatchSemanticRules() {
+        #expect(StepPlanPayload().overallStatus == .pending)
+        #expect(!StepPlanPayload().isAllDone)
+
+        let allDone = StepPlanPayload(steps: [
+            StepPlanItem(title: "Step 1", status: .done),
+            StepPlanItem(title: "Step 2", status: .done),
+        ])
+        #expect(allDone.overallStatus == .completed)
+        #expect(allDone.isAllDone)
+
+        let doneWithSkipped = StepPlanPayload(steps: [
+            StepPlanItem(title: "Step 1", status: .done),
+            StepPlanItem(title: "Optional step", status: .skipped),
+        ])
+        #expect(doneWithSkipped.overallStatus == .completed)
+        #expect(!doneWithSkipped.isAllDone)
+
+        let failedPlan = StepPlanPayload(steps: [
+            StepPlanItem(title: "Step 1", status: .done),
+            StepPlanItem(title: "Step 2", status: .failed),
+            StepPlanItem(title: "Step 3", status: .inProgress),
+        ])
+        #expect(failedPlan.overallStatus == .failed)
+        #expect(!failedPlan.isAllDone)
+
+        let partialPlan = StepPlanPayload(steps: [
+            StepPlanItem(title: "Step 1", status: .done),
+            StepPlanItem(title: "Step 2", status: .pending),
+        ])
+        #expect(partialPlan.overallStatus == .inProgress)
+        #expect(!partialPlan.isAllDone)
+
+        let activePlan = StepPlanPayload(steps: [
+            StepPlanItem(title: "Step 1", status: .inProgress),
+            StepPlanItem(title: "Step 2", status: .pending),
+        ])
+        #expect(activePlan.overallStatus == .inProgress)
+        #expect(!activePlan.isAllDone)
+
+        let pendingOrSkipped = StepPlanPayload(steps: [
+            StepPlanItem(title: "Step 1", status: .pending),
+            StepPlanItem(title: "Step 2", status: .skipped),
+        ])
+        #expect(pendingOrSkipped.overallStatus == .pending)
+        #expect(!pendingOrSkipped.isAllDone)
+    }
 }

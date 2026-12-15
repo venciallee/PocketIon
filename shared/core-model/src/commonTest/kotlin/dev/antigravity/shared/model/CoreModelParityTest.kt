@@ -814,6 +814,67 @@ class CoreModelParityTest {
     }
 
     @Test
+    fun testStepPlanOverallStatusAndAllDoneClassification() {
+        assertEquals(StepPlanOverallStatus.PENDING, StepPlanPayload().overallStatus)
+        assertFalse(StepPlanPayload().isAllDone)
+
+        val allDone = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Step 2", StepPlanStatus.DONE),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.COMPLETED, allDone.overallStatus)
+        assertTrue(allDone.isAllDone)
+
+        val doneWithSkipped = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Optional step", StepPlanStatus.SKIPPED),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.COMPLETED, doneWithSkipped.overallStatus)
+        assertFalse(doneWithSkipped.isAllDone)
+
+        val failedBeatsEverything = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Step 2", StepPlanStatus.FAILED),
+                StepPlanItem("Step 3", StepPlanStatus.IN_PROGRESS),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.FAILED, failedBeatsEverything.overallStatus)
+        assertFalse(failedBeatsEverything.isAllDone)
+
+        val pausedPartial = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.DONE),
+                StepPlanItem("Step 2", StepPlanStatus.PENDING),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.IN_PROGRESS, pausedPartial.overallStatus)
+        assertFalse(pausedPartial.isAllDone)
+
+        val activeFirstStep = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.IN_PROGRESS),
+                StepPlanItem("Step 2", StepPlanStatus.PENDING),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.IN_PROGRESS, activeFirstStep.overallStatus)
+        assertFalse(activeFirstStep.isAllDone)
+
+        val allPending = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Step 1", StepPlanStatus.PENDING),
+                StepPlanItem("Step 2", StepPlanStatus.SKIPPED),
+            )
+        )
+        assertEquals(StepPlanOverallStatus.PENDING, allPending.overallStatus)
+        assertFalse(allPending.isAllDone)
+    }
+
+    @Test
     fun testEvidenceGroupStableIdAcrossStreamingAndFlattenedVirtualization() {
         val cid = "cas-stream-virtualized"
         val user = CascadeStep(cid, 0, CortexStepType.USER_INPUT, CortexStepStatus.DONE, userInput = "Audit repo")
