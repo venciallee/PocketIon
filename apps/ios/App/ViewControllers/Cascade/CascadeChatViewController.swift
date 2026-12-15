@@ -1108,6 +1108,167 @@ public struct CascadeChatViewController: View {
         hasher.combine(inlineSubagentWaitingsCount)
         return hasher.finalize()
     }
+
+    private func liveTimelineCollectionSection(
+        scrollProxy: ScrollViewProxy,
+        allDisplayItems: [CascadeDisplayItem],
+        allItemIds: [String],
+        renderedItems: [CascadeDisplayItem],
+        renderedRows: [CascadeTimelineRow],
+        firstRenderedRowId: String?,
+        trailingDisplayItemId: String?,
+        hiddenPrefixCount: Int,
+        hasUnloadedServerHistoryPrefix: Bool,
+        isCurrentTargetHostOnline: Bool,
+        latestConversationalStepIndex: Int,
+        lastUserStepIndex: Int?,
+        assistantFooterEligibleStepIds: Set<String>,
+        isPullToRefreshEnabled: Bool
+    ) -> some View {
+        let lastItemShowsActiveProgress = renderedItems.last?.isActivelyShowingInlineProgress(
+            isTrailingItem: renderedItems.last?.id == trailingDisplayItemId,
+            isSessionStreaming: store.isCascadeStreaming
+        ) ?? false
+        let subagentWaitings = store.activeSubagentWaitingSteps
+        let dockedWaitingKey: String? = {
+            guard !isTurnStopped,
+                  let docked = store.pendingWaitingStep,
+                  docked.effectiveRequestedInteraction != nil else { return nil }
+            return docked.waitingInteractionKey
+        }()
+        let inlineSubagentWaitings = subagentWaitings.filter {
+            $0.waitingInteractionKey != dockedWaitingKey && $0.effectiveRequestedInteraction != nil
+        }
+        let timelineEntries = buildTimelineEntries(
+            renderedRows: renderedRows,
+            firstRenderedRowId: firstRenderedRowId,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+            latestConversationalStepIndex: latestConversationalStepIndex,
+            lastUserStepIndex: lastUserStepIndex,
+            assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
+            lastItemShowsActiveProgress: lastItemShowsActiveProgress,
+            subagentWaitings: subagentWaitings,
+            inlineSubagentWaitings: inlineSubagentWaitings
+        )
+        let timelineRenderFingerprint = computeTimelineRenderFingerprint(
+            allDisplayItemsCount: allDisplayItems.count,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            renderedRowsCount: renderedRows.count,
+            isCurrentTargetHostOnline: isCurrentTargetHostOnline,
+            latestConversationalStepIndex: latestConversationalStepIndex,
+            lastUserStepIndex: lastUserStepIndex,
+            assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
+            inlineSubagentWaitingsCount: inlineSubagentWaitings.count
+        )
+        return ChatTimelineCollectionView(
+            cascadeId: store.activeCascadeId,
+            entries: timelineEntries,
+            renderFingerprint: timelineRenderFingerprint,
+            expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
+            isPullToRefreshEnabled: isPullToRefreshEnabled,
+            hiddenPrefixCount: hiddenPrefixCount,
+            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+            firstRenderedItemId: renderedItems.first?.id,
+            isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
+            scrollToBottomNonce: store.userScrollToBottomNonce,
+            onAttachController: { controller in
+                scrollBookkeeping.timelineController = controller
+            },
+            onPullToRefresh: {
+                await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
+            },
+            onOcclusionChanged: { occluded in
+                scrollBookkeeping.latestScrollLayoutSnapshot = ChatScrollLayoutSnapshot(
+                    contentHeight: scrollBookkeeping.latestScrollLayoutSnapshot.contentHeight,
+                    containerHeight: max(1, scrollBookkeeping.latestScrollLayoutSnapshot.containerHeight),
+                    isOccluded: occluded
+                )
+                if scrollOverlayState.isContentOccludedBelowComposer != occluded {
+                    scrollOverlayState.isContentOccludedBelowComposer = occluded
+                }
+            },
+            onUserScrollingChanged: { userDriving in
+                scrollBookkeeping.isUserScrolling = userDriving
+                if userDriving {
+                    scrollBookkeeping.cancelAutoScrollSettle()
+                }
+            },
+            onAutoScrollPinnedChanged: { isPinned in
+                scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
+                if store.isAutoScrollPinnedToBottom != isPinned {
+                    store.isAutoScrollPinnedToBottom = isPinned
+                }
+                if scrollOverlayState.isPinnedToBottom != isPinned {
+                    scrollOverlayState.isPinnedToBottom = isPinned
+                }
+            },
+            onTriggerLoadOlder: { anchorId in
+                if hasSettledInitialScroll
+                    && !isLoadingOlderMessages
+                    && !isPullRefreshing
+                    && !scrollBookkeeping.isSettlingAutoScroll
+                    && !store.isLoadingSteps
+                    && !isAwaitingHistoricalPrefix
+                    && !store.isAutoScrollPinnedToBottom {
+                    loadOlderMessages(
+                        scrollProxy: scrollProxy,
+                        allItemIds: allItemIds,
+                        currentHiddenPrefixCount: hiddenPrefixCount,
+                        anchorItemId: anchorId
+                    )
+                }
+            },
+            onTriggerLoadEarlierServerHistory: { isPullingPastTopEdge in
+                let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
+                let shouldLoad = ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
+                    hasSettledInitialScroll: hasSettledInitialScroll,
+                    hiddenPrefixCount: hiddenPrefixCount,
+                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
+                    firstStepIndex: firstStepIdx,
+                    isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
+                    isPullingPastTopEdge: isPullingPastTopEdge,
+                    isWithinPreloadThreshold: true,
+                    isLoadingSteps: store.isLoadingSteps,
+                    isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
+                    isLoadingOlderMessages: isLoadingOlderMessages,
+                    isPullRefreshing: isPullRefreshing,
+                    isSettlingAutoScroll: scrollBookkeeping.isSettlingAutoScroll,
+                    isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
+                    isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
+                    failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
+                )
+                guard shouldLoad else { return }
+                scrollBookkeeping.isAutoScrollPinnedSnapshot = false
+                store.isAutoScrollPinnedToBottom = false
+                store.loadFullHistoryForCascade(store.activeCascadeId)
+            },
+            cellContent: { entry in
+                timelineCellView(
+                    for: entry,
+                    scrollProxy: scrollProxy,
+                    allItemIds: allItemIds,
+                    hiddenPrefixCount: hiddenPrefixCount,
+                    firstRenderedItemId: renderedItems.first?.id
+                )
+                .environment(\.antigravityInspectArtifact) { uri in
+                    inspectedArtifactURI = uri
+                }
+                .environment(\.antigravityOpenImagePreview) { presentation in
+                    imagePreviewPresentation = presentation
+                }
+                .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
+                    desktopOnlyLinkNotice = kind
+                }
+                // `UIHostingConfiguration` cells don't inherit custom SwiftUI
+                // environment, so forward the Duo profile for the 720pt readable measure.
+                .antigravityReadableContentWidth()
+                .environment(\.antigravityDuoLayoutProfile, duoLayout)
+            }
+        )
+    }
     #endif
 
     private var activeWorkspaceHasUri: Bool {
@@ -1290,148 +1451,21 @@ public struct CascadeChatViewController: View {
                         Group {
                             #if canImport(UIKit)
                             if !isStaticESDDFixtureView {
-                                let lastItemShowsActiveProgress = renderedItems.last?.isActivelyShowingInlineProgress(
-                                    isTrailingItem: renderedItems.last?.id == trailingDisplayItemId,
-                                    isSessionStreaming: store.isCascadeStreaming
-                                ) ?? false
-                                let subagentWaitings = store.activeSubagentWaitingSteps
-                                let dockedWaitingKey: String? = {
-                                    guard !isTurnStopped,
-                                          let docked = store.pendingWaitingStep,
-                                          docked.effectiveRequestedInteraction != nil else { return nil }
-                                    return docked.waitingInteractionKey
-                                }()
-                                let inlineSubagentWaitings = subagentWaitings.filter {
-                                    $0.waitingInteractionKey != dockedWaitingKey && $0.effectiveRequestedInteraction != nil
-                                }
-                                let timelineEntries = buildTimelineEntries(
+                                liveTimelineCollectionSection(
+                                    scrollProxy: scrollProxy,
+                                    allDisplayItems: allDisplayItems,
+                                    allItemIds: allItemIds,
+                                    renderedItems: renderedItems,
                                     renderedRows: renderedRows,
                                     firstRenderedRowId: firstRenderedRowId,
+                                    trailingDisplayItemId: trailingDisplayItemId,
                                     hiddenPrefixCount: hiddenPrefixCount,
                                     hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
                                     isCurrentTargetHostOnline: isCurrentTargetHostOnline,
                                     latestConversationalStepIndex: latestConversationalStepIndex,
                                     lastUserStepIndex: lastUserStepIndex,
                                     assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
-                                    lastItemShowsActiveProgress: lastItemShowsActiveProgress,
-                                    subagentWaitings: subagentWaitings,
-                                    inlineSubagentWaitings: inlineSubagentWaitings
-                                )
-                                let timelineRenderFingerprint = computeTimelineRenderFingerprint(
-                                    allDisplayItemsCount: allDisplayItems.count,
-                                    hiddenPrefixCount: hiddenPrefixCount,
-                                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                    renderedRowsCount: renderedRows.count,
-                                    isCurrentTargetHostOnline: isCurrentTargetHostOnline,
-                                    latestConversationalStepIndex: latestConversationalStepIndex,
-                                    lastUserStepIndex: lastUserStepIndex,
-                                    assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
-                                    inlineSubagentWaitingsCount: inlineSubagentWaitings.count
-                                )
-                                ChatTimelineCollectionView(
-                                    cascadeId: store.activeCascadeId,
-                                    entries: timelineEntries,
-                                    renderFingerprint: timelineRenderFingerprint,
-                                    expandedEvidenceGroupCount: store.expandedEvidenceGroupIds.count,
-                                    isPullToRefreshEnabled: pullToRefreshPolicy.isRefreshControlEnabled,
-                                    hiddenPrefixCount: hiddenPrefixCount,
-                                    hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                    firstRenderedItemId: renderedItems.first?.id,
-                                    isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
-                                    scrollToBottomNonce: store.userScrollToBottomNonce,
-                                    onAttachController: { controller in
-                                        scrollBookkeeping.timelineController = controller
-                                    },
-                                    onPullToRefresh: {
-                                        await performPullToRefresh(hiddenPrefixCount: hiddenPrefixCount)
-                                    },
-                                    onOcclusionChanged: { occluded in
-                                        scrollBookkeeping.latestScrollLayoutSnapshot = ChatScrollLayoutSnapshot(
-                                            contentHeight: scrollBookkeeping.latestScrollLayoutSnapshot.contentHeight,
-                                            containerHeight: max(1, scrollBookkeeping.latestScrollLayoutSnapshot.containerHeight),
-                                            isOccluded: occluded
-                                        )
-                                        if scrollOverlayState.isContentOccludedBelowComposer != occluded {
-                                            scrollOverlayState.isContentOccludedBelowComposer = occluded
-                                        }
-                                    },
-                                    onUserScrollingChanged: { userDriving in
-                                        scrollBookkeeping.isUserScrolling = userDriving
-                                        if userDriving {
-                                            scrollBookkeeping.cancelAutoScrollSettle()
-                                        }
-                                    },
-                                    onAutoScrollPinnedChanged: { isPinned in
-                                        scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
-                                        if store.isAutoScrollPinnedToBottom != isPinned {
-                                            store.isAutoScrollPinnedToBottom = isPinned
-                                        }
-                                        if scrollOverlayState.isPinnedToBottom != isPinned {
-                                            scrollOverlayState.isPinnedToBottom = isPinned
-                                        }
-                                    },
-                                    onTriggerLoadOlder: { anchorId in
-                                        if hasSettledInitialScroll
-                                            && !isLoadingOlderMessages
-                                            && !isPullRefreshing
-                                            && !scrollBookkeeping.isSettlingAutoScroll
-                                            && !store.isLoadingSteps
-                                            && !isAwaitingHistoricalPrefix
-                                            && !store.isAutoScrollPinnedToBottom {
-                                            loadOlderMessages(
-                                                scrollProxy: scrollProxy,
-                                                allItemIds: allItemIds,
-                                                currentHiddenPrefixCount: hiddenPrefixCount,
-                                                anchorItemId: anchorId
-                                            )
-                                        }
-                                    },
-                                    onTriggerLoadEarlierServerHistory: { isPullingPastTopEdge in
-                                        let firstStepIdx = store.activeSteps.first?.stepIndex ?? 0
-                                        let shouldLoad = ChatEarlierServerHistoryAutoLoadPolicy.shouldAutoLoad(
-                                            hasSettledInitialScroll: hasSettledInitialScroll,
-                                            hiddenPrefixCount: hiddenPrefixCount,
-                                            hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
-                                            firstStepIndex: firstStepIdx,
-                                            isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
-                                            isPullingPastTopEdge: isPullingPastTopEdge,
-                                            isWithinPreloadThreshold: true,
-                                            isLoadingSteps: store.isLoadingSteps,
-                                            isLoadingEarlierServerHistory: isLoadingEarlierServerHistoryForActiveCascade,
-                                            isLoadingOlderMessages: isLoadingOlderMessages,
-                                            isPullRefreshing: isPullRefreshing,
-                                            isSettlingAutoScroll: scrollBookkeeping.isSettlingAutoScroll,
-                                            isAwaitingHistoricalPrefix: isAwaitingHistoricalPrefix,
-                                            isNetworkReachable: store.isDeviceNetworkReachable && !store.isNetworkingSuspended,
-                                            failedBeforeStepIndex: activeEarlierHistoryFailure?.beforeStepIndex
-                                        )
-                                        guard shouldLoad else { return }
-                                        scrollBookkeeping.isAutoScrollPinnedSnapshot = false
-                                        store.isAutoScrollPinnedToBottom = false
-                                        store.loadFullHistoryForCascade(store.activeCascadeId)
-                                    },
-                                    cellContent: { entry in
-                                        timelineCellView(
-                                            for: entry,
-                                            scrollProxy: scrollProxy,
-                                            allItemIds: allItemIds,
-                                            hiddenPrefixCount: hiddenPrefixCount,
-                                            firstRenderedItemId: renderedItems.first?.id
-                                        )
-                                        .environment(\.antigravityInspectArtifact) { uri in
-                                            inspectedArtifactURI = uri
-                                        }
-                                        .environment(\.antigravityOpenImagePreview) { presentation in
-                                            imagePreviewPresentation = presentation
-                                        }
-                                        .environment(\.antigravityShowDesktopOnlyLinkNotice) { kind in
-                                            desktopOnlyLinkNotice = kind
-                                        }
-                                        // `UIHostingConfiguration` cells don't inherit custom SwiftUI
-                                        // environment, so forward the Duo profile for the 720pt readable measure.
-                                        .antigravityReadableContentWidth()
-                                        .environment(\.antigravityDuoLayoutProfile, duoLayout)
-                                    }
+                                    isPullToRefreshEnabled: pullToRefreshPolicy.isRefreshControlEnabled
                                 )
                             } else {
                                 ScrollView {
