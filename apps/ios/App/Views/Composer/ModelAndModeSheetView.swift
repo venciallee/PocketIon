@@ -1,12 +1,13 @@
 import SwiftUI
 import AntigravityData
 
-/// State `UE09_MODEL_AND_MODE`: Official Model Picker sheet (`docs/ue/ios/ios-model.png`).
-/// Per official Google Antigravity 2.x docs, Planning/Fast mode cards are removed (planning is `/plan`).
-/// Uses a borderless focused floating-card layout: standalone `Orchestrator` feature card,
-/// borderless single-model stack where only the active model floats into an elevated card with a
-/// flat inline thinking-effort strip, expandable `More models`, unavailable/paid-plan section,
-/// and a compact 2-column quota strip (`5h Limit` / `Weekly`).
+/// State `UE09_MODEL_AND_MODE`: PocketIon v2 Model Picker sheet (Boards `092`, `093`, `160`).
+/// Neutral Obsidian × Porcelain floating-sheet layout:
+/// - 3-column header with neutral circular Refresh button, centered `Model` title, and neutral `Done` pill
+/// - Standalone neutral `r=22` `Orchestrator` card with `34×28` Ion Blue `sparkles` capsule badge
+/// - Active model floats in an elevated `r=22` card with monochrome checkmark and full-label Capsule Thinking effort bar
+/// - Unselected models sit cleanly inside `r=22` nested cards with `16pt` inset hairline dividers and zero leading dots
+/// - Active-pool-aware 2-column quota strip (`5h limit` / `Weekly`) with monochrome fill and neutral `View usage ›` link.
 public struct ModelAndModeSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isPresentedAsNativeSheet: Bool
@@ -55,13 +56,8 @@ public struct ModelAndModeSheetView: View {
         catalogModels.filter { $0.isOrchestrator && !$0.isDisabled }
     }
 
-
     private var partitionedModels: (primary: [CascadeModelConfig], extra: [CascadeModelConfig]) {
         CascadeModelConfig.partitionPrimaryAndExtraModels(catalogModels)
-    }
-
-    private var primaryModels: [CascadeModelConfig] {
-        partitionedModels.primary
     }
 
     private var extraModels: [CascadeModelConfig] {
@@ -92,20 +88,20 @@ public struct ModelAndModeSheetView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .background(
                             UnevenRoundedRectangle(
-                                topLeadingRadius: 28,
+                                topLeadingRadius: PocketIonRadii.compactSheet,
                                 bottomLeadingRadius: 0,
                                 bottomTrailingRadius: 0,
-                                topTrailingRadius: 28,
+                                topTrailingRadius: PocketIonRadii.compactSheet,
                                 style: .continuous
                             )
                             .fill(Self.sheetSurfaceColor)
                         )
                         .overlay(
                             UnevenRoundedRectangle(
-                                topLeadingRadius: 28,
+                                topLeadingRadius: PocketIonRadii.compactSheet,
                                 bottomLeadingRadius: 0,
                                 bottomTrailingRadius: 0,
-                                topTrailingRadius: 28,
+                                topTrailingRadius: PocketIonRadii.compactSheet,
                                 style: .continuous
                             )
                             .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
@@ -117,8 +113,6 @@ public struct ModelAndModeSheetView: View {
         }
         .task(id: refreshTaskKey) {
             guard isLivePairedMode else { return }
-            // Defer automatic catalog refresh past the sheet presentation spring (~450ms)
-            // so network responses and state updates never collide with opening or detent expansion.
             if !store.isVerificationMode {
                 try? await Task.sleep(for: .milliseconds(450))
                 guard !Task.isCancelled else { return }
@@ -128,7 +122,7 @@ public struct ModelAndModeSheetView: View {
         }
         .sheet(item: $selectedLockedModelForNotice) { lockedModel in
             thirdPartySubscriptionSheet(for: lockedModel)
-                .antigravityLiquidGlassSheet(detents: [.medium], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .mediumLarge, dragIndicator: .visible)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("model-picker-sheet")
@@ -142,60 +136,52 @@ public struct ModelAndModeSheetView: View {
                 Capsule()
                     .fill(AntigravityTheme.sheetHandle)
                     .frame(width: 38, height: 4.5)
-                    .padding(.top, 10)
+                    .padding(.top, PocketIonSpacing.s10)
             }
 
-            // Header: leading Liquid Glass `< Model` or Refresh, centered title, trailing Liquid Glass `Done`
-            ZStack {
-                Text(showUsagePage ? lang.t("Usage", "用量") : lang.t("Model", "模型"))
-                    .font(.system(size: 17.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-
-                AntigravityGlassEffectGroup(spacing: 8) {
-                    HStack {
-                        if showUsagePage {
-                            AntigravityGlassCapsuleButton(
-                                title: lang.t("Model", "模型"),
-                                leadingSystemImage: "chevron.left",
-                                foregroundColor: AntigravityTheme.inkReading,
-                                accessibilityIdentifier: "btn-usage-back"
-                            ) {
-                                withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
-                                    showUsagePage = false
-                                }
-                            }
-                        } else if isLivePairedMode {
-                            ModelPickerRefreshButton(
-                                store: store,
-                                lang: lang,
-                                onRefreshCompleted: { revealExtraModelsIfSelected() }
-                            )
-                        }
-
-                        Spacer()
-
-                        AntigravityGlassCapsuleButton(
-                            title: lang.t("Done", "完成"),
-                            foregroundColor: AntigravityTheme.accentPeriwinkle,
-                            accessibilityIdentifier: "btn-model-done"
-                        ) {
-                            applyAndDismiss()
+            PocketIonSheetHeaderBar(
+                title: showUsagePage ? lang.t("Usage", "用量") : lang.t("Model", "模型"),
+                horizontalPadding: PocketIonSpacing.s16
+            ) {
+                if showUsagePage {
+                    PocketIonSheetNestedPillButton(
+                        lang.t("Model", "模型"),
+                        leadingSystemImage: "chevron.left",
+                        foregroundColor: AntigravityTheme.inkReading,
+                        height: 40,
+                        accessibilityIdentifier: "btn-usage-back"
+                    ) {
+                        withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
+                            showUsagePage = false
                         }
                     }
+                } else if isLivePairedMode {
+                    ModelPickerRefreshButton(
+                        store: store,
+                        lang: lang,
+                        onRefreshCompleted: { revealExtraModelsIfSelected() }
+                    )
+                }
+            } trailing: {
+                PocketIonSheetNestedPillButton(
+                    lang.t("Done", "完成"),
+                    foregroundColor: AntigravityTheme.inkReading,
+                    height: 40,
+                    accessibilityIdentifier: "btn-model-done"
+                ) {
+                    applyAndDismiss()
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, isPresentedAsNativeSheet ? 16 : 6)
-            .padding(.bottom, 8)
+            .padding(.top, isPresentedAsNativeSheet ? PocketIonSpacing.s14 : PocketIonSpacing.s6)
+            .padding(.bottom, PocketIonSpacing.s10)
 
             if showUsagePage {
                 ScrollView(.vertical, showsIndicators: false) {
                     usageDetailPage
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .padding(.bottom, 28)
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.top, PocketIonSpacing.s6)
+                        .padding(.bottom, PocketIonSpacing.s28)
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 .antigravitySoftVerticalScrollEdges()
                 .transition(.asymmetric(
                     insertion: .move(edge: .trailing).combined(with: .opacity),
@@ -205,7 +191,7 @@ public struct ModelAndModeSheetView: View {
                 let partitioned = partitionedModels
                 let lockedModels = disabledModels
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                         if isLivePairedMode {
                             ModelPickerSyncStatusBanner(store: store, lang: lang)
                         }
@@ -215,12 +201,21 @@ public struct ModelAndModeSheetView: View {
                                 store: store,
                                 orchestratorModels: orchModels,
                                 lang: lang,
-                                colorScheme: colorScheme,
                                 reduceMotion: reduceMotion,
                                 onSelectModel: { selectModelOption($0) }
                             )
                         }
-                        borderlessModelStack(primaries: partitioned.primary, extras: partitioned.extra)
+                        ModelPickerListSection(
+                            store: store,
+                            primaries: partitioned.primary,
+                            extras: partitioned.extra,
+                            showMoreModels: $showMoreModels,
+                            lang: lang,
+                            colorScheme: colorScheme,
+                            reduceMotion: reduceMotion,
+                            onSelectModel: { selectModelOption($0) },
+                            onSelectEffort: { selectEffortOption($0) }
+                        )
                         if !lockedModels.isEmpty {
                             disabledModelsCard(locked: lockedModels)
                         }
@@ -228,12 +223,13 @@ public struct ModelAndModeSheetView: View {
                             store: store,
                             isLivePairedMode: isLivePairedMode,
                             lang: lang,
+                            reduceMotion: reduceMotion,
                             onOpenUsage: { openUsageSubpage() }
                         )
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s4)
+                    .padding(.bottom, PocketIonSpacing.s28)
                 }
                 .antigravitySoftVerticalScrollEdges()
                 .transition(.asymmetric(
@@ -244,167 +240,87 @@ public struct ModelAndModeSheetView: View {
         }
     }
 
-
-    // MARK: - Section 2: Borderless Model Stack (Focused Floating Active Card)
-
-    private func borderlessModelStack(
-        primaries: [CascadeModelConfig],
-        extras: [CascadeModelConfig]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(lang.t("Models", "模型"))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .padding(.horizontal, 6)
-                .padding(.bottom, 2)
-
-            ForEach(primaries, id: \.modelId) { model in
-                ModelPickerRowObserver(
-                    store: store,
-                    model: model,
-                    lang: lang,
-                    colorScheme: colorScheme,
-                    accessibilityId: Self.accessibilityId(for: model),
-                    reduceMotion: reduceMotion,
-                    onSelectModel: { selectModelOption(model) },
-                    onSelectEffort: { selectEffortOption($0) }
-                )
-            }
-
-            if showMoreModels && !extras.isEmpty {
-                ForEach(extras, id: \.modelId) { extra in
-                    ModelPickerRowObserver(
-                        store: store,
-                        model: extra,
-                        lang: lang,
-                        colorScheme: colorScheme,
-                        accessibilityId: Self.accessibilityId(for: extra),
-                        reduceMotion: reduceMotion,
-                        onSelectModel: { selectModelOption(extra) },
-                        onSelectEffort: { selectEffortOption($0) }
-                    )
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-
-            if !extras.isEmpty {
-                Button {
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        showMoreModels.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(showMoreModels ? lang.t("Fewer models", "收起更多模型") : lang.t("More models", "更多模型"))
-                            .font(.system(size: 14.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Spacer()
-                        Image(systemName: showMoreModels ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.85))
-                .accessibilityIdentifier("btn-more-models")
-            }
-        }
-    }
-
     // MARK: - Unavailable Models & Third-Party Info Sheet
 
     private func disabledModelsCard(locked: [CascadeModelConfig]) -> some View {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            PocketIonSectionEyebrow(
+                OfficialGoogleSubscriptionLinks.paidModelsSectionHeader(language: lang),
+                horizontalPadding: PocketIonSpacing.s4
+            )
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(OfficialGoogleSubscriptionLinks.paidModelsSectionHeader(language: lang))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 6)
-
-            VStack(spacing: 0) {
+            PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
                 ForEach(Array(locked.enumerated()), id: \.element.modelId) { idx, model in
-                    HStack(spacing: 10) {
+                    HStack(spacing: PocketIonSpacing.s10) {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkMuted)
 
                         Text(model.canonicalDisplayName)
-                            .font(.system(size: 15, weight: .regular))
+                            .pocketIonFont(.subhead, maxPointSize: 18)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
 
                         Text(model.resolvedDisabledBadge(language: lang))
-                            .font(.system(size: 10.5, weight: .medium))
+                            .pocketIonFont(.caption2, maxPointSize: 13)
                             .foregroundStyle(AntigravityTheme.inkMuted)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, PocketIonSpacing.s8)
+                            .padding(.vertical, 3)
                             .overlay(
                                 Capsule()
                                     .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
                             )
 
-                        Spacer()
+                        Spacer(minLength: PocketIonSpacing.s8)
 
                         Button {
+                            AntigravityHaptics.selection()
                             selectedLockedModelForNotice = model
                         } label: {
                             Image(systemName: "info.circle")
-                                .font(.system(size: 15, weight: .regular))
+                                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .regular))
                                 .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 32, height: 32)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(lang.t("Why unavailable", "查看不可用说明"))
                         .accessibilityIdentifier("btn-disabled-model-info-\(model.modelId)")
                     }
-                    .padding(.leading, 14)
-                    .padding(.trailing, 8)
-                    .padding(.vertical, 9)
+                    .padding(.leading, PocketIonSpacing.s16)
+                    .padding(.trailing, PocketIonSpacing.s10)
+                    .frame(minHeight: 48)
                     .contentShape(Rectangle())
                     .onTapGesture {
+                        AntigravityHaptics.selection()
                         selectedLockedModelForNotice = model
                     }
                     .accessibilityIdentifier("model-row-disabled-\(model.modelId)")
 
                     if idx < locked.count - 1 {
-                        Divider()
-                            .overlay(AntigravityTheme.subtleDivider)
-                            .padding(.leading, 36)
+                        PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
                     }
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(AntigravityTheme.surfaceSheetMutedTile)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("disabled-models-section")
     }
 
     private func thirdPartySubscriptionSheet(for lockedModel: CascadeModelConfig) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Image(systemName: "info.circle.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(lockedModel.canonicalDisplayName)
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    Text(lockedModel.resolvedDisabledBadge(language: lang))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                Spacer()
-                AntigravityGlassIconButton(
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+            PocketIonSheetHeaderBar(
+                title: lockedModel.canonicalDisplayName,
+                subtitle: lockedModel.resolvedDisabledBadge(language: lang),
+                horizontalPadding: 0
+            ) {
+                AntigravityIconBadge(systemName: "info.circle.fill", slot: .ionBlue)
+            } trailing: {
+                PocketIonSheetNestedIconButton(
                     systemImage: "xmark",
-                    diameter: 34,
-                    iconSize: 13.5,
+                    diameter: 40,
+                    iconSize: 15,
+                    iconWeight: .bold,
                     accessibilityLabel: lang.t("Close", "关闭"),
                     accessibilityIdentifier: "btn-close-subscription-notice"
                 ) {
@@ -412,56 +328,50 @@ public struct ModelAndModeSheetView: View {
                 }
             }
 
-            Text(OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(language: lang))
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .antigravityGlassSheetCard(cornerRadius: 16)
+            PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                Text(OfficialGoogleSubscriptionLinks.thirdPartyPurchaseNotice(language: lang))
+                    .pocketIonFont(.subhead, maxPointSize: 17)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .padding(PocketIonSpacing.s16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-            VStack(spacing: 10) {
-                Button {
+            VStack(spacing: PocketIonSpacing.s10) {
+                PocketIonCapsuleButton(
+                    lang.t("Get Google App on App Store", "前往 App Store 下载 Google"),
+                    systemImage: "arrow.up.right.square.fill",
+                    role: .prominent,
+                    size: .large,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-sheet-google-app"
+                ) {
                     if let url = OfficialGoogleSubscriptionLinks.iosGoogleAppStoreURL {
                         openURL(url)
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.up.right.square.fill")
-                        Text(lang.t("Get Google App on App Store", "前往 App Store 下载 Google"))
-                            .font(.system(size: 15, weight: .semibold))
-                    }
-                    .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(AntigravityTheme.accentPeriwinkle, in: Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-sheet-google-app")
 
-                Button {
+                PocketIonCapsuleButton(
+                    lang.t("Already subscribed? Refresh models", "已购买？刷新模型列表"),
+                    role: .secondary,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-sheet-refresh-models"
+                ) {
                     selectedLockedModelForNotice = nil
                     Task {
                         await store.refreshModelCatalog(forceRefresh: true)
                     }
-                } label: {
-                    Text(lang.t("Already subscribed? Refresh models", "已购买？刷新模型列表"))
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .frame(maxWidth: .infinity, minHeight: 40)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-sheet-refresh-models")
             }
 
             Spacer(minLength: 0)
         }
-        .padding(20)
+        .padding(PocketIonSpacing.s20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("third-party-subscription-sheet")
     }
-
-
 
     private func openUsageSubpage() {
         withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
@@ -480,7 +390,7 @@ public struct ModelAndModeSheetView: View {
         let quota = store.usageQuota
         let resolvedPlanName = store.accountPlanDisplayName ?? quota.planDisplayName
 
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
             usagePoolCard(
                 title: lang.t("Gemini Models", "Gemini 模型"),
                 weeklyPercent: quota.geminiWeeklyPercent,
@@ -505,36 +415,15 @@ public struct ModelAndModeSheetView: View {
 
             HStack {
                 Text(lang.t("Plan: \(resolvedPlanName)", "套餐：\(resolvedPlanName)"))
-                    .font(.system(size: 13, weight: .medium))
+                    .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkMuted)
                 Spacer()
                 if isLivePairedMode {
-                    Button {
-                        Task {
-                            await store.refreshModelCatalog(forceRefresh: true)
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if store.isRefreshingModels {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(AntigravityTheme.accentPeriwinkle)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 12, weight: .semibold))
-                            }
-                            Text(lang.t("Refresh", "刷新"))
-                                .font(.system(size: 13, weight: .medium))
-                        }
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.isRefreshingModels)
-                    .accessibilityIdentifier("btn-usage-refresh")
+                    ModelUsageInlineRefreshButton(store: store, lang: lang)
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 2)
+            .padding(.horizontal, PocketIonSpacing.s6)
+            .padding(.top, PocketIonSpacing.s2)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("model-usage-page")
@@ -550,15 +439,15 @@ public struct ModelAndModeSheetView: View {
         fiveHourResetText: String?,
         idPrefix: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
             Text(title)
-                .font(.system(size: 15.5, weight: .bold))
+                .pocketIonFont(.calloutSemibold, maxPointSize: 19)
                 .foregroundStyle(AntigravityTheme.inkReading)
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s16)
+                .padding(.bottom, PocketIonSpacing.s12)
 
-            Divider().overlay(AntigravityTheme.subtleDivider)
+            PocketIonInsetDivider(leadingInset: 0)
 
             usageLimitRow(
                 label: lang.t("Weekly limit", "每周额度"),
@@ -568,9 +457,7 @@ public struct ModelAndModeSheetView: View {
                 accessibilityId: "\(idPrefix)-weekly"
             )
 
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
-                .padding(.leading, 18)
+            PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
 
             usageLimitRow(
                 label: lang.t("5h limit", "5 小时额度"),
@@ -580,8 +467,6 @@ public struct ModelAndModeSheetView: View {
                 accessibilityId: "\(idPrefix)-5h"
             )
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .antigravityGlassSheetCard(cornerRadius: 20)
     }
 
     private func usageLimitRow(
@@ -592,22 +477,22 @@ public struct ModelAndModeSheetView: View {
         accessibilityId: String
     ) -> some View {
         let clampedPct = max(0, min(100, percent))
-        return HStack(alignment: .center, spacing: 12) {
+        return HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(label)
-                    .font(.system(size: 15, weight: .medium))
+                    .pocketIonFont(.subhead, maxPointSize: 18)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
                 if let resetText, !resetText.isEmpty {
                     Text(resetText)
-                        .font(.system(size: 13, weight: .regular))
+                        .pocketIonFont(.footnote, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 10) {
+            HStack(spacing: PocketIonSpacing.s10) {
                 Text(lang.t("\(clampedPct)% left", "剩余 \(clampedPct)%"))
                     .font(.system(size: 14.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -617,8 +502,8 @@ public struct ModelAndModeSheetView: View {
                 QuotaCircularProgressRing(fraction: fraction, size: 24, lineWidth: 2.8)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s14)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(accessibilityId)
     }
@@ -629,7 +514,7 @@ public struct ModelAndModeSheetView: View {
         let lower = trimmed.lowercased()
         switch language {
         case .english:
-            return lower.hasSuffix("quota") ? trimmed : "\(trimmed) Quota"
+            return lower.hasSuffix("quota") ? trimmed : "\(trimmed) quota"
         case .zhHans:
             if trimmed.hasSuffix("额度") {
                 return trimmed
@@ -639,6 +524,15 @@ public struct ModelAndModeSheetView: View {
             }
             return "\(trimmed) 额度"
         }
+    }
+
+    fileprivate static func accessibilityId(for option: CascadeModelConfig) -> String {
+        let lower = option.canonicalDisplayName.lowercased()
+        if lower.contains("gemini 4 neon") { return "model-row-gemini-4-neon" }
+        if lower.contains("gemini 4 carbon") { return "model-row-gemini-4-carbon" }
+        if lower.contains("opus") { return "model-row-claude-opus" }
+        if lower.contains("3.8 flash") { return "model-row-gemini-flash" }
+        return "model-row-\(option.modelId)"
     }
 
     // MARK: - Actions
@@ -688,16 +582,9 @@ public struct ModelAndModeSheetView: View {
             store.currentRoute = .chatAndComposer
         }
     }
-
-    private static func accessibilityId(for option: CascadeModelConfig) -> String {
-        let lower = option.canonicalDisplayName.lowercased()
-        if lower.contains("gemini 4 neon") { return "model-row-gemini-4-neon" }
-        if lower.contains("gemini 4 carbon") { return "model-row-gemini-4-carbon" }
-        if lower.contains("opus") { return "model-row-claude-opus" }
-        if lower.contains("3.8 flash") { return "model-row-gemini-flash" }
-        return "model-row-\(option.modelId)"
-    }
 }
+
+// MARK: - Isolated Orchestrator Card (Boards 092 & 093 — Neutral r=22 Nested Card)
 
 /// Isolated orchestrator card observing `store.selectedModelConfig` locally so switching
 /// models never invalidates the parent `ModelAndModeSheetView` body.
@@ -705,7 +592,6 @@ private struct ModelPickerOrchestratorSection: View {
     let store: AntigravitySessionStore
     let orchestratorModels: [CascadeModelConfig]
     let lang: AppLanguage
-    let colorScheme: ColorScheme
     let reduceMotion: Bool
     let onSelectModel: (CascadeModelConfig) -> Void
 
@@ -715,138 +601,504 @@ private struct ModelPickerOrchestratorSection: View {
         let selectedConfig = store.selectedModelConfig
         if let orch = orchestratorModels.first(where: { $0.containsModelId(selectedConfig.modelId) }) ?? orchestratorModels.first {
             let isOrchSelected = selectedConfig.isOrchestrator
-            let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-            let trailingWash: Color = colorScheme == .dark
-                ? Color.white.opacity(0.035)
-                : Color.white.opacity(0.86)
-            let leadingWash: Color = AntigravityTheme.accentPeriwinkle.opacity(
-                isOrchSelected
-                    ? (colorScheme == .dark ? 0.17 : 0.13)
-                    : (colorScheme == .dark ? 0.11 : 0.08)
-            )
-            let borderColor = AntigravityTheme.accentPeriwinkle.opacity(
-                isOrchSelected
-                    ? (colorScheme == .dark ? 0.42 : 0.36)
-                    : (colorScheme == .dark ? 0.20 : 0.18)
-            )
 
-            VStack(alignment: .leading, spacing: 12) {
-                Button {
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        onSelectModel(orch)
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(AntigravityTheme.accentPeriwinkle.opacity(isOrchSelected ? 0.24 : 0.16))
-                                .frame(width: 34, height: 34)
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+            PocketIonSheetNestedCard(
+                cornerRadius: PocketIonRadii.groupInSheet,
+                isHighlighted: isOrchSelected
+            ) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                    Button {
+                        withAnimation(AntigravityMotion.modelCardMove(reduceMotion: reduceMotion)) {
+                            onSelectModel(orch)
                         }
-                        .accessibilityHidden(true)
+                    } label: {
+                        HStack(spacing: PocketIonSpacing.s12) {
+                            AntigravityIconBadge(systemName: "sparkles", slot: .ionBlue)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(lang.t("Orchestrator", "编排器"))
-                                .font(.system(size: 15.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                            Text(orch.orchestratorSubtitle)
-                                .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        if isOrchSelected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        } else {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle.opacity(0.75))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
-                .accessibilityIdentifier("model-row-orchestrator")
-
-                if isOrchSelected && orchestratorModels.count > 1 {
-                    HStack(spacing: 4) {
-                        ForEach(orchestratorModels, id: \.modelId) { preset in
-                            let isPresetSelected = preset.containsModelId(selectedConfig.modelId)
-                            Button {
-                                withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
-                                    onSelectModel(preset)
-                                }
-                            } label: {
-                                Text(preset.shortOrchestratorRoleLabel)
-                                    .font(.system(size: 13, weight: isPresetSelected ? .semibold : .medium))
-                                    .foregroundStyle(
-                                        isPresetSelected
-                                            ? AntigravityTheme.inkEffortSelection
-                                            : AntigravityTheme.inkSecondary
-                                    )
+                            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                                Text(lang.t("Orchestrator", "编排器"))
+                                    .pocketIonFont(.calloutSemibold, maxPointSize: 19)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity, minHeight: 34)
-                                    .background {
-                                        if isPresetSelected {
-                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                .fill(AntigravityTheme.surfaceEffortSelection)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                        .strokeBorder(AntigravityTheme.borderEffortSelection, lineWidth: 1)
-                                                )
-                                                .matchedGeometryEffect(id: "activeOrchestratorPill", in: orchestratorPillNamespace)
-                                        }
-                                    }
-                                    .contentShape(Rectangle())
+                                Text(orch.orchestratorSubtitle)
+                                    .pocketIonFont(.footnote, maxPointSize: 16)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                    .lineLimit(1)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("orchestrator-chip-\(preset.shortOrchestratorRoleLabel.lowercased())")
-                            .accessibilityAddTraits(isPresetSelected ? [.isSelected] : [])
+
+                            Spacer(minLength: PocketIonSpacing.s8)
+
+                            if isOrchSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                            }
                         }
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.vertical, PocketIonSpacing.s14)
+                        .contentShape(Rectangle())
                     }
-                    .padding(4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(AntigravityTheme.surfaceEffortTrack)
-                    )
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.90))
+                    .accessibilityIdentifier("model-row-orchestrator")
+                    .accessibilityAddTraits(isOrchSelected ? [.isSelected] : [])
+
+                    if isOrchSelected && orchestratorModels.count > 1 {
+                        HStack(spacing: PocketIonSpacing.s2) {
+                            ForEach(orchestratorModels, id: \.modelId) { preset in
+                                let isPresetSelected = preset.containsModelId(selectedConfig.modelId)
+                                Button {
+                                    withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
+                                        onSelectModel(preset)
+                                    }
+                                } label: {
+                                    Text(preset.shortOrchestratorRoleLabel)
+                                        .font(.system(size: 13, weight: isPresetSelected ? .semibold : .medium))
+                                        .foregroundStyle(
+                                            isPresetSelected
+                                                ? AntigravityTheme.inkReading
+                                                : AntigravityTheme.inkSecondary
+                                        )
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.82)
+                                        .frame(maxWidth: .infinity, minHeight: 34)
+                                        .background {
+                                            if isPresetSelected {
+                                                Capsule()
+                                                    .fill(AntigravityTheme.surfaceActiveTabSlot)
+                                                    .overlay(
+                                                        Capsule()
+                                                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+                                                    )
+                                                    .matchedGeometryEffect(id: "activeOrchestratorPill", in: orchestratorPillNamespace)
+                                            }
+                                        }
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("orchestrator-chip-\(preset.shortOrchestratorRoleLabel.lowercased())")
+                                .accessibilityAddTraits(isPresetSelected ? [.isSelected] : [])
+                            }
+                        }
+                        .padding(3)
+                        .background(
+                            Capsule()
+                                .fill(AntigravityTheme.surfaceEffortTrack)
+                        )
+                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.bottom, PocketIonSpacing.s14)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                    }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(
-                cardShape.fill(
-                    LinearGradient(
-                        colors: [leadingWash, trailingWash],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-            )
-            .overlay(cardShape.strokeBorder(borderColor, lineWidth: 1))
         }
     }
 }
 
-/// Isolated header refresh button observing `store.isRefreshingModels` locally so toggling the
-/// refresh spinner never invalidates `ModelAndModeSheetView.body`.
+// MARK: - Isolated Model List Section (Boards 092, 093, 160 — Floating Active Card + Grouped Unselected Card)
+
+/// Isolated leaf observer reading `store.selectedModelConfig` locally.
+/// Renders the currently selected model as a standalone elevated `r=22` card (`surfaceSheetFloatingCard`)
+/// and groups contiguous unselected models (+ the `More models` toggle) into crisp `r=22` nested cards
+/// with `16pt` inset dividers and zero leading dots.
+private struct ModelPickerListSection: View {
+    let store: AntigravitySessionStore
+    let primaries: [CascadeModelConfig]
+    let extras: [CascadeModelConfig]
+    @Binding var showMoreModels: Bool
+    let lang: AppLanguage
+    let colorScheme: ColorScheme
+    let reduceMotion: Bool
+    let onSelectModel: (CascadeModelConfig) -> Void
+    let onSelectEffort: (ThinkingEffortLevel) -> Void
+
+    private enum ListSegment: Identifiable {
+        case selected(CascadeModelConfig)
+        case unselectedGroup(id: String, models: [CascadeModelConfig], includesMoreToggle: Bool)
+        case standaloneMoreToggle
+
+        var id: String {
+            switch self {
+            case .selected(let model): return "selected-\(model.modelId)"
+            case .unselectedGroup(let id, _, _): return id
+            case .standaloneMoreToggle: return "standalone-more-toggle"
+            }
+        }
+    }
+
+    var body: some View {
+        let selectedConfig = store.selectedModelConfig
+        let visibleModels = showMoreModels ? (primaries + extras) : primaries
+        let segments = buildSegments(
+            visibleModels: visibleModels,
+            selectedModelId: selectedConfig.modelId,
+            hasExtras: !extras.isEmpty
+        )
+
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+            ForEach(segments) { segment in
+                switch segment {
+                case .selected(let model):
+                    ModelPickerSelectedCardView(
+                        model: model,
+                        selectedEffort: selectedConfig.effort,
+                        lang: lang,
+                        colorScheme: colorScheme,
+                        reduceMotion: reduceMotion,
+                        accessibilityId: ModelAndModeSheetView.accessibilityId(for: model),
+                        onSelectModel: {
+                            withAnimation(AntigravityMotion.modelCardMove(reduceMotion: reduceMotion)) {
+                                onSelectModel(model)
+                            }
+                        },
+                        onSelectEffort: { nextEffort in
+                            withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
+                                onSelectEffort(nextEffort)
+                            }
+                        }
+                    )
+                    .equatable()
+
+                case .unselectedGroup(_, let groupModels, let includesMoreToggle):
+                    PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                        ForEach(Array(groupModels.enumerated()), id: \.element.modelId) { idx, model in
+                            ModelPickerUnselectedRowView(
+                                model: model,
+                                lang: lang,
+                                accessibilityId: ModelAndModeSheetView.accessibilityId(for: model),
+                                onSelectModel: {
+                                    withAnimation(AntigravityMotion.modelCardMove(reduceMotion: reduceMotion)) {
+                                        onSelectModel(model)
+                                    }
+                                }
+                            )
+                            .equatable()
+
+                            if idx < groupModels.count - 1 || includesMoreToggle {
+                                PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
+                            }
+                        }
+
+                        if includesMoreToggle {
+                            moreModelsToggleRow
+                        }
+                    }
+
+                case .standaloneMoreToggle:
+                    PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                        moreModelsToggleRow
+                    }
+                }
+            }
+        }
+    }
+
+    private func buildSegments(
+        visibleModels: [CascadeModelConfig],
+        selectedModelId: String,
+        hasExtras: Bool
+    ) -> [ListSegment] {
+        var result: [ListSegment] = []
+        var buffer: [CascadeModelConfig] = []
+
+        func flushBuffer(includeMoreToggle: Bool) {
+            guard !buffer.isEmpty else { return }
+            let groupId = "group-\(buffer.first?.modelId ?? "empty")-\(buffer.count)"
+            result.append(.unselectedGroup(id: groupId, models: buffer, includesMoreToggle: includeMoreToggle))
+            buffer.removeAll(keepingCapacity: true)
+        }
+
+        for model in visibleModels {
+            if model.containsModelId(selectedModelId) {
+                flushBuffer(includeMoreToggle: false)
+                result.append(.selected(model))
+            } else {
+                buffer.append(model)
+            }
+        }
+
+        if !buffer.isEmpty {
+            flushBuffer(includeMoreToggle: hasExtras)
+        } else if hasExtras {
+            result.append(.standaloneMoreToggle)
+        }
+
+        return result
+    }
+
+    private var moreModelsToggleRow: some View {
+        Button {
+            AntigravityHaptics.selection()
+            withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                showMoreModels.toggle()
+            }
+        } label: {
+            HStack(spacing: PocketIonSpacing.s6) {
+                Text(showMoreModels ? lang.t("Fewer models", "收起更多模型") : lang.t("More models", "更多模型"))
+                    .pocketIonFont(.subhead, maxPointSize: 18)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                Spacer()
+                Image(systemName: showMoreModels ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.86))
+        .accessibilityIdentifier("btn-more-models")
+    }
+}
+
+/// Standalone floating active model card (`r=22`, monochrome checkmark, full-label Capsule Thinking effort bar).
+/// Uses a local `@Namespace` so `matchedGeometryEffect` only animates within the active model's effort bar.
+private struct ModelPickerSelectedCardView: View, Equatable {
+    let model: CascadeModelConfig
+    let selectedEffort: ThinkingEffortLevel
+    let lang: AppLanguage
+    let colorScheme: ColorScheme
+    let reduceMotion: Bool
+    let accessibilityId: String
+    let onSelectModel: () -> Void
+    let onSelectEffort: (ThinkingEffortLevel) -> Void
+
+    @Namespace private var effortPillNamespace
+
+    nonisolated static func == (lhs: ModelPickerSelectedCardView, rhs: ModelPickerSelectedCardView) -> Bool {
+        lhs.model.modelId == rhs.model.modelId
+            && lhs.model.displayName == rhs.model.displayName
+            && lhs.model.badgeTitle == rhs.model.badgeTitle
+            && lhs.model.supportedEfforts == rhs.model.supportedEfforts
+            && lhs.selectedEffort == rhs.selectedEffort
+            && lhs.lang == rhs.lang
+            && lhs.colorScheme == rhs.colorScheme
+            && lhs.reduceMotion == rhs.reduceMotion
+            && lhs.accessibilityId == rhs.accessibilityId
+    }
+
+    var body: some View {
+        let cleanName = model.canonicalDisplayName
+        let supportsEfforts = model.supportsEffortAdjustment
+        let cardShape = RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
+        let nonNewStatusTag: String? = {
+            guard let tag = model.badgeTitle,
+                  !tag.isEmpty,
+                  tag.caseInsensitiveCompare("New") != .orderedSame else {
+                return nil
+            }
+            return tag
+        }()
+
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+            Button(action: onSelectModel) {
+                HStack(spacing: PocketIonSpacing.s8) {
+                    Text(cleanName)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+
+                    if model.isNewBadge && !model.isDisabled {
+                        modelNewBadge(lang: lang)
+                    } else if let statusTag = nonNewStatusTag {
+                        modelStatusTag(statusTag)
+                    }
+
+                    Spacer(minLength: PocketIonSpacing.s8)
+
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                }
+                .frame(minHeight: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(accessibilityId)
+            .accessibilityAddTraits([.isSelected])
+
+            if supportsEfforts {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        Text(lang.t("Thinking", "思考深度"))
+                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+
+                        Spacer(minLength: PocketIonSpacing.s8)
+
+                        if let hint = effortQuotaHint(selectedEffort) {
+                            Text(hint)
+                                .pocketIonFont(.footnote, maxPointSize: 15)
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    HStack(spacing: PocketIonSpacing.s2) {
+                        ForEach(model.supportedEfforts, id: \.self) { effort in
+                            let isEffortSelected = (selectedEffort == effort)
+                            Button {
+                                onSelectEffort(effort)
+                            } label: {
+                                Text(effortDisplayLabel(effort))
+                                    .font(.system(size: 13, weight: isEffortSelected ? .semibold : .medium))
+                                    .foregroundStyle(
+                                        isEffortSelected
+                                            ? AntigravityTheme.inkReading
+                                            : AntigravityTheme.inkSecondary
+                                    )
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.80)
+                                    .padding(.horizontal, PocketIonSpacing.s6)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background {
+                                        if isEffortSelected {
+                                            Capsule()
+                                                .fill(AntigravityTheme.surfaceActiveTabSlot)
+                                                .overlay(
+                                                    Capsule()
+                                                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+                                                )
+                                                .matchedGeometryEffect(id: "activeEffortPill", in: effortPillNamespace)
+                                        }
+                                    }
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(effortDisplayLabel(effort))
+                            .accessibilityIdentifier("effort-chip-\(effort.rawValue.lowercased())")
+                            .accessibilityAddTraits(isEffortSelected ? [.isSelected] : [])
+                        }
+                    }
+                    .padding(3)
+                    .background(
+                        Capsule()
+                            .fill(AntigravityTheme.surfaceEffortTrack)
+                    )
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, PocketIonSpacing.s16)
+        .padding(.vertical, PocketIonSpacing.s16)
+        .background(
+            cardShape
+                .fill(AntigravityTheme.surfaceSheetFloatingCard)
+                .overlay(cardShape.strokeBorder(AntigravityTheme.borderSheetFloatingCard, lineWidth: 1))
+        )
+    }
+
+    private func effortDisplayLabel(_ level: ThinkingEffortLevel) -> String {
+        switch level {
+        case .low: return lang.t("Low", "低")
+        case .medium: return lang.t("Medium", "中")
+        case .high: return lang.t("High", "高")
+        case .extra: return lang.t("Extra High", "极高")
+        }
+    }
+
+    private func effortQuotaHint(_ level: ThinkingEffortLevel) -> String? {
+        switch level {
+        case .high, .extra:
+            return lang.t("Uses more quota", "消耗更多额度")
+        case .low:
+            return lang.t("Faster responses", "更快响应")
+        case .medium:
+            return nil
+        }
+    }
+}
+
+/// Borderless unselected model row sitting inside a grouped `PocketIonSheetNestedCard(r=22)`.
+private struct ModelPickerUnselectedRowView: View, Equatable {
+    let model: CascadeModelConfig
+    let lang: AppLanguage
+    let accessibilityId: String
+    let onSelectModel: () -> Void
+
+    nonisolated static func == (lhs: ModelPickerUnselectedRowView, rhs: ModelPickerUnselectedRowView) -> Bool {
+        lhs.model.modelId == rhs.model.modelId
+            && lhs.model.displayName == rhs.model.displayName
+            && lhs.model.badgeTitle == rhs.model.badgeTitle
+            && lhs.model.isNewBadge == rhs.model.isNewBadge
+            && lhs.lang == rhs.lang
+            && lhs.accessibilityId == rhs.accessibilityId
+    }
+
+    var body: some View {
+        let nonNewStatusTag: String? = {
+            guard let tag = model.badgeTitle,
+                  !tag.isEmpty,
+                  tag.caseInsensitiveCompare("New") != .orderedSame else {
+                return nil
+            }
+            return tag
+        }()
+
+        Button(action: onSelectModel) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                Text(model.canonicalDisplayName)
+                    .pocketIonFont(.callout, maxPointSize: 19)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+
+                if model.isNewBadge && !model.isDisabled {
+                    modelNewBadge(lang: lang)
+                } else if let statusTag = nonNewStatusTag {
+                    modelStatusTag(statusTag)
+                }
+
+                Spacer(minLength: PocketIonSpacing.s8)
+            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: PocketIonMotionSpec.modelPressScale, pressedOpacity: 0.88))
+        .accessibilityIdentifier(accessibilityId)
+    }
+}
+
+private func modelNewBadge(lang: AppLanguage) -> some View {
+    Text(lang.t("New", "新"))
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(AntigravityTheme.inkSecondary)
+        .padding(.horizontal, PocketIonSpacing.s8)
+        .padding(.vertical, 2.5)
+        .overlay(
+            Capsule()
+                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
+        )
+}
+
+private func modelStatusTag(_ tag: String) -> some View {
+    Text(tag)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(AntigravityTheme.inkSecondary)
+        .padding(.horizontal, PocketIonSpacing.s8)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(AntigravityTheme.surfaceWell)
+        )
+}
+
+// MARK: - Isolated Header / Banner / Quota Leaf Observers
+
+/// Isolated header refresh button observing `store.isRefreshingModels` locally.
 private struct ModelPickerRefreshButton: View {
     let store: AntigravitySessionStore
     let lang: AppLanguage
     let onRefreshCompleted: () -> Void
 
     var body: some View {
-        AntigravityGlassIconButton(
+        PocketIonSheetNestedIconButton(
             systemImage: "arrow.clockwise",
-            diameter: 36,
-            iconSize: 14.5,
+            diameter: 40,
+            iconSize: 15,
             iconWeight: .semibold,
             iconTint: AntigravityTheme.inkReading,
             isLoading: store.isRefreshingModels,
@@ -862,6 +1114,40 @@ private struct ModelPickerRefreshButton: View {
     }
 }
 
+/// Isolated inline refresh button on the `Usage` sub-page so `store.isRefreshingModels` stays leaf-scoped.
+private struct ModelUsageInlineRefreshButton: View {
+    let store: AntigravitySessionStore
+    let lang: AppLanguage
+
+    var body: some View {
+        Button {
+            AntigravityHaptics.selection()
+            Task {
+                await store.refreshModelCatalog(forceRefresh: true)
+            }
+        } label: {
+            HStack(spacing: PocketIonSpacing.s6) {
+                if store.isRefreshingModels {
+                    AntigravityRunningArcIndicatorView(
+                        isAnimated: true,
+                        size: PocketIonMetrics.Progress.inlineRingSize,
+                        tint: AntigravityTheme.inkReading
+                    )
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                }
+                Text(lang.t("Refresh", "刷新"))
+                    .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+            }
+            .foregroundStyle(AntigravityTheme.inkReading)
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isRefreshingModels)
+        .accessibilityIdentifier("btn-usage-refresh")
+    }
+}
+
 /// Isolated sync status banner observing `hasLiveModelCatalog` / `isRefreshingModels` locally.
 private struct ModelPickerSyncStatusBanner: View {
     let store: AntigravitySessionStore
@@ -869,76 +1155,86 @@ private struct ModelPickerSyncStatusBanner: View {
 
     var body: some View {
         if !store.hasLiveModelCatalog {
-            HStack(spacing: 10) {
-                if store.isRefreshingModels || store.isConnectingToBackend {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(AntigravityTheme.accentPeriwinkle)
-                    Text(lang.t("Syncing your account's model list...", "正在同步当前账号的模型列表…"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                } else {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Text(lang.t("Showing default catalog · Connect a host and tap Refresh to sync account models", "当前为默认列表 · 连接在线主机后点击刷新以同步账号模型"))
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.card) {
+                HStack(spacing: PocketIonSpacing.s10) {
+                    if store.isRefreshingModels || store.isConnectingToBackend {
+                        AntigravityRunningArcIndicatorView(
+                            isAnimated: true,
+                            size: PocketIonMetrics.Progress.inlineRingSize,
+                            tint: AntigravityTheme.inkReading
+                        )
+                        Text(lang.t("Syncing your account's model list...", "正在同步当前账号的模型列表…"))
+                            .pocketIonFont(.footnote, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                        Text(lang.t("Showing default catalog · Connect a host and tap Refresh to sync account models", "当前为默认列表 · 连接在线主机后点击刷新以同步账号模型"))
+                            .pocketIonFont(.footnote, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+                    Spacer(minLength: PocketIonSpacing.s4)
                 }
-                Spacer(minLength: 4)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s10)
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 10)
-            .antigravityGlassSheetCard(cornerRadius: 14)
             .accessibilityIdentifier("model-sync-status-banner")
         }
     }
 }
 
-/// Isolated compact 2-column quota footer observing `store.usageQuota` and `accountPlanDisplayName`
-/// locally, using a zero-`GeometryReader` progress bar so sheet detent resizes never re-run geometry passes.
+/// Isolated compact 2-column quota footer observing `store.usageQuota`, `accountPlanDisplayName`,
+/// and `store.selectedModelConfig` (for Gemini vs Partner pool) locally, using a zero-`GeometryReader`
+/// progress bar animated with `AntigravityMotion.quotaBarFill`.
 private struct ModelPickerQuotaFooter: View {
     let store: AntigravitySessionStore
     let isLivePairedMode: Bool
     let lang: AppLanguage
+    let reduceMotion: Bool
     let onOpenUsage: () -> Void
 
+    private var isPartnerPoolSelected: Bool {
+        let lower = store.selectedModelConfig.canonicalDisplayName.lowercased()
+        return lower.contains("claude") || lower.contains("gpt") || lower.contains("o1") || lower.contains("o3")
+    }
+
     var body: some View {
-        let fiveHourPct = max(0, min(100, store.usageQuota.geminiFiveHourPercent))
-        let weeklyPct = max(0, min(100, store.usageQuota.geminiWeeklyPercent))
+        let quota = store.usageQuota
+        let rawFiveHour = isPartnerPoolSelected ? quota.partnerFiveHourPercent : quota.geminiFiveHourPercent
+        let rawWeekly = isPartnerPoolSelected ? quota.partnerWeeklyPercent : quota.geminiWeeklyPercent
+        let fiveHourPct = max(0, min(100, rawFiveHour))
+        let weeklyPct = max(0, min(100, rawWeekly))
         let headerTitle: String = {
             if isLivePairedMode, let plan = store.accountPlanDisplayName, !plan.isEmpty {
                 return ModelAndModeSheetView.formattedPlanQuotaLabel(plan: plan, language: lang)
             }
-            return lang.t("Usage Quota", "用量额度")
+            return lang.t("Usage quota", "用量额度")
         }()
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(headerTitle)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Button(action: onOpenUsage) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            PocketIonSectionEyebrow(headerTitle, horizontalPadding: PocketIonSpacing.s4) {
+                Button {
+                    AntigravityHaptics.selection()
+                    onOpenUsage()
+                } label: {
                     HStack(spacing: 3) {
-                        Text(lang.t("View Usage", "查看用量"))
-                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(lang.t("View usage", "查看用量"))
+                            .font(.system(size: 13.5, weight: .semibold))
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 11, weight: .bold))
                     }
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .padding(.vertical, 4)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .padding(.vertical, PocketIonSpacing.s4)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.78))
                 .accessibilityIdentifier("btn-view-usage")
             }
-            .padding(.horizontal, 6)
 
-            HStack(spacing: 10) {
+            HStack(spacing: PocketIonSpacing.s10) {
                 quotaCompactTile(
-                    title: lang.t("5h Limit", "5 小时额度"),
+                    title: lang.t("5h limit", "5 小时额度"),
                     percent: fiveHourPct,
                     fraction: Double(fiveHourPct) / 100.0
                 )
@@ -949,7 +1245,7 @@ private struct ModelPickerQuotaFooter: View {
                 )
             }
         }
-        .padding(.top, 4)
+        .padding(.top, PocketIonSpacing.s4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("model-usage-quota-card")
     }
@@ -959,260 +1255,48 @@ private struct ModelPickerQuotaFooter: View {
         let fillColor: Color = {
             if clamped < 0.15 { return AntigravityTheme.statusError }
             if clamped < 0.30 { return AntigravityTheme.statusWaiting }
-            return AntigravityTheme.accentPeriwinkle
+            return AntigravityTheme.inkReading.opacity(0.85)
         }()
 
-        return Button(action: onOpenUsage) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("\(percent)%")
-                        .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                }
-
-                Capsule()
-                    .fill(AntigravityTheme.surfaceProgressTrack)
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(fillColor)
-                            .scaleEffect(x: clamped, y: 1.0, anchor: .leading)
+        return Button {
+            AntigravityHaptics.selection()
+            onOpenUsage()
+        } label: {
+            PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.card) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                    HStack(spacing: PocketIonSpacing.s4) {
+                        Text(title)
+                            .pocketIonFont(.subhead, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: PocketIonSpacing.s4)
+                        Text("\(percent)%")
+                            .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
                     }
-                    .clipShape(Capsule())
-                    .frame(height: 5)
+
+                    Capsule()
+                        .fill(AntigravityTheme.surfaceProgressTrack)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(fillColor)
+                                .scaleEffect(x: clamped, y: 1.0, anchor: .leading)
+                                .animation(
+                                    AntigravityMotion.quotaBarFill(reduceMotion: reduceMotion),
+                                    value: clamped
+                                )
+                        }
+                        .clipShape(Capsule())
+                        .frame(height: 5)
+                }
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AntigravityTheme.surfaceSheetMutedTile)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.85))
-    }
-}
-
-/// Thin per-row observer that reads `store.selectedModelConfig` locally and gates
-/// `ModelPickerRowView` behind `Equatable` so unselected rows skip body re-evaluation.
-private struct ModelPickerRowObserver: View {
-    let store: AntigravitySessionStore
-    let model: CascadeModelConfig
-    let lang: AppLanguage
-    let colorScheme: ColorScheme
-    let accessibilityId: String
-    let reduceMotion: Bool
-    let onSelectModel: () -> Void
-    let onSelectEffort: (ThinkingEffortLevel) -> Void
-
-    var body: some View {
-        let config = store.selectedModelConfig
-        let isSelected = model.containsModelId(config.modelId)
-        let effort = isSelected ? config.effort : model.effort
-        ModelPickerRowView(
-            model: model,
-            isSelected: isSelected,
-            selectedEffort: effort,
-            lang: lang,
-            colorScheme: colorScheme,
-            accessibilityId: accessibilityId,
-            onSelectModel: {
-                withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                    onSelectModel()
-                }
-            },
-            onSelectEffort: { nextEffort in
-                withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
-                    onSelectEffort(nextEffort)
-                }
-            }
-        )
-        .equatable()
-    }
-}
-
-/// Isolated model picker row with its own local `@Namespace` so `matchedGeometryEffect`
-/// only slides the active thinking-effort pill within the same selected model, avoiding
-/// cross-row geometry morphing and spring contention when switching between models.
-private struct ModelPickerRowView: View, Equatable {
-    let model: CascadeModelConfig
-    let isSelected: Bool
-    let selectedEffort: ThinkingEffortLevel
-    let lang: AppLanguage
-    let colorScheme: ColorScheme
-    let accessibilityId: String
-    let onSelectModel: () -> Void
-    let onSelectEffort: (ThinkingEffortLevel) -> Void
-
-    @Namespace private var effortPillNamespace
-
-    nonisolated static func == (lhs: ModelPickerRowView, rhs: ModelPickerRowView) -> Bool {
-        lhs.model.modelId == rhs.model.modelId
-            && lhs.model.displayName == rhs.model.displayName
-            && lhs.model.badgeTitle == rhs.model.badgeTitle
-            && lhs.model.supportedEfforts == rhs.model.supportedEfforts
-            && lhs.isSelected == rhs.isSelected
-            && lhs.selectedEffort == rhs.selectedEffort
-            && lhs.lang == rhs.lang
-            && lhs.colorScheme == rhs.colorScheme
-            && lhs.accessibilityId == rhs.accessibilityId
-    }
-
-    var body: some View {
-        let cleanName = model.canonicalDisplayName
-        let supportsEfforts = model.supportsEffortAdjustment
-        let useCompactEffortLabels = model.supportedEfforts.count >= 4
-        let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let nonNewStatusTag: String? = {
-            guard let tag = model.badgeTitle,
-                  !tag.isEmpty,
-                  tag.caseInsensitiveCompare("New") != .orderedSame else {
-                return nil
-            }
-            return tag
-        }()
-
-        VStack(alignment: .leading, spacing: 11) {
-            Button(action: onSelectModel) {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(isSelected ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkMuted.opacity(0.34))
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-
-                    Text(cleanName)
-                        .font(.system(size: 15.5, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? AntigravityTheme.inkReading : AntigravityTheme.inkReading.opacity(0.86))
-                        .lineLimit(1)
-
-                    if model.isNewBadge && !model.isDisabled {
-                        Text(lang.t("New", "新"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
-                            )
-                    } else if let statusTag = nonNewStatusTag {
-                        Text(statusTag)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(AntigravityTheme.surfaceSheetChip)
-                            )
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    }
-                }
-                .frame(minHeight: 24)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(accessibilityId)
-            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-
-            if isSelected && supportsEfforts {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text(lang.t("Thinking effort", "思考深度"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                        Spacer()
-                        Text(effortDisplayLabel(selectedEffort))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    }
-                    .padding(.horizontal, 2)
-
-                    HStack(spacing: 4) {
-                        ForEach(model.supportedEfforts, id: \.self) { effort in
-                            let isEffortSelected = (selectedEffort == effort)
-                            Button {
-                                onSelectEffort(effort)
-                            } label: {
-                                Text(effortSegmentLabel(effort, compact: useCompactEffortLabels))
-                                    .font(.system(size: 13, weight: isEffortSelected ? .semibold : .medium))
-                                    .foregroundStyle(
-                                        isEffortSelected
-                                            ? AntigravityTheme.inkEffortSelection
-                                            : AntigravityTheme.inkSecondary
-                                    )
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity, minHeight: 34)
-                                    .background {
-                                        if isEffortSelected {
-                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                .fill(AntigravityTheme.surfaceEffortSelection)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                        .strokeBorder(AntigravityTheme.borderEffortSelection, lineWidth: 1)
-                                                )
-                                                .matchedGeometryEffect(id: "activeEffortPill", in: effortPillNamespace)
-                                        }
-                                    }
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(effortDisplayLabel(effort))
-                            .accessibilityIdentifier("effort-chip-\(effort.rawValue.lowercased())")
-                            .accessibilityAddTraits(isEffortSelected ? [.isSelected] : [])
-                        }
-                    }
-                    .padding(4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(AntigravityTheme.surfaceEffortTrack)
-                    )
-                }
-                .transition(.opacity)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, isSelected ? 13 : 11)
-        .background {
-            if isSelected {
-                cardShape
-                    .fill(AntigravityTheme.surfaceSheetFloatingCard)
-                    .overlay(cardShape.strokeBorder(AntigravityTheme.borderSheetFloatingCard, lineWidth: 1))
-            }
-        }
-    }
-
-    private func effortDisplayLabel(_ level: ThinkingEffortLevel) -> String {
-        switch level {
-        case .low: return lang.t("Low", "低")
-        case .medium: return lang.t("Medium", "中")
-        case .high: return lang.t("High", "高")
-        case .extra: return lang.t("Extra High", "极高")
-        }
-    }
-
-    private func effortSegmentLabel(_ level: ThinkingEffortLevel, compact: Bool) -> String {
-        guard compact else { return effortDisplayLabel(level) }
-        switch level {
-        case .low: return lang.t("Low", "低")
-        case .medium: return lang.t("Med", "中")
-        case .high: return lang.t("High", "高")
-        case .extra: return lang.t("Max", "极高")
-        }
     }
 }
 
