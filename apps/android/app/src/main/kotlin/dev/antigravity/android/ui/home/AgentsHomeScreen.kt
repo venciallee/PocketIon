@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
@@ -77,6 +78,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -151,12 +153,26 @@ import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPi
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
 import dev.antigravity.android.core.ui.components.AntigravityRunningArcIndicator
+import dev.antigravity.android.core.ui.components.PocketIonBrandMark
+import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
 import dev.antigravity.android.core.ui.components.StatusDot
+import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.antigravityColors
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.chat.ComposerAttachmentsStrip
@@ -235,10 +251,14 @@ fun AgentsHomeScreen(
     showSearchAction: Boolean = true,
     showHostChevron: Boolean = true,
     initialSearchOpen: Boolean = false,
+    searchOpenTriggerNonce: Int = 0,
     sendScope: CoroutineScope? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
     val lang = LocalAppLanguage.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
@@ -258,7 +278,10 @@ fun AgentsHomeScreen(
         initialValue = remember(coordinator) { coordinator.chatState.value.lastFailedSendByCascadeId.isNotEmpty() },
     )
     val unsentLocalDraftIds by remember(coordinator) {
-        combine(coordinator.chatState, coordinator.syncState) { _, sync ->
+        combine(
+            coordinator.chatState.map { it.stepsByCascadeId.keys }.distinctUntilChanged(),
+            coordinator.syncState,
+        ) { _, sync ->
             sync.summaries.asSequence()
                 .map { it.cascadeId }
                 .filter { coordinator.isUnsentLocalNewConversation(it) }
@@ -281,6 +304,11 @@ fun AgentsHomeScreen(
     var projectMenuExpanded by remember { mutableStateOf(false) }
     var branchMenuExpanded by remember { mutableStateOf(false) }
     var isSearchOpen by rememberSaveable(initialSearchOpen) { mutableStateOf(initialSearchOpen) }
+    LaunchedEffect(searchOpenTriggerNonce) {
+        if (searchOpenTriggerNonce > 0) {
+            isSearchOpen = true
+        }
+    }
     var isApprovalsSheetOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
@@ -467,9 +495,21 @@ fun AgentsHomeScreen(
     }
 
     val waitingApprovalSummaries = remember(scopedSummaries) {
-        scopedSummaries.filter {
-            !it.isArchived && (it.pendingInteractionTitle != null || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
-        }
+        scopedSummaries
+            .filter {
+                !it.isArchived && (it.pendingInteractionTitle != null || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
+            }
+            .sortedBy { it.updatedAtEpochMs }
+    }
+    val runningSummaries = remember(scopedSummaries, waitingApprovalSummaries) {
+        val waitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
+        scopedSummaries
+            .filter {
+                !it.isArchived &&
+                    it.cascadeId !in waitingIds &&
+                    (it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING)
+            }
+            .take(2)
     }
 
     val voiceController = rememberVoiceDictationController()
@@ -721,40 +761,40 @@ fun AgentsHomeScreen(
                 ) {
                     Box {
                         var lastPassiveRecoveryAtMs by remember { mutableStateOf(0L) }
-                        Surface(
-                            onClick = {
-                                hostMenuExpanded = true
-                                if (!coordinator.isVerificationMode && connectionState.hasPairedBackend) {
-                                    val nowMs = currentTimeMillis()
-                                    val shouldAccelerateBackoff =
-                                        connectionState.lifecyclePhase is ConnectionLifecyclePhase.OfflineBackoff &&
-                                            connectionState.isDeviceNetworkReachable &&
-                                            !connectionState.requiresCloudSignIn &&
-                                            !connectionState.isConnecting &&
-                                            (nowMs - lastPassiveRecoveryAtMs) >= 3_000L
-                                    if (shouldAccelerateBackoff) {
-                                        lastPassiveRecoveryAtMs = nowMs
-                                    }
-                                    scope.launch {
-                                        try {
-                                            if (shouldAccelerateBackoff) {
-                                                coordinator.reconnectNow()
-                                            } else {
-                                                coordinator.refreshAvailableRelayHostsIfStale(
-                                                    minIntervalMs = 5_000L,
-                                                    verifyEndToEnd = false,
-                                                )
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)
+                                .clickable {
+                                    hostMenuExpanded = true
+                                    if (!coordinator.isVerificationMode && connectionState.hasPairedBackend) {
+                                        val nowMs = currentTimeMillis()
+                                        val shouldAccelerateBackoff =
+                                            connectionState.lifecyclePhase is ConnectionLifecyclePhase.OfflineBackoff &&
+                                                connectionState.isDeviceNetworkReachable &&
+                                                !connectionState.requiresCloudSignIn &&
+                                                !connectionState.isConnecting &&
+                                                (nowMs - lastPassiveRecoveryAtMs) >= 3_000L
+                                        if (shouldAccelerateBackoff) {
+                                            lastPassiveRecoveryAtMs = nowMs
+                                        }
+                                        scope.launch {
+                                            try {
+                                                if (shouldAccelerateBackoff) {
+                                                    coordinator.reconnectNow()
+                                                } else {
+                                                    coordinator.refreshAvailableRelayHostsIfStale(
+                                                        minIntervalMs = 5_000L,
+                                                        verifyEndToEnd = false,
+                                                    )
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Throwable) {
+                                                // Best-effort live host status refresh when opening switcher.
                                             }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                            // Best-effort live host status refresh when opening switcher.
                                         }
                                     }
                                 }
-                            },
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 40.dp)
                                 .semantics {
                                     stateDescription = when {
                                         isConnectingToHost -> lang.t("Connecting", "连接中")
@@ -768,48 +808,49 @@ fun AgentsHomeScreen(
                                     }
                                 }
                                 .testTag("host-switcher-pill"),
-                            shape = RoundedCornerShape(100.dp),
-                            color = colors.surfaceCard,
-                            border = BorderStroke(1.dp, colors.cardBorder),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Surface(
+                                shape = RoundedCornerShape(radii.chip),
+                                color = Color.Transparent,
+                                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                             ) {
-                                if (isConnectingToHost) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 1.8.dp,
-                                        color = colors.accentPeriwinkle,
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .testTag("host-switcher-loading-indicator"),
+                                Row(
+                                    modifier = Modifier
+                                        .height(style.metrics.filterPillHeight)
+                                        .padding(start = spacing.s10, end = if (showHostChevron) spacing.s8 else spacing.s12),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                                ) {
+                                    if (isConnectingToHost) {
+                                        PocketIonBrandRingSpinner(
+                                            size = style.iconSizes.inline,
+                                            animated = !coordinator.isVerificationMode,
+                                            modifier = Modifier.testTag("host-switcher-loading-indicator"),
+                                        )
+                                    } else {
+                                        StatusDot(
+                                            color = hostDotColor,
+                                            size = style.metrics.statusDotSize,
+                                            glow = false,
+                                        )
+                                    }
+                                    Text(
+                                        text = hostDisplayName,
+                                        style = style.typography.labelLarge,
+                                        color = colors.inkReading,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
-                                } else {
-                                    StatusDot(
-                                        color = hostDotColor,
-                                        size = 8.dp,
-                                        glow = false,
-                                    )
-                                }
-                                Text(
-                                    text = hostDisplayName,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colors.inkReading,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (showHostChevron) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = tr("Switch host", "切换主机"),
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    if (showHostChevron) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = tr("Switch host", "切换主机"),
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.row),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1208,7 +1249,10 @@ fun AgentsHomeScreen(
                     .fillMaxWidth(),
             ) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Center Greeting Canvas
+                        val approvalCount = waitingApprovalSummaries.size
+                        val isBusyManyWaiting = showNeedsApprovalBanner && approvalCount >= 2
+
+                        // Board 027 (Calm) & Board 033 (Many Waiting) Hero Canvas
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1216,9 +1260,9 @@ fun AgentsHomeScreen(
                                 .antigravityDismissKeyboardOnTap(
                                     enabled = homeSlashMatches.isEmpty() && homeMentionContext == null,
                                 )
-                                .padding(horizontal = 32.dp)
+                                .padding(horizontal = if (isBusyManyWaiting) spacing.s20 else spacing.s24)
                                 .testTag("home-hero-canvas"),
-                            contentAlignment = Alignment.Center,
+                            contentAlignment = if (isBusyManyWaiting) Alignment.TopStart else Alignment.CenterStart,
                         ) {
                             if (showGreeting) {
                                 val greetingDisplayName = if (coordinator.isVerificationMode) {
@@ -1229,137 +1273,282 @@ fun AgentsHomeScreen(
                                 val heroGreetingText = remember(greetingDisplayName, lang) {
                                     UserGreetingFormatter.homeHeroGreeting(greetingDisplayName, language = lang)
                                 }
-                                val heroSubtitleText = remember(lang) {
-                                    UserGreetingFormatter.homeHeroSubtitle(language = lang)
-                                }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = heroGreetingText,
-                                        style = MaterialTheme.typography.headlineMedium.copy(
-                                            fontSize = 30.sp,
-                                            lineHeight = 36.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = (-0.5).sp,
-                                        ),
-                                        color = colors.inkReading,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.testTag("home-greeting"),
-                                    )
-                                    Text(
-                                        text = heroSubtitleText,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.sp,
-                                            lineHeight = 20.sp,
-                                            fontWeight = FontWeight.Normal,
-                                        ),
-                                        color = colors.inkSecondary,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.testTag("home-greeting-subtitle"),
-                                    )
+                                val heroHeadlineText = tr(
+                                    "I’m PocketIon, your Personal Dev Agent.",
+                                    "我是 PocketIon，你的个人开发智能体。",
+                                )
+                                val busyHeadlineText = tr(
+                                    "$approvalCount things need you",
+                                    "$approvalCount 项需要你处理",
+                                )
+                                if (isBusyManyWaiting) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = spacing.s8, bottom = spacing.s8),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+                                    ) {
+                                        Surface(
+                                            modifier = Modifier.size(style.metrics.androidIconBoxSize),
+                                            shape = RoundedCornerShape(radii.md12),
+                                            color = colors.surfacePopover,
+                                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                PocketIonBrandMark(
+                                                    size = style.iconSizes.composer,
+                                                    tint = colors.inkReading,
+                                                )
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                                        ) {
+                                            Text(
+                                                text = heroGreetingText,
+                                                style = style.typography.bodyMedium,
+                                                color = colors.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("home-greeting"),
+                                            )
+                                            Text(
+                                                text = busyHeadlineText,
+                                                style = style.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                                                color = colors.inkReading,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("home-greeting-subtitle"),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.Start,
+                                    ) {
+                                        Surface(
+                                            modifier = Modifier.size(spacing.s48),
+                                            shape = RoundedCornerShape(radii.md12),
+                                            color = colors.surfacePopover,
+                                            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                PocketIonBrandMark(
+                                                    size = spacing.s28,
+                                                    tint = colors.inkReading,
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(spacing.s12))
+                                        Text(
+                                            text = heroGreetingText,
+                                            style = style.typography.bodyLarge,
+                                            color = colors.inkSecondary,
+                                            modifier = Modifier.testTag("home-greeting"),
+                                        )
+                                        Spacer(modifier = Modifier.height(spacing.s2))
+                                        Text(
+                                            text = heroHeadlineText,
+                                            style = style.typography.headlineMedium.copy(
+                                                fontSize = 30.sp,
+                                                lineHeight = 38.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = colors.inkReading,
+                                            modifier = Modifier.testTag("home-greeting-subtitle"),
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        // Needs approval floating capsule directly above composer (hidden while `/` or `@` popup is open)
-                        val firstWaitingSummary = waitingApprovalSummaries.firstOrNull()
-                        if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner && firstWaitingSummary != null) {
-                            val approvalCount = waitingApprovalSummaries.size
-                            val hasMultipleApprovals = approvalCount > 1
-                            val needsApprovalText = tr("Needs approval", "待审批")
-                            Surface(
-                                onClick = {
-                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    if (hasMultipleApprovals) {
-                                        isApprovalsSheetOpen = true
-                                    } else {
-                                        onOpenConversation(firstWaitingSummary.cascadeId)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .padding(bottom = 12.dp)
-                                    .defaultMinSize(minHeight = 44.dp)
-                                    .testTag("home-needs-approval-banner"),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                tonalElevation = 0.dp,
-                                shadowElevation = 0.dp,
-                                border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.72f)),
-                            ) {
-                                Row(
+                        // Boards 027 & 033: Segmented `Needs you` & `Running` stack directly above composer
+                        if (homeSlashMatches.isEmpty() && homeMentionContext == null && showNeedsApprovalBanner) {
+                            if (isBusyManyWaiting) {
+                                // Board 033: Many waiting (>= 2) -> oldest-first top 3 + overflow row + safety footnote + Running
+                                val topWaiting = waitingApprovalSummaries.take(3)
+                                val overflowCount = (approvalCount - topWaiting.size).coerceAtLeast(0)
+                                val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                        .padding(horizontal = spacing.s16)
+                                        .padding(bottom = spacing.s12),
+                                    verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                 ) {
-                                    StatusDot(
-                                        color = colors.statusWaiting,
-                                        size = 8.dp,
-                                        glow = false,
-                                    )
                                     Text(
-                                        text = buildAnnotatedString {
-                                            withStyle(
-                                                SpanStyle(
-                                                    color = colors.statusWaiting,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                ),
-                                            ) {
-                                                append(needsApprovalText)
-                                            }
-                                            withStyle(SpanStyle(color = colors.inkSecondary)) {
-                                                append(" · ")
-                                            }
-                                            withStyle(
-                                                SpanStyle(
-                                                    color = colors.inkReading,
-                                                    fontWeight = FontWeight.Medium,
-                                                ),
-                                            ) {
-                                                append(coordinator.displayTitleForSummary(firstWaitingSummary))
-                                            }
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
+                                        text = tr(
+                                            "Needs you · $approvalCount · oldest first",
+                                            "待你处理 · $approvalCount · 最早优先",
+                                        ),
+                                        style = style.typography.titleSmall,
+                                        color = colors.inkSecondary,
+                                        modifier = Modifier
+                                            .padding(horizontal = spacing.s4)
+                                            .testTag("home-needs-approval-count"),
                                     )
-                                    if (hasMultipleApprovals) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = colors.statusWaiting.copy(alpha = 0.16f),
-                                            tonalElevation = 0.dp,
-                                            shadowElevation = 0.dp,
-                                            modifier = Modifier.testTag("home-needs-approval-count"),
-                                        ) {
-                                            Text(
-                                                text = "$approvalCount",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                ),
-                                                color = colors.statusWaiting,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    PocketIonSegmentedGroup {
+                                        topWaiting.forEachIndexed { idx, summary ->
+                                            val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
+                                            val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                            val waitingReason = summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
+                                                ?: tr("Approve action", "等待审批")
+                                            HomeNeedsYouSegmentedRow(
+                                                title = coordinator.displayTitleForSummary(summary),
+                                                subtitle = "$waitingReason · $relTime",
+                                                isWaiting = true,
+                                                waitingIcon = waitingIconForSummary(summary),
+                                                animated = !coordinator.isVerificationMode,
+                                                segmentPosition = pos,
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                    onOpenConversation(summary.cascadeId)
+                                                },
+                                                modifier = if (idx == 0) {
+                                                    Modifier.testTag("home-needs-approval-banner")
+                                                } else {
+                                                    Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
+                                                },
                                             )
                                         }
-                                        Icon(
-                                            imageVector = Icons.Rounded.KeyboardArrowUp,
-                                            contentDescription = tr("Show all approvals", "查看全部审批"),
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(18.dp),
+                                        if (overflowCount > 0) {
+                                            PocketIonListRow(
+                                                title = tr("$overflowCount more waiting", "还有 $overflowCount 项等待处理"),
+                                                subtitle = tr("Review all waiting", "查看全部待处理项"),
+                                                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                                showChevron = true,
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                    isApprovalsSheetOpen = true
+                                                },
+                                                modifier = Modifier.testTag("home-needs-approval-overflow"),
+                                                leadingContent = {
+                                                    Box(
+                                                        modifier = Modifier.size(style.metrics.androidIconBoxSize),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        StatusDot(
+                                                            color = colors.slotAmber,
+                                                            size = style.metrics.statusDotSize,
+                                                            glow = false,
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = tr(
+                                            "Each one opens its conversation. There’s no “Approve all”.",
+                                            "每项都会打开对应会话确认，不提供一键“全部批准”。",
+                                        ),
+                                        style = style.typography.bodySmall,
+                                        color = colors.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = spacing.s4),
+                                    )
+                                    if (runningSummaries.isNotEmpty()) {
+                                        Text(
+                                            text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
+                                            style = style.typography.titleSmall,
+                                            color = colors.inkSecondary,
+                                            modifier = Modifier.padding(start = spacing.s4, end = spacing.s4, top = spacing.s4),
                                         )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = tr("Open approval", "打开审批"),
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(18.dp),
+                                        PocketIonSegmentedGroup {
+                                            runningSummaries.forEachIndexed { idx, summary ->
+                                                val pos = PocketIonSegmentedPosition.forIndex(idx, runningSummaries.size)
+                                                val runtimePrefix = if (summary.isCloud) {
+                                                    tr("Cloud", "云端")
+                                                } else {
+                                                    AntigravityCloudDetector.displayProjectLabel(
+                                                        rawSlug = summary.projectSlug,
+                                                        fallback = tr("Desktop", "桌面设备"),
+                                                    )
+                                                }
+                                                HomeNeedsYouSegmentedRow(
+                                                    title = coordinator.displayTitleForSummary(summary),
+                                                    subtitle = "$runtimePrefix · ${summary.statusSubtitle}",
+                                                    isWaiting = false,
+                                                    waitingIcon = Icons.Rounded.Terminal,
+                                                    animated = !coordinator.isVerificationMode,
+                                                    segmentPosition = pos,
+                                                    onClick = { onOpenConversation(summary.cascadeId) },
+                                                    modifier = Modifier.testTag("home-running-item-${summary.cascadeId}"),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Board 027: Calm state (0 or 1 waiting + optional running items in one segmented stack)
+                                val firstWaitingSummary = waitingApprovalSummaries.firstOrNull()
+                                val calmItems = buildList<Pair<CascadeSummary, Boolean>> {
+                                    if (firstWaitingSummary != null) {
+                                        add(firstWaitingSummary to true)
+                                    }
+                                    runningSummaries.take(if (firstWaitingSummary != null) 1 else 2).forEach {
+                                        add(it to false)
+                                    }
+                                }
+                                if (calmItems.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = spacing.s16)
+                                            .padding(bottom = spacing.s12),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    ) {
+                                        Text(
+                                            text = if (firstWaitingSummary != null) {
+                                                tr("Needs you", "待你处理")
+                                            } else {
+                                                tr("Running", "运行中")
+                                            },
+                                            style = style.typography.titleSmall,
+                                            color = colors.inkSecondary,
+                                            modifier = Modifier.padding(horizontal = spacing.s4),
                                         )
+                                        PocketIonSegmentedGroup {
+                                            calmItems.forEachIndexed { idx, (summary, isWaiting) ->
+                                                val pos = PocketIonSegmentedPosition.forIndex(idx, calmItems.size)
+                                                val subtitle = if (isWaiting) {
+                                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                                    val waitingReason = summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
+                                                        ?: tr("Approve a command", "等待审批命令")
+                                                    "$waitingReason · $relTime"
+                                                } else {
+                                                    val runtimePrefix = if (summary.isCloud) {
+                                                        tr("Cloud", "云端")
+                                                    } else {
+                                                        AntigravityCloudDetector.displayProjectLabel(
+                                                            rawSlug = summary.projectSlug,
+                                                            fallback = tr("Desktop", "桌面设备"),
+                                                        )
+                                                    }
+                                                    "$runtimePrefix · ${summary.statusSubtitle}"
+                                                }
+                                                HomeNeedsYouSegmentedRow(
+                                                    title = coordinator.displayTitleForSummary(summary),
+                                                    subtitle = subtitle,
+                                                    isWaiting = isWaiting,
+                                                    waitingIcon = waitingIconForSummary(summary),
+                                                    animated = !coordinator.isVerificationMode,
+                                                    segmentPosition = pos,
+                                                    onClick = {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                        onOpenConversation(summary.cascadeId)
+                                                    },
+                                                    modifier = if (isWaiting) {
+                                                        Modifier.testTag("home-needs-approval-banner")
+                                                    } else {
+                                                        Modifier.testTag("home-running-item-${summary.cascadeId}")
+                                                    },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1393,15 +1582,17 @@ fun AgentsHomeScreen(
                                     (selectedProject == null && !coordinator.isVerificationMode && !isShowingProjectLoadingPlaceholder)
                                 Surface(
                                     onClick = { projectMenuExpanded = true },
-                                    shape = CircleShape,
-                                    color = if (colors.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.04f),
-                                    border = BorderStroke(0.75.dp, colors.cardBorder),
+                                    shape = RoundedCornerShape(radii.chip),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                                     modifier = Modifier.testTag("home-project-picker"),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .height(style.metrics.filterPillHeight)
+                                            .padding(start = spacing.s8, end = spacing.s8),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Icon(
                                             imageVector = when {
@@ -1414,16 +1605,13 @@ fun AgentsHomeScreen(
                                                 isSelectedProjectCloud -> tr("Cloud project", "云端项目")
                                                 else -> tr("Local project", "本地项目")
                                             },
-                                            tint = if (selectedProject != null && isSelectedProjectCloud) colors.accentPeriwinkle else colors.inkSecondary,
-                                            modifier = Modifier.size(14.dp),
+                                            tint = if (selectedProject != null && isSelectedProjectCloud) colors.slotIonBlue else colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.row),
                                         )
                                         Text(
                                             text = selectedProjectName,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
-                                            color = colors.inkLabel,
+                                            style = style.typography.labelLarge,
+                                            color = colors.inkReading,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false),
@@ -1432,7 +1620,7 @@ fun AgentsHomeScreen(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = null,
                                             tint = colors.inkSecondary,
-                                            modifier = Modifier.size(15.dp),
+                                            modifier = Modifier.size(style.iconSizes.badge),
                                         )
                                     }
                                 }
@@ -1680,36 +1868,35 @@ fun AgentsHomeScreen(
                                     }
                                     Surface(
                                         onClick = { branchMenuExpanded = true },
-                                        shape = CircleShape,
-                                        color = if (colors.isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.04f),
-                                        border = BorderStroke(0.75.dp, colors.cardBorder),
+                                        shape = RoundedCornerShape(radii.chip),
+                                        color = Color.Transparent,
+                                        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
                                         modifier = Modifier.testTag("home-branch-picker"),
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .height(style.metrics.filterPillHeight)
+                                                .padding(start = spacing.s8, end = spacing.s8),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.AccountTree,
                                                 contentDescription = null,
                                                 tint = colors.inkSecondary,
-                                                modifier = Modifier.size(14.dp),
+                                                modifier = Modifier.size(style.iconSizes.row),
                                             )
                                             Text(
                                                 text = localizedBranchLabel,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                ),
-                                                color = colors.inkSecondary,
+                                                style = style.typography.labelLarge,
+                                                color = colors.inkReading,
                                                 maxLines = 1,
                                             )
                                             Icon(
                                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                                 contentDescription = null,
                                                 tint = colors.inkSecondary,
-                                                modifier = Modifier.size(15.dp),
+                                                modifier = Modifier.size(style.iconSizes.badge),
                                             )
                                         }
                                     }
@@ -1760,16 +1947,6 @@ fun AgentsHomeScreen(
                         var isHomeInputFocused by remember { mutableStateOf(false) }
                         var homeEditHandoffHighlight by remember { mutableStateOf(false) }
                         val isHomeRimElevated = isHomeInputFocused || voiceController.isVoiceSessionUiActive
-                        val homeRimTop by animateColorAsState(
-                            targetValue = if (isHomeRimElevated) colors.specularRimFocusTop else colors.specularRimTop,
-                            animationSpec = tween(durationMillis = 200),
-                            label = "home-rim-top",
-                        )
-                        val homeRimBottom by animateColorAsState(
-                            targetValue = if (isHomeRimElevated) colors.specularRimFocusBottom else colors.specularRimBottom,
-                            animationSpec = tween(durationMillis = 200),
-                            label = "home-rim-bottom",
-                        )
                         val homeEditHighlightBg by animateColorAsState(
                             targetValue = if (homeEditHandoffHighlight) {
                                 colors.inkReading.copy(alpha = 0.12f)
@@ -1779,19 +1956,20 @@ fun AgentsHomeScreen(
                             animationSpec = tween(durationMillis = if (homeEditHandoffHighlight) 160 else 320),
                             label = "home-voice-edit-handoff",
                         )
-                        val homeComposerShape = RoundedCornerShape(22.dp)
+                        val homeComposerShape = RoundedCornerShape(radii.xxl28)
+                        val homeBorderColor by animateColorAsState(
+                            targetValue = if (isHomeRimElevated) colors.slotIonBlue else colors.cardBorder,
+                            animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 180),
+                            label = "home-composer-border",
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(homeComposerShape)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(colors.composerSurfaceTop, colors.composerSurfaceBottom),
-                                    ),
-                                )
+                                .background(colors.surfacePopover)
                                 .border(
-                                    width = 1.dp,
-                                    brush = Brush.verticalGradient(listOf(homeRimTop, homeRimBottom)),
+                                    width = if (isHomeRimElevated) spacing.s2 else style.metrics.dividerThickness,
+                                    color = homeBorderColor,
                                     shape = homeComposerShape,
                                 )
                                 .pointerInput(voiceController.isVoiceSessionUiActive) {
@@ -1868,8 +2046,8 @@ fun AgentsHomeScreen(
                                 }
 
                                 val placeholderCopy = tr(
-                                    "Ask anything…",
-                                    "输入任何问题…",
+                                    "Ask anything, @ files, / actions",
+                                    "输入任何问题，@ 引用文件，/ 快捷操作",
                                 )
 
                                 voiceController.errorMessage?.let { voiceErr ->
@@ -2322,6 +2500,97 @@ fun AgentsHomeScreen(
     }
 }
 
+private fun waitingIconForSummary(summary: CascadeSummary): androidx.compose.ui.graphics.vector.ImageVector {
+    val reason = summary.pendingInteractionTitle.orEmpty().lowercase()
+    return when {
+        reason.contains("browser") || reason.contains("url") || reason.contains("navigate") -> Icons.Rounded.Public
+        reason.contains("question") || reason.contains("reply") || reason.contains("ask") -> Icons.Rounded.ChatBubbleOutline
+        else -> Icons.Rounded.Terminal
+    }
+}
+
+@Composable
+private fun HomeNeedsYouSegmentedRow(
+    title: String,
+    subtitle: String,
+    isWaiting: Boolean,
+    waitingIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    animated: Boolean,
+    segmentPosition: PocketIonSegmentedPosition,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val shape = pocketIonSegmentedShape(segmentPosition)
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight),
+        shape = shape,
+        color = colors.surfaceElevated,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = spacing.androidRowLeadingInset,
+                    end = spacing.androidRowTrailingInset,
+                    top = spacing.s12,
+                    bottom = spacing.s12,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.androidRowLeadToTextGap),
+        ) {
+            if (isWaiting) {
+                PocketIonLeadingIconBox(
+                    icon = waitingIcon,
+                    slot = PocketIonAccentSlot.AMBER,
+                )
+            } else {
+                PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                    PocketIonBrandRingSpinner(
+                        size = style.iconSizes.row,
+                        animated = animated,
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
+            ) {
+                Text(
+                    text = title,
+                    style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = style.typography.rowSubtitle,
+                    color = if (isWaiting) colors.slotAmberText else colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = tr("Open conversation", "打开会话"),
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(style.iconSizes.toolbar),
+            )
+        }
+    }
+}
+
 @Composable
 private fun HomePendingApprovalsSheet(
     coordinator: AntigravityCoreCoordinator,
@@ -2330,27 +2599,10 @@ private fun HomePendingApprovalsSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
-    val colorScheme = MaterialTheme.colorScheme
-    val questionOnlyIds by remember(coordinator, summaries) {
-        coordinator.chatState.map {
-            summaries.asSequence()
-                .filter { coordinator.isWaitingConversationQuestionOnly(it) }
-                .map { it.cascadeId }
-                .toSet()
-        }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator, summaries) {
-            summaries.asSequence()
-                .filter { coordinator.isWaitingConversationQuestionOnly(it) }
-                .map { it.cascadeId }
-                .toSet()
-        },
-    )
-    val scope = rememberCoroutineScope()
-    val view = LocalView.current
-    var resolvingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isApprovingAll by remember { mutableStateOf(false) }
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val lang = LocalAppLanguage.current
 
     LaunchedEffect(summaries.size) {
         if (summaries.isEmpty()) {
@@ -2358,366 +2610,58 @@ private fun HomePendingApprovalsSheet(
         }
     }
 
-    val directApprovableSummaries = remember(summaries, questionOnlyIds) {
-        summaries.filter { it.cascadeId !in questionOnlyIds }
-    }
-
-    AntigravityMaterialSheetContainer(
+    PocketIonModalSheet(
+        title = tr("Needs you", "待你处理"),
+        subtitle = tr(
+            "${summaries.size} waiting · oldest first",
+            "${summaries.size} 项等待处理 · 最早优先",
+        ),
         onDismiss = onDismiss,
+        showCloseButton = true,
+        closeTestTag = "btn-close-approvals-sheet",
         modifier = modifier,
         sheetModifier = Modifier
             .heightIn(max = 560.dp)
             .testTag("home-pending-approvals-sheet"),
         scrimTestTag = "home-pending-approvals-scrim",
-        shadowElevation = 0.dp,
-    ) {
-        // Sheet header: title + count + Approve All + Close
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StatusDot(
-                color = colors.statusWaiting,
-                size = 9.dp,
-                glow = false,
-            )
+        contentPadding = PaddingValues(
+            start = spacing.s16,
+            end = spacing.s16,
+            bottom = spacing.s20,
+        ),
+        footer = {
             Text(
-                text = tr("Needs approval", "待审批"),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
+                text = tr(
+                    "Each one opens its conversation. There’s no “Approve all”.",
+                    "每项都会打开对应会话确认，不提供一键“全部批准”。",
                 ),
-                color = colorScheme.onSurface,
+                style = style.typography.bodySmall,
+                color = colors.inkSecondary,
+                modifier = Modifier.padding(horizontal = spacing.s4),
             )
-            Surface(
-                shape = CircleShape,
-                color = colors.statusWaiting.copy(alpha = 0.16f),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-            ) {
-                Text(
-                    text = "${summaries.size}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = colors.statusWaiting,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            if (directApprovableSummaries.isNotEmpty()) {
-                Surface(
-                    onClick = {
-                        if (isApprovingAll) return@Surface
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        isApprovingAll = true
-                        val targets = directApprovableSummaries.map { it.cascadeId }
-                        scope.launch {
-                            try {
-                                for (cascadeId in targets) {
-                                    resolvingIds = resolvingIds + cascadeId
-                                    try {
-                                        coordinator.resolveHomeApproval(cascadeId = cascadeId, allow = true)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Throwable) {
-                                        // Continue resolving remaining approvals; failed item stays visible.
-                                    } finally {
-                                        resolvingIds = resolvingIds - cascadeId
-                                    }
-                                }
-                            } finally {
-                                isApprovingAll = false
-                            }
-                        }
-                    },
-                    enabled = !isApprovingAll,
-                    shape = CircleShape,
-                    color = colors.statusWaiting,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.testTag("btn-approve-all-home"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        if (isApprovingAll) {
-                            CircularProgressIndicator(
-                                strokeWidth = 1.8.dp,
-                                color = Color.White,
-                                modifier = Modifier.size(13.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Text(
-                            text = tr("Approve All", "全部批准"),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(36.dp)
-                    .testTag("btn-close-approvals-sheet"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = tr("Close", "关闭"),
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-
-        HorizontalDivider(color = colors.subtleDivider)
-
+        },
+    ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
         ) {
-            items(summaries, key = { it.cascadeId }) { summary ->
-                val isQuestionOnly = summary.cascadeId in questionOnlyIds
-                val isResolving = summary.cascadeId in resolvingIds || (isApprovingAll && !isQuestionOnly)
-                val previewText = coordinator.waitingApprovalPreview(summary).orEmpty()
-                val displayTitle = coordinator.displayTitleForSummary(summary)
-                val projectLabel = AntigravityCloudDetector.displayProjectLabel(
-                    rawSlug = summary.projectSlug,
-                    fallback = tr("Recent", "最近"),
-                )
-
-                Surface(
+            itemsIndexed(summaries, key = { _, item -> item.cascadeId }) { index, summary ->
+                val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                val waitingReason = summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
+                    ?: coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
+                    ?: tr("Approve action", "等待审批")
+                HomeNeedsYouSegmentedRow(
+                    title = coordinator.displayTitleForSummary(summary),
+                    subtitle = "$waitingReason · $relTime",
+                    isWaiting = true,
+                    waitingIcon = waitingIconForSummary(summary),
+                    animated = !coordinator.isVerificationMode,
+                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, summaries.size),
                     onClick = { onOpenConversation(summary.cascadeId) },
-                    shape = RoundedCornerShape(18.dp),
-                    color = colorScheme.surfaceContainer,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                    border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.72f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home-approval-item-${summary.cascadeId}"),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Text(
-                                    text = displayTitle,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = colors.inkReading,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (summary.isCloud) Icons.Rounded.Cloud else Icons.Rounded.Folder,
-                                        contentDescription = null,
-                                        tint = if (summary.isCloud) colors.accentPeriwinkle else colors.inkMuted,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                    Text(
-                                        text = projectLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                                        color = colors.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = tr("Open conversation", "打开会话"),
-                                tint = colors.inkMuted,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-
-                        if (previewText.isNotBlank()) {
-                            Text(
-                                text = previewText,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                ),
-                                color = colors.inkSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            if (isQuestionOnly) {
-                                Surface(
-                                    onClick = { onOpenConversation(summary.cascadeId) },
-                                    shape = CircleShape,
-                                    color = colors.accentPeriwinkle.copy(alpha = 0.14f),
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp,
-                                    modifier = Modifier.testTag("btn-approval-reply-${summary.cascadeId}"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = tr("Reply", "去回复"),
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = colors.accentPeriwinkle,
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            tint = colors.accentPeriwinkle,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Surface(
-                                        onClick = {
-                                            if (isResolving) return@Surface
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            resolvingIds = resolvingIds + summary.cascadeId
-                                            scope.launch {
-                                                try {
-                                                    coordinator.resolveHomeApproval(cascadeId = summary.cascadeId, allow = false)
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (_: Throwable) {
-                                                    // Keep item visible on RPC failure.
-                                                } finally {
-                                                    resolvingIds = resolvingIds - summary.cascadeId
-                                                }
-                                            }
-                                        },
-                                        enabled = !isResolving,
-                                        shape = CircleShape,
-                                        color = colors.surfaceElevated,
-                                        tonalElevation = 0.dp,
-                                        shadowElevation = 0.dp,
-                                        border = BorderStroke(1.dp, colors.cardBorder),
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .testTag("btn-approval-deny-${summary.cascadeId}"),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = tr("Deny", "拒绝"),
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            if (isResolving) return@Surface
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            resolvingIds = resolvingIds + summary.cascadeId
-                                            scope.launch {
-                                                try {
-                                                    coordinator.resolveHomeApproval(cascadeId = summary.cascadeId, allow = true)
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (_: Throwable) {
-                                                    // Keep item visible on RPC failure.
-                                                } finally {
-                                                    resolvingIds = resolvingIds - summary.cascadeId
-                                                }
-                                            }
-                                        },
-                                        enabled = !isResolving,
-                                        shape = CircleShape,
-                                        color = colors.statusWaiting,
-                                        tonalElevation = 0.dp,
-                                        shadowElevation = 0.dp,
-                                        modifier = Modifier
-                                            .defaultMinSize(minHeight = 34.dp)
-                                            .testTag("btn-approval-approve-${summary.cascadeId}"),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            if (isResolving) {
-                                                CircularProgressIndicator(
-                                                    strokeWidth = 1.8.dp,
-                                                    color = Color.White,
-                                                    modifier = Modifier.size(13.dp),
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp),
-                                                )
-                                            }
-                                            Text(
-                                                text = tr("Approve", "批准"),
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                ),
-                                                color = Color.White,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                    modifier = Modifier.testTag("home-approval-item-${summary.cascadeId}"),
+                )
             }
         }
     }
@@ -2801,9 +2745,12 @@ private fun GlobalSearchModalSheet(
             }
     }
 
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         modifier = modifier,
+        containerColor = colors.surfaceSheetContainer,
         sheetModifier = Modifier
             .fillMaxHeight(0.84f)
             .testTag("global-search-sheet"),
@@ -2817,51 +2764,43 @@ private fun GlobalSearchModalSheet(
             inputTestTag = "search-input",
             onBackClick = onDismiss,
             modifier = Modifier
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 12.dp),
+                .padding(horizontal = spacing.s16)
+                .padding(bottom = spacing.s12),
         )
 
-        HorizontalDivider(color = colorScheme.outlineVariant)
-
         if (filtered.isEmpty()) {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(horizontal = 32.dp, vertical = 40.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = spacing.s16, vertical = spacing.s24),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(32.dp),
-                )
-                Text(
-                    text = if (trimmedQuery.isEmpty()) {
+                PocketIonStateCard(
+                    title = if (trimmedQuery.isEmpty()) {
                         tr("No recent conversations", "暂无最近会话")
                     } else {
                         tr("No results for \"$trimmedQuery\"", "未找到与“$trimmedQuery”匹配的会话")
                     },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
+                    icon = Icons.Rounded.Search,
+                    iconSlot = PocketIonAccentSlot.NEUTRAL,
                 )
             }
         } else {
             Text(
                 text = if (trimmedQuery.isEmpty()) {
-                    tr("RECENT", "最近")
+                    tr("Recent", "最近")
                 } else {
-                    tr("RESULTS (${filtered.size})", "匹配结果（${filtered.size}）")
+                    tr("Results (${filtered.size})", "匹配结果（${filtered.size}）")
                 },
-                style = MaterialTheme.typography.labelMedium.copy(
-                    letterSpacing = 0.6.sp,
-                    fontWeight = FontWeight.SemiBold,
+                style = style.typography.titleSmall,
+                color = colors.inkSecondary,
+                modifier = Modifier.padding(
+                    start = spacing.s20,
+                    end = spacing.s20,
+                    top = spacing.s4,
+                    bottom = spacing.s8,
                 ),
-                color = colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
             )
 
             LazyColumn(
@@ -2869,7 +2808,12 @@ private fun GlobalSearchModalSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(
+                    start = spacing.s16,
+                    end = spacing.s16,
+                    bottom = spacing.s24,
+                ),
+                verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
             ) {
                 itemsIndexed(filtered, key = { _, item -> item.cascadeId }) { index, item ->
                     val displayTitle = coordinator.displayTitleForSummary(item)
@@ -2877,93 +2821,57 @@ private fun GlobalSearchModalSheet(
                         rawSlug = item.projectSlug,
                         fallback = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
                     )
+                    val segmentPos = PocketIonSegmentedPosition.forIndex(index, filtered.size)
 
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = displayTitle,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    text = "$displayProject · ${item.statusSubtitle}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            leadingContent = {
-                                Box(
-                                    modifier = Modifier.size(24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    when {
-                                        item.cascadeId in failedCascadeIds -> {
-                                            DrawerFailedSendDot(
-                                                cascadeId = item.cascadeId,
-                                                tagPrefix = "search-failed-dot",
-                                                outerSize = 16.dp,
-                                            )
-                                        }
-                                        item.cascadeId in retryingCascadeIds -> {
-                                            MiniProgressRing(
-                                                color = colors.statusWaiting,
-                                                trackColor = colors.ringTrack,
-                                                size = 14.dp,
-                                            )
-                                        }
-                                        item.status == CortexStepStatus.WAITING -> {
-                                            StatusDot(color = colors.statusWaiting, size = 9.dp, glow = false)
-                                        }
-                                        item.status == CortexStepStatus.IN_PROGRESS || item.status == CortexStepStatus.PENDING -> {
-                                            StatusDot(color = colors.statusRunning, size = 9.dp, glow = false)
-                                        }
-                                        item.isUnread -> {
-                                            StatusDot(color = colors.statusDone, size = 9.dp, glow = false)
-                                        }
-                                        else -> {
-                                            Icon(
-                                                imageVector = if (item.isCloud) Icons.Outlined.Cloud else Icons.Rounded.ChatBubbleOutline,
-                                                contentDescription = null,
-                                                tint = colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
+                    PocketIonListRow(
+                        title = displayTitle,
+                        subtitle = "$displayProject · ${item.statusSubtitle}",
+                        trailingValue = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
+                        rhythm = PocketIonRowRhythm.ANDROID_M3,
+                        segmentPosition = segmentPos,
+                        onClick = { onSelectConversation(item.cascadeId) },
+                        modifier = Modifier.testTag("search-result-${item.cascadeId}"),
+                        leadingContent = {
+                            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                                when {
+                                    item.cascadeId in failedCascadeIds -> {
+                                        DrawerFailedSendDot(
+                                            cascadeId = item.cascadeId,
+                                            tagPrefix = "search-failed-dot",
+                                            outerSize = style.iconSizes.row,
+                                        )
+                                    }
+                                    item.cascadeId in retryingCascadeIds -> {
+                                        PocketIonBrandRingSpinner(
+                                            size = style.iconSizes.row,
+                                            tint = colors.slotAmber,
+                                            animated = !coordinator.isVerificationMode,
+                                        )
+                                    }
+                                    item.status == CortexStepStatus.WAITING || item.status == CortexStepStatus.BLOCKED -> {
+                                        StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
+                                    }
+                                    item.status == CortexStepStatus.IN_PROGRESS || item.status == CortexStepStatus.PENDING -> {
+                                        PocketIonBrandRingSpinner(
+                                            size = style.iconSizes.row,
+                                            animated = !coordinator.isVerificationMode,
+                                        )
+                                    }
+                                    item.isUnread -> {
+                                        StatusDot(color = colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
+                                    }
+                                    else -> {
+                                        Icon(
+                                            imageVector = if (item.isCloud) Icons.Outlined.Cloud else Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.row),
+                                        )
                                     }
                                 }
-                            },
-                            trailingContent = {
-                                Text(
-                                    text = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectConversation(item.cascadeId) }
-                                .testTag("search-result-${item.cascadeId}"),
-                        )
-
-                        if (index < filtered.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier
-                                    .padding(start = 56.dp, end = 16.dp)
-                                    .testTag("search-result-divider-${item.cascadeId}"),
-                                color = colors.subtleDivider,
-                            )
-                        }
-                    }
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -2990,11 +2898,13 @@ fun AgentsSidebarDrawerOverlay(
     onOpenConversation: (String) -> Unit,
     onLongPressConversation: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
     activeHighlightCascadeId: String = "cas-rate-limiter",
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
-    val scrimColor = if (colors.isDark) Color.Black.copy(alpha = 0.62f) else Color.Black.copy(alpha = 0.36f)
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val scrimColor = style.glass.drawerScrimColor
 
     Box(
         modifier = modifier
@@ -3019,16 +2929,20 @@ fun AgentsSidebarDrawerOverlay(
                 .clickable(onClick = onDismiss),
         )
 
-        // Left-docked Material 3 Navigation Drawer sheet (~81% width)
+        // Left-docked Android 16 Material 3 Navigation Drawer sheet (`r28` topEnd/bottomEnd, `#1B1C1E` surface, zero border)
         Surface(
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.815f)
+                .fillMaxWidth(0.84f)
                 .align(Alignment.CenterStart)
                 .testTag("sidebar-drawer"),
-            shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
-            color = colors.surfaceObsidian,
-            border = BorderStroke(1.dp, colors.subtleDivider),
+            shape = RoundedCornerShape(
+                topEnd = style.radii.xxl28,
+                bottomEnd = style.radii.xxl28,
+            ),
+            color = colors.surfaceElevated,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
         ) {
             AgentsSidebarDrawerContent(
                 coordinator = coordinator,
@@ -3043,6 +2957,7 @@ fun AgentsSidebarDrawerOverlay(
                 onOpenConversation = onOpenConversation,
                 onLongPressConversation = onLongPressConversation,
                 onOpenSettings = onOpenSettings,
+                onOpenSearch = onOpenSearch,
                 activeHighlightCascadeId = activeHighlightCascadeId,
             )
         }
@@ -3064,21 +2979,26 @@ fun AgentsSidebarDrawerContent(
     onOpenConversation: (String) -> Unit,
     onLongPressConversation: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
     activeHighlightCascadeId: String = "cas-rate-limiter",
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
     val lang = LocalAppLanguage.current
     val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
+    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val displayOptions = workspaceState.displayOptions
     val hostScope = connectionState.selectedHostScope
-    // Narrow observation to only unsent local draft IDs so background step preloads and live
-    // chat streaming updates never recompose the entire drawer list during scroll.
+    // Narrow observation to only step-keys + sync summaries so live chat streaming ticks
+    // never re-scan summaries or recompose the drawer list during scroll.
     val unsentLocalDraftIds by remember(coordinator) {
         combine(
-            coordinator.chatState,
+            coordinator.chatState.map { it.stepsByCascadeId.keys }.distinctUntilChanged(),
             coordinator.syncState,
         ) { _, sync ->
             sync.summaries.asSequence()
@@ -3209,76 +3129,115 @@ fun AgentsSidebarDrawerContent(
         }
     }
 
+    val automationsCount = workspaceState.automations.size
+    val rulesSkillsCount = settingsState.customizations.rules.size + settingsState.customizations.skills.size
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(top = 18.dp),
+            .padding(top = spacing.s8),
     ) {
-        // Primary capsule CTA: + New Conversation
-        val newConvShape = CircleShape
-        Box(
+        // Board 028 Top Brand Header (`32×32 r9` brand tile + `"PocketIon"` + `48dp` Search icon)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .defaultMinSize(minHeight = 46.dp)
-                .clip(newConvShape)
-                .background(
-                    Brush.verticalGradient(listOf(colors.composerSurfaceTop, colors.composerSurfaceBottom)),
-                )
-                .border(
-                    width = 0.9.dp,
-                    brush = Brush.verticalGradient(listOf(colors.specularRimTop, colors.specularRimBottom)),
-                    shape = newConvShape,
-                )
-                .clickable { onNewConversation("") }
-                .testTag("btn-new-conversation"),
+                .height(spacing.androidRowSingleLineHeight)
+                .padding(start = spacing.s16, end = spacing.s8),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Surface(
+                modifier = Modifier.size(spacing.s32),
+                shape = RoundedCornerShape(radii.chip),
+                color = colors.surfacePopover,
+                border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
+                Box(contentAlignment = Alignment.Center) {
+                    PocketIonBrandMark(
+                        size = style.iconSizes.row,
+                        tint = colors.inkReading,
+                    )
+                }
+            }
+            Text(
+                text = "PocketIon",
+                style = style.typography.titleLarge,
+                color = colors.inkReading,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (onOpenSearch != null) {
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.Search,
+                    contentDescription = tr("Search conversations", "搜索会话"),
+                    onClick = onOpenSearch,
                     tint = colors.inkReading,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = tr("New Conversation", "新建会话"),
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = colors.inkReading,
+                    iconSize = style.iconSizes.composer,
+                    modifier = Modifier.testTag("drawer-btn-search"),
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(spacing.s8))
 
-        // Top nav shortcuts: Automations & Customizations
+        // Board 028 M3 Extended FAB pill: `New conversation` (`56dp`, `r16`, `surfacePopover`)
+        Surface(
+            onClick = { onNewConversation("") },
+            shape = RoundedCornerShape(radii.fab),
+            color = colors.surfacePopover,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .padding(horizontal = spacing.s12)
+                .defaultMinSize(minHeight = style.metrics.buttonMediumHeight)
+                .testTag("btn-new-conversation"),
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(style.metrics.buttonMediumHeight)
+                    .padding(horizontal = spacing.s20),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    tint = colors.inkReading,
+                    modifier = Modifier.size(style.iconSizes.toolbar),
+                )
+                Text(
+                    text = tr("New conversation", "新建会话"),
+                    style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(spacing.s8))
+
+        // Board 028 Top nav shortcuts: Automations (Violet) & Rules & skills (Cyan)
         DrawerNavItem(
             icon = Icons.Rounded.Schedule,
+            iconTint = colors.slotViolet,
             label = tr("Automations", "自动化"),
+            trailingCount = automationsCount.takeIf { it > 0 },
             onClick = onOpenAutomations,
             modifier = Modifier.testTag("drawer-automations"),
         )
         DrawerNavItem(
             icon = Icons.Rounded.Extension,
-            label = tr("Plugins", "插件"),
+            iconTint = colors.slotCyan,
+            label = tr("Rules & skills", "规则与技能"),
+            trailingCount = rulesSkillsCount.takeIf { it > 0 },
             onClick = onOpenCustomizations,
             modifier = Modifier.testTag("drawer-customizations"),
         )
 
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            color = colors.subtleDivider,
-        )
+        Spacer(modifier = Modifier.height(spacing.s6))
 
         // Scrollable Pinned & Projects list — memoized so drawer open/close state transitions
         // never recompute project grouping on the settle-animation frame.
@@ -3893,11 +3852,7 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 indentLevel = 0,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                onVisible = {
-                                    if (!coordinator.isVerificationMode) {
-                                        coordinator.prioritizeConversationPreload(entry.summary.cascadeId)
-                                    }
-                                },
+                                animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
                             )
@@ -4044,11 +3999,7 @@ fun AgentsSidebarDrawerContent(
                                     isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                     indentLevel = if (entry.nestedUnderRuntime) 2 else 1,
                                     displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                    onVisible = {
-                                        if (!coordinator.isVerificationMode) {
-                                            coordinator.prioritizeConversationPreload(entry.summary.cascadeId)
-                                        }
-                                    },
+                                    animated = !coordinator.isVerificationMode,
                                     onClick = { onOpenConversation(entry.summary.cascadeId) },
                                     onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
                                 )
@@ -4063,11 +4014,7 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 indentLevel = 0,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                onVisible = {
-                                    if (!coordinator.isVerificationMode) {
-                                        coordinator.prioritizeConversationPreload(entry.summary.cascadeId)
-                                    }
-                                },
+                                animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
                             )
@@ -4101,11 +4048,7 @@ fun AgentsSidebarDrawerContent(
                                 isRetryingSend = entry.summary.cascadeId in retryingCascadeIds,
                                 indented = false,
                                 displayTitle = coordinator.displayTitleForSummary(entry.summary),
-                                onVisible = {
-                                    if (!coordinator.isVerificationMode) {
-                                        coordinator.prioritizeConversationPreload(entry.summary.cascadeId)
-                                    }
-                                },
+                                animated = !coordinator.isVerificationMode,
                                 onClick = { onOpenConversation(entry.summary.cascadeId) },
                                 onLongClick = { onLongPressConversation(entry.summary.cascadeId) },
                             )
@@ -4123,10 +4066,9 @@ fun AgentsSidebarDrawerContent(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.2.dp,
-                                    color = colors.accentPeriwinkle,
-                                    modifier = Modifier.size(22.dp),
+                                PocketIonBrandRingSpinner(
+                                    size = style.iconSizes.composer,
+                                    animated = !coordinator.isVerificationMode,
                                 )
                                 Text(
                                     text = tr("Loading conversations...", "正在加载对话..."),
@@ -4210,19 +4152,70 @@ fun AgentsSidebarDrawerContent(
             )
         }
 
-        // Bottom Settings Footer
+        // Board 028 Bottom Host Identity & Settings Footer (`56dp`, status dot + 2-line host + 48dp Settings gear)
         HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = spacing.s16),
             color = colors.subtleDivider,
         )
-        DrawerNavItem(
-            icon = Icons.Rounded.Settings,
-            label = tr("Settings", "设置"),
-            onClick = onOpenSettings,
+        val drawerHostOnline = remember(hostScope, connectionState) {
+            connectionState.isHostScopeOnline(hostScope)
+        }
+        val drawerHostTitle = when (hostScope) {
+            AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
+            is AgentsHostFilterScope.LocalHost -> hostScope.name.ifBlank { tr("Desktop", "桌面设备") }
+            AgentsHostFilterScope.AllHosts -> connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() }
+                ?: tr("Desktop", "桌面设备")
+        }
+        val drawerHostStatusText = when {
+            !coordinator.isVerificationMode && connectionState.hasPairedBackend && !drawerHostOnline ->
+                tr("Offline", "离线")
+            hostScope is AgentsHostFilterScope.AntigravityCloud ->
+                tr("Online · Cloud", "在线 · 云端")
+            else ->
+                tr("Online · Desktop", "在线 · 桌面设备")
+        }
+        Row(
             modifier = Modifier
-                .padding(vertical = 8.dp)
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
+                .clickable(onClick = onOpenSettings)
+                .padding(start = spacing.s20, end = spacing.s8, top = spacing.s6, bottom = spacing.s6)
                 .testTag("drawer-settings"),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+        ) {
+            StatusDot(
+                color = if (drawerHostOnline || coordinator.isVerificationMode) colors.slotEmerald else colors.slotCoral,
+                size = style.metrics.statusDotSize,
+                glow = false,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
+            ) {
+                Text(
+                    text = drawerHostTitle,
+                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = drawerHostStatusText,
+                    style = style.typography.bodySmall,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            PocketIonTopBarIconButton(
+                icon = Icons.Rounded.Settings,
+                contentDescription = tr("Settings", "设置"),
+                onClick = onOpenSettings,
+                tint = colors.inkSecondary,
+                iconSize = style.iconSizes.composer,
+            )
+        }
     }
 }
 
@@ -4274,30 +4267,45 @@ private fun DrawerNavItem(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconTint: Color = LocalPocketIonStyle.current.colors.inkLabel,
+    trailingCount: Int? = null,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = spacing.s12)
+            .defaultMinSize(minHeight = spacing.androidRowSingleLineHeight)
+            .clip(RoundedCornerShape(style.radii.xxl28))
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = spacing.s16, vertical = spacing.s12),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s14),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = colors.inkLabel,
-            modifier = Modifier.size(20.dp),
+            tint = iconTint,
+            modifier = Modifier.size(style.iconSizes.composer),
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Medium,
-            ),
+            style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
             color = colors.inkReading,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        if (trailingCount != null) {
+            Text(
+                text = "$trailingCount",
+                style = style.typography.labelMedium,
+                color = colors.inkSecondary,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -4776,10 +4784,9 @@ private fun DrawerProjectsSectionHeader(
                         if (isSticky) "sticky-sidebar-syncing-indicator" else "sidebar-syncing-indicator",
                     ),
                 ) {
-                    CircularProgressIndicator(
-                        strokeWidth = 1.8.dp,
-                        color = colors.inkSecondary,
-                        modifier = Modifier.size(12.dp),
+                    PocketIonBrandRingSpinner(
+                        size = 13.dp,
+                        tint = colors.inkSecondary,
                     )
                     Text(
                         text = tr("Syncing", "同步中"),
@@ -4795,27 +4802,27 @@ private fun DrawerProjectsSectionHeader(
         IconButton(
             onClick = onOpenDisplayOptions,
             modifier = Modifier
-                .size(38.dp)
+                .size(AntigravityDesignTokens.MinTouchTarget)
                 .testTag(if (isSticky) "sticky-btn-display-options" else "btn-display-options"),
         ) {
             Icon(
                 imageVector = Icons.Rounded.FilterList,
                 contentDescription = tr("Display options", "显示选项"),
-                tint = colors.inkLabel,
+                tint = colors.inkSecondary,
                 modifier = Modifier.size(20.dp),
             )
         }
         IconButton(
             onClick = onOpenNewProject,
             modifier = Modifier
-                .size(38.dp)
+                .size(AntigravityDesignTokens.MinTouchTarget)
                 .testTag(if (isSticky) "sticky-btn-create-project" else "btn-create-project"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.CreateNewFolder,
+                imageVector = Icons.Rounded.Add,
                 contentDescription = tr("New project", "新建项目"),
-                tint = colors.inkLabel,
-                modifier = Modifier.size(20.dp),
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -5056,7 +5063,7 @@ private fun DrawerStickyHeaderOverlay(
                         val pushOffset = stickyState.tier1OffsetYPx + stickyState.tier2OffsetYPx
                         translationY = pushOffset.toFloat()
                     }
-                    .background(colors.surfaceObsidian)
+                    .background(colors.surfaceElevated)
                     .pointerInput(Unit) { detectTapGestures { } }
                     .zIndex(0f),
             ) {
@@ -5097,7 +5104,7 @@ private fun DrawerStickyHeaderOverlay(
                 .graphicsLayer {
                     translationY = stickyState.tier1OffsetYPx.toFloat()
                 }
-                .background(colors.surfaceObsidian)
+                .background(colors.surfaceElevated)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .zIndex(1f),
         ) {
@@ -5496,47 +5503,50 @@ private fun DrawerConversationRow(
     indented: Boolean = false,
     indentLevel: Int = if (indented) 1 else 0,
     displayTitle: String = summary.title,
-    onVisible: () -> Unit = {},
+    animated: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val colors = MaterialTheme.antigravityColors
-    val outerStartPadding = if (indentLevel >= 2) 32.dp else 10.dp
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val outerStartPadding = if (indentLevel >= 2) spacing.s32 else spacing.s12
     val innerStartPadding = when {
-        indentLevel >= 2 -> 24.dp
-        indentLevel == 1 -> 36.dp
-        else -> 10.dp
+        indentLevel >= 2 -> spacing.s24
+        indentLevel == 1 -> spacing.s40
+        else -> spacing.s16
     }
+    val activePillBg = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
     val containerModifier = if (isSelected) {
         Modifier
             .fillMaxWidth()
-            .padding(start = outerStartPadding, end = 10.dp, top = 2.dp, bottom = 2.dp)
-            .clip(RoundedCornerShape(100.dp))
-            .background(colors.surfaceActiveTab)
+            .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
+            .clip(RoundedCornerShape(style.radii.drawer))
+            .background(activePillBg)
     } else {
         Modifier
             .fillMaxWidth()
-            .padding(start = outerStartPadding, end = 10.dp, top = 1.dp, bottom = 1.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .padding(start = outerStartPadding, end = spacing.s12, top = spacing.s2, bottom = spacing.s2)
+            .clip(RoundedCornerShape(style.radii.drawer))
     }
 
     Row(
         modifier = containerModifier
+            .defaultMinSize(minHeight = style.metrics.minTouchTarget)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(
                 start = innerStartPadding,
-                end = 14.dp,
-                top = 12.dp,
-                bottom = 12.dp,
+                end = spacing.s14,
+                top = spacing.s12,
+                bottom = spacing.s12,
             )
             .testTag("conversation-row-${summary.cascadeId}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Text(
             text = displayTitle,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 15.sp,
+            style = style.typography.rowTitle.copy(
                 fontWeight = if (isSelected || summary.isUnread) FontWeight.Medium else FontWeight.Normal,
             ),
             color = colors.inkReading,
@@ -5549,6 +5559,7 @@ private fun DrawerConversationRow(
             summary = summary,
             hasFailedSend = hasFailedSend,
             isRetryingSend = isRetryingSend,
+            animated = animated,
         )
     }
 }
@@ -5558,15 +5569,17 @@ internal fun DrawerConversationTrailingIndicator(
     summary: CascadeSummary,
     hasFailedSend: Boolean = false,
     isRetryingSend: Boolean = false,
+    animated: Boolean = true,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val lang = LocalAppLanguage.current
     when {
         hasFailedSend -> {
             DrawerFailedSendDot(
                 cascadeId = summary.cascadeId,
                 tagPrefix = "drawer-failed-dot",
-                outerSize = 18.dp,
+                outerSize = style.iconSizes.row,
             )
         }
 
@@ -5578,10 +5591,10 @@ internal fun DrawerConversationTrailingIndicator(
                     .testTag("drawer-retrying-${summary.cascadeId}"),
                 contentAlignment = Alignment.Center,
             ) {
-                MiniProgressRing(
-                    color = colors.statusWaiting,
-                    trackColor = colors.ringTrack,
-                    size = 14.dp,
+                PocketIonBrandRingSpinner(
+                    size = style.metrics.progressRingInlineSize,
+                    tint = colors.slotAmber,
+                    animated = animated,
                 )
             }
         }
@@ -5589,29 +5602,29 @@ internal fun DrawerConversationTrailingIndicator(
         summary.pendingInteractionTitle != null ||
             summary.status == CortexStepStatus.WAITING ||
             summary.status == CortexStepStatus.BLOCKED -> {
-            if (summary.cascadeId == "cas-flaky-settlement") {
-                StatusDot(color = colors.statusRunning, size = 8.dp, glow = false)
-            } else {
-                StatusDot(color = colors.statusWaiting, size = 8.dp, glow = false)
-            }
+            PocketIonBrandMark(
+                size = style.iconSizes.badge + style.spacing.s2,
+                tint = colors.inkSecondary,
+                status = PocketIonBrandMarkStatus.NEEDS_YOU,
+                dotKnockoutColor = colors.surfaceElevated,
+            )
         }
 
         summary.status == CortexStepStatus.IN_PROGRESS || summary.status == CortexStepStatus.PENDING -> {
-            MiniProgressRing(
-                color = colors.statusRunning,
-                trackColor = colors.ringTrack,
-                size = 15.dp,
+            PocketIonBrandRingSpinner(
+                size = style.metrics.progressRingInlineSize,
+                animated = animated,
             )
         }
 
         summary.isUnread -> {
-            StatusDot(color = colors.statusDone, size = 8.dp, glow = false)
+            StatusDot(color = colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
         }
 
         else -> {
             Text(
                 text = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp),
+                style = style.typography.bodySmall,
                 color = colors.inkMuted,
                 maxLines = 1,
             )

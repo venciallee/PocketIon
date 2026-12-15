@@ -1,82 +1,74 @@
 package dev.antigravity.android.ui.home
 
-import androidx.compose.foundation.BorderStroke
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetGroupCard
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonConfirmDialog
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
 import dev.antigravity.android.core.ui.components.StatusDot
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.AppLocalizationFormatter
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DisplayGroupBy
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 
 /**
- * UE03_CONTEXT_MENU_PIN (`and-context-menu.png`): Material 3 Modal Bottom Sheet over
- * dimmed Sidebar Drawer with compact conversation preview card and Antigravity Browser-aligned
- * context actions (`Rename`, `Pin This Conversation`, `Pin Entire Project`, `Mark Unread`,
- * `Copy >`, contextual `Stop`, `Archive` / `Unarchive`, and confirmed `Delete`).
+ * Board 030 (`v2-and-context-menu.png`): Android 16 Material 3 Expressive Conversation Context
+ * bottom sheet over dimmed Sidebar Drawer with title-only `24sp` header and segmented `56dp`
+ * action rows (`40×40 r12` lead icon boxes, `2dp` vertical gap, zero dividers).
  */
 @Composable
 fun ConversationContextSheetScreen(
@@ -85,10 +77,11 @@ fun ConversationContextSheetScreen(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
-    val colorScheme = MaterialTheme.colorScheme
-    val lang = LocalAppLanguage.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
 
@@ -115,18 +108,6 @@ fun ConversationContextSheetScreen(
     }
 
     val title = targetSummary?.let { coordinator.displayTitleForSummary(it) } ?: "Fix flaky TestSettlementBatch"
-    val metadataLine = if (targetSummary != null) {
-        val displayProject = AntigravityCloudDetector.displayProjectLabel(
-            rawSlug = targetSummary.projectSlug,
-            fallback = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
-        )
-        "$displayProject · ${targetSummary.modelLabel} · ${AppLocalizationFormatter.localizeRelativeTime(targetSummary.relativeTimeLabel, lang)}"
-    } else {
-        "ledger-svc · Gemini 4 Neon · ${AppLocalizationFormatter.localizeRelativeTime("8m", lang)}"
-    }
-    val previewExcerpt = targetSummary?.lastMessagePreview?.takeIf { it.isNotBlank() }
-        ?: "The flake comes from a shared fake clock across parallel subtests. I wrote a plan to isolate it per test."
-
     val isPinned = targetSummary?.isPinned == true
     val isUnread = targetSummary?.isUnread == true
     val isArchived = targetSummary?.isArchived == true
@@ -141,27 +122,217 @@ fun ConversationContextSheetScreen(
             ?.let { AntigravityCloudDetector.stripProjectScopePrefix(it) }
             ?.takeIf { it.isNotBlank() }
 
-    val statusDotColor = when (targetSummary?.status) {
-        CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> colors.statusWaiting
-        CortexStepStatus.IN_PROGRESS, CortexStepStatus.PENDING -> colors.statusRunning
-        CortexStepStatus.ERROR -> colors.statusError
-        else -> colors.statusDone
-    }
-
     var isCopyExpanded by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember(title) { mutableStateOf(title) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
-    val scrimColor = if (colors.isDark) Color.Black.copy(alpha = 0.56f) else Color.Black.copy(alpha = 0.34f)
+    val pinLabel = when {
+        showProjectPinSplit && isPinned -> tr("Unpin This Conversation", "取消置顶此会话")
+        showProjectPinSplit -> tr("Pin This Conversation", "置顶此会话")
+        isPinned -> tr("Unpin", "取消置顶")
+        else -> tr("Pin", "置顶")
+    }
+    val pinProjectLabel = if (isProjectPinned) {
+        tr("Unpin Project", "取消置顶项目")
+    } else {
+        tr("Pin Entire Project", "置顶整个项目")
+    }
+    val renameLabel = tr("Rename", "重命名")
+    val unreadLabel = if (isUnread) tr("Mark as read", "标为已读") else tr("Mark as unread", "标为未读")
+    val exportLabel = tr("Export summary", "导出摘要")
+    val copyLabel = tr("Copy", "复制")
+    val copyNameLabel = tr("Conversation Name", "会话名称")
+    val copyIdLabel = tr("Conversation ID", "会话 ID")
+    val copyProjectLabel = tr("Project Name", "项目名称")
+    val stopLabel = tr("Stop", "停止")
+    val archiveLabel = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档")
+    val deleteLabel = tr("Delete", "删除")
+    val shareChooserTitle = tr("Export conversation summary", "导出会话摘要")
+
+    val rows = buildList {
+        add(
+            ContextMenuActionItem(
+                key = "pin",
+                label = pinLabel,
+                testTag = "action-pin",
+                icon = Icons.Rounded.PushPin,
+                onClick = {
+                    coordinator.toggleConversationPinned(targetCascadeId)
+                    onDismiss()
+                },
+            ),
+        )
+        if (showProjectPinSplit && resolvedProject != null) {
+            add(
+                ContextMenuActionItem(
+                    key = "pin-project",
+                    label = pinProjectLabel,
+                    testTag = "action-pin-project",
+                    icon = Icons.Rounded.PushPin,
+                    onClick = {
+                        coordinator.toggleProjectPinned(resolvedProject.id)
+                        onDismiss()
+                    },
+                ),
+            )
+        }
+        add(
+            ContextMenuActionItem(
+                key = "rename",
+                label = renameLabel,
+                testTag = "action-rename",
+                icon = Icons.Rounded.Edit,
+                onClick = {
+                    renameDraft = title
+                    showRenameDialog = true
+                },
+            ),
+        )
+        add(
+            ContextMenuActionItem(
+                key = "unread",
+                label = unreadLabel,
+                testTag = "action-unread",
+                usesUnreadDot = true,
+                onClick = {
+                    coordinator.toggleConversationUnread(targetCascadeId)
+                    onDismiss()
+                },
+            ),
+        )
+        add(
+            ContextMenuActionItem(
+                key = "export-summary",
+                label = exportLabel,
+                testTag = "action-export-summary",
+                icon = Icons.Rounded.ArrowUpward,
+                onClick = {
+                    val loadedSteps = coordinator.chatState.value.stepsByCascadeId[targetCascadeId].orEmpty()
+                    val markdown = buildConversationSummaryMarkdown(
+                        title = title,
+                        cascadeId = targetCascadeId,
+                        summary = targetSummary,
+                        steps = loadedSteps,
+                    )
+                    shareConversationSummary(
+                        context = context,
+                        title = title,
+                        chooserTitle = shareChooserTitle,
+                        markdown = markdown,
+                    )
+                    onDismiss()
+                },
+            ),
+        )
+        add(
+            ContextMenuActionItem(
+                key = "copy",
+                label = copyLabel,
+                testTag = "action-copy",
+                icon = Icons.Rounded.ContentCopy,
+                trailingIcon = if (isCopyExpanded) {
+                    Icons.Rounded.KeyboardArrowDown
+                } else {
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                },
+                onClick = { isCopyExpanded = !isCopyExpanded },
+            ),
+        )
+        if (isCopyExpanded) {
+            add(
+                ContextMenuActionItem(
+                    key = "copy-name",
+                    label = copyNameLabel,
+                    testTag = "action-copy-name",
+                    icon = Icons.Rounded.Title,
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(title))
+                        onDismiss()
+                    },
+                ),
+            )
+            add(
+                ContextMenuActionItem(
+                    key = "copy-id",
+                    label = copyIdLabel,
+                    testTag = "action-copy-id",
+                    icon = Icons.Rounded.Tag,
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(targetCascadeId))
+                        onDismiss()
+                    },
+                ),
+            )
+            if (!copyableProjectName.isNullOrBlank()) {
+                add(
+                    ContextMenuActionItem(
+                        key = "copy-project",
+                        label = copyProjectLabel,
+                        testTag = "action-copy-project",
+                        icon = Icons.Rounded.Folder,
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(copyableProjectName))
+                            onDismiss()
+                        },
+                    ),
+                )
+            }
+        }
+        if (isActive) {
+            add(
+                ContextMenuActionItem(
+                    key = "stop",
+                    label = stopLabel,
+                    testTag = "action-stop",
+                    icon = Icons.Rounded.StopCircle,
+                    slot = PocketIonAccentSlot.AMBER,
+                    onClick = {
+                        coordinator.stopConversation(targetCascadeId)
+                        onDismiss()
+                    },
+                ),
+            )
+        }
+        add(
+            ContextMenuActionItem(
+                key = "archive",
+                label = archiveLabel,
+                testTag = "action-archive",
+                icon = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                onClick = {
+                    coordinator.setConversationArchived(targetCascadeId, isArchived = !isArchived)
+                    onDismiss()
+                },
+            ),
+        )
+        add(
+            ContextMenuActionItem(
+                key = "delete",
+                label = deleteLabel,
+                testTag = "action-delete",
+                icon = Icons.Rounded.DeleteOutline,
+                slot = PocketIonAccentSlot.CORAL,
+                isDestructive = true,
+                onClick = { showDeleteConfirmDialog = true },
+            ),
+        )
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
-        AntigravityMaterialSheetContainer(
+        PocketIonModalSheet(
+            title = title,
             onDismiss = onDismiss,
+            showCloseButton = false,
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.canvasObsidian),
             sheetModifier = Modifier.testTag("context-menu-sheet"),
+            contentPadding = PaddingValues(
+                start = spacing.s16,
+                end = spacing.s16,
+                bottom = spacing.s24,
+            ),
             backdrop = {
                 AgentsSidebarDrawerOverlay(
                     coordinator = coordinator,
@@ -181,423 +352,209 @@ fun ConversationContextSheetScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp),
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
             ) {
-                // Compact M3 tonal preview card (`and-context-menu.png`)
-                AntigravityMaterialSheetGroupCard(
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .testTag("context-preview-card"),
-                    cornerRadius = 18.dp,
-                    containerColor = colorScheme.surfaceContainerHigh,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            StatusDot(
-                                color = statusDotColor,
-                                size = 8.dp,
-                                glow = false,
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 15.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = metadataLine,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = previewExcerpt,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                            ),
-                            color = colors.inkLabel,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                PocketIonSegmentedGroup {
+                    rows.forEachIndexed { index, item ->
+                        val segmentPosition = PocketIonSegmentedPosition.forIndex(index, rows.size)
+                        PocketIonListRow(
+                            title = item.label,
+                            rhythm = PocketIonRowRhythm.ANDROID_M3,
+                            segmentPosition = segmentPosition,
+                            isDestructive = item.isDestructive,
+                            onClick = item.onClick,
+                            modifier = Modifier.testTag(item.testTag),
+                            leadingContent = {
+                                if (item.usesUnreadDot) {
+                                    PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                                        StatusDot(
+                                            color = colors.slotIonBlue,
+                                            size = style.metrics.statusDotSize,
+                                            glow = false,
+                                        )
+                                    }
+                                } else if (item.icon != null) {
+                                    PocketIonLeadingIconBox(
+                                        icon = item.icon,
+                                        slot = item.slot,
+                                        iconTint = if (item.slot == PocketIonAccentSlot.NEUTRAL) {
+                                            colors.inkReading
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                }
+                            },
+                            trailingContent = item.trailingIcon?.let { trailing ->
+                                {
+                                    Icon(
+                                        imageVector = trailing,
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.toolbar),
+                                    )
+                                }
+                            },
                         )
                     }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    ContextSheetActionRow(
-                        icon = Icons.Rounded.Edit,
-                        label = tr("Rename", "重命名"),
-                        onClick = {
-                            renameDraft = title
-                            showRenameDialog = true
-                        },
-                        modifier = Modifier.testTag("action-rename"),
-                    )
-
-                    ContextSheetActionRow(
-                        icon = Icons.Rounded.PushPin,
-                        label = when {
-                            showProjectPinSplit && isPinned -> tr("Unpin This Conversation", "取消置顶此会话")
-                            showProjectPinSplit -> tr("Pin This Conversation", "置顶此会话")
-                            isPinned -> tr("Unpin", "取消置顶")
-                            else -> tr("Pin", "置顶")
-                        },
-                        onClick = {
-                            coordinator.toggleConversationPinned(targetCascadeId)
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("action-pin"),
-                    )
-
-                    if (showProjectPinSplit && resolvedProject != null) {
-                        ContextSheetActionRow(
-                            icon = Icons.Rounded.PushPin,
-                            label = if (isProjectPinned) {
-                                tr("Unpin Project", "取消置顶项目")
-                            } else {
-                                tr("Pin Entire Project", "置顶整个项目")
-                            },
-                            onClick = {
-                                coordinator.toggleProjectPinned(resolvedProject.id)
-                                onDismiss()
-                            },
-                            modifier = Modifier.testTag("action-pin-project"),
-                        )
-                    }
-
-                    ContextSheetActionRow(
-                        icon = Icons.Rounded.RadioButtonChecked,
-                        label = if (isUnread) tr("Mark Read", "标为已读") else tr("Mark Unread", "标为未读"),
-                        onClick = {
-                            coordinator.toggleConversationUnread(targetCascadeId)
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("action-unread"),
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                        color = colors.subtleDivider,
-                    )
-
-                    ContextSheetActionRow(
-                        icon = Icons.Rounded.ContentCopy,
-                        label = tr("Copy", "复制"),
-                        trailingIcon = if (isCopyExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.ChevronRight,
-                        onClick = { isCopyExpanded = !isCopyExpanded },
-                        modifier = Modifier.testTag("action-copy"),
-                    )
-
-                    if (isCopyExpanded) {
-                        ContextSheetSubActionRow(
-                            icon = Icons.Rounded.Title,
-                            label = tr("Conversation Name", "会话名称"),
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(title))
-                                onDismiss()
-                            },
-                            modifier = Modifier.testTag("action-copy-name"),
-                        )
-                        ContextSheetSubActionRow(
-                            icon = Icons.Rounded.Tag,
-                            label = tr("Conversation ID", "会话 ID"),
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(targetCascadeId))
-                                onDismiss()
-                            },
-                            modifier = Modifier.testTag("action-copy-id"),
-                        )
-                        if (!copyableProjectName.isNullOrBlank()) {
-                            ContextSheetSubActionRow(
-                                icon = Icons.Rounded.Folder,
-                                label = tr("Project Name", "项目名称"),
-                                onClick = {
-                                    clipboardManager.setText(AnnotatedString(copyableProjectName))
-                                    onDismiss()
-                                },
-                                modifier = Modifier.testTag("action-copy-project"),
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                        color = colors.subtleDivider,
-                    )
-
-                    if (isActive) {
-                        ContextSheetActionRow(
-                            icon = Icons.Rounded.StopCircle,
-                            label = tr("Stop", "停止"),
-                            onClick = {
-                                coordinator.stopConversation(targetCascadeId)
-                                onDismiss()
-                            },
-                            modifier = Modifier.testTag("action-stop"),
-                        )
-                    }
-
-                    ContextSheetActionRow(
-                        icon = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                        label = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档"),
-                        onClick = {
-                            coordinator.setConversationArchived(targetCascadeId, isArchived = !isArchived)
-                            onDismiss()
-                        },
-                        modifier = Modifier.testTag("action-archive"),
-                    )
-
-                    ContextSheetActionRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = tr("Delete", "删除"),
-                        tint = colors.statusError,
-                        onClick = { showDeleteConfirmDialog = true },
-                        modifier = Modifier.testTag("action-delete"),
-                    )
                 }
             }
         }
 
         if (showRenameDialog) {
             val trimmedDraft = renameDraft.trim()
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(scrimColor)
-                    .clickable(onClick = { showRenameDialog = false })
-                    .padding(horizontal = 24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = false, onClick = {})
-                        .testTag("rename-conversation-dialog"),
-                    shape = RoundedCornerShape(28.dp),
-                    color = colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    tonalElevation = 6.dp,
-                ) {
-                    Column(
+            PocketIonModalDialog(
+                title = tr("Rename conversation", "重命名会话"),
+                onDismiss = { showRenameDialog = false },
+                dialogTestTag = "rename-conversation-dialog",
+                actions = {
+                    PocketIonTextActionButton(
+                        text = tr("Cancel", "取消"),
+                        onClick = { showRenameDialog = false },
+                        modifier = Modifier.testTag("rename-dialog-cancel"),
+                    )
+                    PocketIonPrimaryButton(
+                        text = tr("Save", "保存"),
+                        enabled = trimmedDraft.isNotEmpty(),
+                        onClick = {
+                            coordinator.renameConversation(targetCascadeId, trimmedDraft)
+                            showRenameDialog = false
+                            onDismiss()
+                        },
+                        size = PocketIonButtonSize.SMALL_40,
+                        modifier = Modifier.testTag("rename-dialog-save"),
+                    )
+                },
+                body = {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = tr("Conversation name", "会话名称"),
+                                style = style.typography.bodyLarge,
+                                color = colors.inkMuted,
+                            )
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Text(
-                            text = tr("Rename Conversation", "重命名会话"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colorScheme.onSurface,
-                        )
-                        OutlinedTextField(
-                            value = renameDraft,
-                            onValueChange = { renameDraft = it },
-                            singleLine = true,
-                            placeholder = { Text(tr("Conversation name", "会话名称"), color = colors.inkMuted) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("rename-dialog-input"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = colors.surfaceInput,
-                                unfocusedContainerColor = colors.surfaceInput,
-                                focusedBorderColor = colors.accentPeriwinkle,
-                                unfocusedBorderColor = colors.cardBorder,
-                                focusedTextColor = colorScheme.onSurface,
-                                unfocusedTextColor = colorScheme.onSurface,
-                            ),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                onClick = { showRenameDialog = false },
-                                modifier = Modifier.testTag("rename-dialog-cancel"),
-                            ) {
-                                Text(tr("Cancel", "取消"), color = colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(
-                                enabled = trimmedDraft.isNotEmpty(),
-                                onClick = {
-                                    coordinator.renameConversation(targetCascadeId, trimmedDraft)
-                                    showRenameDialog = false
-                                    onDismiss()
-                                },
-                                modifier = Modifier.testTag("rename-dialog-save"),
-                            ) {
-                                Text(tr("Save", "保存"), color = colors.accentPeriwinkle)
-                            }
-                        }
-                    }
-                }
-            }
+                            .testTag("rename-dialog-input"),
+                        shape = RoundedCornerShape(style.radii.md12),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.surfaceSheetContainer,
+                            unfocusedContainerColor = colors.surfaceSheetContainer,
+                            focusedBorderColor = colors.slotIonBlue,
+                            unfocusedBorderColor = colors.cardBorder,
+                            focusedTextColor = colors.inkReading,
+                            unfocusedTextColor = colors.inkReading,
+                            cursorColor = colors.slotIonBlue,
+                        ),
+                    )
+                },
+            )
         }
 
         if (showDeleteConfirmDialog) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(scrimColor)
-                    .clickable(onClick = { showDeleteConfirmDialog = false })
-                    .padding(horizontal = 24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = false, onClick = {})
-                        .testTag("delete-conversation-dialog"),
-                    shape = RoundedCornerShape(28.dp),
-                    color = colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    tonalElevation = 6.dp,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = tr("Delete Conversation?", "删除此会话？"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colorScheme.onSurface,
-                        )
-                        Text(
-                            text = tr(
-                                "\"$title\" will be permanently deleted.",
-                                "“$title”将被永久删除，无法恢复。",
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colorScheme.onSurfaceVariant,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                onClick = { showDeleteConfirmDialog = false },
-                                modifier = Modifier.testTag("delete-dialog-cancel"),
-                            ) {
-                                Text(tr("Cancel", "取消"), color = colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(
-                                onClick = {
-                                    showDeleteConfirmDialog = false
-                                    coordinator.deleteConversation(targetCascadeId)
-                                    onDismiss()
-                                },
-                                modifier = Modifier.testTag("delete-dialog-confirm"),
-                            ) {
-                                Text(tr("Delete", "删除"), color = colors.statusError)
-                            }
-                        }
-                    }
-                }
-            }
+            PocketIonConfirmDialog(
+                title = tr("Delete conversation?", "删除此会话？"),
+                message = tr(
+                    "\"$title\" will be permanently deleted.",
+                    "“$title”将被永久删除，无法恢复。",
+                ),
+                confirmText = tr("Delete", "删除"),
+                onConfirm = {
+                    showDeleteConfirmDialog = false
+                    coordinator.deleteConversation(targetCascadeId)
+                    onDismiss()
+                },
+                onDismiss = { showDeleteConfirmDialog = false },
+                icon = Icons.Rounded.DeleteOutline,
+                isDestructive = true,
+                dialogTestTag = "delete-conversation-dialog",
+                cancelTestTag = "delete-dialog-cancel",
+                confirmTestTag = "delete-dialog-confirm",
+            )
         }
     }
 }
 
-@Composable
-private fun ContextSheetActionRow(
-    icon: ImageVector,
-    label: String,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    trailingIcon: ImageVector? = null,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ListItem(
-        headlineContent = {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingContent = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(21.dp),
-            )
-        },
-        trailingContent = trailingIcon?.let { trailing ->
-            {
-                Icon(
-                    imageVector = trailing,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
-    )
-}
+private data class ContextMenuActionItem(
+    val key: String,
+    val label: String,
+    val testTag: String,
+    val icon: ImageVector? = null,
+    val usesUnreadDot: Boolean = false,
+    val slot: PocketIonAccentSlot = PocketIonAccentSlot.NEUTRAL,
+    val isDestructive: Boolean = false,
+    val trailingIcon: ImageVector? = null,
+    val onClick: () -> Unit,
+)
 
-@Composable
-private fun ContextSheetSubActionRow(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun buildConversationSummaryMarkdown(
+    title: String,
+    cascadeId: String,
+    summary: CascadeSummary?,
+    steps: List<CascadeStep>,
+): String = buildString {
+    appendLine("# $title")
+    appendLine()
+    if (summary != null) {
+        val projectLabel = AntigravityCloudDetector.displayProjectLabel(
+            rawSlug = summary.projectSlug,
+            fallback = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME,
+        )
+        appendLine("- Project: $projectLabel")
+        if (summary.modelLabel.isNotBlank()) {
+            appendLine("- Model: ${summary.modelLabel}")
+        }
+        appendLine("- Status: ${summary.status.name}")
+    }
+    appendLine("- Conversation ID: `$cascadeId`")
+    if (steps.isNotEmpty()) {
+        appendLine()
+        appendLine("## Transcript")
+        steps.takeLast(24).forEach { step ->
+            val userText = step.userInput?.trim().orEmpty()
+            val plannerText = step.plannerResponse?.response?.trim().orEmpty()
+            val commandText = step.runCommand?.commandLine?.trim().orEmpty()
+            when {
+                userText.isNotEmpty() -> {
+                    appendLine()
+                    appendLine("**User:** $userText")
+                }
+                plannerText.isNotEmpty() -> {
+                    appendLine()
+                    appendLine("**Agent:** $plannerText")
+                }
+                commandText.isNotEmpty() -> {
+                    appendLine()
+                    appendLine("- Command: `$commandText`")
+                }
+            }
+        }
+    } else if (!summary?.lastMessagePreview.isNullOrBlank()) {
+        appendLine()
+        appendLine(summary?.lastMessagePreview.orEmpty())
+    }
+}.trim()
+
+private fun shareConversationSummary(
+    context: Context,
+    title: String,
+    chooserTitle: String,
+    markdown: String,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)
-            .clickable(onClick = onClick)
-            .padding(start = 52.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
-            color = colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    runCatching {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, markdown)
+        }
+        val chooser = Intent.createChooser(sendIntent, chooserTitle).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 }

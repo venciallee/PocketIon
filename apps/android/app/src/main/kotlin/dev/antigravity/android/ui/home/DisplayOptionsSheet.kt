@@ -1,62 +1,43 @@
 package dev.antigravity.android.ui.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.DisplayGroupBy
-import dev.antigravity.shared.model.localizedTitle
 
 /**
- * UE02_DISPLAY_OPTIONS (`and-display-options.png`): Material 3 Modal Bottom Sheet over
- * dimmed Sidebar Drawer backdrop with inline floating sort menu, switches, and Mark all as read.
+ * Board 029 (`v2-and-display-options.png`): Android 16 Material 3 Expressive Display Options
+ * modal bottom sheet over dimmed Sidebar Drawer backdrop, featuring `Group by` and `Sort by`
+ * M3 segmented pill controls (`PocketIonSegmentedControl`) and segmented switch cards with
+ * Emerald active tracks (`switchActiveTrack`).
  */
 @Composable
 fun DisplayOptionsOverlayScreen(
@@ -65,24 +46,25 @@ fun DisplayOptionsOverlayScreen(
     modifier: Modifier = Modifier,
     initialSortMenuExpanded: Boolean = false,
 ) {
-    val colors = MaterialTheme.antigravityColors
-    var sortMenuExpanded by remember(initialSortMenuExpanded) {
-        mutableStateOf(initialSortMenuExpanded)
-    }
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
 
-    AntigravityMaterialSheetContainer(
-        onDismiss = {
-            if (sortMenuExpanded) {
-                sortMenuExpanded = false
-            } else {
-                onDismiss()
-            }
-        },
+    PocketIonModalSheet(
+        title = tr("Display options", "显示选项"),
+        onDismiss = onDismiss,
+        trailingActionText = tr("Done", "完成"),
+        onTrailingActionClick = onDismiss,
+        showCloseButton = false,
         modifier = modifier.background(colors.canvasObsidian),
         sheetModifier = Modifier.testTag("display-options-sheet"),
         scrimTestTag = "display-options-scrim",
+        contentPadding = PaddingValues(
+            start = spacing.s16,
+            end = spacing.s16,
+            bottom = spacing.s24,
+        ),
         backdrop = {
-            // Dimmed Sidebar Drawer backdrop matching `and-display-options.png`
             AgentsSidebarDrawerOverlay(
                 coordinator = coordinator,
                 onDismiss = {},
@@ -98,366 +80,227 @@ fun DisplayOptionsOverlayScreen(
             )
         },
     ) {
-        DisplayOptionsSheetContent(
+        DisplayOptionsSheetBody(
             coordinator = coordinator,
             onDismiss = onDismiss,
-            sortMenuExpanded = sortMenuExpanded,
-            onSortMenuExpandedChange = { sortMenuExpanded = it },
-            defaultAutoPinChecked = initialSortMenuExpanded,
+        )
+    }
+}
+
+/**
+ * Backward-compatible sheet content entry point used by both [DisplayOptionsOverlayScreen]
+ * and embedded drawer modal sheets in [AntigravityAppRoot].
+ */
+@Composable
+fun DisplayOptionsSheetContent(
+    coordinator: AntigravityCoreCoordinator,
+    onDismiss: () -> Unit,
+    sortMenuExpanded: Boolean = false,
+    onSortMenuExpandedChange: (Boolean) -> Unit = {},
+    defaultAutoPinChecked: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val spacing = style.spacing
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = spacing.s16,
+                end = spacing.s16,
+                bottom = spacing.s24,
+            ),
+        verticalArrangement = Arrangement.spacedBy(spacing.s16),
+    ) {
+        PocketIonSheetHeader(
+            title = tr("Display options", "显示选项"),
+            trailingActionText = tr("Done", "完成"),
+            onTrailingActionClick = onDismiss,
+            showCloseButton = false,
+            onClose = onDismiss,
+        )
+        DisplayOptionsSheetBody(
+            coordinator = coordinator,
+            onDismiss = onDismiss,
         )
     }
 }
 
 @Composable
-fun DisplayOptionsSheetContent(
+private fun DisplayOptionsSheetBody(
     coordinator: AntigravityCoreCoordinator,
     onDismiss: () -> Unit,
-    sortMenuExpanded: Boolean,
-    onSortMenuExpandedChange: (Boolean) -> Unit,
-    defaultAutoPinChecked: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
-    val colorScheme = MaterialTheme.colorScheme
-    val lang = LocalAppLanguage.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val workspaceState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
     val options = workspaceState.displayOptions
     val unreadCount = remember(syncState.summaries) {
         syncState.summaries.count { it.isUnread }
     }
-    val autoPinEnabled = options.autoPinOnMessage
 
-    Box(modifier = modifier.fillMaxWidth()) {
+    val labelProject = tr("Project", "项目")
+    val labelHost = tr("Host", "主机")
+    val labelNone = tr("None", "不分组")
+    val labelUpdated = tr("Updated", "最近更新")
+    val labelCreated = tr("Created", "创建时间")
+    val labelTitle = tr("Title", "标题")
+
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = colors.monochromeCtaForeground,
+        checkedTrackColor = colors.switchActiveTrack,
+        checkedBorderColor = colors.switchActiveTrack,
+        uncheckedThumbColor = colors.inkSecondary,
+        uncheckedTrackColor = colors.surfaceWell,
+        uncheckedBorderColor = colors.cardBorder,
+    )
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(spacing.s16),
+    ) {
+        // Section 1: Group by (`Project` | `Host` | `None`)
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 24.dp),
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
-            // Header: Display options (left) + Reset (right)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 24.dp, end = 14.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = tr("Display options", "显示选项"),
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                    color = colors.inkReading,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = {
-                        onSortMenuExpandedChange(false)
-                        coordinator.workspaceStore.resetDisplayOptions()
-                    },
-                    modifier = Modifier.testTag("sheet-reset-btn"),
-                ) {
-                    Text(
-                        text = tr("Reset", "重置"),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.accentPeriwinkle,
-                    )
-                }
-            }
-
-            // Group by
-            DisplayOptionFlatRow(
-                label = tr("Group by", "分组方式"),
-                value = options.groupBy.localizedTitle(lang),
-                trailingIcon = Icons.Rounded.KeyboardArrowDown,
-                onClick = {
-                    onSortMenuExpandedChange(false)
-                    val values = DisplayGroupBy.entries
-                    val next = values[(values.indexOf(options.groupBy) + 1) % values.size]
+            Text(
+                text = tr("Group by", "分组方式"),
+                style = style.typography.titleSmall,
+                color = colors.inkSecondary,
+                modifier = Modifier.padding(horizontal = spacing.s4),
+            )
+            PocketIonSegmentedControl(
+                options = listOf(
+                    DisplayGroupBy.PROJECT,
+                    DisplayGroupBy.HOST,
+                    DisplayGroupBy.NONE,
+                ),
+                selectedOption = options.groupBy,
+                labelFor = { groupBy ->
+                    when (groupBy) {
+                        DisplayGroupBy.PROJECT -> labelProject
+                        DisplayGroupBy.HOST -> labelHost
+                        DisplayGroupBy.NONE -> labelNone
+                    }
+                },
+                onSelect = { next ->
                     coordinator.workspaceStore.updateDisplayOptions { it.copy(groupBy = next) }
                 },
                 modifier = Modifier.testTag("option-group-by"),
             )
+        }
 
-            // Sort conversations (highlighted when dropdown menu is open)
-            DisplayOptionFlatRow(
-                label = tr("Sort conversations", "会话排序"),
-                value = when (options.sortBy) {
-                    ConversationSortField.LAST_UPDATED -> tr("Last updated", "最近更新")
-                    ConversationSortField.DATE_CREATED -> tr("Date created", "创建时间")
-                    ConversationSortField.TITLE -> tr("Title", "标题")
+        // Section 2: Sort by (`Updated` | `Created` | `Title`)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+        ) {
+            Text(
+                text = tr("Sort by", "排序方式"),
+                style = style.typography.titleSmall,
+                color = colors.inkSecondary,
+                modifier = Modifier.padding(horizontal = spacing.s4),
+            )
+            PocketIonSegmentedControl(
+                options = listOf(
+                    ConversationSortField.LAST_UPDATED,
+                    ConversationSortField.DATE_CREATED,
+                    ConversationSortField.TITLE,
+                ),
+                selectedOption = options.sortBy,
+                labelFor = { sortField ->
+                    when (sortField) {
+                        ConversationSortField.LAST_UPDATED -> labelUpdated
+                        ConversationSortField.DATE_CREATED -> labelCreated
+                        ConversationSortField.TITLE -> labelTitle
+                    }
                 },
-                trailingIcon = if (sortMenuExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                highlighted = sortMenuExpanded,
-                onClick = { onSortMenuExpandedChange(!sortMenuExpanded) },
+                onSelect = { next ->
+                    coordinator.workspaceStore.updateDisplayOptions { it.copy(sortBy = next) }
+                },
                 modifier = Modifier.testTag("option-sort-by"),
             )
+        }
 
-            // Sort projects
-            val localizedProjectsOrder = when (options.sortProjectsOrder) {
-                "Custom Order" -> tr("Custom Order", "自定义顺序")
-                "Alphabetical" -> tr("Alphabetical", "按字母排序")
-                else -> options.sortProjectsOrder
-            }
-            DisplayOptionFlatRow(
-                label = tr("Sort projects", "项目排序"),
-                value = if (sortMenuExpanded) "" else localizedProjectsOrder,
-                trailingIcon = if (sortMenuExpanded) null else Icons.Rounded.KeyboardArrowDown,
+        // Section 3: Segmented 2-row M3 Expressive toggle stack (`2dp` gap, `20dp/4dp` corners)
+        PocketIonSegmentedGroup {
+            PocketIonListRow(
+                title = tr("Auto pin", "自动置顶"),
+                subtitle = tr("Pin a conversation when you message it", "发送消息后自动置顶该会话"),
+                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                segmentPosition = PocketIonSegmentedPosition.TOP,
                 onClick = {
-                    onSortMenuExpandedChange(false)
-                    val next = if (options.sortProjectsOrder == "Custom Order") "Alphabetical" else "Custom Order"
-                    coordinator.workspaceStore.updateDisplayOptions { it.copy(sortProjectsOrder = next) }
+                    coordinator.workspaceStore.updateDisplayOptions {
+                        it.copy(autoPinOnMessage = !it.autoPinOnMessage)
+                    }
                 },
-                modifier = Modifier.testTag("option-sort-projects"),
+                trailingContent = {
+                    Switch(
+                        checked = options.autoPinOnMessage,
+                        onCheckedChange = { checked ->
+                            coordinator.workspaceStore.updateDisplayOptions {
+                                it.copy(autoPinOnMessage = checked)
+                            }
+                        },
+                        modifier = Modifier.testTag("switch-auto-pin"),
+                        colors = switchColors,
+                    )
+                },
             )
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 24.dp),
-                color = colors.subtleDivider,
-            )
-
-            // Filter
-            val localizedFilterScope = when (options.filterScopeLabel) {
-                "All conversations" -> tr("All conversations", "全部会话")
-                "Only Unread" -> tr("Only Unread", "仅未读")
-                "Only Automations" -> tr("Only Automations", "仅自动化")
-                else -> options.filterScopeLabel
-            }
-            DisplayOptionFlatRow(
-                label = tr("Filter", "筛选"),
-                value = if (sortMenuExpanded) "" else localizedFilterScope,
-                trailingIcon = if (sortMenuExpanded) null else Icons.Rounded.ChevronRight,
+            PocketIonListRow(
+                title = tr("Show archived", "仅看已归档"),
+                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                 onClick = {
-                    val next = when (options.filterScopeLabel) {
-                        "All conversations" -> "Only Unread"
-                        "Only Unread" -> "Only Automations"
-                        else -> "All conversations"
+                    coordinator.workspaceStore.updateDisplayOptions {
+                        it.copy(archivedOnly = !it.archivedOnly)
                     }
-                    coordinator.workspaceStore.updateDisplayOptions { it.copy(filterScopeLabel = next) }
                 },
-                modifier = Modifier.testTag("option-filter"),
-            )
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                color = colors.subtleDivider,
-            )
-
-            // Auto pin toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        coordinator.workspaceStore.updateDisplayOptions {
-                            it.copy(autoPinOnMessage = !it.autoPinOnMessage)
-                        }
-                    }
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = tr("Auto pin", "自动置顶"),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                        color = colors.inkReading,
+                trailingContent = {
+                    Switch(
+                        checked = options.archivedOnly,
+                        onCheckedChange = { checked ->
+                            coordinator.workspaceStore.updateDisplayOptions {
+                                it.copy(archivedOnly = checked)
+                            }
+                        },
+                        modifier = Modifier.testTag("switch-archived-only"),
+                        colors = switchColors,
                     )
-                    Text(
-                        text = tr("Pin a conversation when you message it", "发送消息后自动置顶该会话"),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = colors.inkSecondary,
-                    )
-                }
-                Switch(
-                    checked = autoPinEnabled,
-                    onCheckedChange = { checked ->
-                        coordinator.workspaceStore.updateDisplayOptions { it.copy(autoPinOnMessage = checked) }
-                    },
-                    modifier = Modifier.testTag("switch-auto-pin"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.inkOnPrimaryCta,
-                        checkedTrackColor = colors.accentPeriwinkle,
-                        uncheckedThumbColor = colors.inkSecondary,
-                        uncheckedTrackColor = colors.surfaceElevated,
-                        uncheckedBorderColor = colors.inkMuted,
-                    ),
-                )
-            }
+                },
+            )
+        }
 
-            // Archived only toggle
+        // Unread footer utility when unread conversations exist (preserves Mark all as read)
+        if (unreadCount > 0) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
-                        coordinator.workspaceStore.updateDisplayOptions {
-                            it.copy(archivedOnly = !it.archivedOnly)
-                        }
-                    }
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                    .padding(horizontal = spacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = tr("Archived only", "仅看已归档"),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                    color = colors.inkReading,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = options.archivedOnly,
-                    onCheckedChange = { checked ->
-                        coordinator.workspaceStore.updateDisplayOptions { it.copy(archivedOnly = checked) }
-                    },
-                    modifier = Modifier.testTag("switch-archived-only"),
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.inkOnPrimaryCta,
-                        checkedTrackColor = colors.accentPeriwinkle,
-                        uncheckedThumbColor = colors.inkSecondary,
-                        uncheckedTrackColor = colors.surfaceElevated,
-                        uncheckedBorderColor = colors.inkMuted,
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Footer: 3 unread (left) + tonal pill Mark all as read (right)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
             ) {
                 Text(
                     text = tr("$unreadCount unread", "$unreadCount 条未读"),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                     modifier = Modifier.weight(1f),
                 )
-                FilledTonalButton(
+                PocketIonSecondaryButton(
+                    text = tr("Mark all as read", "全部标为已读"),
                     onClick = {
                         coordinator.markAllConversationsRead()
+                        onDismiss()
                     },
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 42.dp)
-                        .testTag("btn-mark-all-read"),
-                ) {
-                    Text(
-                        text = tr("Mark all as read", "全部标为已读"),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    )
-                }
+                    size = PocketIonButtonSize.SMALL_40,
+                    modifier = Modifier.testTag("btn-mark-all-read"),
+                )
             }
-        }
-
-        // Anchored M3 Sort Dropdown Popup over `Sort projects` / `Filter` rows (`and-display-options.png`)
-        if (sortMenuExpanded) {
-            AntigravityMaterialElevatedPopupSurface(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 152.dp, end = 22.dp)
-                    .width(224.dp)
-                    .zIndex(10f)
-                    .testTag("sort-dropdown-menu"),
-                cornerRadius = 16.dp,
-                containerColor = colorScheme.surfaceContainerHighest,
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    listOf(
-                        ConversationSortField.LAST_UPDATED to tr("Last updated", "最近更新"),
-                        ConversationSortField.DATE_CREATED to tr("Date created", "创建时间"),
-                        ConversationSortField.TITLE to tr("Title", "标题"),
-                    ).forEach { (field, label) ->
-                        val selected = options.sortBy == field
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) colorScheme.secondaryContainer.copy(alpha = 0.72f) else Color.Transparent)
-                                .clickable {
-                                    coordinator.workspaceStore.updateDisplayOptions { it.copy(sortBy = field) }
-                                    onSortMenuExpandedChange(false)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
-                                .testTag("sort-option-${field.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 15.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                ),
-                                color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DisplayOptionFlatRow(
-    label: String,
-    value: String,
-    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector?,
-    highlighted: Boolean = false,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.antigravityColors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(if (highlighted) colors.surfacePopover else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 15.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-            color = colors.inkReading,
-            modifier = Modifier.weight(1f),
-        )
-        if (value.isNotEmpty()) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
-                color = colors.inkSecondary,
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-        }
-        if (trailingIcon != null) {
-            Icon(
-                imageVector = trailingIcon,
-                contentDescription = null,
-                tint = colors.inkSecondary,
-                modifier = Modifier.size(18.dp),
-            )
         }
     }
 }
