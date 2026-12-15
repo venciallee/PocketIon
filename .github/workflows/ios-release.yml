@@ -370,13 +370,14 @@ jobs:
           rm -rf "${HOME}/.appstoreconnect/private_keys" "${RUNNER_TEMP}/ExportOptions.plist"
 
   # GitHub's Releases page only lists tags/Release objects, so a TestFlight-only upload never shows up there.
-  # Publish one pre-release per uploaded build. Skipped when the E2E gate was bypassed (AGENTS.md Pre-Release
-  # Hard Gate) and for v* tags, whose GitHub Release release.yml already publishes.
+  # Publish one pre-release per uploaded build; builds cut with skip_e2e_gate=true are labelled
+  # "E2E not verified" at the top of the notes (AGENTS.md Pre-Release Hard Gate). Skipped for v* tags,
+  # whose GitHub Release release.yml already publishes.
   # Tag prefix `ios-` stays clear of this workflow's `v*` / `release-ios-v*` triggers.
   publish-github-prerelease:
     name: Publish GitHub Pre-Release for TestFlight Build
     needs: build-and-upload-testflight
-    if: inputs.skip_e2e_gate != true && !startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -388,6 +389,7 @@ jobs:
           VERSION_NAME: ${{ needs.build-and-upload-testflight.outputs.version_name }}
           BUILD_NUM: ${{ needs.build-and-upload-testflight.outputs.build_number }}
           TARGET_SHA: ${{ github.sha }}
+          SKIP_E2E_GATE: ${{ inputs.skip_e2e_gate || 'false' }}
         run: |
           set -euo pipefail
           TAG="ios-${VERSION_NAME}-build${BUILD_NUM}"
@@ -403,9 +405,15 @@ jobs:
             START_ARGS=(--notes-start-tag "${PREV_TAG}")
           fi
 
+          NOTES="TestFlight build ${VERSION_NAME} (${BUILD_NUM}). Full E2E gate passed on this commit."
+          if [ "${SKIP_E2E_GATE}" = "true" ]; then
+            NOTES="> [!WARNING]
+          > **E2E not verified** (\`skip_e2e_gate=true\`): this TestFlight build was cut without a green full E2E run on this commit."
+          fi
+
           gh release create "${TAG}" -R "${GITHUB_REPOSITORY}" \
             --target "${TARGET_SHA}" \
             --title "iOS ${VERSION_NAME} (${BUILD_NUM})" \
-            --generate-notes "${START_ARGS[@]}" \
+            --notes "${NOTES}" --generate-notes "${START_ARGS[@]}" \
             --prerelease
           echo "Published GitHub pre-release ${TAG} for TestFlight build ${VERSION_NAME} (${BUILD_NUM})."
