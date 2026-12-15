@@ -8391,15 +8391,23 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // Expand button appears for long commands and opens full detail bottom sheet
+            // Expand bar appears for long commands, expands inline (no blocking modal), and exposes wrap + copy pills
             composeRule.onNodeWithTag("btn-approval-expand-12").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-approval-copy-12").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-approval-wrap-12").assertDoesNotExist()
             composeRule.onNodeWithTag("btn-approval-expand-12").performClick()
-            composeRule.onNodeWithTag("approval-command-detail-sheet").assertIsDisplayed()
-            composeRule.onNodeWithTag("approval-command-sheet-scrim").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("approval-command-detail-sheet").assertDoesNotExist()
+            composeRule.onNodeWithTag("btn-approval-wrap-12").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-approval-wrap-12").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-approval-copy-12").performClick()
             composeRule.waitForIdle()
 
-            // Select "No", type alternative guidance, and submit
+            // Selecting "No" auto-collapses the expanded command box so the reject input fits comfortably
             composeRule.onNodeWithTag("btn-approval-option-deny-12").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("btn-approval-wrap-12").assertDoesNotExist()
             composeRule.onNodeWithTag("field-approval-reject-reason-12").performTextInput("Create a draft PR instead")
             composeRule.onNodeWithTag("btn-generic-gate-allow-12").performClick()
 

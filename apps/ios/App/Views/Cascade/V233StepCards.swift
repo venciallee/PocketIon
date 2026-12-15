@@ -340,6 +340,10 @@ public struct StepInlineApprovalCardView: View {
 
     @State private var selectedOption: ApprovalOptionKind = .allowOnce
     @State private var rejectReasonText: String = ""
+    @State private var isCommandExpanded: Bool = false
+    @State private var isCommandWrapped: Bool = true
+    @State private var didCopyCommand: Bool = false
+    @State private var copyFeedbackResetTask: Task<Void, Never>?
     @State private var isCommandDetailSheetPresented: Bool = false
     @FocusState private var isRejectReasonFocused: Bool
 
@@ -713,7 +717,11 @@ public struct StepInlineApprovalCardView: View {
         } else {
             let info = descriptor
             let optionRows = options(for: info)
-            let canExpandDetail = info.detail.count > 84 || info.detail.contains("\n")
+            let newlineCount = info.detail.reduce(into: 0) { count, ch in
+                if ch == "\n" { count += 1 }
+            }
+            let canExpandDetail = info.detail.count > 84 || newlineCount > 0
+            let canOpenFullScreenSheet = info.detail.count > 420 || newlineCount >= 12
             let isSubmitting = store.isSubmittingApproval(for: step)
             let failureMessage = store.approvalFailureMessage(for: step)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -731,14 +739,14 @@ public struct StepInlineApprovalCardView: View {
                     }
                 }
 
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
                     Image(systemName: info.icon)
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(info.iconTintIsWarning ? AntigravityTheme.statusWaiting : AntigravityTheme.inkSecondary)
-                        .frame(width: 26, height: 26)
+                        .foregroundStyle(info.iconTintIsWarning ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle)
+                        .frame(width: 34, height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(info.iconTintIsWarning ? AntigravityTheme.surfaceAmberTint : AntigravityTheme.surfaceSubtleBox)
+                            Capsule()
+                                .fill(info.iconTintIsWarning ? AntigravityTheme.surfaceAmberTint : AntigravityTheme.accentPeriwinkle.opacity(0.12))
                         )
                         .accessibilityHidden(true)
 
@@ -748,23 +756,6 @@ public struct StepInlineApprovalCardView: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 2)
-
-                    if canExpandDetail {
-                        Button {
-                            AntigravityHaptics.lightImpact()
-                            isCommandDetailSheetPresented = true
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .frame(width: 30, height: 30)
-                                .background(AntigravityTheme.surfaceSubtleBox, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92))
-                        .accessibilityLabel(lang.t("Expand full command", "展开完整命令"))
-                        .accessibilityIdentifier("btn-approval-expand-\(step.stepIndex)")
-                    }
                 }
 
                 if !isSubmitting, let failure = failureMessage, !failure.isEmpty {
@@ -812,14 +803,154 @@ public struct StepInlineApprovalCardView: View {
                     }
                 }
 
-                // Scrollable, selectable monospaced target/command box (never collapses in safeAreaInset)
-                ApprovalScrollableCodeBox(
-                    text: info.detail,
-                    lineSpacing: 2.5,
-                    horizontalPadding: 11,
-                    verticalPadding: 9,
-                    maxHeight: 104
+                // Inline-expandable, scrollable, selectable monospaced command/target box
+                VStack(spacing: 0) {
+                    ApprovalScrollableCodeBox(
+                        text: info.detail,
+                        lineSpacing: 2.5,
+                        horizontalPadding: 11,
+                        verticalPadding: 9,
+                        maxHeight: isCommandExpanded ? 260 : 108,
+                        wrapLines: isCommandExpanded ? isCommandWrapped : true,
+                        showsBottomFade: canExpandDetail && !isCommandExpanded,
+                        showsContainerChrome: false,
+                        onTapCollapsed: (canExpandDetail && !isCommandExpanded) ? {
+                            AntigravityHaptics.lightImpact()
+                            withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                                isCommandExpanded = true
+                            }
+                        } : nil
+                    )
+
+                    if canExpandDetail {
+                        Rectangle()
+                            .fill(AntigravityTheme.subtleDivider)
+                            .frame(height: 1)
+
+                        HStack(spacing: 6) {
+                            Button {
+                                AntigravityHaptics.lightImpact()
+                                withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                                    isCommandExpanded.toggle()
+                                    if !isCommandExpanded {
+                                        isCommandWrapped = true
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(
+                                        isCommandExpanded
+                                            ? lang.t("Collapse", "收起")
+                                            : lang.t("Expand command", "展开完整命令")
+                                    )
+                                    .font(.system(size: 12, weight: .semibold))
+                                    Image(systemName: isCommandExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                }
+                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                                .frame(minHeight: 38, alignment: .leading)
+                                .padding(.leading, 11)
+                                .padding(.trailing, 8)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("btn-approval-expand-\(step.stepIndex)")
+
+                            Spacer(minLength: 4)
+
+                            if isCommandExpanded {
+                                Button {
+                                    AntigravityHaptics.selection()
+                                    withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                                        isCommandWrapped.toggle()
+                                    }
+                                } label: {
+                                    Text(
+                                        isCommandWrapped
+                                            ? lang.t("No Wrap", "不换行")
+                                            : lang.t("Wrap", "自动换行")
+                                    )
+                                    .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(minHeight: 28)
+                                .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
+                                .frame(minHeight: 40)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94))
+                            .accessibilityIdentifier("btn-approval-wrap-\(step.stepIndex)")
+
+                            if canOpenFullScreenSheet {
+                                Button {
+                                    AntigravityHaptics.lightImpact()
+                                    isCommandDetailSheetPresented = true
+                                } label: {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                                        .frame(width: 28, height: 28)
+                                        .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
+                                        .frame(minWidth: 36, minHeight: 40)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92))
+                                .accessibilityLabel(lang.t("Full screen command", "全屏查看命令"))
+                                .accessibilityIdentifier("btn-approval-fullscreen-\(step.stepIndex)")
+                            }
+                        }
+
+                        Button {
+                            #if canImport(UIKit)
+                            UIPasteboard.general.string = info.detail
+                            #endif
+                            AntigravityHaptics.lightImpact()
+                            copyFeedbackResetTask?.cancel()
+                            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                                didCopyCommand = true
+                            }
+                            copyFeedbackResetTask = Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                                guard !Task.isCancelled else { return }
+                                withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                                    didCopyCommand = false
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: didCopyCommand ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(didCopyCommand ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(didCopyCommand ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
+                            .padding(.horizontal, 9)
+                            .frame(minHeight: 28)
+                            .background(
+                                didCopyCommand
+                                    ? AntigravityTheme.statusDone.opacity(0.14)
+                                    : AntigravityTheme.surfaceSheetChip,
+                                in: Capsule()
+                            )
+                            .frame(minHeight: 40)
+                            .contentShape(Rectangle())
+                        }
+                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94))
+                            .padding(.trailing, 8)
+                            .accessibilityIdentifier("btn-approval-copy-\(step.stepIndex)")
+                        }
+                        .background(AntigravityTheme.surfaceSubtleBox.opacity(0.55))
+                    }
+                }
+                .background(
+                    AntigravityTheme.surfaceCodeBlock,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 VStack(spacing: 4) {
                     ForEach(optionRows) { option in
@@ -831,6 +962,12 @@ public struct StepInlineApprovalCardView: View {
                                 selectedOption = option.kind
                             }
                             if option.kind == .reject {
+                                if isCommandExpanded {
+                                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                                        isCommandExpanded = false
+                                        isCommandWrapped = true
+                                    }
+                                }
                                 isRejectReasonFocused = true
                             } else {
                                 isRejectReasonFocused = false
@@ -1005,7 +1142,26 @@ public struct StepInlineApprovalCardView: View {
             .onChange(of: step.stepIndex) { _, _ in
                 selectedOption = .allowOnce
                 rejectReasonText = ""
+                isCommandExpanded = false
+                isCommandWrapped = true
+                didCopyCommand = false
+                copyFeedbackResetTask?.cancel()
+                copyFeedbackResetTask = nil
                 isRejectReasonFocused = false
+            }
+            .onChange(of: step.cascadeId) { _, _ in
+                selectedOption = .allowOnce
+                rejectReasonText = ""
+                isCommandExpanded = false
+                isCommandWrapped = true
+                didCopyCommand = false
+                copyFeedbackResetTask?.cancel()
+                copyFeedbackResetTask = nil
+                isRejectReasonFocused = false
+            }
+            .onDisappear {
+                copyFeedbackResetTask?.cancel()
+                copyFeedbackResetTask = nil
             }
             .sheet(isPresented: $isCommandDetailSheetPresented) {
                 ApprovalCommandDetailSheet(
@@ -1032,22 +1188,34 @@ internal struct ApprovalScrollableCodeBox: View {
     let horizontalPadding: CGFloat
     let verticalPadding: CGFloat
     let maxHeight: CGFloat
+    let wrapLines: Bool
+    let showsBottomFade: Bool
+    let showsContainerChrome: Bool
+    let onTapCollapsed: (() -> Void)?
 
     init(
         text: String,
         lineSpacing: CGFloat = 2.5,
         horizontalPadding: CGFloat = 11,
         verticalPadding: CGFloat = 9,
-        maxHeight: CGFloat = 104
+        maxHeight: CGFloat = 104,
+        wrapLines: Bool = true,
+        showsBottomFade: Bool = false,
+        showsContainerChrome: Bool = true,
+        onTapCollapsed: (() -> Void)? = nil
     ) {
         self.text = text
         self.lineSpacing = lineSpacing
         self.horizontalPadding = horizontalPadding
         self.verticalPadding = verticalPadding
         self.maxHeight = maxHeight
+        self.wrapLines = wrapLines
+        self.showsBottomFade = showsBottomFade
+        self.showsContainerChrome = showsContainerChrome
+        self.onTapCollapsed = onTapCollapsed
     }
 
-    private var formattedText: some View {
+    private var wrappedText: some View {
         Text(text)
             .font(.system(size: 12.5, design: .monospaced))
             .foregroundStyle(AntigravityTheme.inkReading)
@@ -1058,28 +1226,101 @@ internal struct ApprovalScrollableCodeBox: View {
             .padding(.vertical, verticalPadding)
     }
 
-    var body: some View {
-        formattedText
-            .hidden()
-            .accessibilityHidden(true)
-            .frame(minHeight: 36, maxHeight: maxHeight, alignment: .topLeading)
-            .clipped()
-            .overlay {
+    private var unwrappedSizingStub: some View {
+        let lineCount = max(1, text.split(separator: "\n", omittingEmptySubsequences: false).count)
+        let stub = Array(repeating: "M", count: lineCount).joined(separator: "\n")
+        return Text(stub)
+            .font(.system(size: 12.5, design: .monospaced))
+            .lineSpacing(lineSpacing)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+    }
+
+    private var unwrappedText: some View {
+        Text(text)
+            .font(.system(size: 12.5, design: .monospaced))
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .lineSpacing(lineSpacing)
+            .fixedSize(horizontal: true, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+    }
+
+    @ViewBuilder
+    private var coreBox: some View {
+        Group {
+            if wrapLines {
+                wrappedText
+            } else {
+                unwrappedSizingStub
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+        .frame(minHeight: 40, maxHeight: maxHeight, alignment: .topLeading)
+        .clipped()
+        .overlay {
+            if wrapLines {
                 ScrollView(.vertical, showsIndicators: true) {
-                    formattedText
+                    wrappedText
+                        .textSelection(.enabled)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                ScrollView([.vertical, .horizontal], showsIndicators: true) {
+                    unwrappedText
                         .textSelection(.enabled)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
-            .background(
-                AntigravityTheme.surfaceCodeBlock,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .overlay(alignment: .bottom) {
+            if showsBottomFade {
+                LinearGradient(
+                    colors: [
+                        AntigravityTheme.surfaceCodeBlock.opacity(0),
+                        AntigravityTheme.surfaceCodeBlock
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 24)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var interactiveCoreBox: some View {
+        if let onTapCollapsed {
+            coreBox
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onTapCollapsed()
+                }
+        } else {
+            coreBox
+        }
+    }
+
+    var body: some View {
+        if showsContainerChrome {
+            interactiveCoreBox
+                .background(
+                    AntigravityTheme.surfaceCodeBlock,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else {
+            interactiveCoreBox
+        }
     }
 }
 

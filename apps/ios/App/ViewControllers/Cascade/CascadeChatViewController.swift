@@ -1795,6 +1795,7 @@ public struct CascadeChatViewController: View {
                             .padding(.top, 6)
                             .padding(.bottom, 8)
                             .antigravityReadableContentWidth()
+                            .layoutPriority(1)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         } else {
                             // Docked Bottom Composer (isolated in child view so typing never invalidates the message list)

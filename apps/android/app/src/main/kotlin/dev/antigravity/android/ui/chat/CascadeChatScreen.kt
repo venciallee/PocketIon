@@ -3,11 +3,13 @@ package dev.antigravity.android.ui.chat
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -59,6 +61,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
@@ -7604,8 +7607,18 @@ private fun GenericFallbackInteractionCard(
     }
 
     // 0 = allowOnce, 1 = allowInConversation, 2 = alwaysAllow, 3 = reject
-    var selectedOption by remember(step.stepIndex) { mutableStateOf(0) }
-    var rejectReasonText by remember(step.stepIndex) { mutableStateOf("") }
+    var selectedOption by remember(step.cascadeId, step.stepIndex) { mutableStateOf(0) }
+    var rejectReasonText by remember(step.cascadeId, step.stepIndex) { mutableStateOf("") }
+    var isCommandExpanded by remember(step.cascadeId, step.stepIndex) { mutableStateOf(false) }
+    var isCommandWrapped by remember(step.cascadeId, step.stepIndex) { mutableStateOf(true) }
+    var didCopyCommand by remember(step.cascadeId, step.stepIndex) { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
+    LaunchedEffect(didCopyCommand) {
+        if (didCopyCommand) {
+            delay(1_600L)
+            didCopyCommand = false
+        }
+    }
 
     data class ApprovalChoice(
         val number: Int,
@@ -7678,7 +7691,9 @@ private fun GenericFallbackInteractionCard(
     } else {
         24.dp
     }
-    val canExpandDetail = onExpandCommandDetail != null && (detail.length > 84 || detail.contains('\n'))
+    val newlineCount = remember(detail) { detail.count { it == '\n' } }
+    val canExpandDetail = detail.length > 84 || newlineCount > 0
+    val canOpenFullScreenSheet = onExpandCommandDetail != null && (detail.length > 420 || newlineCount >= 12)
 
     Surface(
         modifier = Modifier
@@ -7725,19 +7740,21 @@ private fun GenericFallbackInteractionCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isUnsandboxedPerm) colors.surfaceAmberTint else colors.surfaceSubtleBox,
-                    modifier = Modifier.size(28.dp),
+                    shape = RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius),
+                    color = if (isUnsandboxedPerm) colors.surfaceAmberTint else colors.accentPeriwinkle.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .width(34.dp)
+                        .height(28.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = cardIcon,
                             contentDescription = null,
-                            tint = if (isUnsandboxedPerm) colors.statusWaiting else colors.inkSecondary,
+                            tint = if (isUnsandboxedPerm) colors.statusWaiting else colors.accentPeriwinkle,
                             modifier = Modifier.size(15.dp),
                         )
                     }
@@ -7752,35 +7769,8 @@ private fun GenericFallbackInteractionCard(
                     color = colors.inkReading,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = 2.dp),
+                    modifier = Modifier.weight(1f),
                 )
-                if (canExpandDetail) {
-                    IconButton(
-                        onClick = {
-                            onExpandCommandDetail?.invoke(
-                                ApprovalCommandDetailPreview(
-                                    title = title,
-                                    detail = detail,
-                                    reason = secondaryNote,
-                                ),
-                            )
-                        },
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.surfaceSubtleBox)
-                            .testTag("btn-approval-expand-${step.stepIndex}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInFull,
-                            contentDescription = tr("Expand full command", "展开完整命令"),
-                            tint = colors.inkSecondary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
             }
 
             val trimmedFailure = failureMessage?.trim().orEmpty()
@@ -7861,28 +7851,217 @@ private fun GenericFallbackInteractionCard(
             }
 
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = if (profile.usesExpressiveMotion) 0.80f else 0.92f,
+                            stiffness = if (profile.usesExpressiveMotion) 380f else 460f,
+                        ),
+                    ),
+                shape = RoundedCornerShape(14.dp),
                 color = colors.surfaceCodeBlock,
                 border = BorderStroke(1.dp, colors.cardBorder),
             ) {
-                SelectionContainer {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    val effectiveWrap = !isCommandExpanded || isCommandWrapped
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 104.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 11.dp, vertical = 9.dp),
-                    ) {
-                        Text(
-                            text = detail,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.5.sp,
+                            .heightIn(min = 44.dp, max = if (isCommandExpanded) 260.dp else 108.dp)
+                            .then(
+                                if (canExpandDetail && !isCommandExpanded) {
+                                    Modifier.clickable { isCommandExpanded = true }
+                                } else {
+                                    Modifier
+                                },
                             ),
-                            color = colors.inkReading,
-                        )
+                    ) {
+                        SelectionContainer {
+                            val scrollModifier = if (effectiveWrap) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .horizontalScroll(rememberScrollState())
+                            }
+                            Box(
+                                modifier = scrollModifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.5.sp,
+                                    ),
+                                    color = colors.inkReading,
+                                    softWrap = effectiveWrap,
+                                )
+                            }
+                        }
+
+                        if (canExpandDetail && !isCommandExpanded) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(24.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                colors.surfaceCodeBlock.copy(alpha = 0f),
+                                                colors.surfaceCodeBlock,
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+
+                    if (canExpandDetail) {
+                        HorizontalDivider(thickness = 1.dp, color = colors.subtleDivider)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.surfaceSubtleBox.copy(alpha = 0.55f))
+                                .padding(start = 4.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius))
+                                    .clickable {
+                                        isCommandExpanded = !isCommandExpanded
+                                        if (!isCommandExpanded) {
+                                            isCommandWrapped = true
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("btn-approval-expand-${step.stepIndex}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = if (isCommandExpanded) {
+                                        tr("Collapse", "收起")
+                                    } else {
+                                        tr("Expand command", "展开完整命令")
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = colors.accentPeriwinkle,
+                                )
+                                Icon(
+                                    imageVector = if (isCommandExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = colors.accentPeriwinkle,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            if (isCommandExpanded) {
+                                Surface(
+                                    shape = RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius),
+                                    color = colors.surfaceElevated,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 30.dp)
+                                        .clip(RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius))
+                                        .clickable { isCommandWrapped = !isCommandWrapped }
+                                        .testTag("btn-approval-wrap-${step.stepIndex}"),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (isCommandWrapped) {
+                                                tr("No Wrap", "不换行")
+                                            } else {
+                                                tr("Wrap", "自动换行")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = colors.inkSecondary,
+                                        )
+                                    }
+                                }
+
+                                if (canOpenFullScreenSheet) {
+                                    Surface(
+                                        shape = RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius),
+                                        color = colors.surfaceElevated,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius))
+                                            .clickable {
+                                                onExpandCommandDetail?.invoke(
+                                                    ApprovalCommandDetailPreview(
+                                                        title = title,
+                                                        detail = detail,
+                                                        reason = secondaryNote,
+                                                    ),
+                                                )
+                                            }
+                                            .testTag("btn-approval-fullscreen-${step.stepIndex}"),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.OpenInFull,
+                                                contentDescription = tr("Full screen command", "全屏查看命令"),
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius),
+                                color = if (didCopyCommand) colors.statusDone.copy(alpha = 0.14f) else colors.surfaceElevated,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 30.dp)
+                                    .clip(RoundedCornerShape(AntigravityDesignTokens.PillCornerRadius))
+                                    .clickable {
+                                        clipboardManager.setText(AnnotatedString(detail))
+                                        didCopyCommand = true
+                                    }
+                                    .testTag("btn-approval-copy-${step.stepIndex}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (didCopyCommand) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        tint = if (didCopyCommand) colors.statusDone else colors.inkSecondary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = if (didCopyCommand) tr("Copied", "已复制") else tr("Copy", "复制"),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = if (didCopyCommand) colors.statusDone else colors.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -7910,7 +8089,13 @@ private fun GenericFallbackInteractionCard(
                                 selected = isSelected,
                                 enabled = !isSubmitting,
                                 role = Role.RadioButton,
-                                onClick = { selectedOption = option.key },
+                                onClick = {
+                                    selectedOption = option.key
+                                    if (option.key == 3 && isCommandExpanded) {
+                                        isCommandExpanded = false
+                                        isCommandWrapped = true
+                                    }
+                                },
                             )
                             .testTag(option.tag),
                         shape = RoundedCornerShape(11.dp),
