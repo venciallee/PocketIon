@@ -1893,10 +1893,10 @@ fun AgentsHomeScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 28.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(homeEditHighlightBg)
                                         .padding(horizontal = 2.dp, vertical = 2.dp)
+                                        .defaultMinSize(minHeight = 28.dp)
                                         .focusRequester(homeInputFocusRequester)
                                         .onFocusChanged { isHomeInputFocused = it.isFocused }
                                         .testTag("home-composer-input"),
