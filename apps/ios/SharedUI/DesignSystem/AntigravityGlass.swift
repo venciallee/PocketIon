@@ -18,6 +18,9 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
     let startAngleDegrees: Double
     let duration: CFTimeInterval
     var variableSweep: Bool = false
+    var breatheDuration: CFTimeInterval = PocketIonMotionSpec.ringArcBreatheDuration
+    var minArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMinFraction)
+    var maxArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -32,7 +35,10 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcFraction: arcFraction,
             startAngleDegrees: startAngleDegrees,
             duration: duration,
-            variableSweep: variableSweep
+            variableSweep: variableSweep,
+            breatheDuration: breatheDuration,
+            minArcFraction: minArcFraction,
+            maxArcFraction: maxArcFraction
         )
         return view
     }
@@ -48,7 +54,10 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcFraction: arcFraction,
             startAngleDegrees: startAngleDegrees,
             duration: duration,
-            variableSweep: variableSweep
+            variableSweep: variableSweep,
+            breatheDuration: breatheDuration,
+            minArcFraction: minArcFraction,
+            maxArcFraction: maxArcFraction
         )
     }
 
@@ -57,8 +66,11 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
         private let arcLayer = CAShapeLayer()
         private var configuredSize: CGFloat = 0
         private var configuredStartRadians: Double = -.pi / 2
-        private var configuredDuration: CFTimeInterval = 1.0
+        private var configuredDuration: CFTimeInterval = PocketIonMotionSpec.ringRotateDuration
         private var configuredVariableSweep: Bool = false
+        private var configuredBreatheDuration: CFTimeInterval = PocketIonMotionSpec.ringArcBreatheDuration
+        private var configuredMinArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMinFraction)
+        private var configuredMaxArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
         private var currentTrackColor: UIColor?
         private var currentArcColor: UIColor = .label
         private var lastLaidOutBounds: CGRect = .zero
@@ -92,7 +104,10 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             arcFraction: CGFloat,
             startAngleDegrees: Double,
             duration: CFTimeInterval,
-            variableSweep: Bool = false
+            variableSweep: Bool = false,
+            breatheDuration: CFTimeInterval = PocketIonMotionSpec.ringArcBreatheDuration,
+            minArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMinFraction),
+            maxArcFraction: CGFloat = CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
         ) {
             let sizeChanged = configuredSize != size
             configuredSize = size
@@ -107,9 +122,15 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             let timingChanged = configuredStartRadians != nextStartRadians
                 || configuredDuration != duration
                 || configuredVariableSweep != variableSweep
+                || configuredBreatheDuration != breatheDuration
+                || configuredMinArcFraction != minArcFraction
+                || configuredMaxArcFraction != maxArcFraction
             configuredStartRadians = nextStartRadians
             configuredDuration = duration
             configuredVariableSweep = variableSweep
+            configuredBreatheDuration = breatheDuration
+            configuredMinArcFraction = minArcFraction
+            configuredMaxArcFraction = maxArcFraction
             applyResolvedColors()
             if sizeChanged {
                 lastLaidOutBounds = .zero
@@ -180,11 +201,11 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
             }
             if configuredVariableSweep && arcLayer.animation(forKey: "sweepMorph") == nil {
                 let morph = CAKeyframeAnimation(keyPath: "strokeEnd")
-                morph.values = [0.14, 0.62, 0.14]
+                morph.values = [configuredMinArcFraction, configuredMaxArcFraction, configuredMinArcFraction]
                 morph.keyTimes = [0.0, 0.5, 1.0]
-                let ease = CAMediaTimingFunction(controlPoints: 0.45, 0.05, 0.55, 0.95)
+                let ease = CAMediaTimingFunction(controlPoints: 0.45, 0.0, 0.25, 1.0)
                 morph.timingFunctions = [ease, ease]
-                morph.duration = configuredDuration
+                morph.duration = configuredBreatheDuration
                 morph.repeatCount = .infinity
                 morph.isRemovedOnCompletion = false
                 arcLayer.add(morph, forKey: "sweepMorph")
@@ -194,14 +215,130 @@ internal struct CoreAnimationRotatingArcView: UIViewRepresentable {
 }
 #endif
 
-/// Liquid Glass container & Amber Approval card modifiers matching the 13 official iOS UE screens.
+// MARK: - Glass Nesting Surfaces (Board 002 — Outer Glass, Inner Solid / Glass-on-Glass Fill)
+
+/// Semantic surface tiers inside floating Liquid Glass containers (Board 002 & Board 091):
+/// - **Rule**: Never stack a second `.glassEffect()` inside an outer glass sheet or composer.
+///   Inner content uses lightweight solid/translucent elevated fills with crisp `1pt` hairlines and
+///   zero offscreen shadows so resizing sheets stay at 120fps.
+public enum PocketIonGlassNestingRole: Sendable, Equatable {
+    /// Grouped card / action tile inside a Liquid Glass sheet (`r=22pt`, `white 7%` dark / `white 92%` light).
+    case sheetNestedGroup
+    /// Interactive circular or capsule control inside a Liquid Glass sheet (`white 8%` dark / `#0C0D10 6%` light).
+    case sheetNestedControl
+    /// Glass-on-glass attachment chip inside the floating glass composer (`white 10%` dark / `#0C0D10 6%` light).
+    case composerNestedChip
+    /// Solid content card on the page canvas (`#131416` dark / `#FFFFFF` light, `1pt` hairline, zero shadow).
+    case solidContentCard
+}
+
+public struct PocketIonGlassNestedSurfaceModifier<SurfaceShape: InsettableShape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    public var role: PocketIonGlassNestingRole
+    public var shape: SurfaceShape
+    public var isHighlighted: Bool
+
+    public init(
+        role: PocketIonGlassNestingRole,
+        shape: SurfaceShape,
+        isHighlighted: Bool = false
+    ) {
+        self.role = role
+        self.shape = shape
+        self.isHighlighted = isHighlighted
+    }
+
+    public func body(content: Content) -> some View {
+        let isDark = (colorScheme == .dark)
+        switch role {
+        case .sheetNestedGroup:
+            let fill: Color = reduceTransparency
+                ? AntigravityTheme.surfaceCard
+                : (isDark ? Color.white.opacity(0.07) : Color.white.opacity(0.92))
+            let border: Color = isHighlighted
+                ? AntigravityTheme.accentPeriwinkle.opacity(isDark ? 0.50 : 0.55)
+                : (isDark ? Color.white.opacity(0.08) : AntigravityTheme.glassHairline)
+            content
+                .background(shape.fill(fill))
+                .overlay(shape.strokeBorder(border, lineWidth: isHighlighted ? 1.25 : 1))
+
+        case .sheetNestedControl:
+            let fill: Color = reduceTransparency
+                ? AntigravityTheme.surfaceWell
+                : (isDark ? Color.white.opacity(0.08) : AntigravityTheme.attachmentChipFill)
+            let border: Color = isDark ? Color.white.opacity(0.10) : AntigravityTheme.attachmentChipBorder
+            content
+                .background(shape.fill(fill))
+                .overlay(shape.strokeBorder(border, lineWidth: 1))
+                .overlay {
+                    if isDark && !reduceTransparency {
+                        shape
+                            .inset(by: 0.75)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.08), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                    }
+                }
+
+        case .composerNestedChip:
+            content
+                .background(
+                    shape.fill(
+                        reduceTransparency
+                            ? AntigravityTheme.surfaceWell
+                            : AntigravityTheme.attachmentChipFill
+                    )
+                )
+                .overlay(
+                    shape.strokeBorder(
+                        AntigravityTheme.attachmentChipBorder,
+                        lineWidth: 1
+                    )
+                )
+
+        case .solidContentCard:
+            let border = isHighlighted
+                ? AntigravityTheme.accentPeriwinkle.opacity(isDark ? 0.50 : 0.55)
+                : AntigravityTheme.cardBorder
+            content
+                .background(shape.fill(AntigravityTheme.surfaceCard))
+                .overlay(shape.strokeBorder(border, lineWidth: isHighlighted ? 1.5 : 1))
+        }
+    }
+}
+
+public extension View {
+    /// Applies PocketIon v2 Glass Nesting rules (outer floating glass -> inner solid/elevated surface,
+    /// zero offscreen shadow overhead for 120fps resizing sheets).
+    func pocketIonGlassNestedSurface<S: InsettableShape>(
+        _ role: PocketIonGlassNestingRole,
+        in shape: S,
+        isHighlighted: Bool = false
+    ) -> some View {
+        modifier(PocketIonGlassNestedSurfaceModifier(role: role, shape: shape, isHighlighted: isHighlighted))
+    }
+}
+
+/// Content-layer card & Amber Approval card modifier aligned to v2 Obsidian × Porcelain tokens.
+/// Uses zero offscreen shadow so cards inside scrolling timelines and resizable sheets stay 120fps.
 public struct AntigravityGlassModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     public var cornerRadius: CGFloat
     public var isHighlighted: Bool
     public var isAmberWarning: Bool
 
-    public init(cornerRadius: CGFloat = 24, isHighlighted: Bool = false, isAmberWarning: Bool = false) {
+    public init(
+        cornerRadius: CGFloat = PocketIonRadii.card,
+        isHighlighted: Bool = false,
+        isAmberWarning: Bool = false
+    ) {
         self.cornerRadius = cornerRadius
         self.isHighlighted = isHighlighted
         self.isAmberWarning = isAmberWarning
@@ -210,16 +347,16 @@ public struct AntigravityGlassModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let strokeColor: Color = {
             if isAmberWarning {
-                return AntigravityTheme.statusWaiting.opacity(colorScheme == .dark ? 0.36 : 0.45)
+                return PocketIonAccentSlot.amber.swatchColor.opacity(colorScheme == .dark ? 0.36 : 0.42)
             } else if isHighlighted {
-                return AntigravityTheme.accentPeriwinkle.opacity(colorScheme == .dark ? 0.45 : 0.55)
+                return PocketIonAccentSlot.ionBlue.swatchColor.opacity(colorScheme == .dark ? 0.45 : 0.55)
             } else {
                 return AntigravityTheme.glassHairline
             }
         }()
 
         let fillOverlay: Color = isAmberWarning
-            ? AntigravityTheme.statusWaiting.opacity(colorScheme == .dark ? 0.07 : 0.08)
+            ? PocketIonAccentSlot.amber.swatchColor.opacity(colorScheme == .dark ? 0.07 : 0.08)
             : Color.clear
 
         content
@@ -235,18 +372,12 @@ public struct AntigravityGlassModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(strokeColor, lineWidth: 1)
             )
-            .shadow(
-                color: colorScheme == .light ? AntigravityTheme.glassShadow : .clear,
-                radius: colorScheme == .light ? 8 : 0,
-                x: 0,
-                y: colorScheme == .light ? 2 : 0
-            )
     }
 }
 
 public extension View {
     func antigravityGlass(
-        cornerRadius: CGFloat = 24,
+        cornerRadius: CGFloat = PocketIonRadii.card,
         isHighlighted: Bool = false,
         isAmberWarning: Bool = false
     ) -> some View {
@@ -260,8 +391,8 @@ public extension View {
     }
 }
 
-/// Authentic Antigravity Desktop 2×2 four-dot pulsing loading indicator (`::`) shown on active/running
-/// conversation rows and streaming status bars.
+/// Legacy 2×2 four-dot pulsing loading indicator preserved for backward compatibility.
+/// New v2 screens should prefer `PocketIonRingSpinner` (Board 154: one brand ring spinner everywhere).
 public struct AntigravityFourDotLoadingView: View {
     public var isAnimated: Bool
     public var dotSize: CGFloat
@@ -291,7 +422,6 @@ public struct AntigravityFourDotLoadingView: View {
         if isAnimated {
             TimelineView(.periodic(from: .now, by: 0.05)) { context in
                 let t = context.date.timeIntervalSinceReferenceDate * 5.2
-                // Clockwise 2x2 order: top-left (0), top-right (1), bottom-right (3), bottom-left (2)
                 let phaseOffsets: [Double] = [0.0, .pi * 0.5, .pi * 1.5, .pi]
                 let waves = phaseOffsets.map { offset in
                     0.5 + 0.5 * sin(t - offset)
@@ -332,59 +462,92 @@ public struct AntigravityFourDotLoadingView: View {
     }
 }
 
-/// Precision monochrome variable-length silver arc indicator (Pure Obsidian Monochrome).
+/// PocketIon v2 Brand Open-Ring Spinner (`ion-arc` — Board 002 & Board 154).
+/// Rotates `1000ms` linear while breathing arc length `5/60 ↔ 24/60` (`1400ms ease-in-out`) on the GPU.
+/// Under Reduce Motion, stops rotating and softly pulses opacity.
 public struct AntigravityRunningArcIndicatorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var isAnimated: Bool
     public var size: CGFloat
+    public var tint: Color?
 
-    public init(isAnimated: Bool = false, size: CGFloat = 14) {
+    public init(
+        isAnimated: Bool = false,
+        size: CGFloat = PocketIonMetrics.Progress.inlineRingSize,
+        tint: Color? = nil
+    ) {
         self.isAnimated = isAnimated
         self.size = size
+        self.tint = tint
     }
 
     public var body: some View {
+        let resolvedStroke = tint ?? AntigravityTheme.brandRingStroke
+        let resolvedTrack = tint.map { $0.opacity(0.16) } ?? AntigravityTheme.brandRingTrack
+        let strokeWidth = max(1.4, size * (PocketIonMetrics.Progress.inlineRingLineWidth / PocketIonMetrics.Progress.inlineRingSize))
+
         if isAnimated && !reduceMotion {
-            AnimatedArcRing(size: size)
+            AnimatedArcRing(
+                size: size,
+                trackColor: resolvedTrack,
+                arcColor: resolvedStroke,
+                strokeWidth: strokeWidth
+            )
+        } else if isAnimated && reduceMotion {
+            ReduceMotionPulsingArcRing(
+                size: size,
+                trackColor: resolvedTrack,
+                arcColor: resolvedStroke,
+                strokeWidth: strokeWidth
+            )
         } else {
-            arcRing(angleDegrees: -85.0)
+            staticArcRing(
+                trackColor: resolvedTrack,
+                arcColor: resolvedStroke,
+                strokeWidth: strokeWidth,
+                angleDegrees: -85.0
+            )
         }
     }
 
     private struct AnimatedArcRing: View {
         let size: CGFloat
+        let trackColor: Color
+        let arcColor: Color
+        let strokeWidth: CGFloat
         @State private var isSpinning: Bool = false
 
         var body: some View {
-            let trackWidth = max(1.3, size * (1.45 / 14.0))
-            let arcWidth = max(1.45, size * (1.55 / 14.0))
             #if canImport(UIKit) && os(iOS)
             CoreAnimationRotatingArcView(
                 size: size,
-                trackColor: AntigravityTheme.ringTrack,
-                trackWidth: trackWidth,
-                arcColor: AntigravityTheme.inkReading.opacity(0.92),
-                arcWidth: arcWidth,
-                arcFraction: 0.34,
-                startAngleDegrees: -85.0,
-                duration: 1.35,
-                variableSweep: true
+                trackColor: trackColor,
+                trackWidth: strokeWidth,
+                arcColor: arcColor,
+                arcWidth: strokeWidth,
+                arcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction),
+                startAngleDegrees: -90.0,
+                duration: PocketIonMotionSpec.ringRotateDuration,
+                variableSweep: true,
+                breatheDuration: PocketIonMotionSpec.ringArcBreatheDuration,
+                minArcFraction: CGFloat(PocketIonMotionSpec.ringArcMinFraction),
+                maxArcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
             )
             .frame(width: size, height: size)
             #else
             ZStack {
                 Circle()
-                    .stroke(AntigravityTheme.ringTrack, lineWidth: trackWidth)
+                    .stroke(trackColor, lineWidth: strokeWidth)
                     .frame(width: size, height: size)
                 Circle()
-                    .trim(from: 0.0, to: 0.34)
+                    .trim(from: 0.0, to: CGFloat(PocketIonMotionSpec.ringArcMaxFraction))
                     .stroke(
-                        AntigravityTheme.inkReading.opacity(0.92),
-                        style: StrokeStyle(lineWidth: arcWidth, lineCap: .round)
+                        arcColor,
+                        style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
                     )
                     .frame(width: size, height: size)
-                    .animation(.linear(duration: 1.35).repeatForever(autoreverses: false)) { content in
-                        content.rotationEffect(.degrees(isSpinning ? 275.0 : -85.0))
+                    .animation(AntigravityMotion.ringRotate(reduceMotion: false)) { content in
+                        content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
                     }
             }
             .task {
@@ -394,18 +557,51 @@ public struct AntigravityRunningArcIndicatorView: View {
         }
     }
 
-    private func arcRing(angleDegrees: Double) -> some View {
-        let trackWidth = max(1.3, size * (1.45 / 14.0))
-        let arcWidth = max(1.45, size * (1.55 / 14.0))
-        return ZStack {
+    private struct ReduceMotionPulsingArcRing: View {
+        let size: CGFloat
+        let trackColor: Color
+        let arcColor: Color
+        let strokeWidth: CGFloat
+        @State private var isDimmed: Bool = false
+
+        var body: some View {
+            ZStack {
+                Circle()
+                    .stroke(trackColor, lineWidth: strokeWidth)
+                    .frame(width: size, height: size)
+                Circle()
+                    .trim(from: 0.0, to: 0.30)
+                    .stroke(
+                        arcColor,
+                        style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
+                    )
+                    .frame(width: size, height: size)
+                    .rotationEffect(.degrees(-85.0))
+                    .opacity(isDimmed ? PocketIonMotionSpec.stepSegmentPulseMinOpacity : 1.0)
+            }
+            .onAppear {
+                withAnimation(AntigravityMotion.ringRotate(reduceMotion: true)) {
+                    isDimmed = true
+                }
+            }
+        }
+    }
+
+    private func staticArcRing(
+        trackColor: Color,
+        arcColor: Color,
+        strokeWidth: CGFloat,
+        angleDegrees: Double
+    ) -> some View {
+        ZStack {
             Circle()
-                .stroke(AntigravityTheme.ringTrack, lineWidth: trackWidth)
+                .stroke(trackColor, lineWidth: strokeWidth)
                 .frame(width: size, height: size)
             Circle()
-                .trim(from: 0.0, to: 0.34)
+                .trim(from: 0.0, to: 0.28)
                 .stroke(
-                    AntigravityTheme.inkReading.opacity(0.92),
-                    style: StrokeStyle(lineWidth: arcWidth, lineCap: .round)
+                    arcColor,
+                    style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
                 )
                 .frame(width: size, height: size)
                 .rotationEffect(.degrees(angleDegrees))
@@ -413,8 +609,9 @@ public struct AntigravityRunningArcIndicatorView: View {
     }
 }
 
-/// Minimal open-arc rotating spinner matching the official Antigravity mobile history loading pill.
+/// Minimal open-arc rotating spinner aligned with Board 154's brand ring timing.
 public struct AntigravityThinSpinnerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var isAnimated: Bool
     public var size: CGFloat
     public var lineWidth: CGFloat
@@ -422,9 +619,9 @@ public struct AntigravityThinSpinnerView: View {
 
     public init(
         isAnimated: Bool = true,
-        size: CGFloat = 13.5,
-        lineWidth: CGFloat = 1.6,
-        tint: Color = AntigravityTheme.inkSecondary
+        size: CGFloat = PocketIonMetrics.Progress.inlineRingSize,
+        lineWidth: CGFloat = PocketIonMetrics.Progress.inlineRingLineWidth,
+        tint: Color = AntigravityTheme.brandRingStroke
     ) {
         self.isAnimated = isAnimated
         self.size = size
@@ -433,7 +630,7 @@ public struct AntigravityThinSpinnerView: View {
     }
 
     public var body: some View {
-        if isAnimated {
+        if isAnimated && !reduceMotion {
             AnimatedSpinnerArc(size: size, lineWidth: lineWidth, tint: tint)
         } else {
             spinnerArc(angleDegrees: -90.0)
@@ -450,48 +647,61 @@ public struct AntigravityThinSpinnerView: View {
             #if canImport(UIKit) && os(iOS)
             CoreAnimationRotatingArcView(
                 size: size,
-                trackColor: nil,
+                trackColor: tint.opacity(0.16),
                 trackWidth: lineWidth,
                 arcColor: tint,
                 arcWidth: lineWidth,
-                arcFraction: 0.68,
+                arcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction),
                 startAngleDegrees: -90.0,
-                duration: 0.95
+                duration: PocketIonMotionSpec.ringRotateDuration,
+                variableSweep: true,
+                breatheDuration: PocketIonMotionSpec.ringArcBreatheDuration,
+                minArcFraction: CGFloat(PocketIonMotionSpec.ringArcMinFraction),
+                maxArcFraction: CGFloat(PocketIonMotionSpec.ringArcMaxFraction)
             )
             .frame(width: size, height: size)
             #else
-            Circle()
-                .trim(from: 0.0, to: 0.68)
-                .stroke(
-                    tint,
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                )
-                .frame(width: size, height: size)
-                .animation(.linear(duration: 0.95).repeatForever(autoreverses: false)) { content in
-                    content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
-                }
-                .task {
-                    isSpinning = true
-                }
+            ZStack {
+                Circle()
+                    .stroke(tint.opacity(0.16), lineWidth: lineWidth)
+                    .frame(width: size, height: size)
+                Circle()
+                    .trim(from: 0.0, to: CGFloat(PocketIonMotionSpec.ringArcMaxFraction))
+                    .stroke(
+                        tint,
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                    )
+                    .frame(width: size, height: size)
+                    .animation(AntigravityMotion.ringRotate(reduceMotion: false)) { content in
+                        content.rotationEffect(.degrees(isSpinning ? 270.0 : -90.0))
+                    }
+            }
+            .task {
+                isSpinning = true
+            }
             #endif
         }
     }
 
     private func spinnerArc(angleDegrees: Double) -> some View {
-        Circle()
-            .trim(from: 0.0, to: 0.68)
-            .stroke(
-                tint,
-                style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-            )
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(angleDegrees))
+        ZStack {
+            Circle()
+                .stroke(tint.opacity(0.16), lineWidth: lineWidth)
+                .frame(width: size, height: size)
+            Circle()
+                .trim(from: 0.0, to: 0.34)
+                .stroke(
+                    tint,
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .frame(width: size, height: size)
+                .rotationEffect(.degrees(angleDegrees))
+        }
     }
 }
 
 /// Floating top-center capsule pill overlaid over the chat viewport while loading historical or older messages.
 public struct AntigravityFloatingLoadingPill: View {
-    @Environment(\.colorScheme) private var colorScheme
     public var title: String
     public var isAnimated: Bool
 
@@ -504,48 +714,27 @@ public struct AntigravityFloatingLoadingPill: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let fill = colorScheme == .dark
-            ? AntigravityTheme.surfacePill.opacity(0.96)
-            : AntigravityTheme.surfaceCard.opacity(0.97)
-        let stroke = colorScheme == .dark
-            ? Color.white.opacity(0.12)
-            : Color.black.opacity(0.10)
-        let shadowColor = colorScheme == .dark
-            ? Color.black.opacity(0.36)
-            : Color.black.opacity(0.10)
-
-        HStack(spacing: 8) {
-            AntigravityThinSpinnerView(
+        HStack(spacing: PocketIonSpacing.sm) {
+            AntigravityRunningArcIndicatorView(
                 isAnimated: isAnimated,
-                size: 13.5,
-                lineWidth: 1.6,
-                tint: AntigravityTheme.inkSecondary
+                size: PocketIonMetrics.Progress.inlineRingSize
             )
             Text(title)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkLabel.opacity(0.86))
+                .pocketIonFont(.chrome, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkLabel)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(shape.fill(fill))
-        .overlay(shape.strokeBorder(stroke, lineWidth: 1))
-        .shadow(
-            color: shadowColor,
-            radius: colorScheme == .dark ? 10 : 8,
-            x: 0,
-            y: colorScheme == .dark ? 4 : 3
-        )
+        .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
+        .frame(height: PocketIonMetrics.GlassControl.diffPillHeight)
+        .antigravityLiquidGlass(in: Capsule(), isInteractive: false)
         .fixedSize()
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Minimal leading-aligned shimmering `Working…` indicator paired with the periwinkle running arc,
+/// Minimal leading-aligned shimmering `Working…` indicator paired with the brand open-ring spinner,
 /// shared by standalone chat progress rows and live evidence group headers.
 public struct AntigravityWorkingIndicatorView: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var title: String
     public var isAnimated: Bool
@@ -565,21 +754,20 @@ public struct AntigravityWorkingIndicatorView: View {
     }
 
     public var body: some View {
-        let baseColor = colorScheme == .dark
-            ? Color(red: 0.54, green: 0.55, blue: 0.58)
-            : Color(red: 0.44, green: 0.46, blue: 0.50)
-        let highlightColor = colorScheme == .dark
-            ? Color(red: 0.96, green: 0.96, blue: 0.97)
-            : Color(red: 0.04, green: 0.05, blue: 0.09)
+        let baseColor = AntigravityTheme.inkSecondary
+        let highlightColor = AntigravityTheme.inkReading
         let effectiveAnimated = isAnimated && !reduceMotion
 
-        HStack(spacing: 6) {
+        HStack(spacing: PocketIonSpacing.xs) {
             if showsLeadingIndicator {
-                AntigravityRunningArcIndicatorView(isAnimated: effectiveAnimated, size: 14)
+                AntigravityRunningArcIndicatorView(
+                    isAnimated: isAnimated,
+                    size: PocketIonMetrics.Progress.inlineRingSize
+                )
             }
             if effectiveAnimated {
                 TimelineView(.periodic(from: .now, by: 0.033)) { context in
-                    let cycle = (context.date.timeIntervalSinceReferenceDate / 1.5)
+                    let cycle = (context.date.timeIntervalSinceReferenceDate / PocketIonMotionSpec.skeletonShimmerDuration)
                         .truncatingRemainder(dividingBy: 1.0)
                     let center = -0.35 + cycle * 1.70
                     let leading = max(0.0, min(1.0, center - 0.28))
@@ -619,5 +807,3 @@ public struct AntigravityWorkingIndicatorView: View {
         .accessibilityLabel(title)
     }
 }
-
-

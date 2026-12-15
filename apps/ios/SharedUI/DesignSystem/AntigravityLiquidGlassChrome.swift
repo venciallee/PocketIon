@@ -27,6 +27,8 @@ public struct AntigravityGlassEffectGroup<Content: View>: View {
     }
 }
 
+public typealias PocketIonGlassEffectGroup = AntigravityGlassEffectGroup
+
 /// Applies native iOS 26 Liquid Glass sheet presentation without painting an opaque slab over the
 /// system glass sheet, with an adaptive `.ultraThinMaterial` fallback on iOS 18–25 and a solid
 /// surface fallback when Reduce Transparency is enabled.
@@ -66,30 +68,30 @@ public struct AntigravityLiquidGlassSheetPresentationModifier: ViewModifier {
             base
         } else if reduceTransparency {
             base
-                .presentationCornerRadius(AntigravityTheme.sheetCornerRadiusPt)
+                .presentationCornerRadius(PocketIonRadii.sheet)
                 .presentationBackground(AntigravityTheme.surfaceSheet)
         } else {
             base
-                .presentationCornerRadius(AntigravityTheme.sheetCornerRadiusPt)
+                .presentationCornerRadius(PocketIonRadii.sheet)
                 .presentationBackground {
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial)
-                        AntigravityTheme.surfaceSheet.opacity(colorScheme == .dark ? 0.86 : 0.72)
+                        AntigravityTheme.surfaceFloatingSheet.opacity(colorScheme == .dark ? 0.90 : 0.82)
                     }
                 }
         }
         #else
         if reduceTransparency {
             base
-                .presentationCornerRadius(AntigravityTheme.sheetCornerRadiusPt)
+                .presentationCornerRadius(PocketIonRadii.sheet)
                 .presentationBackground(AntigravityTheme.surfaceSheet)
         } else {
             base
-                .presentationCornerRadius(AntigravityTheme.sheetCornerRadiusPt)
+                .presentationCornerRadius(PocketIonRadii.sheet)
                 .presentationBackground {
                     ZStack {
                         Rectangle().fill(.ultraThinMaterial)
-                        AntigravityTheme.surfaceSheet.opacity(colorScheme == .dark ? 0.86 : 0.72)
+                        AntigravityTheme.surfaceFloatingSheet.opacity(colorScheme == .dark ? 0.90 : 0.82)
                     }
                 }
         }
@@ -113,12 +115,10 @@ public struct AntigravityLiquidGlassSheetSurfaceModifier: ViewModifier {
         if isPresentedAsNativeSheet && !reduceTransparency {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                // Anchor iOS 26's bright dark glass to Matte OLED Obsidian (`#161619`) while preserving
-                // Apple's native floating inset sheet geometry, concentric bezel, and `.large` morph.
                 content
                     .background(
                         AntigravityTheme.surfaceSheet
-                            .opacity(colorScheme == .dark ? 0.88 : 0.28)
+                            .opacity(colorScheme == .dark ? 0.84 : 0.24)
                             .ignoresSafeArea()
                     )
             } else {
@@ -136,11 +136,9 @@ public struct AntigravityLiquidGlassSheetSurfaceModifier: ViewModifier {
     }
 }
 
-/// Grouped section container designed to sit atop a Liquid Glass sheet with crisp obsidian
-/// contrast in Dark Mode (never bright washed-out translucent gray) and clean porcelain cards in Light Mode.
+/// Grouped section container designed to sit atop a Liquid Glass sheet (Board 002 / Board 091):
+/// crisp translucent/solid nested fill with hairline border and zero offscreen shadow overhead.
 public struct AntigravityGlassSheetCardModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     public var cornerRadius: CGFloat
 
     public init(cornerRadius: CGFloat = 20) {
@@ -149,27 +147,12 @@ public struct AntigravityGlassSheetCardModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if reduceTransparency {
-            content
-                .background(AntigravityTheme.surfaceSheetGroup, in: shape)
-                .overlay(shape.strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
-        } else {
-            let fill: Color = colorScheme == .dark
-                ? AntigravityTheme.surfaceSheetGroup.opacity(0.92)
-                : Color.white.opacity(0.84)
-            let hairline: Color = colorScheme == .dark
-                ? AntigravityTheme.cardBorder
-                : Color.black.opacity(0.07)
-
-            content
-                .background(fill, in: shape)
-                .overlay(shape.strokeBorder(hairline, lineWidth: 0.75))
-        }
+        content.pocketIonGlassNestedSurface(.sheetNestedGroup, in: shape)
     }
 }
 
-/// Reusable circular Liquid Glass icon action button (`xmark`, `checkmark`, `arrow.clockwise`)
-/// matching iOS 26 HIG sheet header and search dismissal controls (`44×44pt` touch target).
+/// Reusable circular Liquid Glass icon action button (`sidebar.left`, `ellipsis`, `xmark`, `checkmark`, `arrow.clockwise`)
+/// matching Board 002 & iOS 26 HIG floating chrome (`44×44pt` minimum touch target).
 public struct AntigravityGlassIconButton: View {
     public var systemImage: String
     public var diameter: CGFloat
@@ -210,9 +193,11 @@ public struct AntigravityGlassIconButton: View {
         Button(action: action) {
             Group {
                 if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(iconTint)
+                    AntigravityRunningArcIndicatorView(
+                        isAnimated: true,
+                        size: PocketIonMetrics.Progress.inlineRingSize,
+                        tint: iconTint
+                    )
                 } else {
                     Image(systemName: systemImage)
                         .font(.system(size: iconSize, weight: iconWeight))
@@ -222,8 +207,8 @@ public struct AntigravityGlassIconButton: View {
             .frame(width: diameter, height: diameter)
             .antigravityLiquidGlass(in: Circle(), isInteractive: true, tint: glassTint)
             .frame(
-                minWidth: AntigravityTheme.minTouchTargetPt,
-                minHeight: AntigravityTheme.minTouchTargetPt
+                minWidth: PocketIonMetrics.minTouchTargetPt,
+                minHeight: PocketIonMetrics.minTouchTargetPt
             )
             .contentShape(Rectangle())
         }
@@ -233,7 +218,7 @@ public struct AntigravityGlassIconButton: View {
     }
 }
 
-/// Reusable capsule Liquid Glass action pill button for sheet headers (`Done`, `Reset`, `< Model`)
+/// Reusable capsule Liquid Glass action pill button for top bars & sheet headers (`Done`, `Reset`, `< Model`)
 /// with native iOS 26 Liquid Glass optics and guaranteed `44pt` touch height.
 public struct AntigravityGlassCapsuleButton: View {
     public var title: String
@@ -249,7 +234,7 @@ public struct AntigravityGlassCapsuleButton: View {
         leadingSystemImage: String? = nil,
         foregroundColor: Color = AntigravityTheme.inkReading,
         glassTint: Color? = nil,
-        height: CGFloat = 36,
+        height: CGFloat = PocketIonMetrics.GlassControl.diffPillHeight,
         accessibilityIdentifier: String,
         action: @escaping () -> Void
     ) {
@@ -264,25 +249,121 @@ public struct AntigravityGlassCapsuleButton: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: PocketIonSpacing.xxs) {
                 if let leadingSystemImage {
                     Image(systemName: leadingSystemImage)
                         .font(.system(size: 13.5, weight: .semibold))
                         .flipsForRightToLeftLayoutDirection(true)
                 }
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .pocketIonFont(.rowTitle, maxPointSize: 18)
                     .lineLimit(1)
             }
             .foregroundStyle(foregroundColor)
-            .padding(.leading, leadingSystemImage != nil ? 11 : 14)
-            .padding(.trailing, 14)
+            .padding(.leading, leadingSystemImage != nil ? 11 : PocketIonMetrics.GlassControl.pillHorizontalPadding)
+            .padding(.trailing, PocketIonMetrics.GlassControl.pillHorizontalPadding)
             .frame(height: height)
             .antigravityLiquidGlass(in: Capsule(), isInteractive: true, tint: glassTint)
-            .frame(minHeight: AntigravityTheme.minTouchTargetPt)
+            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
+}
+
+// MARK: - Board 002 Floating Glass Top-Bar Pills (Host Selector & Diff Counter)
+
+/// Reusable `40pt` floating Liquid Glass host-selector pill (`● MacBook Pro ⌄`) matching Board 002.
+/// Designed to sit cleanly inside a SwiftUI `Menu` label (stable anchor, zero internal `.id(...)`).
+public struct PocketIonGlassHostPillLabel: View {
+    public var hostName: String
+    public var statusSlot: PocketIonAccentSlot
+    public var showsChevron: Bool
+    public var height: CGFloat
+
+    public init(
+        hostName: String,
+        statusSlot: PocketIonAccentSlot = .emerald,
+        showsChevron: Bool = true,
+        height: CGFloat = PocketIonMetrics.GlassControl.hostPillHeight
+    ) {
+        self.hostName = hostName
+        self.statusSlot = statusSlot
+        self.showsChevron = showsChevron
+        self.height = height
+    }
+
+    public var body: some View {
+        HStack(spacing: PocketIonMetrics.GlassControl.pillContentGap) {
+            Circle()
+                .fill(statusSlot.swatchColor)
+                .frame(
+                    width: PocketIonMetrics.GlassControl.statusDotDiameter,
+                    height: PocketIonMetrics.GlassControl.statusDotDiameter
+                )
+                .accessibilityHidden(true)
+
+            Text(hostName)
+                .pocketIonFont(.chrome, maxPointSize: 17)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .lineLimit(1)
+
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
+        .frame(height: height)
+        .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+        .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+        .contentShape(Capsule())
+    }
+}
+
+/// Reusable `36pt` floating Liquid Glass monospaced diff-counter pill (`+128 −14`) matching Board 002.
+public struct PocketIonGlassDiffPill: View {
+    public var additions: Int
+    public var deletions: Int
+    public var accessibilityIdentifier: String
+    public var action: () -> Void
+
+    public init(
+        additions: Int,
+        deletions: Int,
+        accessibilityIdentifier: String = "btn-chat-diff-pill",
+        action: @escaping () -> Void
+    ) {
+        self.additions = additions
+        self.deletions = deletions
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.action = action
+    }
+
+    public var body: some View {
+        Button {
+            AntigravityHaptics.selection()
+            action()
+        } label: {
+            HStack(spacing: PocketIonMetrics.GlassControl.pillContentGap) {
+                Text("+\(additions)")
+                    .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                Text("−\(deletions)")
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+            }
+            .pocketIonFont(.mono, maxPointSize: 16)
+            .fontWeight(.semibold)
+            .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
+            .frame(height: PocketIonMetrics.GlassControl.diffPillHeight)
+            .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+            .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Diff changes: \(additions) added, \(deletions) removed")
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
@@ -346,8 +427,8 @@ public struct AntigravityLiquidGlassSearchField: View {
                         .accessibilityLabel(clearAccessibilityLabel)
                     }
                 }
-                .padding(.horizontal, 14)
-                .frame(height: 44)
+                .padding(.horizontal, PocketIonMetrics.GlassControl.pillHorizontalPadding)
+                .frame(height: PocketIonMetrics.GlassControl.iconButtonSize)
                 .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
 
                 if let onDismiss {
@@ -380,8 +461,8 @@ public struct AntigravityLiquidGlassPopoverModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let popoverTint: Color? = colorScheme == .dark
-            ? AntigravityTheme.surfacePopover.opacity(0.84)
-            : Color.white.opacity(0.55)
+            ? AntigravityTheme.surfaceFloatingSheet.opacity(0.84)
+            : Color.white.opacity(0.65)
 
         content.antigravityLiquidGlass(
             in: shape,
@@ -441,6 +522,25 @@ public extension View {
         )
     }
 
+    /// Attaches iOS 26 `glassEffectID(_:in:)` for smooth Liquid Glass morphing across states
+    /// (e.g. composer send ↔ stop per Board 158, toolbar pills across pages per Board 155),
+    /// cleanly no-oping on iOS 18–25 and Xcode 16.x.
+    @ViewBuilder
+    func antigravityGlassMorphID<ID: Hashable & Sendable>(
+        _ id: ID,
+        in namespace: Namespace.ID
+    ) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.glassEffectID(id, in: namespace)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
     /// Applies native iOS 26 soft vertical scroll-edge blur beneath floating Liquid Glass headers/footers.
     @ViewBuilder
     func antigravitySoftVerticalScrollEdges() -> some View {
@@ -456,8 +556,8 @@ public extension View {
     }
 }
 
-/// Zero-shadow Liquid Glass surface modifier for lightweight floating pills (such as the Home
-/// `Needs approval` banner) that sit directly above flat hairline cards.
+/// Zero-shadow Liquid Glass surface modifier for lightweight floating pills that sit directly above
+/// flat hairline cards or inside resizable sheet containers.
 public struct AntigravityFlatLiquidGlassModifier<GlassShape: InsettableShape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -505,21 +605,29 @@ public struct AntigravityFlatLiquidGlassModifier<GlassShape: InsettableShape>: V
                 .background(shape.fill(AntigravityTheme.surfaceCard))
                 .overlay(shape.strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
         } else {
-            let tintOverlay: Color = tint ?? (
-                colorScheme == .dark
-                    ? AntigravityTheme.surfaceElevated.opacity(0.68)
-                    : Color.white.opacity(0.62)
-            )
-            let hairline: Color = colorScheme == .dark
-                ? Color.white.opacity(0.14)
-                : Color.black.opacity(0.08)
             content
                 .background(
                     shape
                         .fill(.ultraThinMaterial)
-                        .overlay(shape.fill(tintOverlay))
+                        .overlay(
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [
+                                        tint ?? AntigravityTheme.composerSurfaceTop,
+                                        tint ?? AntigravityTheme.composerSurfaceBottom
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        )
                 )
-                .overlay(shape.strokeBorder(hairline, lineWidth: 1))
+                .overlay(
+                    shape.strokeBorder(
+                        AntigravityTheme.glassControlBorder,
+                        lineWidth: PocketIonMetrics.GlassControl.borderLineWidth
+                    )
+                )
         }
     }
 }
