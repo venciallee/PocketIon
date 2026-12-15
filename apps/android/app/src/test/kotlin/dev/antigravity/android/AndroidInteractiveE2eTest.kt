@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyChild
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -1720,6 +1722,198 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertFalse(coordinator.workspaceStore.isPinnedSectionCollapsed())
         composeRule.onNodeWithTag("conversation-row-cas-release-checklist").assertIsDisplayed()
+    }
+
+    @Test
+    fun atc27c_collapsedProjectPinnedAndRecentsShowStatusSignalsAndSummaryBarFiltersInPlace() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        val projects = listOf(
+            ProjectWorkspace(
+                id = "demo-active",
+                name = "demo-active",
+                pathDisplay = "~/code/demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                activeBranch = "main",
+            ),
+            ProjectWorkspace(
+                id = "demo-idle",
+                name = "demo-idle",
+                pathDisplay = "~/code/demo-idle",
+                workspaceUri = "file:///Users/dev/code/demo-idle",
+                activeBranch = "main",
+            ),
+        )
+        val summaries = listOf(
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-run-1",
+                title = "Running build task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 4,
+                updatedAtEpochMs = 5_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-run-2",
+                title = "Queued lint task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.PENDING,
+                stepCount = 1,
+                updatedAtEpochMs = 4_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-wait-1",
+                title = "Waiting for approval",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 5,
+                updatedAtEpochMs = 3_000L,
+                pendingInteractionTitle = "Approve: git push",
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-done-unread",
+                title = "Newly finished task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.DONE,
+                stepCount = 6,
+                isUnread = true,
+                updatedAtEpochMs = 2_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-done-read",
+                title = "Completed old task",
+                projectSlug = "demo-active",
+                workspaceUri = "file:///Users/dev/code/demo-active",
+                status = CortexStepStatus.DONE,
+                stepCount = 6,
+                isUnread = false,
+                updatedAtEpochMs = 1_000L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-idle-done",
+                title = "Idle project task",
+                projectSlug = "demo-idle",
+                workspaceUri = "file:///Users/dev/code/demo-idle",
+                status = CortexStepStatus.DONE,
+                stepCount = 3,
+                isUnread = false,
+                updatedAtEpochMs = 1_500L,
+            ),
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = "cas-recents-running",
+                title = "Standalone running task",
+                projectSlug = "Recents",
+                workspaceUri = "",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 2,
+                updatedAtEpochMs = 2_500L,
+            ),
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = projects,
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = "demo-active",
+        )
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = projects,
+            summaries = summaries,
+        )
+
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.SIDEBAR_DRAWER,
+            )
+        }
+        composeRule.waitForIdle()
+
+        // Global status summary bar displays accurate aggregate counts across all visible groups.
+        composeRule.onNodeWithTag("sidebar-status-summary-bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed().assertTextContains("3 Running")
+        composeRule.onNodeWithTag("sidebar-status-filter-waiting").assertIsDisplayed().assertTextContains("1 Needs you")
+        composeRule.onNodeWithTag("sidebar-status-filter-done").assertIsDisplayed().assertTextContains("1 Done")
+
+        // While expanded, collapsed status signals must remain hidden.
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-running-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 active signals.
+        composeRule.onNodeWithTag("project-toggle-demo-active").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-collapsed-count-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(hasAnyChild(hasText("5")))
+        composeRule.onNodeWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("1 task needs confirmation")
+            .assert(hasAnyChild(hasText("1")))
+        composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("2 running tasks")
+            .assert(hasAnyChild(hasText("2")))
+        composeRule.onNodeWithTag("project-collapsed-done-demo-active", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("1 newly completed task")
+            .assert(hasAnyChild(hasText("1")))
+
+        // Collapse demo-idle (1 read done, 0 active/unread) -> total count shown, no status signals.
+        composeRule.onNodeWithTag("project-toggle-demo-idle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-collapsed-count-demo-idle", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-running-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
+
+        // Collapse Recents (1 running standalone task) -> running signal "1" displayed.
+        composeRule.onNodeWithTag("project-toggle-Recents").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-collapsed-running-Recents", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("1 running task")
+            .assert(hasAnyChild(hasText("1")))
+
+        // Option A in-place filter: tapping Running temporarily auto-expands collapsed demo-active & Recents,
+        // shows ONLY running conversations, hides idle project, and preserves persisted collapsed state.
+        composeRule.onNodeWithTag("sidebar-status-filter-running").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation-row-cas-run-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-run-2").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-recents-running").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-wait-1").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-done-unread").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("project-header-demo-idle").fetchSemanticsNodes().size)
+        assertTrue("Persisted collapse state must remain intact while status filter is active", coordinator.workspaceStore.isProjectCollapsed("demo-active"))
+
+        // Switching filter directly to Needs you focuses only the waiting conversation.
+        composeRule.onNodeWithTag("sidebar-status-filter-waiting").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation-row-cas-wait-1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-run-1").fetchSemanticsNodes().size)
+
+        // Clearing filter restores original collapsed state & right-aligned status signals.
+        composeRule.onNodeWithTag("sidebar-status-filter-clear").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-wait-1").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("project-header-demo-idle").assertIsDisplayed()
+
+        // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals.
+        coordinator.toggleProjectPinned("demo-active")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-waiting", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-running", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("2 running tasks")
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-done", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

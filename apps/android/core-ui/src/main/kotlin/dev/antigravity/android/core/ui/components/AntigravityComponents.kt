@@ -2040,8 +2040,8 @@ fun AntigravityRunningArcIndicator(
     }
 
     Canvas(modifier = modifier.size(size)) {
-        val trackStrokePx = 1.8.dp.toPx()
-        val arcStrokePx = 2.0.dp.toPx()
+        val trackStrokePx = (size.value * (1.8f / 14f)).coerceAtLeast(1.4f).dp.toPx()
+        val arcStrokePx = (size.value * (2.0f / 14f)).coerceAtLeast(1.6f).dp.toPx()
         val inset = arcStrokePx / 2f
         drawCircle(
             color = colors.ringTrack,

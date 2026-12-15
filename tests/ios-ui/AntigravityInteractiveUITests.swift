@@ -1665,6 +1665,83 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
+    /// Domain: Sidebar Drawer (`UE01B`) — Collapsing projects surfaces right-aligned status counts (waiting/running/done),
+    /// and tapping the status summary bar filters & temporarily expands matching projects in place.
+    func testSidebarCollapsedProjectShowsStatusSignalsAndSummaryBarFiltersInPlace() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-verify", "UE01B_SIDEBAR_DRAWER"]
+        app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
+        app.launch()
+
+        // Global status summary bar must surface running, waiting, and unread completed counts.
+        let runningFilter = app.buttons["sidebar-status-filter-running"]
+        let waitingFilter = app.buttons["sidebar-status-filter-waiting"]
+        let doneFilter = app.buttons["sidebar-status-filter-done"]
+        XCTAssertTrue(runningFilter.waitForExistence(timeout: 8), "Status summary bar must show Running filter chip")
+        XCTAssertTrue(waitingFilter.waitForExistence(timeout: 4), "Status summary bar must show Needs you filter chip")
+        XCTAssertTrue(doneFilter.waitForExistence(timeout: 4), "Status summary bar must show Done filter chip")
+
+        // `web-console` has 1 running task (`cas-dark-mode-settings`, `.inProgress`) and 1 done task.
+        let webToggle = app.buttons["btn-toggle-project-web-console"]
+        let webCollapsedCount = app.descendants(matching: .any)["project-collapsed-count-web-console"].firstMatch
+        let webRunningSignal = app.descendants(matching: .any)["project-collapsed-running-web-console"].firstMatch
+        XCTAssertTrue(webToggle.waitForExistence(timeout: 4), "web-console toggle button must exist in sidebar")
+        XCTAssertFalse(webRunningSignal.exists, "Collapsed running signal must be hidden while project is expanded")
+
+        webToggle.tap()
+        XCTAssertTrue(
+            webCollapsedCount.waitForExistence(timeout: 4),
+            "Collapsed web-console header must display total count badge"
+        )
+        XCTAssertTrue(
+            webRunningSignal.waitForExistence(timeout: 4),
+            "Collapsed web-console header must display right-aligned running task indicator"
+        )
+
+        // `ledger-svc` has 1 waiting (`cas-rate-limiter`) + 1 unread done (`cas-flaky-settlement`) and 0 running.
+        let ledgerToggle = app.buttons["btn-toggle-project-ledger-svc"]
+        let ledgerWaitingSignal = app.descendants(matching: .any)["project-collapsed-waiting-ledger-svc"].firstMatch
+        let ledgerDoneSignal = app.descendants(matching: .any)["project-collapsed-done-ledger-svc"].firstMatch
+        let ledgerRunningSignal = app.descendants(matching: .any)["project-collapsed-running-ledger-svc"].firstMatch
+        XCTAssertTrue(ledgerToggle.waitForExistence(timeout: 4))
+        ledgerToggle.tap()
+        XCTAssertTrue(
+            ledgerWaitingSignal.waitForExistence(timeout: 4),
+            "Collapsed ledger-svc header must display waiting confirmation indicator"
+        )
+        XCTAssertTrue(
+            ledgerDoneSignal.waitForExistence(timeout: 4),
+            "Collapsed ledger-svc header must display unread completed indicator"
+        )
+        XCTAssertFalse(
+            ledgerRunningSignal.exists,
+            "Collapsed project with zero running tasks must not show a running indicator"
+        )
+
+        // Tapping Running filter temporarily auto-expands collapsed `web-console` and shows only running tasks.
+        runningFilter.tap()
+        let runningRow = app.buttons["drawer-conv-cas-dark-mode-settings"]
+        let doneRow = app.buttons["drawer-conv-cas-audit-bundle-size"]
+        XCTAssertTrue(
+            runningRow.waitForExistence(timeout: 4),
+            "Tapping Running filter must temporarily expand matching collapsed project and show its running task"
+        )
+        XCTAssertFalse(doneRow.exists, "Non-running conversations must be hidden while Running filter is active")
+
+        // Clearing filter restores original collapsed state & right-aligned signals.
+        let clearFilter = app.buttons["sidebar-status-filter-clear"]
+        XCTAssertTrue(clearFilter.waitForExistence(timeout: 4))
+        clearFilter.tap()
+        XCTAssertTrue(
+            waitForNonExistence(runningRow, timeout: 4),
+            "Clearing status filter must restore web-console back to collapsed state"
+        )
+        XCTAssertTrue(
+            webRunningSignal.waitForExistence(timeout: 4),
+            "Collapsed running signal must reappear after clearing status filter"
+        )
+    }
+
     /// Domain: Host Reachability / Offline Recovery + Settings (`UE15`) Copyright & Language.
     func testOfflineHostRecoveryAndSettingsAttribution() throws {
         let server = try EmbeddedDesktopMockServer()

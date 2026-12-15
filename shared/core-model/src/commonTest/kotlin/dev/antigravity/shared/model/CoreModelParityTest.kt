@@ -947,4 +947,115 @@ class CoreModelParityTest {
         )
         assertEquals(listOf("develop"), wsInfo.worktrees)
     }
+
+    @Test
+    fun testSidebarTaskStatusHelperCountsOnlyActiveRunningConversations() {
+        val summaries = listOf(
+            CascadeSummary(
+                cascadeId = "cas-running",
+                title = "Active task",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 4,
+            ),
+            CascadeSummary(
+                cascadeId = "cas-pending",
+                title = "Queued task",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.PENDING,
+                stepCount = 1,
+            ),
+            CascadeSummary(
+                cascadeId = "cas-waiting-approval",
+                title = "Needs approval",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 6,
+                pendingInteractionTitle = "Approve: git push",
+            ),
+            CascadeSummary(
+                cascadeId = "cas-failed-send",
+                title = "Failed send",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = 2,
+            ),
+            CascadeSummary(
+                cascadeId = "cas-retrying-send",
+                title = "Retrying send",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.PENDING,
+                stepCount = 2,
+            ),
+            CascadeSummary(
+                cascadeId = "cas-done-read",
+                title = "Finished read task",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.DONE,
+                stepCount = 8,
+                isUnread = false,
+            ),
+            CascadeSummary(
+                cascadeId = "cas-done-unread",
+                title = "Newly completed task",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.DONE,
+                stepCount = 5,
+                isUnread = true,
+            ),
+            CascadeSummary(
+                cascadeId = "cas-waiting",
+                title = "Waiting task",
+                projectSlug = "demo-svc",
+                workspaceUri = "file:///Users/dev/code/demo-svc",
+                status = CortexStepStatus.WAITING,
+                stepCount = 3,
+                isUnread = true,
+            ),
+        )
+
+        assertEquals(SidebarQuickStatusFilter.RUNNING, SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.IN_PROGRESS))
+        assertEquals(SidebarQuickStatusFilter.RUNNING, SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.PENDING))
+        assertEquals(
+            SidebarQuickStatusFilter.WAITING,
+            SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.IN_PROGRESS, pendingInteractionTitle = "Approve"),
+        )
+        assertEquals(
+            SidebarQuickStatusFilter.WAITING,
+            SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.WAITING, isUnread = true),
+        )
+        assertEquals(
+            SidebarQuickStatusFilter.UNREAD_DONE,
+            SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.DONE, isUnread = true),
+        )
+        assertNull(SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.DONE, isUnread = false))
+        assertNull(SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.IN_PROGRESS, hasFailedSend = true))
+        assertNull(SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.PENDING, isRetryingSend = true))
+
+        val counts = SidebarTaskStatusHelper.countStatuses(
+            summaries = summaries,
+            failedCascadeIds = setOf("cas-failed-send"),
+            retryingCascadeIds = setOf("cas-retrying-send"),
+        )
+        assertEquals(SidebarTaskStatusCounts(runningCount = 2, waitingCount = 2, unreadDoneCount = 1), counts)
+        assertTrue(counts.hasAny)
+        assertEquals(2, counts.count(SidebarQuickStatusFilter.RUNNING))
+        assertEquals(2, counts.count(SidebarQuickStatusFilter.WAITING))
+        assertEquals(1, counts.count(SidebarQuickStatusFilter.UNREAD_DONE))
+        assertEquals(
+            2,
+            SidebarTaskStatusHelper.countRunningConversations(
+                summaries = summaries,
+                failedCascadeIds = setOf("cas-failed-send"),
+                retryingCascadeIds = setOf("cas-retrying-send"),
+            ),
+        )
+    }
 }
