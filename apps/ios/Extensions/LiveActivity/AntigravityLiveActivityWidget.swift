@@ -10,12 +10,15 @@ import WidgetKit
 
 // MARK: - Live Activity AppIntents (Approve, Deny & Stop)
 
-/// AppIntent enabling command approval directly from the Expanded Dynamic Island (`UE13`).
-public struct ApproveWaitingStepIntent: AppIntent {
+/// `LiveActivityIntent` enabling command approval directly from the Expanded Dynamic Island (`UE13`).
+/// Conforming to `LiveActivityIntent` ensures iOS executes `perform()` inside the main app process
+/// where authenticated transports (Direct LAN, Cloud Relay, Direct Cloud) and `ActivityKit` state live.
+public struct ApproveWaitingStepIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Approve Waiting Step"
     public static let description = IntentDescription(
         "Approves the waiting Antigravity command over Connect-RPC."
     )
+    public static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Cascade ID")
     public var cascadeId: String
@@ -24,8 +27,8 @@ public struct ApproveWaitingStepIntent: AppIntent {
     public var stepIndex: Int
 
     public init() {
-        self.cascadeId = "cas-rate-limiter"
-        self.stepIndex = 5
+        self.cascadeId = ""
+        self.stepIndex = -1
     }
 
     public init(cascadeId: String, stepIndex: Int) {
@@ -37,150 +40,48 @@ public struct ApproveWaitingStepIntent: AppIntent {
         await LiveActivityIntentDispatcher.dispatchApproval(
             cascadeId: cascadeId,
             stepIndex: stepIndex,
-            approved: true,
-            faceIdVerified: false
+            approved: true
         )
         return .result()
     }
 }
 
 private enum LiveActivityIntentDispatcher {
-    static func makeRPCClient() async -> AntigravityRPCClient? {
-        guard let creds = await KeychainStore.shared.loadCredentials(),
-              let url = URL(string: creds.endpointURLString) else {
-            return nil
-        }
-        let host = RemoteHostInstance(
-            instanceId: creds.resolvedInstanceUuid ?? "live-activity",
-            hostname: creds.hostname,
-            channel: creds.channel,
-            endpointURL: url,
-            isOnline: true
-        )
-        return AntigravityRPCClient(
-            host: host,
-            csrfToken: creds.csrfToken,
-            sessionCookie: creds.sessionCookie,
-            authUser: creds.authUser,
-            resolvedInstanceUuid: creds.resolvedInstanceUuid,
-            pinnedFingerprintSHA256: creds.certFingerprintSHA256
-        )
-    }
-
     static func dispatchApproval(
         cascadeId: String,
         stepIndex: Int,
-        approved: Bool,
-        faceIdVerified: Bool
+        approved: Bool
     ) async {
-        var rpcSucceeded = false
-        if let client = await makeRPCClient() {
-            let payload = CascadeUserInteractionPayload(
-                cascadeId: cascadeId,
-                stepIndex: stepIndex,
-                kind: .runCommand,
-                runCommand: .init(
-                    confirm: approved,
-                    proposedCommandLine: "",
-                    submittedCommandLine: "",
-                    faceIdVerified: faceIdVerified
-                )
-            )
-            do {
-                _ = try await client.handleCascadeUserInteraction(payload)
-                rpcSucceeded = true
-            } catch {
-                rpcSucceeded = false
-            }
-        }
-        // Only queue for main-app reconciliation when direct extension RPC could not complete,
-        // preventing duplicate approvals when returning to the app.
-        if !rpcSucceeded {
-            await SharedAppGroupBridge.shared.enqueueLiveActivityAction(
-                PendingLiveActivityAction(
-                    cascadeId: cascadeId,
-                    stepIndex: stepIndex,
-                    kind: approved ? .approveWithFaceID : .deny
-                )
-            )
-        }
-        await updateLiveActivityAfterAction(
+        #if !ANTIGRAVITY_LIVE_ACTIVITY_EXTENSION
+        await LiveActivityCoordinator.shared.performIntentAction(
             cascadeId: cascadeId,
-            action: approved ? .approve : .deny,
-            rpcSucceeded: rpcSucceeded
+            stepIndex: stepIndex >= 0 ? stepIndex : nil,
+            action: approved ? .approve : .deny
         )
+        #else
+        // LiveActivityIntent always runs in the main app process on iOS 17+; keep extension target
+        // free of main-app dependencies to preserve the 30 MB WidgetKit memory boundary.
+        _ = (cascadeId, stepIndex, approved)
+        #endif
     }
 
     static func dispatchStop(cascadeId: String) async {
-        var rpcSucceeded = false
-        if let client = await makeRPCClient() {
-            do {
-                try await client.cancelCascadeInvocation(cascadeId: cascadeId)
-                rpcSucceeded = true
-            } catch {
-                rpcSucceeded = false
-            }
-        }
-        if !rpcSucceeded {
-            await SharedAppGroupBridge.shared.enqueueLiveActivityAction(
-                PendingLiveActivityAction(
-                    cascadeId: cascadeId,
-                    stepIndex: 0,
-                    kind: .stopTurn
-                )
-            )
-        }
-        await updateLiveActivityAfterAction(
+        #if !ANTIGRAVITY_LIVE_ACTIVITY_EXTENSION
+        await LiveActivityCoordinator.shared.performIntentAction(
             cascadeId: cascadeId,
-            action: .stop,
-            rpcSucceeded: rpcSucceeded
+            stepIndex: nil,
+            action: .stop
         )
-    }
-
-    private static func updateLiveActivityAfterAction(
-        cascadeId: String,
-        action: AntigravityActivityAttributes.UserActionKind,
-        rpcSucceeded: Bool
-    ) async {
-        #if canImport(ActivityKit) && os(iOS)
-        let activeActivities = Activity<AntigravityActivityAttributes>.activities.filter {
-            $0.activityState == .active
-        }
-        guard let target = activeActivities.first(where: {
-            $0.content.state.focusCascadeId == cascadeId || $0.attributes.cascadeId == cascadeId
-        }) ?? activeActivities.first else {
-            return
-        }
-        let isZh = LiveActivityLocale.isChinese(preferredLanguageCode: target.content.state.preferredLanguageCode)
-        let updatedState = target.content.state.applyingUserAction(
-            action,
-            isChinese: isZh,
-            rpcSucceeded: rpcSucceeded
-        )
-        let staleInterval: TimeInterval = updatedState.phase == .completed ? 600 : 300
-        let updatedContent = ActivityContent(
-            state: updatedState,
-            staleDate: Date().addingTimeInterval(staleInterval)
-        )
-        let shouldAutoEnd = rpcSucceeded
-            && (action == .stop || action == .deny)
-            && updatedState.effectiveRunningCount == 0
-            && updatedState.effectiveWaitingCount == 0
-        if shouldAutoEnd {
-            await target.end(updatedContent, dismissalPolicy: .after(Date().addingTimeInterval(3.5)))
-        } else {
-            await target.update(updatedContent)
-        }
         #else
-        _ = (cascadeId, action, rpcSucceeded)
+        _ = cascadeId
         #endif
     }
 }
 
-
-/// AppIntent rejecting a waiting step directly from the Expanded Dynamic Island (`UE13`).
-public struct DenyWaitingStepIntent: AppIntent {
+/// `LiveActivityIntent` rejecting a waiting step directly from the Expanded Dynamic Island (`UE13`).
+public struct DenyWaitingStepIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Deny Waiting Step"
+    public static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Cascade ID")
     public var cascadeId: String
@@ -189,8 +90,8 @@ public struct DenyWaitingStepIntent: AppIntent {
     public var stepIndex: Int
 
     public init() {
-        self.cascadeId = "cas-rate-limiter"
-        self.stepIndex = 5
+        self.cascadeId = ""
+        self.stepIndex = -1
     }
 
     public init(cascadeId: String, stepIndex: Int) {
@@ -202,22 +103,22 @@ public struct DenyWaitingStepIntent: AppIntent {
         await LiveActivityIntentDispatcher.dispatchApproval(
             cascadeId: cascadeId,
             stepIndex: stepIndex,
-            approved: false,
-            faceIdVerified: false
+            approved: false
         )
         return .result()
     }
 }
 
-/// AppIntent stopping an active turn from the Expanded Dynamic Island without biometric prompt (`UE13`).
-public struct StopCascadeTurnIntent: AppIntent {
+/// `LiveActivityIntent` stopping an active turn from the Expanded Dynamic Island (`UE13`).
+public struct StopCascadeTurnIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Stop Agent Turn"
+    public static let openAppWhenRun: Bool = false
 
     @Parameter(title: "Cascade ID")
     public var cascadeId: String
 
     public init() {
-        self.cascadeId = "cas-rate-limiter"
+        self.cascadeId = ""
     }
 
     public init(cascadeId: String) {
@@ -457,10 +358,21 @@ public struct AntigravityLiveActivityWidget: Widget {
                                     .font(.system(size: DynamicIslandExpandedLayout.titleFontSize, weight: .semibold))
                                     .foregroundStyle(LiveActivityPalette.warmAmber)
                                     .lineLimit(1)
-                                Text("\(focusTitle) · \(context.state.expandedProgressSubtitle(isChinese: isZh))")
-                                    .font(.system(size: DynamicIslandExpandedLayout.subtitleFontSize))
-                                    .foregroundStyle(Color.white.opacity(0.65))
-                                    .lineLimit(1)
+                                if let feedback = context.state.actionFeedback, !feedback.isEmpty {
+                                    Text(feedback)
+                                        .font(.system(size: DynamicIslandExpandedLayout.subtitleFontSize, weight: .semibold))
+                                        .foregroundStyle(
+                                            context.state.actionFeedbackIsError == true
+                                                ? LiveActivityPalette.coralDel
+                                                : LiveActivityPalette.emeraldDone
+                                        )
+                                        .lineLimit(1)
+                                } else {
+                                    Text("\(focusTitle) · \(context.state.expandedProgressSubtitle(isChinese: isZh))")
+                                        .font(.system(size: DynamicIslandExpandedLayout.subtitleFontSize))
+                                        .foregroundStyle(Color.white.opacity(0.65))
+                                        .lineLimit(1)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -478,7 +390,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                                 HStack(spacing: 8) {
                                     Button(intent: DenyWaitingStepIntent(
                                         cascadeId: focusCascadeId,
-                                        stepIndex: context.state.currentStepIndex
+                                        stepIndex: context.state.pendingApprovalStepIndex ?? -1
                                     )) {
                                         Text(LiveActivityLocale.t("Deny", "拒绝", isChinese: isZh))
                                             .font(.system(size: DynamicIslandExpandedLayout.buttonFontSize, weight: .semibold))
@@ -486,12 +398,13 @@ public struct AntigravityLiveActivityWidget: Widget {
                                             .frame(maxWidth: .infinity, minHeight: DynamicIslandExpandedLayout.compactButtonHeight, maxHeight: DynamicIslandExpandedLayout.compactButtonHeight)
                                             .background(LiveActivityPalette.pillNeutral)
                                             .clipShape(Capsule())
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
 
                                     Button(intent: ApproveWaitingStepIntent(
                                         cascadeId: focusCascadeId,
-                                        stepIndex: context.state.currentStepIndex
+                                        stepIndex: context.state.pendingApprovalStepIndex ?? -1
                                     )) {
                                         HStack(spacing: 4) {
                                             Image(systemName: "checkmark")
@@ -503,6 +416,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                                         .frame(maxWidth: .infinity, minHeight: DynamicIslandExpandedLayout.compactButtonHeight, maxHeight: DynamicIslandExpandedLayout.compactButtonHeight)
                                         .background(LiveActivityPalette.warmAmber)
                                         .clipShape(Capsule())
+                                        .contentShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -601,6 +515,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                                             .frame(maxWidth: .infinity, minHeight: DynamicIslandExpandedLayout.compactButtonHeight, maxHeight: DynamicIslandExpandedLayout.compactButtonHeight)
                                             .background(LiveActivityPalette.pillNeutral)
                                             .clipShape(Capsule())
+                                            .contentShape(Capsule())
                                     }
                                     .buttonStyle(.plain)
 

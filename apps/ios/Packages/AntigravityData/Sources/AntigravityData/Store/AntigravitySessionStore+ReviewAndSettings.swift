@@ -1941,17 +1941,26 @@ extension AntigravitySessionStore {
     public func consumePendingLiveActivityActions() async {
         let actions = await SharedAppGroupBridge.shared.drainLiveActivityActions()
         guard !actions.isEmpty else { return }
+        let now = Date()
         for action in actions {
-            if !action.cascadeId.isEmpty {
-                activeCascadeId = action.cascadeId
-            }
+            // Never replay stale queued actions from a long-past session.
+            guard now.timeIntervalSince(action.createdAt) <= 600 else { continue }
+            let preferredStepIndex: Int? = action.stepIndex >= 0 ? action.stepIndex : nil
             switch action.kind {
             case .approveWithFaceID:
-                approveWaitingCommandWithFaceID(stepIndex: action.stepIndex > 0 ? action.stepIndex : nil)
+                _ = await resolveWaitingApprovalForConversation(
+                    action.cascadeId,
+                    allow: true,
+                    preferredStepIndex: preferredStepIndex
+                )
             case .deny:
-                denyWaitingCommand(stepIndex: action.stepIndex > 0 ? action.stepIndex : nil)
+                _ = await resolveWaitingApprovalForConversation(
+                    action.cascadeId,
+                    allow: false,
+                    preferredStepIndex: preferredStepIndex
+                )
             case .stopTurn:
-                stopActiveCascadeStreaming()
+                _ = await cancelCascadeStreamingFromLiveActivity(action.cascadeId)
             }
         }
     }

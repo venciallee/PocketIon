@@ -46,6 +46,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
         public var totalSteps: Int
         public var activeToolAction: String
         public var pendingApprovalCommand: String?
+        public var pendingApprovalStepIndex: Int?
         public var elapsedSeconds: Int
         public var additions: Int
         public var deletions: Int
@@ -65,6 +66,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             totalSteps: Int,
             activeToolAction: String,
             pendingApprovalCommand: String? = nil,
+            pendingApprovalStepIndex: Int? = nil,
             elapsedSeconds: Int = 161,
             additions: Int = 128,
             deletions: Int = 14,
@@ -83,6 +85,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
             self.totalSteps = totalSteps
             self.activeToolAction = activeToolAction
             self.pendingApprovalCommand = pendingApprovalCommand
+            self.pendingApprovalStepIndex = pendingApprovalStepIndex
             self.elapsedSeconds = elapsedSeconds
             self.additions = additions
             self.deletions = deletions
@@ -408,6 +411,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 next.waitingTaskCount = remainingWaiting
                 next.runningTaskCount = nextRunning
                 next.pendingApprovalCommand = nil
+                next.pendingApprovalStepIndex = nil
                 next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
                 next.startedAt = now
                 let label = rpcSucceeded
@@ -420,6 +424,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 let remainingWaiting = max(0, currentWaiting - 1)
                 next.waitingTaskCount = remainingWaiting
                 next.pendingApprovalCommand = nil
+                next.pendingApprovalStepIndex = nil
                 if currentRunning > 0 {
                     next.statusRaw = "CORTEX_STEP_STATUS_IN_PROGRESS"
                 } else {
@@ -436,6 +441,7 @@ public struct AntigravityActivityAttributes: Codable, Sendable, Hashable {
                 let remainingRunning = max(0, currentRunning - 1)
                 next.runningTaskCount = remainingRunning
                 next.pendingApprovalCommand = nil
+                next.pendingApprovalStepIndex = nil
                 if remainingRunning == 0 && currentWaiting == 0 {
                     next.statusRaw = "CORTEX_STEP_STATUS_DONE"
                     next.startedAt = nil

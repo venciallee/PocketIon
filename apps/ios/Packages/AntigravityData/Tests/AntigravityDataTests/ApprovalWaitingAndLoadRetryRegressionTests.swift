@@ -7,6 +7,11 @@ private actor ApprovalRetryTestKmpEngineDouble: AntigravityKmpEnginePort {
 
     var syncStepsCalls: [String] = []
     var forceSyncStepsCalls: [String] = []
+    var resolvedInteractions: [(stepIndex: Int, commandLine: String, decision: InteractionDecision, originUuid: String?)] = []
+    var cancelledCascadeIds: [String] = []
+    var resetPoolReasons: [String] = []
+    var resolveError: Error? = nil
+    var cancelError: Error? = nil
     var nextError: Error? = AntigravityRPCError.httpError(
         statusCode: 504,
         body: "Gateway timeout"
@@ -16,6 +21,11 @@ private actor ApprovalRetryTestKmpEngineDouble: AntigravityKmpEnginePort {
     func setNextResult(steps: [CascadeStep], error: Error? = nil) {
         self.nextSteps = steps
         self.nextError = error
+    }
+
+    func setActionErrors(resolveError: Error? = nil, cancelError: Error? = nil) {
+        self.resolveError = resolveError
+        self.cancelError = cancelError
     }
 
     func connectDirectLan(
@@ -109,10 +119,30 @@ private actor ApprovalRetryTestKmpEngineDouble: AntigravityKmpEnginePort {
         workspaceUri: String?,
         instanceUuidOverride: String?
     ) async throws -> CascadeUserInteractionPayload {
-        throw AntigravityRPCError.httpError(statusCode: 500, body: "Unused in test")
+        if let err = resolveError { throw err }
+        let cmd = step.runCommand?.commandLine ?? step.effectiveRequestedInteraction?.runCommand?.proposedCommandLine ?? ""
+        resolvedInteractions.append((step.stepIndex, cmd, decision, instanceUuidOverride))
+        return CascadeUserInteractionPayload(
+            cascadeId: step.cascadeId,
+            stepIndex: step.stepIndex,
+            kind: .runCommand,
+            runCommand: .init(
+                confirm: decision != .reject,
+                proposedCommandLine: cmd,
+                submittedCommandLine: cmd,
+                faceIdVerified: false
+            )
+        )
     }
 
-    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+    func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {
+        if let err = cancelError { throw err }
+        cancelledCascadeIds.append(cascadeId)
+    }
+
+    func resetTransportConnectionPool(reason: String, force: Bool) async {
+        resetPoolReasons.append(reason)
+    }
     func replayPendingOutbox(modelId: String, effort: ThinkingEffortLevel, mode: CascadeExecutionMode) async -> Int { 0 }
     func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
     nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> { AsyncStream { $0.finish() } }
@@ -405,5 +435,164 @@ final class ApprovalWaitingAndLoadRetryRegressionTests: XCTestCase {
             [cid],
             "Prioritized notification refresh must be preserved across suspended networking and execute forceSyncSteps"
         )
+    }
+
+    func testDynamicIslandApprovalResolvesPreferredStepIndexAndCommandOverKmpEngine() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        let cid = "cas-di-allow-sample"
+        let waitingStep = makeWaitingCommandStep(cascadeId: cid, stepIndex: 14)
+
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Settings Redesign",
+                projectSlug: "sample-repo",
+                workspaceUri: "file:///Users/dev/sample-repo",
+                branchName: "main",
+                status: .waiting,
+                stepCount: 15,
+                currentStepIndex: 2,
+                totalSteps: 5,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                statusSubtitle: "Waiting for approval",
+                pendingInteractionTitle: "git merge --squash feature/sample",
+                isCloud: false,
+                originInstanceUuid: "host-di-1",
+                originHostName: "demo-host",
+                pendingWaitingSteps: [waitingStep]
+            )
+        ]
+
+        let ok = await store.resolveWaitingApprovalForConversation(
+            cid,
+            allow: true,
+            preferredStepIndex: 14
+        )
+        XCTAssertTrue(ok)
+        let recorded = await engine.resolvedInteractions
+        XCTAssertEqual(recorded.count, 1)
+        XCTAssertEqual(recorded.first?.stepIndex, 14)
+        XCTAssertEqual(recorded.first?.commandLine, "git merge --squash feature/sample")
+        XCTAssertEqual(recorded.first?.decision, .allowOnce)
+        XCTAssertEqual(recorded.first?.originUuid, "host-di-1")
+        XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.inProgress)
+    }
+
+    func testDynamicIslandApprovalFailsClosedWhenLiveTransportUnavailable() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore()
+        )
+        defer { store.suspendNetworkingForBackground() }
+        let cid = "cas-di-offline"
+        let waitingStep = makeWaitingCommandStep(cascadeId: cid, stepIndex: 9)
+
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = false
+        store.kmpEngine = nil
+        store.rpcClient = nil
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Offline Approval",
+                projectSlug: "sample-repo",
+                workspaceUri: "file:///Users/dev/sample-repo",
+                branchName: "main",
+                status: .waiting,
+                stepCount: 10,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                statusSubtitle: "Waiting for approval",
+                pendingWaitingSteps: [waitingStep]
+            )
+        ]
+
+        let ok = await store.resolveWaitingApprovalForConversation(cid, allow: true, preferredStepIndex: 9)
+        XCTAssertFalse(ok, "Live approval must fail closed when neither kmpEngine nor rpcClient is connected")
+        XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.waiting)
+    }
+
+    func testDynamicIslandStopAwaitsCancelRpcAndRollsBackOnFailure() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+        let cid = "cas-di-stop"
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Running Task",
+                projectSlug: "sample-repo",
+                workspaceUri: "file:///Users/dev/sample-repo",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 4,
+                updatedAt: Date(),
+                relativeTimeLabel: "now",
+                statusSubtitle: "Running tests"
+            )
+        ]
+
+        await engine.setActionErrors(cancelError: AntigravityRPCError.httpError(statusCode: 503, body: "Unavailable"))
+        let failed = await store.cancelCascadeStreamingFromLiveActivity(cid)
+        XCTAssertFalse(failed)
+        XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.inProgress, "Failed stop RPC must roll back summary status")
+
+        await engine.setActionErrors(cancelError: nil)
+        let succeeded = await store.cancelCascadeStreamingFromLiveActivity(cid)
+        XCTAssertTrue(succeeded)
+        let cancelled = await engine.cancelledCascadeIds
+        XCTAssertEqual(cancelled, [cid])
+        XCTAssertEqual(store.summaries.first?.status, CortexStepStatus.cancelled)
+    }
+
+    func testResetTransportConnectionPoolsForBackgroundActionOnlyRunsWhenSuspended() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let engine = ApprovalRetryTestKmpEngineDouble()
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: dir),
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        defer { store.suspendNetworkingForBackground() }
+
+        store.isNetworkingSuspended = false
+        await store.resetTransportConnectionPoolsForBackgroundAction()
+        let reasonsWhileActive = await engine.resetPoolReasons
+        XCTAssertTrue(reasonsWhileActive.isEmpty)
+
+        store.isNetworkingSuspended = true
+        await store.resetTransportConnectionPoolsForBackgroundAction()
+        let reasonsWhileSuspended = await engine.resetPoolReasons
+        XCTAssertEqual(reasonsWhileSuspended, ["live-activity-action"])
     }
 }

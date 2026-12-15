@@ -2054,6 +2054,20 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// True when either the KMP engine or Swift RPC client is initialized and ready to dispatch
+    /// unary RPCs (such as background Live Activity approvals or cancellations).
+    public var hasLiveActionTransport: Bool {
+        kmpEngine != nil || rpcClient != nil
+    }
+
+    /// Resets potentially stale HTTP/2 connection pools when a background Live Activity intent
+    /// executes while foreground networking is suspended, without spinning up foreground streams.
+    public func resetTransportConnectionPoolsForBackgroundAction() async {
+        guard !isVerificationMode, isNetworkingSuspended else { return }
+        await kmpEngine?.resetTransportConnectionPool(reason: "live-activity-action", force: true)
+        await rpcClient?.resetTransportConnectionPool(reason: "live-activity-action", force: true)
+    }
+
     /// Resumes connectivity cleanly when the screen unlocks or the app returns to `.active`:
     /// performs a single fresh reconciliation pass and restarts push streams + low-power scheduler.
     public func resumeNetworkingFromForeground() async {

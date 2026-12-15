@@ -52,10 +52,13 @@ public struct AntigravityApp: App {
         self._activeVerifyCase = State(initialValue: launchCase)
         self._activeShowcaseCase = State(initialValue: showcaseCase)
         self._launchAppearanceOverride = State(initialValue: appearanceOverride)
+        if launchCase == nil && showcaseCase == nil && !isSettingsVerify {
+            LiveActivityCoordinator.shared.attach(store: initialStore)
+        }
     }
 
     @MainActor
-    private static func attachLiveWebKitCookieBridge(to targetStore: AntigravitySessionStore) {
+    static func attachLiveWebKitCookieBridge(to targetStore: AntigravitySessionStore) {
         targetStore.liveCookieReader = { targetOrigin in
             let host = URL(string: targetOrigin)?.host ?? "antigravity.google.com"
             return await CloudRelayCookieExtractor.readGoogleCookieHeader(
@@ -180,7 +183,6 @@ public struct AntigravityApp: App {
                 activeStore.appearancePreferences.appearanceMode = appearanceOverride
             }
             try? await Task.sleep(for: .milliseconds(400))
-            await activeStore.consumePendingLiveActivityActions()
             NotificationCoordinator.shared.attach(store: activeStore)
             WatchConnectivityBridge.shared.attach(store: activeStore)
         }
@@ -198,6 +200,7 @@ public struct AntigravityApp: App {
                 relayApiKey: relayApiKey,
                 hostName: env["ANTIGRAVITY_HOST_NAME"] ?? "Antigravity Desktop"
             )
+            await store.consumePendingLiveActivityActions()
         } else if let backendURL = env["ANTIGRAVITY_BACKEND_URL"], !backendURL.isEmpty {
             let csrf = env["ANTIGRAVITY_CSRF_TOKEN"] ?? ""
             let sha256 = env["ANTIGRAVITY_CERT_SHA256"]
@@ -210,6 +213,7 @@ public struct AntigravityApp: App {
                 certSHA256: sha256,
                 hostName: env["ANTIGRAVITY_HOST_NAME"] ?? "Desktop"
             )
+            await store.consumePendingLiveActivityActions()
         } else if let saved = await store.hydrateSavedSessionFromDisk(deferStepWarmup: true) {
             if saved.channel == .cloudRelay,
                let savedCookie = saved.sessionCookie,
@@ -239,6 +243,7 @@ public struct AntigravityApp: App {
                     _ = await store.connectSavedCredentials(refreshed)
                 }
             }
+            await store.consumePendingLiveActivityActions()
         } else if store.kmpEngine == nil, let kmpInitTask {
             Task(priority: .utility) {
                 if activeStore.kmpEngine == nil {
@@ -324,8 +329,8 @@ public struct AntigravityApp: App {
             }
             let activeStore = store
             Task {
-                await activeStore.consumePendingLiveActivityActions()
                 await activeStore.resumeNetworkingFromForeground()
+                await activeStore.consumePendingLiveActivityActions()
                 LiveActivityCoordinator.shared.setAppForeground(true, store: activeStore)
                 WatchConnectivityBridge.shared.sync(with: activeStore, immediate: true)
             }
@@ -464,8 +469,8 @@ public struct AntigravityApp: App {
         }
         let activeStore = store
         Task {
-            await activeStore.consumePendingLiveActivityActions()
             await activeStore.resumeNetworkingFromForeground()
+            await activeStore.consumePendingLiveActivityActions()
             LiveActivityCoordinator.shared.setAppForeground(true, store: activeStore)
             WatchConnectivityBridge.shared.sync(with: activeStore, immediate: true)
         }

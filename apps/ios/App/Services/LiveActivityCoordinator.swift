@@ -31,6 +31,7 @@ public final class LiveActivityCoordinator {
         let state: AntigravityActivityAttributes.ContentState
     }
 
+    private weak var attachedStore: AntigravitySessionStore?
     private var activeCascadeId: String? = nil
     private var isAppInForeground: Bool = true
     private var trackedActiveCascadeIds: Set<String> = []
@@ -49,6 +50,13 @@ public final class LiveActivityCoordinator {
 
     private init() {}
 
+    /// Attaches the live `AntigravitySessionStore` on launch (zero I/O, Frame-0 safe) so
+    /// background `LiveActivityIntent` actions (Allow / Deny / Stop) can reuse the live session.
+    public func attach(store: AntigravitySessionStore) {
+        guard !store.isVerificationMode else { return }
+        attachedStore = store
+    }
+
     /// True when at least one reachable non-archived task is currently running or awaiting confirmation.
     public func hasActiveLiveTasks(in store: AntigravitySessionStore) -> Bool {
         store.hasActiveLiveTasks
@@ -62,6 +70,7 @@ public final class LiveActivityCoordinator {
     ///   are waiting for confirmation, running, or completed while away.
     public func setAppForeground(_ isForeground: Bool, store: AntigravitySessionStore) {
         guard !store.isVerificationMode else { return }
+        attachedStore = store
         isAppInForeground = isForeground
         if isForeground {
             stopBackgroundLiveSync(markPaused: false, invokeSuspend: false)
@@ -201,6 +210,7 @@ public final class LiveActivityCoordinator {
 
     public func sync(with store: AntigravitySessionStore) {
         guard !store.isVerificationMode else { return }
+        attachedStore = store
 
         // Fast-path when app is actively in the foreground: skip scanning 100+ summaries and
         // skip ActivityKit IPCs on every `@Observable` state change during startup/scrolling.
@@ -223,13 +233,21 @@ public final class LiveActivityCoordinator {
         }
     }
 
-    private func performBackgroundSyncNow(with store: AntigravitySessionStore) {
-        guard !store.isVerificationMode, !isAppInForeground else { return }
-        refreshTrackedActiveTasks(from: store, recordCompletions: true)
+    private struct BuiltActivityPayload {
+        let contentState: AntigravityActivityAttributes.ContentState
+        let summary: CascadeSummary
+        let isWaiting: Bool
+        let isRunning: Bool
+        let pendingCmd: String?
+        let currentProgress: Int
+        let completedCount: Int
+    }
 
-        #if canImport(ActivityKit) && os(iOS)
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-
+    private func buildActivityPayload(
+        from store: AntigravitySessionStore,
+        actionFeedback: String? = nil,
+        actionFeedbackIsError: Bool? = nil
+    ) -> BuiltActivityPayload? {
         let eligible = eligibleSummaries(in: store)
         let waitingSummaries = eligible.filter { $0.status == .waiting || $0.status == .blocked }
         let runningSummaries = eligible.filter { $0.status == .inProgress || $0.status == .pending }
@@ -242,8 +260,7 @@ public final class LiveActivityCoordinator {
         guard let summary = waitingSummaries.first
             ?? runningSummaries.first
             ?? completedSummaries.first else {
-            endAllActivities(preserveRunStartTimes: true)
-            return
+            return nil
         }
 
         let cascadeId = summary.cascadeId
@@ -255,13 +272,13 @@ public final class LiveActivityCoordinator {
 
         let isWaiting = (summary.status == .waiting || summary.status == .blocked)
         let isRunning = (summary.status == .inProgress || summary.status == .pending)
+        let isQuestionOnly = isWaiting && store.isWaitingConversationQuestionOnly(summary)
 
         let pendingWaiting: CascadeStep? = {
             if store.activeCascadeId == cascadeId, let pending = store.pendingWaitingStep {
                 return pending
             }
-            return store.pendingWaitingSteps(for: cascadeId).last
-                ?? summary.pendingWaitingSteps.last(where: \.isWaitingForUser)
+            return store.waitingStep(forCascadeId: cascadeId)
         }()
         let pendingCmdCandidates: [String?] = [
             pendingWaiting.flatMap { WaitingInteractionPreviewFormatter.formatPreview(step: $0) },
@@ -277,14 +294,22 @@ public final class LiveActivityCoordinator {
             return CortexStepStatus.done.jsonName
         }()
         let appLanguage = store.appearancePreferences.language
+        let activeToolActionText: String = {
+            if isWaiting && isQuestionOnly, let pendingCmd, !pendingCmd.isEmpty {
+                return pendingCmd
+            }
+            if summary.statusSubtitle.isEmpty {
+                return isWaiting ? "Needs your confirmation" : (isRunning ? "Working..." : "Completed")
+            }
+            return summary.statusSubtitle
+        }()
         let contentState = AntigravityActivityAttributes.ContentState(
             statusRaw: statusRawForState,
             currentStepIndex: progress.current,
             totalSteps: progress.total,
-            activeToolAction: summary.statusSubtitle.isEmpty
-                ? (isWaiting ? "Needs your confirmation" : (isRunning ? "Working..." : "Completed"))
-                : summary.statusSubtitle,
-            pendingApprovalCommand: isWaiting ? pendingCmd : nil,
+            activeToolAction: activeToolActionText,
+            pendingApprovalCommand: (isWaiting && !isQuestionOnly) ? pendingCmd : nil,
+            pendingApprovalStepIndex: (isWaiting && !isQuestionOnly) ? pendingWaiting?.stepIndex : nil,
             elapsedSeconds: max(1, Int(Date().timeIntervalSince(startTime))),
             additions: summary.totalAdditions,
             deletions: summary.totalDeletions,
@@ -294,18 +319,49 @@ public final class LiveActivityCoordinator {
             startedAt: isRunning ? startTime : nil,
             focusTitle: summary.title,
             focusCascadeId: cascadeId,
+            actionFeedback: actionFeedback,
+            actionFeedbackIsError: actionFeedbackIsError,
             preferredLanguageCode: appLanguage.rawValue
         )
+        return BuiltActivityPayload(
+            contentState: contentState,
+            summary: summary,
+            isWaiting: isWaiting,
+            isRunning: isRunning,
+            pendingCmd: pendingCmd,
+            currentProgress: progress.current,
+            completedCount: completedCount
+        )
+    }
+
+    private func performBackgroundSyncNow(with store: AntigravitySessionStore) {
+        guard !store.isVerificationMode, !isAppInForeground else { return }
+        refreshTrackedActiveTasks(from: store, recordCompletions: true)
+
+        #if canImport(ActivityKit) && os(iOS)
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+
+        guard let built = buildActivityPayload(from: store) else {
+            endAllActivities(preserveRunStartTimes: true)
+            return
+        }
+
+        let summary = built.summary
+        let cascadeId = summary.cascadeId
+        let isWaiting = built.isWaiting
+        let isRunning = built.isRunning
+        let contentState = built.contentState
+        let appLanguage = store.appearancePreferences.language
 
         var alertTitle: String? = nil
         var alertBody: String? = nil
         if isWaiting {
-            let alertKey = "\(cascadeId):\(progress.current):\(pendingCmd ?? "")"
+            let alertKey = "\(cascadeId):\(contentState.pendingApprovalStepIndex ?? built.currentProgress):\(built.pendingCmd ?? "")"
             if alertKey != lastAlertedWaitingKey {
                 lastAlertedWaitingKey = alertKey
                 let isZh = appLanguage.isChinese
                 alertTitle = isZh ? "需要你确认" : "Confirmation Required"
-                alertBody = pendingCmd ?? summary.title
+                alertBody = built.pendingCmd ?? summary.title
             }
         }
 
@@ -389,6 +445,250 @@ public final class LiveActivityCoordinator {
             runStartTimes.removeAll()
         }
         activeCascadeId = nil
+    }
+
+    /// Executes an interactive Dynamic Island / Live Activity button action (`Allow`, `Deny`, `Stop`)
+    /// directly inside the main app process so authenticated transports (Direct LAN, Cloud Relay,
+    /// Direct Cloud, multi-host KMP engine) and ActivityKit updates both succeed reliably.
+    public func performIntentAction(
+        cascadeId: String,
+        stepIndex: Int?,
+        action: AntigravityActivityAttributes.UserActionKind
+    ) async {
+        let trimmedCascadeId = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCascadeId.isEmpty else { return }
+
+        let store = await resolveStoreForIntentAction()
+        if let store, store.isNetworkingSuspended {
+            await store.resetTransportConnectionPoolsForBackgroundAction()
+        }
+
+        let rpcSucceeded: Bool
+        if let store {
+            switch action {
+            case .approve:
+                rpcSucceeded = await store.resolveWaitingApprovalForConversation(
+                    trimmedCascadeId,
+                    allow: true,
+                    preferredStepIndex: stepIndex
+                )
+            case .deny:
+                rpcSucceeded = await store.resolveWaitingApprovalForConversation(
+                    trimmedCascadeId,
+                    allow: false,
+                    preferredStepIndex: stepIndex
+                )
+            case .stop:
+                rpcSucceeded = await store.cancelCascadeStreamingFromLiveActivity(trimmedCascadeId)
+            }
+            if rpcSucceeded {
+                NotificationCoordinator.shared.clearDeliveredNotifications(forCascadeId: trimmedCascadeId)
+                WatchConnectivityBridge.shared.sync(with: store, immediate: true)
+            }
+        } else {
+            rpcSucceeded = false
+        }
+
+        await updateLiveActivityAfterIntentAction(
+            cascadeId: trimmedCascadeId,
+            action: action,
+            rpcSucceeded: rpcSucceeded,
+            store: store
+        )
+    }
+
+    private func resolveStoreForIntentAction() async -> AntigravitySessionStore? {
+        if let existing = attachedStore, !existing.isVerificationMode {
+            // If the app was just launched and initial handshake is still in progress, wait briefly
+            // for KMP/RPC transport initialization before dispatching the approval RPC.
+            if !existing.hasLiveActionTransport
+                && (!existing.isInitialSessionCheckComplete || existing.isConnectingToBackend) {
+                for _ in 0..<80 {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if existing.hasLiveActionTransport || existing.isInitialSessionCheckComplete {
+                        break
+                    }
+                }
+            }
+            if existing.hasLiveActionTransport {
+                return existing
+            }
+        }
+
+        // Cold headless `LiveActivityIntent` wakeup: bootstrap a live store with saved credentials
+        // and WebKit cookie bridge so Cloud Relay, Direct Cloud, and Direct LAN all work cleanly.
+        let store = attachedStore ?? AntigravitySessionStore.makeLiveStore()
+        if attachedStore == nil {
+            AntigravityApp.attachLiveWebKitCookieBridge(to: store)
+            store.prepareFastLaunchSessionState()
+        }
+        guard let saved = await store.hydrateSavedSessionFromDisk(deferStepWarmup: true) else {
+            return nil
+        }
+        if saved.channel == .cloudRelay,
+           let savedCookie = saved.sessionCookie,
+           SAPISIDHashGenerator.hasRequiredGoogleAuthCookies(savedCookie) {
+            CloudRelayLiveCookieCache.shared.update(savedCookie)
+        }
+        if store.kmpEngine == nil {
+            store.kmpEngine = await Task.detached(priority: .userInitiated) {
+                KmpCoreEngineAdapter.makeDefault()
+            }.value
+        }
+        let connected = await store.connectSavedCredentials(saved)
+        if !connected,
+           saved.channel == .cloudRelay,
+           !CloudRelayCookieExtractor.hasActiveWebKitSession {
+            let targetHost = RemoteHostInstance.parseRemoteControlTarget(saved.endpointURLString)
+                .flatMap { URL(string: $0.relayOrigin)?.host } ?? "antigravity.google.com"
+            if let webKitCookie = await CloudRelayCookieExtractor.readGoogleCookieHeader(
+                forHost: targetHost,
+                allowColdWebKitWakeup: true,
+                allowEmptyCookieWarmup: true
+            ),
+               SAPISIDHashGenerator.hasRequiredGoogleAuthCookies(webKitCookie),
+               webKitCookie != saved.sessionCookie {
+                var refreshed = saved
+                refreshed.sessionCookie = webKitCookie
+                _ = await store.connectSavedCredentials(refreshed)
+            }
+        }
+        guard store.hasLiveActionTransport else {
+            return nil
+        }
+        return store
+    }
+
+    private func updateLiveActivityAfterIntentAction(
+        cascadeId: String,
+        action: AntigravityActivityAttributes.UserActionKind,
+        rpcSucceeded: Bool,
+        store: AntigravitySessionStore?
+    ) async {
+        #if canImport(ActivityKit) && os(iOS)
+        coalescedSyncTask?.cancel()
+        coalescedSyncTask = nil
+        await lastActivityOpTask?.value
+
+        let activeActivities = Activity<AntigravityActivityAttributes>.activities.filter {
+            $0.activityState == .active
+        }
+        guard let target = activeActivities.first(where: {
+            $0.content.state.focusCascadeId == cascadeId || $0.attributes.cascadeId == cascadeId
+        }) ?? activeActivities.first else {
+            return
+        }
+        let targetId = target.id
+        let currentTargetState = target.content.state
+
+        let isZh = SharedAppGroupLanguageStore.resolveIsChinese(
+            explicitLanguageTag: store?.appearancePreferences.language.rawValue
+                ?? currentTargetState.preferredLanguageCode
+        )
+
+        if !rpcSucceeded {
+            var failedState = currentTargetState
+            let errorLabel: String = {
+                switch action {
+                case .approve:
+                    return isZh ? "确认失败 · 打开 App 重试" : "Approval failed · Open app to retry"
+                case .deny:
+                    return isZh ? "拒绝失败 · 打开 App 重试" : "Deny failed · Open app to retry"
+                case .stop:
+                    return isZh ? "停止失败 · 打开 App 重试" : "Stop failed · Open app to retry"
+                }
+            }()
+            failedState.actionFeedback = errorLabel
+            failedState.actionFeedbackIsError = true
+            await Self.updateOrEndActivity(
+                activityId: targetId,
+                contentState: failedState,
+                staleDate: Date().addingTimeInterval(Self.activeLiveStaleInterval),
+                autoEndAfterSeconds: nil
+            )
+            return
+        }
+
+        let successLabel: String = {
+            switch action {
+            case .approve:
+                return isZh ? "已确认 · 继续执行" : "Approved · Continuing"
+            case .deny:
+                return isZh ? "已拒绝" : "Denied"
+            case .stop:
+                return isZh ? "已停止" : "Stopped"
+            }
+        }()
+
+        if let store, !store.summaries.isEmpty {
+            refreshTrackedActiveTasks(from: store, recordCompletions: action != .stop)
+            if let built = buildActivityPayload(
+                from: store,
+                actionFeedback: nil,
+                actionFeedbackIsError: nil
+            ) {
+                var nextState = built.contentState
+                if !built.isWaiting {
+                    nextState.actionFeedback = successLabel
+                    nextState.actionFeedbackIsError = false
+                    if nextState.activeToolAction.isEmpty || nextState.phase != .waitingApproval {
+                        nextState.activeToolAction = successLabel
+                    }
+                }
+                let staleInterval: TimeInterval = nextState.phase == .completed
+                    ? Self.completedStaleInterval
+                    : Self.activeLiveStaleInterval
+                let shouldAutoEnd = (action == .stop || action == .deny)
+                    && nextState.effectiveRunningCount == 0
+                    && nextState.effectiveWaitingCount == 0
+                    && built.completedCount == 0
+                await Self.updateOrEndActivity(
+                    activityId: targetId,
+                    contentState: nextState,
+                    staleDate: Date().addingTimeInterval(staleInterval),
+                    autoEndAfterSeconds: shouldAutoEnd ? 3.5 : nil
+                )
+                activeCascadeId = built.summary.cascadeId
+                return
+            }
+
+            // No active or completed tasks remain after Deny/Stop: show confirmation briefly then end.
+            let endedState = currentTargetState.applyingUserAction(
+                action,
+                isChinese: isZh,
+                rpcSucceeded: true
+            )
+            await Self.updateOrEndActivity(
+                activityId: targetId,
+                contentState: endedState,
+                staleDate: Date().addingTimeInterval(Self.completedStaleInterval),
+                autoEndAfterSeconds: 3.5
+            )
+            activeCascadeId = nil
+            return
+        }
+
+        // Cold-boot fallback when summaries weren't hydrated yet: transition optimistically.
+        let updatedState = currentTargetState.applyingUserAction(
+            action,
+            isChinese: isZh,
+            rpcSucceeded: true
+        )
+        let staleInterval: TimeInterval = updatedState.phase == .completed
+            ? Self.completedStaleInterval
+            : Self.activeLiveStaleInterval
+        let shouldAutoEnd = (action == .stop || action == .deny)
+            && updatedState.effectiveRunningCount == 0
+            && updatedState.effectiveWaitingCount == 0
+        await Self.updateOrEndActivity(
+            activityId: targetId,
+            contentState: updatedState,
+            staleDate: Date().addingTimeInterval(staleInterval),
+            autoEndAfterSeconds: shouldAutoEnd ? 3.5 : nil
+        )
+        #else
+        _ = (cascadeId, action, rpcSucceeded, store)
+        #endif
     }
 
     /// Publishes a deterministic real `ActivityKit` Live Activity for simulator Dynamic Island capture.
@@ -551,6 +851,28 @@ public final class LiveActivityCoordinator {
                 sound: .default
             )
             await existing.update(content, alertConfiguration: alert)
+        } else {
+            await existing.update(content)
+        }
+    }
+
+    private nonisolated static func updateOrEndActivity(
+        activityId: String,
+        contentState: AntigravityActivityAttributes.ContentState,
+        staleDate: Date,
+        autoEndAfterSeconds: TimeInterval?
+    ) async {
+        guard let existing = Activity<AntigravityActivityAttributes>.activities.first(where: {
+            $0.id == activityId && $0.activityState == .active
+        }) else {
+            return
+        }
+        let content = ActivityContent(
+            state: contentState,
+            staleDate: staleDate
+        )
+        if let delay = autoEndAfterSeconds {
+            await existing.end(content, dismissalPolicy: .after(Date().addingTimeInterval(delay)))
         } else {
             await existing.update(content)
         }

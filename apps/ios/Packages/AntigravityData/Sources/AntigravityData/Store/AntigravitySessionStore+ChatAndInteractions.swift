@@ -2257,6 +2257,59 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Stops an active conversation from a background Live Activity intent and awaits the
+    /// remote cancel RPC before returning so iOS does not suspend the process mid-request.
+    @discardableResult
+    public func cancelCascadeStreamingFromLiveActivity(_ cascadeId: String) async -> Bool {
+        let cid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cid.isEmpty else { return false }
+        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+        if isLive && kmpEngine == nil && rpcClient == nil {
+            return false
+        }
+        optimisticActiveUntilByCascadeId.removeValue(forKey: cid)
+        syncedStepsMarkerByCascadeId.removeValue(forKey: cid)
+        manuallyCancelledCascadeIds.insert(cid)
+        lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cid)
+        let previousSteps = stepsByCascadeId[cid]
+        if var currentSteps = previousSteps {
+            for i in currentSteps.indices where currentSteps[i].status == .inProgress || currentSteps[i].status == .pending || currentSteps[i].status == .waiting {
+                currentSteps[i].status = .cancelled
+            }
+            stepsByCascadeId[cid] = currentSteps
+        }
+        let previousSummary = summaries.first(where: { $0.cascadeId == cid })
+        let originUuid = previousSummary?.originInstanceUuid
+        if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
+            summaries[sumIdx].status = .cancelled
+            summaries[sumIdx].statusSubtitle = "Stopped"
+            summaries[sumIdx].pendingInteractionTitle = nil
+            summaries[sumIdx].pendingWaitingSteps = []
+            summaries[sumIdx].blockedSubagentCount = 0
+        }
+        guard !isVerificationMode else { return true }
+        do {
+            if let engineRef = kmpEngine {
+                try await engineRef.cancelActiveTurn(cascadeId: cid, instanceUuidOverride: originUuid)
+            } else if let clientRef = rpcClient {
+                try await clientRef.cancelCascadeInvocation(cascadeId: cid, instanceUuidOverride: originUuid)
+            } else {
+                return false
+            }
+            await refreshHostCapabilitiesFromClient()
+            return true
+        } catch {
+            if let previousSteps {
+                stepsByCascadeId[cid] = previousSteps
+            }
+            if let previousSummary,
+               let rIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
+                summaries[rIdx] = previousSummary
+            }
+            return false
+        }
+    }
+
     // MARK: - Step Expansion & Face ID Command Approval Actions (`UE07`, `UE13`)
 
     public func toggleThinkingExpanded(stepId: String) {
@@ -2383,24 +2436,42 @@ extension AntigravitySessionStore {
 
     /// Returns the most relevant pending waiting step for `cascadeId` from in-memory caches or
     /// summary metadata without switching `activeCascadeId`.
-    public func waitingStep(forCascadeId cascadeId: String) -> CascadeStep? {
-        if let sub = pendingSubagentWaitingSteps(for: cascadeId).last(where: \.isWaitingForUser) {
+    /// When `preferredStepIndex` is non-nil (and non-negative), prefers an exact waiting step match
+    /// before falling back to the latest pending waiting step.
+    public func waitingStep(
+        forCascadeId cascadeId: String,
+        preferredStepIndex: Int? = nil
+    ) -> CascadeStep? {
+        let subagents = pendingSubagentWaitingSteps(for: cascadeId)
+        let loadedSteps = stepsByCascadeId[cascadeId] ?? []
+        let summaryWaitings = summaries.first(where: {
+            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
+        })?.pendingWaitingSteps ?? []
+
+        if let preferredStepIndex, preferredStepIndex >= 0 {
+            if let exactSub = subagents.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
+                return exactSub
+            }
+            if let exactLoaded = loadedSteps.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
+                return exactLoaded
+            }
+            if let exactSummary = summaryWaitings.last(where: { $0.stepIndex == preferredStepIndex && $0.isWaitingForUser }) {
+                return exactSummary
+            }
+        }
+        if let sub = subagents.last(where: \.isWaitingForUser) {
             return sub
         }
-        if let loaded = stepsByCascadeId[cascadeId]?.last(where: {
+        if let loaded = loadedSteps.last(where: {
             $0.isWaitingForUser && $0.effectiveRequestedInteraction != nil
         }) {
             return loaded
         }
-        if let loadedFallback = stepsByCascadeId[cascadeId]?.last(where: \.isWaitingForUser) {
+        if let loadedFallback = loadedSteps.last(where: \.isWaitingForUser) {
             return loadedFallback
         }
-        if let summary = summaries.first(where: {
-            $0.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, cascadeId)
-        }) {
-            if let fromSummary = summary.pendingWaitingSteps.last(where: \.isWaitingForUser) {
-                return fromSummary
-            }
+        if let fromSummary = summaryWaitings.last(where: \.isWaitingForUser) {
+            return fromSummary
         }
         return nil
     }
@@ -2436,7 +2507,8 @@ extension AntigravitySessionStore {
     @discardableResult
     public func resolveWaitingApprovalForConversation(
         _ cascadeId: String,
-        allow: Bool
+        allow: Bool,
+        preferredStepIndex: Int? = nil
     ) async -> Bool {
         let targetCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetCid.isEmpty else { return false }
@@ -2446,8 +2518,11 @@ extension AntigravitySessionStore {
         })
         let resolvedCid = summary?.cascadeId ?? targetCid
 
-        var targetStep = waitingStep(forCascadeId: resolvedCid)
+        var targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+        if isLive && kmpEngine == nil && rpcClient == nil {
+            return false
+        }
         if targetStep == nil && isLive {
             let isCloud = resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
             if let engine = kmpEngine {
@@ -2458,7 +2533,7 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: summary?.originInstanceUuid
                 ), !fetched.isEmpty {
                     stepsByCascadeId[resolvedCid] = fetched
-                    targetStep = waitingStep(forCascadeId: resolvedCid)
+                    targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
                 }
             } else if let client = rpcClient {
                 if let fetched = try? await client.fetchAllTrajectorySteps(
@@ -2467,7 +2542,7 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: summary?.originInstanceUuid
                 ), !fetched.isEmpty {
                     stepsByCascadeId[resolvedCid] = fetched
-                    targetStep = waitingStep(forCascadeId: resolvedCid)
+                    targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
                 }
             }
         }
@@ -2644,10 +2719,12 @@ extension AntigravitySessionStore {
         }
 
         var steps = stepsByCascadeId[cid] ?? []
-        guard let idx = steps.firstIndex(where: { $0.stepIndex == targetStep.stepIndex }) else { return }
+        let matchedIdx = steps.firstIndex(where: { $0.stepIndex == targetStep.stepIndex })
         switch decision {
         case .reject:
-            steps[idx].status = .cancelled
+            if let idx = matchedIdx {
+                steps[idx].status = .cancelled
+            }
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == cid }) {
                 summaries[sumIdx].status = .cancelled
                 summaries[sumIdx].statusSubtitle = "Denied · Awaiting instructions"
@@ -2665,7 +2742,9 @@ extension AntigravitySessionStore {
                     addPermissionRule(PermissionRuleEntry(list: .allow, action: ruleAction, target: pattern))
                 }
             }
-            steps[idx].status = .done
+            if let idx = matchedIdx {
+                steps[idx].status = .done
+            }
 
             // Advance 7-segment task checklist if present
             if let tbIdx = steps.lastIndex(where: { $0.type == .taskBoundary }),
@@ -2713,7 +2792,9 @@ extension AntigravitySessionStore {
                 summaries[sumIdx].updatedAt = Date()
             }
         }
-        stepsByCascadeId[cid] = steps
+        if matchedIdx != nil || !isLive {
+            stepsByCascadeId[cid] = steps
+        }
     }
 
     public func resolveWaitingStep(
