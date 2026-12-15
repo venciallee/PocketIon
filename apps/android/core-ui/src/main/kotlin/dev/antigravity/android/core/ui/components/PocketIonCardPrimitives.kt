@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -678,6 +679,7 @@ fun <T> PocketIonSegmentedControl(
     labelFor: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    optionTestTag: ((T) -> String)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -719,6 +721,7 @@ fun <T> PocketIonSegmentedControl(
                 )
             }
 
+            val segmentTag = optionTestTag?.invoke(option)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -729,6 +732,7 @@ fun <T> PocketIonSegmentedControl(
                         onClick = { onSelect(option) },
                     )
                     .semantics { selected = isSelected }
+                    .let { base -> if (segmentTag != null) base.testTag(segmentTag) else base }
                     .padding(horizontal = style.spacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(style.spacing.s4, Alignment.CenterHorizontally),

@@ -192,6 +192,7 @@ private fun DisplayOptionsSheetBody(
                     coordinator.workspaceStore.updateDisplayOptions { it.copy(groupBy = next) }
                 },
                 modifier = Modifier.testTag("option-group-by"),
+                optionTestTag = { groupBy -> "option-group-by-${groupBy.name.lowercase()}" },
             )
         }
 
@@ -224,6 +225,7 @@ private fun DisplayOptionsSheetBody(
                     coordinator.workspaceStore.updateDisplayOptions { it.copy(sortBy = next) }
                 },
                 modifier = Modifier.testTag("option-sort-by"),
+                optionTestTag = { sortField -> "option-sort-by-${sortField.name.lowercase()}" },
             )
         }
 

@@ -429,7 +429,7 @@ fun SettingsAndCustomizationsScreen(
                             .padding(innerPadding)
                             .navigationBarsPadding()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = spacing.s12)
+                            .padding(horizontal = spacing.s16)
                             .padding(top = spacing.s8, bottom = spacing.s24),
                         verticalArrangement = Arrangement.spacedBy(spacing.s10),
                     ) {
@@ -781,7 +781,7 @@ fun SettingsAndCustomizationsScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = spacing.s12)
+                                .padding(horizontal = spacing.s16)
                                 .padding(top = spacing.s8, bottom = spacing.s28),
                             verticalArrangement = Arrangement.spacedBy(spacing.s12),
                         ) {
@@ -1350,7 +1350,7 @@ private fun SettingsSubpageScaffold(
                 .padding(innerPadding)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.s12)
+                .padding(horizontal = spacing.s16)
                 .padding(top = spacing.s8, bottom = spacing.s28),
             verticalArrangement = Arrangement.spacedBy(spacing.s14),
             content = content,

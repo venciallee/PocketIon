@@ -358,7 +358,7 @@ fun AddContextSheetScreen(
                     },
                 ),
             )
-            if (isCloudSession && !coordinator.isVerificationMode) {
+            if (!coordinator.isVerificationMode) {
                 add(
                     AddContextRowSpec(
                         icon = Icons.Rounded.Terminal,

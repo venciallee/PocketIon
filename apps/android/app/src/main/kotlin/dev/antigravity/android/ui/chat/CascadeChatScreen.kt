@@ -1442,15 +1442,14 @@ fun CascadeChatScreen(
                                     )
                                 }
 
-                                Text(
-                                    text = displayHeaderProject,
-                                    style = style.typography.secondary.copy(fontSize = 13.sp),
-                                    color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-
                                 if (branchForPopover.isNotBlank()) {
+                                    Text(
+                                        text = displayHeaderProject,
+                                        style = style.typography.secondary.copy(fontSize = 13.sp),
+                                        color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                     Text(
                                         text = "·",
                                         style = style.typography.secondary.copy(fontSize = 13.sp),
@@ -1475,7 +1474,7 @@ fun CascadeChatScreen(
                                     )
                                 } else {
                                     Text(
-                                        text = "· $effectiveHeaderHostLabel",
+                                        text = headerSubtitle,
                                         style = style.typography.secondary.copy(fontSize = 13.sp),
                                         color = if (isHeaderOfflineTappable) colors.slotAmberText else colors.inkSecondary,
                                         maxLines = 1,
@@ -5710,8 +5709,8 @@ private fun ChatComposerCard(
                         )
                     }
 
-                    // Collapsed idle/offline: inline 48dp Mic on right inside capsule (Boards 051, 065)
-                    if (!isComposerExpanded && !showStopAction) {
+                    // Collapsed empty composer: inline 48dp Mic on right inside capsule (Boards 051, 052, 065)
+                    if (!isComposerExpanded && !hasContent) {
                         Box {
                             Box(
                                 modifier = Modifier

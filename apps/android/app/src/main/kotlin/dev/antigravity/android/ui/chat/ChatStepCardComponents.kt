@@ -3249,9 +3249,11 @@ private fun ErrorMessageStepCard(
                                 color = colors.inkSecondary,
                             )
                         }
-                        if (detailText != null) {
+                        if (detailText != null || !errorIdLabel.isNullOrBlank()) {
                             ErrorDetailDisclosureSection(
+                                stepIndex = step.stepIndex,
                                 detailText = detailText,
+                                errorIdLabel = errorIdLabel,
                                 isExpanded = isDetailExpanded,
                                 onToggle = { isDetailExpanded = !isDetailExpanded },
                             )
@@ -3310,9 +3312,9 @@ private fun ErrorMessageStepCard(
                             color = colors.inkSecondary,
                         )
                     }
-                    if (!rawErrorCode.isNullOrBlank() || !errorIdLabel.isNullOrBlank()) {
+                    if (!rawErrorCode.isNullOrBlank()) {
                         Text(
-                            text = listOfNotNull(rawErrorCode, errorIdLabel).joinToString(" · "),
+                            text = rawErrorCode,
                             style = style.typography.mono.copy(fontSize = 11.sp),
                             color = colors.inkMuted,
                         )
@@ -3320,9 +3322,11 @@ private fun ErrorMessageStepCard(
                 }
             }
 
-            if (detailText != null) {
+            if (detailText != null || !errorIdLabel.isNullOrBlank()) {
                 ErrorDetailDisclosureSection(
+                    stepIndex = step.stepIndex,
                     detailText = detailText,
+                    errorIdLabel = errorIdLabel,
                     isExpanded = isDetailExpanded,
                     onToggle = { isDetailExpanded = !isDetailExpanded },
                 )
@@ -3354,7 +3358,9 @@ private fun ErrorMessageStepCard(
 
 @Composable
 private fun ErrorDetailDisclosureSection(
-    detailText: String,
+    stepIndex: Int,
+    detailText: String?,
+    errorIdLabel: String? = null,
     isExpanded: Boolean,
     onToggle: () -> Unit,
 ) {
@@ -3370,7 +3376,8 @@ private fun ErrorDetailDisclosureSection(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(role = Role.Button, onClick = onToggle)
-                .padding(vertical = 3.dp),
+                .padding(vertical = 3.dp)
+                .testTag("btn-step-error-toggle-$stepIndex"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -3398,14 +3405,29 @@ private fun ErrorDetailDisclosureSection(
                 color = colors.surfaceCodeBlock,
                 border = BorderStroke(1.dp, colors.cardBorder),
                 shadowElevation = 0.dp,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("panel-step-error-details-$stepIndex"),
             ) {
-                Text(
-                    text = detailText,
-                    style = style.typography.mono.copy(fontSize = 11.5.sp),
-                    color = colors.inkSecondary,
+                Column(
                     modifier = Modifier.padding(10.dp),
-                )
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (!errorIdLabel.isNullOrBlank()) {
+                        Text(
+                            text = errorIdLabel,
+                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            color = colors.inkMuted,
+                        )
+                    }
+                    if (!detailText.isNullOrBlank()) {
+                        Text(
+                            text = detailText,
+                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            color = colors.inkSecondary,
+                        )
+                    }
+                }
             }
         }
     }
@@ -3426,7 +3448,7 @@ private fun ErrorCopyDebugInfoPill(
         shadowElevation = 0.dp,
         modifier = Modifier
             .defaultMinSize(minHeight = 32.dp)
-            .testTag("btn-error-copy-debug-$stepIndex")
+            .testTag("btn-step-error-copy-$stepIndex")
             .clickable(role = Role.Button, onClick = onClick),
     ) {
         Row(
