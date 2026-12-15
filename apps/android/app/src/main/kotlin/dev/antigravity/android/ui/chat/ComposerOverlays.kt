@@ -29,7 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Description
@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -179,10 +180,12 @@ fun PermissionsPresetOverlayScreen(
                 presets.forEach { (preset, title, subtitle) ->
                     val selected = activePreset == preset
                     val isFromSettings = preset == globalPreset
-                    val presetAccent = if (preset == AgentPermissionPreset.TURBO) {
-                        colors.statusWaiting
-                    } else {
-                        colors.accentPeriwinkle
+                    val presetTint = when (preset) {
+                        AgentPermissionPreset.REQUEST_REVIEW -> colors.capsuleTeal
+                        AgentPermissionPreset.DEFAULT_POLICY -> colors.capsuleIndigo
+                        AgentPermissionPreset.AUTO -> colors.accentPeriwinkle
+                        AgentPermissionPreset.TURBO -> colors.statusWaiting
+                        AgentPermissionPreset.INHERIT_GLOBAL -> colors.inkSecondary
                     }
                     Row(
                         modifier = Modifier
@@ -192,8 +195,8 @@ fun PermissionsPresetOverlayScreen(
                             .background(
                                 when {
                                     !selected -> Color.Transparent
-                                    preset == AgentPermissionPreset.TURBO -> presetAccent.copy(alpha = 0.14f)
-                                    else -> colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                    preset == AgentPermissionPreset.TURBO -> colors.statusWaiting.copy(alpha = 0.11f)
+                                    else -> colors.surfaceSubtleBox.copy(alpha = 0.85f)
                                 },
                             )
                             .clickable {
@@ -219,17 +222,15 @@ fun PermissionsPresetOverlayScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(
-                                    if (selected) presetAccent.copy(alpha = 0.16f) else colors.surfaceSubtleBox,
-                                ),
+                                .size(width = 34.dp, height = 28.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(presetTint.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = preset.semanticIcon.toMaterialIcon(),
                                 contentDescription = null,
-                                tint = if (selected) presetAccent else colors.inkSecondary,
+                                tint = presetTint,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
@@ -244,16 +245,12 @@ fun PermissionsPresetOverlayScreen(
                                         fontSize = 15.5.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     ),
-                                    color = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                                    color = colors.inkReading,
                                 )
                                 if (isFromSettings) {
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (selected) {
-                                            colorScheme.onSecondaryContainer.copy(alpha = 0.14f)
-                                        } else {
-                                            colorScheme.surfaceContainerHighest
-                                        },
+                                        color = colors.inkSecondary.copy(alpha = 0.14f),
                                     ) {
                                         Text(
                                             text = tr("From settings", "来自设置"),
@@ -261,28 +258,78 @@ fun PermissionsPresetOverlayScreen(
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                             ),
-                                            color = if (selected) {
-                                                colorScheme.onSecondaryContainer
-                                            } else {
-                                                colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            color = colors.inkSecondary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                if (preset == AgentPermissionPreset.TURBO) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = colors.statusWaiting.copy(alpha = 0.14f),
+                                    ) {
+                                        Text(
+                                            text = tr("Unrestricted", "高风险"),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = colors.statusWaiting,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                         )
                                     }
                                 }
                             }
                             Text(
                                 text = subtitle,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                                color = if (selected) colorScheme.onSecondaryContainer.copy(alpha = 0.82f) else colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
+                                color = if (selected) colors.inkLabel else colors.inkSecondary,
                             )
                         }
                         if (selected) {
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = tr("Selected", "已选"),
-                                tint = if (preset == AgentPermissionPreset.TURBO) presetAccent else colorScheme.primary,
+                                tint = presetTint,
                                 modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (activePreset == AgentPermissionPreset.TURBO) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(13.dp),
+                        color = colors.statusWaiting.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.22f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Warning,
+                                contentDescription = null,
+                                tint = colors.statusWaiting,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(14.dp),
+                            )
+                            Text(
+                                text = tr(
+                                    "Turbo skips command confirmations for this conversation only.",
+                                    "Turbo 将跳过当前对话的所有命令审批（仅作用于本对话）。",
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = colors.statusWaiting,
                             )
                         }
                     }

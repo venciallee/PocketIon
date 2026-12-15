@@ -406,10 +406,10 @@ public struct AddContextSheetView: View {
                                 onPickPhotos()
                             } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: "photo.on.rectangle.angled")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                        .frame(width: 22)
+                                    contextCapsuleIcon(
+                                        systemName: "photo.on.rectangle.angled",
+                                        tint: AntigravityTheme.statusError
+                                    )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(lang.t("Photos", "相册"))
                                             .font(.system(size: 14.5, weight: .semibold))
@@ -422,9 +422,9 @@ public struct AddContextSheetView: View {
                                     }
                                     Spacer(minLength: 0)
                                 }
-                                .padding(.horizontal, 13)
-                                .frame(maxWidth: .infinity, minHeight: 54)
-                                .antigravityGlassSheetCard(cornerRadius: 16)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                                .antigravityGlassSheetCard(cornerRadius: 18)
                             }
                             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97))
                             .accessibilityLabel(lang.t("Choose images from Photos", "从相册选择图片"))
@@ -437,10 +437,10 @@ public struct AddContextSheetView: View {
                                 onPickDeviceFile()
                             } label: {
                                 HStack(spacing: 10) {
-                                    Image(systemName: "paperclip")
-                                        .font(.system(size: 15.5, weight: .semibold))
-                                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                        .frame(width: 22)
+                                    contextCapsuleIcon(
+                                        systemName: "paperclip",
+                                        tint: AntigravityTheme.capsuleTeal
+                                    )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(lang.t("Device Files", "本地文件"))
                                             .font(.system(size: 14.5, weight: .semibold))
@@ -453,9 +453,9 @@ public struct AddContextSheetView: View {
                                     }
                                     Spacer(minLength: 0)
                                 }
-                                .padding(.horizontal, 13)
-                                .frame(maxWidth: .infinity, minHeight: 54)
-                                .antigravityGlassSheetCard(cornerRadius: 16)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                                .antigravityGlassSheetCard(cornerRadius: 18)
                             }
                             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97))
                             .accessibilityLabel(lang.t("Attach file or media from device", "从设备附加文档或媒体"))
@@ -465,142 +465,175 @@ public struct AddContextSheetView: View {
                 }
 
                 // 2. Context & Actions (Antigravity Web parity: Cloud vs Remote Control)
-                VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !isCloudSession {
-                        liveMenuActionRow(
-                            icon: "doc.text",
-                            title: lang.t("Files", "文件"),
-                            subtitle: lang.t("Workspace files on \(hostDisplayName)", "\(hostDisplayName) 上的工作区文件"),
-                            trailingBadge: nil,
-                            showsChevron: true,
-                            testId: "ctx-menu-files"
-                        ) {
-                            AntigravityHaptics.selection()
-                            withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
-                                searchQuery = ""
-                                liveWorkspaceDrilldown = .files
+                        HStack(spacing: 8) {
+                            Text(lang.t("WORKSPACE & TOOLS", "工作区与工具"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .tracking(0.4)
+                            Spacer(minLength: 8)
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(AntigravityTheme.statusSuccess)
+                                    .frame(width: 6.5, height: 6.5)
+                                Text(hostDisplayName)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
-                        }
-
-                        rowDivider
-
-                        liveMenuActionRow(
-                            icon: "folder",
-                            title: lang.t("Folder", "文件夹"),
-                            subtitle: lang.t("Workspace directories on \(hostDisplayName)", "\(hostDisplayName) 上的工作区目录"),
-                            trailingBadge: nil,
-                            showsChevron: true,
-                            testId: "ctx-menu-folder"
-                        ) {
-                            AntigravityHaptics.selection()
-                            withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
-                                searchQuery = ""
-                                liveWorkspaceDrilldown = .folder
-                            }
-                        }
-
-                        rowDivider
-                    }
-
-                    liveMenuActionRow(
-                        icon: "at",
-                        title: lang.t("Mentions", "引用"),
-                        subtitle: isCloudSession
-                            ? lang.t("Rules & past conversations", "规则与历史对话")
-                            : lang.t("Files, rules, conversations & plugins", "文件、规则、对话与插件"),
-                        trailingBadge: nil,
-                        showsChevron: true,
-                        testId: "ctx-menu-mentions"
-                    ) {
-                        AntigravityHaptics.selection()
-                        if let onTriggerMentions {
-                            onTriggerMentions("@")
-                        } else {
-                            store.composerDraftText = MentionAutocompleteEngine.appendMentionTrigger(
-                                toDraft: store.composerDraftText,
-                                token: "@"
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(AntigravityTheme.surfaceCard, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                             )
-                            dismissSheet()
                         }
+                        .padding(.horizontal, 4)
                     }
 
-                    rowDivider
+                    let isBrowserAttached =
+                        store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines) == "/browser"
 
-                    liveMenuActionRow(
-                        icon: "slash.circle",
-                        title: lang.t("Actions", "快捷指令"),
-                        subtitle: lang.t("Slash commands & skills", "斜杠命令与技能"),
-                        trailingBadge: nil,
-                        showsChevron: true,
-                        testId: "ctx-menu-actions"
-                    ) {
-                        AntigravityHaptics.selection()
-                        if let onTriggerActions {
-                            onTriggerActions()
-                        } else {
-                            if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: store.composerDraftText) {
-                                store.composerDraftText = prepared
+                    VStack(spacing: 0) {
+                        if !isCloudSession {
+                            liveMenuActionRow(
+                                icon: "doc.text",
+                                tint: AntigravityTheme.capsuleIndigo,
+                                title: lang.t("Files", "文件"),
+                                subtitle: lang.t("Browse workspace files", "浏览并选择工作区文件"),
+                                trailingPill: nil,
+                                trailingPillAccent: nil,
+                                showsChevron: true,
+                                testId: "ctx-menu-files"
+                            ) {
+                                AntigravityHaptics.selection()
+                                withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
+                                    searchQuery = ""
+                                    liveWorkspaceDrilldown = .files
+                                }
                             }
-                            dismissSheet()
+
+                            rowDivider
+
+                            liveMenuActionRow(
+                                icon: "folder",
+                                tint: AntigravityTheme.statusWaiting,
+                                title: lang.t("Folder", "文件夹"),
+                                subtitle: lang.t("Attach a workspace directory", "附加整个工作区目录"),
+                                trailingPill: nil,
+                                trailingPillAccent: nil,
+                                showsChevron: true,
+                                testId: "ctx-menu-folder"
+                            ) {
+                                AntigravityHaptics.selection()
+                                withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
+                                    searchQuery = ""
+                                    liveWorkspaceDrilldown = .folder
+                                }
+                            }
+
+                            rowDivider
                         }
-                    }
-
-                    rowDivider
-
-                    liveMenuActionRow(
-                        icon: "globe",
-                        title: lang.t("Browser", "浏览器"),
-                        subtitle: lang.t("Attach /browser workflow agent", "附加 /browser 浏览器代理"),
-                        trailingBadge: nil,
-                        showsChevron: false,
-                        testId: "ctx-menu-browser"
-                    ) {
-                        AntigravityHaptics.selection()
-                        if let onActivateBrowserWorkflow {
-                            onActivateBrowserWorkflow()
-                        } else {
-                            store.composerWorkflowCommand = "/browser"
-                            dismissSheet()
-                        }
-                    }
-
-                    if !isCloudSession && isGoogleDriveEnabled {
-                        rowDivider
 
                         liveMenuActionRow(
-                            icon: "externaldrive",
-                            title: lang.t("Drive", "云端硬盘"),
-                            subtitle: lang.t("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
-                            trailingBadge: nil,
+                            icon: "at",
+                            tint: AntigravityTheme.accentPeriwinkle,
+                            title: lang.t("Mentions", "引用"),
+                            subtitle: isCloudSession
+                                ? lang.t("Rules & past conversations", "规则与历史对话")
+                                : lang.t("Rules, conversations & plugins", "规则、历史对话与插件"),
+                            trailingPill: nil,
+                            trailingPillAccent: nil,
                             showsChevron: true,
-                            testId: "ctx-menu-drive"
+                            testId: "ctx-menu-mentions"
                         ) {
                             AntigravityHaptics.selection()
                             if let onTriggerMentions {
-                                onTriggerMentions("@drive:")
+                                onTriggerMentions("@")
                             } else {
                                 store.composerDraftText = MentionAutocompleteEngine.appendMentionTrigger(
                                     toDraft: store.composerDraftText,
-                                    token: "@drive:"
+                                    token: "@"
                                 )
                                 dismissSheet()
                             }
                         }
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .antigravityGlassSheetCard(cornerRadius: 18)
 
-                if !isCloudSession {
-                    Text(
-                        lang.t(
-                            "Files and folders come from \(hostDisplayName)",
-                            "文件和文件夹来自 \(hostDisplayName)"
-                        )
-                    )
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .padding(.horizontal, 6)
+                        rowDivider
+
+                        liveMenuActionRow(
+                            icon: "slash.circle",
+                            tint: AntigravityTheme.capsuleTeal,
+                            title: lang.t("Actions", "快捷指令"),
+                            subtitle: lang.t("Slash commands & skills", "斜杠命令与技能"),
+                            trailingPill: nil,
+                            trailingPillAccent: nil,
+                            showsChevron: true,
+                            testId: "ctx-menu-actions"
+                        ) {
+                            AntigravityHaptics.selection()
+                            if let onTriggerActions {
+                                onTriggerActions()
+                            } else {
+                                if let prepared = MentionAutocompleteEngine.prepareSlashTriggerDraft(forDraft: store.composerDraftText) {
+                                    store.composerDraftText = prepared
+                                }
+                                dismissSheet()
+                            }
+                        }
+
+                        rowDivider
+
+                        liveMenuActionRow(
+                            icon: "globe",
+                            tint: AntigravityTheme.statusSuccess,
+                            title: lang.t("Browser", "浏览器"),
+                            subtitle: lang.t("Run with /browser workflow agent", "附加 /browser 浏览器代理"),
+                            trailingPill: isBrowserAttached ? lang.t("✓ Attached", "✓ 已附加") : "+ /browser",
+                            trailingPillAccent: isBrowserAttached ? AntigravityTheme.statusSuccess : nil,
+                            showsChevron: false,
+                            testId: "ctx-menu-browser"
+                        ) {
+                            AntigravityHaptics.selection()
+                            if let onActivateBrowserWorkflow {
+                                onActivateBrowserWorkflow()
+                            } else {
+                                store.composerWorkflowCommand = "/browser"
+                                dismissSheet()
+                            }
+                        }
+
+                        if !isCloudSession && isGoogleDriveEnabled {
+                            rowDivider
+
+                            liveMenuActionRow(
+                                icon: "externaldrive",
+                                tint: AntigravityTheme.capsuleIndigo,
+                                title: lang.t("Drive", "云端硬盘"),
+                                subtitle: lang.t("Search Google Drive with @drive:", "使用 @drive: 搜索云端硬盘文件"),
+                                trailingPill: nil,
+                                trailingPillAccent: nil,
+                                showsChevron: true,
+                                testId: "ctx-menu-drive"
+                            ) {
+                                AntigravityHaptics.selection()
+                                if let onTriggerMentions {
+                                    onTriggerMentions("@drive:")
+                                } else {
+                                    store.composerDraftText = MentionAutocompleteEngine.appendMentionTrigger(
+                                        toDraft: store.composerDraftText,
+                                        token: "@drive:"
+                                    )
+                                    dismissSheet()
+                                }
+                            }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .antigravityGlassSheetCard(cornerRadius: 18)
                 }
             }
             .padding(.horizontal, 16)
@@ -614,24 +647,34 @@ public struct AddContextSheetView: View {
     private var rowDivider: some View {
         Divider()
             .overlay(AntigravityTheme.subtleDivider)
-            .padding(.leading, 48)
+            .padding(.leading, 60)
+    }
+
+    private func contextCapsuleIcon(systemName: String, tint: Color) -> some View {
+        ZStack {
+            Capsule()
+                .fill(tint.opacity(0.13))
+                .frame(width: 34, height: 28)
+            Image(systemName: systemName)
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(tint)
+        }
     }
 
     private func liveMenuActionRow(
         icon: String,
+        tint: Color,
         title: String,
         subtitle: String,
-        trailingBadge: String?,
+        trailingPill: String?,
+        trailingPillAccent: Color?,
         showsChevron: Bool,
         testId: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(width: 24)
+                contextCapsuleIcon(systemName: icon, tint: tint)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -646,10 +689,26 @@ public struct AddContextSheetView: View {
 
                 Spacer(minLength: 8)
 
-                if let trailingBadge {
-                    Text(trailingBadge)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                if let trailingPill {
+                    let pillTint = trailingPillAccent
+                    Text(trailingPill)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(pillTint ?? AntigravityTheme.inkReading)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            Capsule()
+                                .fill(pillTint?.opacity(0.14) ?? AntigravityTheme.surfaceElevated)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    pillTint?.opacity(0.26) ?? AntigravityTheme.cardBorder,
+                                    lineWidth: 1
+                                )
+                        )
                 } else if showsChevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12.5, weight: .semibold))
@@ -926,35 +985,35 @@ public struct AddContextSheetView: View {
                         .padding(.bottom, 8)
 
                     if let onPickPhotos {
-                        popoverCategoryRow(icon: "photo.on.rectangle.angled", title: lang.t("Photos", "相册"), trailingLabel: nil, testId: "ctx-menu-photos") {
+                        popoverCategoryRow(icon: "photo.on.rectangle.angled", tint: AntigravityTheme.statusError, title: lang.t("Photos", "相册"), trailingLabel: nil, testId: "ctx-menu-photos") {
                             onPickPhotos()
                         }
                     }
-                    popoverCategoryRow(icon: "paperclip", title: lang.t("Files", "文件"), trailingLabel: nil, testId: "ctx-menu-files") {
+                    popoverCategoryRow(icon: "doc.text", tint: AntigravityTheme.capsuleIndigo, title: lang.t("Files", "文件"), trailingLabel: nil, testId: "ctx-menu-files") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .files
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "folder", title: lang.t("Folder", "文件夹"), trailingLabel: nil, testId: "ctx-menu-folder") {
+                    popoverCategoryRow(icon: "folder", tint: AntigravityTheme.statusWaiting, title: lang.t("Folder", "文件夹"), trailingLabel: nil, testId: "ctx-menu-folder") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .folder
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "at", title: lang.t("Mentions", "引用"), trailingLabel: nil, testId: "ctx-menu-mentions") {
+                    popoverCategoryRow(icon: "at", tint: AntigravityTheme.accentPeriwinkle, title: lang.t("Mentions", "引用"), trailingLabel: nil, testId: "ctx-menu-mentions") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .mentions
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "slash.circle", title: lang.t("Actions", "快捷指令"), trailingLabel: nil, testId: "ctx-menu-actions") {
+                    popoverCategoryRow(icon: "slash.circle", tint: AntigravityTheme.capsuleTeal, title: lang.t("Actions", "快捷指令"), trailingLabel: nil, testId: "ctx-menu-actions") {
                         withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                             activeCategoryFilter = .actions
                             isExpandedToPicker = true
                         }
                     }
-                    popoverCategoryRow(icon: "externaldrive", title: lang.t("Drive", "云端硬盘"), trailingLabel: lang.t("Set up", "去配置"), testId: "ctx-menu-drive") {
+                    popoverCategoryRow(icon: "externaldrive", tint: AntigravityTheme.capsuleIndigo, title: lang.t("Drive", "云端硬盘"), trailingLabel: lang.t("Set up", "去配置"), testId: "ctx-menu-drive") {
                         dismissSheet()
                         store.openGlobalCustomizations()
                     }
@@ -983,28 +1042,36 @@ public struct AddContextSheetView: View {
 
     private func popoverCategoryRow(
         icon: String,
+        tint: Color,
         title: String,
         trailingLabel: String?,
         testId: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textBody)
-                    .frame(width: 22)
+            HStack(spacing: 12) {
+                ZStack {
+                    Capsule()
+                        .fill(tint.opacity(0.13))
+                        .frame(width: 34, height: 28)
+                    Image(systemName: icon)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
                 Text(title)
                     .font(.system(size: 16.5, weight: .regular))
                     .foregroundStyle(AntigravityTheme.textPrimary)
                 Spacer()
                 if let trailingLabel {
                     Text(trailingLabel)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(AntigravityTheme.surfaceElevated, in: Capsule())
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }

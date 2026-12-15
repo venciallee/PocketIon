@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -94,6 +95,7 @@ import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.platform.R as PlatformR
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityBrandStatusGlyph
+import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -1800,11 +1802,25 @@ private fun SettingsPermissionsSubpage(
         ) {
             presets.forEach { (preset, desc) ->
                 val selected = activePermissionPreset == preset
+                val presetTint = when (preset) {
+                    AgentPermissionPreset.REQUEST_REVIEW -> colors.capsuleTeal
+                    AgentPermissionPreset.DEFAULT_POLICY -> colors.capsuleIndigo
+                    AgentPermissionPreset.AUTO -> colors.accentPeriwinkle
+                    AgentPermissionPreset.TURBO -> colors.statusWaiting
+                    AgentPermissionPreset.INHERIT_GLOBAL -> colors.inkSecondary
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 56.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            when {
+                                !selected -> Color.Transparent
+                                preset == AgentPermissionPreset.TURBO -> colors.statusWaiting.copy(alpha = 0.10f)
+                                else -> colors.surfaceSubtleBox.copy(alpha = 0.85f)
+                            },
+                        )
                         .clickable {
                             scope.launch {
                                 try {
@@ -1819,27 +1835,60 @@ private fun SettingsPermissionsSubpage(
                                 }
                             }
                         }
-                        .padding(vertical = 8.dp)
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
                         .testTag("$presetTagPrefix${preset.rawValue}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = if (selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = null,
-                        tint = if (selected) colors.accentPeriwinkle else colors.inkMuted,
-                        modifier = Modifier.size(22.dp),
+                    SettingsCapsuleIcon(
+                        icon = preset.semanticIcon.toMaterialIcon(),
+                        tint = presetTint,
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = preset.localizedTitle(lang),
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                            color = colors.inkReading,
-                        )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = preset.localizedTitle(lang),
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = colors.inkReading,
+                            )
+                            if (preset == AgentPermissionPreset.TURBO) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.statusWaiting.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        text = tr("Unrestricted", "高风险"),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.statusWaiting,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = desc,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = colors.inkSecondary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                            color = if (selected) colors.inkLabel else colors.inkSecondary,
+                        )
+                    }
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = tr("Selected", "已选"),
+                            tint = presetTint,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }

@@ -79,23 +79,55 @@ public struct PermissionsPresetListCard: View {
                 }
             }
 
-            HStack(alignment: .top, spacing: 5) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .padding(.top, 1.5)
-                Text(
-                    footerTextOverride ?? (
-                        isRemote
-                            ? lang.t("Applies to this conversation. Remote global default is managed in Settings.", "仅作用于当前对话。云端全局默认策略请在设置中修改。")
-                            : lang.t("Applies to this conversation without changing your Mac/PC Settings.", "仅作用于当前对话，不会修改 Mac/PC 全局设置。")
+            if selectedPreset == .turbo && footerTextOverride == nil {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.shield")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.top, 1)
+                    Text(
+                        isGlobalSettings
+                            ? (
+                                isRemote
+                                    ? lang.t("Turbo skips command confirmations for Remote sessions by default.", "Turbo 将默认跳过云端会话的所有命令审批。")
+                                    : lang.t("Turbo skips command confirmations globally on this host.", "Turbo 将跳过本主机的所有全局命令审批。")
+                            )
+                            : lang.t("Turbo skips command confirmations for this conversation only. Mac/PC global settings stay unchanged.", "Turbo 将跳过当前对话的所有命令审批（仅作用于本对话，不修改主机全局设置）。")
                     )
+                    .font(.system(size: 12, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(AntigravityTheme.statusWaiting)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(AntigravityTheme.statusWaiting.opacity(0.10))
                 )
-                .font(.system(size: 12))
-                .fixedSize(horizontal: false, vertical: true)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.22), lineWidth: 1)
+                )
+                .padding(.top, 2)
+            } else {
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.top, 1.5)
+                    Text(
+                        footerTextOverride ?? (
+                            isRemote
+                                ? lang.t("Applies to this conversation. Remote global default is managed in Settings.", "仅作用于当前对话。云端全局默认策略请在设置中修改。")
+                                : lang.t("Applies to this conversation without changing your Mac/PC Settings.", "仅作用于当前对话，不会修改 Mac/PC 全局设置。")
+                        )
+                    )
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .padding(.leading, 4)
+                .padding(.top, 2)
             }
-            .foregroundStyle(AntigravityTheme.inkMuted)
-            .padding(.leading, 4)
-            .padding(.top, 2)
         }
     }
 
@@ -106,7 +138,7 @@ public struct PermissionsPresetListCard: View {
                 if idx < presets.count - 1 {
                     Divider()
                         .overlay(AntigravityTheme.subtleDivider)
-                        .padding(.leading, 56)
+                        .padding(.leading, 60)
                 }
             }
         }
@@ -116,7 +148,7 @@ public struct PermissionsPresetListCard: View {
         let isSelected = (selectedPreset == preset)
         let isFromSettings = !isGlobalSettings && (preset == globalSettingsPreset)
         let isRuntimeDefaultBadge = isGlobalSettings && (preset == defaultPreset && preset != .defaultPolicy)
-        let accentColor: Color = (preset == .turbo) ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle
+        let semanticTint = Self.semanticTint(for: preset)
 
         return Button {
             withAnimation(.snappy(duration: 0.2)) {
@@ -138,12 +170,12 @@ public struct PermissionsPresetListCard: View {
         } label: {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isSelected ? accentColor.opacity(0.16) : AntigravityTheme.surfaceSheetChip)
-                        .frame(width: 30, height: 30)
+                    Capsule()
+                        .fill(semanticTint.opacity(0.14))
+                        .frame(width: 34, height: 28)
                     Image(systemName: preset.semanticIcon.sfSymbolName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(isSelected ? accentColor : AntigravityTheme.inkSecondary)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(semanticTint)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -178,6 +210,18 @@ public struct PermissionsPresetListCard: View {
                             .background(AntigravityTheme.inkSecondary.opacity(0.14))
                             .clipShape(Capsule())
                         }
+
+                        if preset == .turbo {
+                            Text(lang.t("Unrestricted", "高风险"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.statusWaiting)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(AntigravityTheme.statusWaiting.opacity(0.14))
+                                .clipShape(Capsule())
+                        }
                     }
 
                     Text(preset.localizedSummaryDescription(for: lang))
@@ -192,19 +236,38 @@ public struct PermissionsPresetListCard: View {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(accentColor)
+                        .foregroundStyle(semanticTint)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .background(isSelected ? accentColor.opacity(0.08) : Color.clear)
+            .background(
+                isSelected
+                    ? (preset == .turbo ? AntigravityTheme.statusWaiting.opacity(0.09) : AntigravityTheme.surfaceSheetChip.opacity(0.65))
+                    : Color.clear
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("\(accessibilityIdPrefix)-\(preset.rawValue)")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityValue(isSelected ? "selected" : "unselected")
+    }
+
+    static func semanticTint(for preset: AgentPermissionPreset) -> Color {
+        switch preset {
+        case .requestReview:
+            return AntigravityTheme.capsuleTeal
+        case .defaultPolicy:
+            return AntigravityTheme.capsuleIndigo
+        case .auto:
+            return AntigravityTheme.accentPeriwinkle
+        case .turbo:
+            return AntigravityTheme.statusWaiting
+        case .inheritGlobal:
+            return AntigravityTheme.inkSecondary
+        }
     }
 }
 
@@ -266,7 +329,7 @@ public struct PermissionsSheetView: View {
                     Spacer()
                     AntigravityGlassCapsuleButton(
                         title: lang.t("Done", "完成"),
-                        foregroundColor: AntigravityTheme.accentPeriwinkle,
+                        foregroundColor: AntigravityTheme.inkReading,
                         accessibilityIdentifier: "btn-permissions-done"
                     ) {
                         onDismiss?()
@@ -389,11 +452,7 @@ public struct PermissionsPresetPopoverView: View {
                     ForEach(presets) { preset in
                         let isSelected = (selectedPreset == preset)
                         let isFromSettings = (preset == globalPreset)
-                        let shieldColor: Color = {
-                            if isSelected { return AntigravityTheme.accentPeriwinkle }
-                            if preset == .turbo { return AntigravityTheme.statusWaiting }
-                            return AntigravityTheme.textBody
-                        }()
+                        let semanticTint = PermissionsPresetListCard.semanticTint(for: preset)
                         Button {
                             Task {
                                 _ = await store.updateConversationPermissionPreset(
@@ -404,11 +463,15 @@ public struct PermissionsPresetPopoverView: View {
                             }
                             onDismiss?()
                         } label: {
-                            HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: preset.semanticIcon.sfSymbolName)
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(shieldColor)
-                                    .padding(.top, 2)
+                            HStack(alignment: .center, spacing: 12) {
+                                ZStack {
+                                    Capsule()
+                                        .fill(semanticTint.opacity(0.14))
+                                        .frame(width: 34, height: 28)
+                                    Image(systemName: preset.semanticIcon.sfSymbolName)
+                                        .font(.system(size: 14.5, weight: .semibold))
+                                        .foregroundStyle(semanticTint)
+                                }
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
@@ -424,6 +487,15 @@ public struct PermissionsPresetPopoverView: View {
                                                 .background(AntigravityTheme.textSecondary.opacity(0.16))
                                                 .clipShape(Capsule())
                                         }
+                                        if preset == .turbo {
+                                            Text(lang.t("Unrestricted", "高风险"))
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundStyle(AntigravityTheme.statusWaiting)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(AntigravityTheme.statusWaiting.opacity(0.14))
+                                                .clipShape(Capsule())
+                                        }
                                     }
                                     Text(preset.localizedSummaryDescription(for: lang))
                                         .font(.system(size: 13.5, weight: .regular))
@@ -433,17 +505,20 @@ public struct PermissionsPresetPopoverView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
                                 if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 14.5, weight: .bold))
-                                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                        .padding(.top, 4)
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(semanticTint)
                                 }
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 12)
                             .background(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(isSelected ? AntigravityTheme.surfaceSheetChip : Color.clear)
+                                    .fill(
+                                        isSelected
+                                            ? (preset == .turbo ? AntigravityTheme.statusWaiting.opacity(0.10) : AntigravityTheme.surfaceSheetChip)
+                                            : Color.clear
+                                    )
                             )
                             .contentShape(Rectangle())
                         }

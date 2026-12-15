@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -126,6 +130,11 @@ fun AddContextSheetScreen(
         coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
         initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId },
+    )
+    val isBrowserWorkflowAttached by remember(coordinator) {
+        coordinator.chatState.map { it.composerWorkflowCommand?.trim() == "/browser" }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand?.trim() == "/browser" },
     )
     val activeSummary = syncState.summaries.firstOrNull { it.cascadeId == activeCascadeId }
     val selectedNamedProject = if (dev.antigravity.shared.model.AntigravityCloudDetector.isNoProjectSlug(workspaceState.selectedProjectId)) {
@@ -265,7 +274,7 @@ fun AddContextSheetScreen(
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
                     .padding(start = 16.dp, bottom = 140.dp)
-                    .width(268.dp)
+                    .width(296.dp)
                     .testTag("add-context-popover"),
                 cornerRadius = 24.dp,
             ) {
@@ -274,16 +283,58 @@ fun AddContextSheetScreen(
                         .fillMaxWidth()
                         .padding(vertical = 10.dp),
                 ) {
-                    Text(
-                        text = tr("Add Context", "添加上下文"),
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
-                        color = colors.inkSecondary,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = tr("Add Context", "添加上下文"),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colors.inkSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (coordinator.isVerificationMode || !isCloudSession) {
+                            Surface(
+                                shape = RoundedCornerShape(100.dp),
+                                color = colors.surfaceCard,
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.statusSuccess),
+                                    )
+                                    Text(
+                                        text = hostName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     if (!coordinator.isVerificationMode) {
                         AddContextMenuRow(
                             icon = Icons.Rounded.PhotoLibrary,
+                            tint = colors.statusError,
                             label = tr("Photos", "相册照片"),
                             onClick = {
                                 photoPickerLauncher.launch(
@@ -294,6 +345,7 @@ fun AddContextSheetScreen(
                         )
                         AddContextMenuRow(
                             icon = Icons.Rounded.AttachFile,
+                            tint = colors.capsuleTeal,
                             label = tr("Device Files", "本地文件"),
                             onClick = {
                                 deviceFilePickerLauncher.launch(arrayOf("image/*", "application/pdf", "*/*"))
@@ -309,6 +361,7 @@ fun AddContextSheetScreen(
                     if (coordinator.isVerificationMode || !isCloudSession) {
                         AddContextMenuRow(
                             icon = Icons.Rounded.Description,
+                            tint = colors.capsuleIndigo,
                             label = tr("Files", "文件"),
                             onClick = {
                                 searchQuery = ""
@@ -318,6 +371,7 @@ fun AddContextSheetScreen(
                         )
                         AddContextMenuRow(
                             icon = Icons.Rounded.Folder,
+                            tint = colors.statusWaiting,
                             label = tr("Folder", "文件夹"),
                             onClick = {
                                 searchQuery = ""
@@ -329,6 +383,7 @@ fun AddContextSheetScreen(
 
                     AddContextMenuRow(
                         icon = Icons.Rounded.AlternateEmail,
+                        tint = colors.accentPeriwinkle,
                         label = tr("Mentions", "引用"),
                         onClick = {
                             if (coordinator.isVerificationMode) {
@@ -351,6 +406,7 @@ fun AddContextSheetScreen(
                     )
                     AddContextMenuRow(
                         icon = Icons.Rounded.Terminal,
+                        tint = colors.capsuleTeal,
                         label = tr("Actions", "操作"),
                         onClick = {
                             if (coordinator.isVerificationMode) {
@@ -375,8 +431,15 @@ fun AddContextSheetScreen(
                     if (!coordinator.isVerificationMode) {
                         AddContextMenuRow(
                             icon = Icons.Rounded.Public,
+                            tint = colors.statusSuccess,
                             label = tr("Browser", "浏览器"),
                             showsChevron = false,
+                            trailingPill = if (isBrowserWorkflowAttached) {
+                                tr("✓ Attached", "✓ 已附加")
+                            } else {
+                                "+ /browser"
+                            },
+                            trailingPillAccent = if (isBrowserWorkflowAttached) colors.statusSuccess else null,
                             onClick = {
                                 if (onActivateBrowserWorkflow != null) {
                                     onActivateBrowserWorkflow()
@@ -396,77 +459,35 @@ fun AddContextSheetScreen(
                         )
 
                         // Drive row: verification parity or live `@drive:` shortcut when the Google Drive plugin is enabled
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (coordinator.isVerificationMode) {
-                                        if (onOpenDriveSetup != null) {
-                                            onOpenDriveSetup()
-                                            onDismiss()
-                                        } else {
-                                            drilldownCategory = ContextCandidateCategory.DRIVE
-                                        }
-                                    } else {
-                                        if (onTriggerMentions != null) {
-                                            onTriggerMentions("@drive:")
-                                        } else {
-                                            coordinator.chatStore.setDraftInputText(
-                                                MentionContextEngine.appendMentionTrigger(
-                                                    coordinator.chatState.value.draftInputText,
-                                                    token = "@drive:",
-                                                ),
-                                            )
-                                        }
+                        AddContextMenuRow(
+                            icon = Icons.Rounded.CloudQueue,
+                            tint = colors.capsuleIndigo,
+                            label = tr("Drive", "云端硬盘"),
+                            showsChevron = !coordinator.isVerificationMode,
+                            trailingPill = if (coordinator.isVerificationMode) tr("Set up", "去配置") else null,
+                            onClick = {
+                                if (coordinator.isVerificationMode) {
+                                    if (onOpenDriveSetup != null) {
+                                        onOpenDriveSetup()
                                         onDismiss()
+                                    } else {
+                                        drilldownCategory = ContextCandidateCategory.DRIVE
                                     }
+                                } else {
+                                    if (onTriggerMentions != null) {
+                                        onTriggerMentions("@drive:")
+                                    } else {
+                                        coordinator.chatStore.setDraftInputText(
+                                            MentionContextEngine.appendMentionTrigger(
+                                                coordinator.chatState.value.draftInputText,
+                                                token = "@drive:",
+                                            ),
+                                        )
+                                    }
+                                    onDismiss()
                                 }
-                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                .testTag("ctx-menu-drive"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudQueue,
-                                contentDescription = null,
-                                tint = colors.inkLabel,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = tr("Drive", "云端硬盘"),
-                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                                color = colors.inkReading,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (coordinator.isVerificationMode) {
-                                Text(
-                                    text = tr("Set up", "去配置"),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = colors.accentPeriwinkle,
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = null,
-                                    tint = colors.inkMuted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    if (coordinator.isVerificationMode || !isCloudSession) {
-                        Text(
-                            text = tr(
-                                "Files and folders come from $hostName",
-                                "文件和文件夹来自 $hostName",
-                            ),
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                            color = colors.inkMuted,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                            },
+                            modifier = Modifier.testTag("ctx-menu-drive"),
                         )
                     }
                 }
@@ -797,9 +818,12 @@ fun AddContextSheetScreen(
 @Composable
 private fun AddContextMenuRow(
     icon: ImageVector,
+    tint: Color,
     label: String,
     onClick: () -> Unit,
     showsChevron: Boolean = true,
+    trailingPill: String? = null,
+    trailingPillAccent: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalAntigravityColors.current
@@ -807,23 +831,56 @@ private fun AddContextMenuRow(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = colors.inkLabel,
-            modifier = Modifier.size(20.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(width = 34.dp, height = 28.dp)
+                .clip(RoundedCornerShape(100.dp))
+                .background(tint.copy(alpha = 0.13f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
             color = colors.inkReading,
             modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        if (showsChevron) {
+        if (trailingPill != null) {
+            Surface(
+                shape = RoundedCornerShape(100.dp),
+                color = trailingPillAccent?.copy(alpha = 0.14f) ?: colors.surfaceElevated,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = trailingPillAccent?.copy(alpha = 0.26f) ?: colors.cardBorder,
+                ),
+            ) {
+                Text(
+                    text = trailingPill,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = trailingPillAccent ?: colors.inkReading,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    maxLines = 1,
+                )
+            }
+        } else if (showsChevron) {
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
