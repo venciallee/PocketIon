@@ -273,6 +273,8 @@ public final class AntigravitySessionStore {
     }
     public var stepsByCascadeId: [String: [CascadeStep]] = [:] {
         didSet {
+            // Invalidate O(1) streaming digest cache on every mutation (including precomputed step applies).
+            stepsStreamingDigestCacheByCascadeId.removeAll(keepingCapacity: true)
             guard !isApplyingPrecomputedSteps else { return }
             guard !displayItemsCacheByCascadeId.isEmpty else { return }
             let cachedKeys = Array(displayItemsCacheByCascadeId.keys)
@@ -1332,7 +1334,45 @@ public final class AntigravitySessionStore {
     internal var syncedConfigCascadeIds: Set<String> = []
     internal var stepSyncGeneration: UInt64 = 0
     @ObservationIgnored internal let projectionEngine = SessionProjectionEngine()
+    internal struct StepsStreamingDigest {
+        let isEmpty: Bool
+        let hasQueuedOutbox: Bool
+        let terminalTurnStatus: CortexStepStatus?
+        let hasActiveTrailing: Bool
+        let activeTrailingCreatedAt: Date?
+
+        static func compute(from steps: [CascadeStep]) -> StepsStreamingDigest {
+            guard !steps.isEmpty else {
+                return StepsStreamingDigest(
+                    isEmpty: true,
+                    hasQueuedOutbox: false,
+                    terminalTurnStatus: nil,
+                    hasActiveTrailing: false,
+                    activeTrailingCreatedAt: nil
+                )
+            }
+            let hasQueuedOutbox: Bool = steps.withUnsafeBufferPointer { buf in
+                var i = buf.count - 1
+                while i >= 0 {
+                    if buf[i].isQueuedInOutbox { return true }
+                    i -= 1
+                }
+                return false
+            }
+            let terminalTurnStatus = CascadeStep.latestTurnTerminalStatus(in: steps)
+            let activeTrailing = CascadeStep.activeTrailingStep(in: steps)
+            return StepsStreamingDigest(
+                isEmpty: false,
+                hasQueuedOutbox: hasQueuedOutbox,
+                terminalTurnStatus: terminalTurnStatus,
+                hasActiveTrailing: activeTrailing != nil,
+                activeTrailingCreatedAt: activeTrailing?.createdAt
+            )
+        }
+    }
+
     @ObservationIgnored internal var displayItemsCacheByCascadeId: [String: [CascadeDisplayItem]] = [:]
+    @ObservationIgnored internal var stepsStreamingDigestCacheByCascadeId: [String: StepsStreamingDigest] = [:]
     @ObservationIgnored internal var projectionEpochByCascadeId: [String: UInt64] = [:]
     @ObservationIgnored internal var activeDisplayProjectionTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored internal var isApplyingPrecomputedSteps: Bool = false

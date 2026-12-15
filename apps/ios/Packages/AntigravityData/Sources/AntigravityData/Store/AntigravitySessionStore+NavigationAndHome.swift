@@ -1026,37 +1026,52 @@ extension AntigravitySessionStore {
     }
 
     public var isCascadeStreaming: Bool {
-        let hasQueuedOutbox = activeSteps.contains(where: \.isQueuedInOutbox)
-        let terminalTurnStatus = CascadeStep.latestTurnTerminalStatus(in: activeSteps)
+        let cid = activeCascadeId
+        let steps = stepsByCascadeId[cid] ?? []
+        let digest: StepsStreamingDigest
+        if let cached = stepsStreamingDigestCacheByCascadeId[cid] {
+            digest = cached
+        } else {
+            let computed = StepsStreamingDigest.compute(from: steps)
+            stepsStreamingDigestCacheByCascadeId[cid] = computed
+            digest = computed
+        }
+        let hasQueuedOutbox = digest.hasQueuedOutbox
+        let terminalTurnStatus = digest.terminalTurnStatus
         if terminalTurnStatus == .error || terminalTurnStatus == .cancelled {
             return false
         }
-        if let summary = activeSummary {
+        let summary = activeSummary
+        if let summary {
             if summary.status == .error || summary.status == .cancelled || summary.status == .waiting || summary.status == .blocked {
                 return false
             }
         }
         let now = Date()
-        let withinOptimistic = ((optimisticActiveUntilByCascadeId[activeCascadeId].map { $0 > now } ?? false)
-            || hasInFlightSend(for: activeCascadeId))
-            && !activeSteps.isEmpty
+        let withinOptimistic = ((optimisticActiveUntilByCascadeId[cid].map { $0 > now } ?? false)
+            || hasInFlightSend(for: cid))
+            && !digest.isEmpty
             && !hasQueuedOutbox
-            && lastFailedSendByCascadeId[activeCascadeId] == nil
-            && !CascadeStep.hasTerminalTurnOutcome(in: activeSteps)
-        let summarySettledIdle = activeSummary?.status == .done || activeSummary?.status == .unspecified
+            && lastFailedSendByCascadeId[cid] == nil
+            && terminalTurnStatus == nil
+        let summarySettledIdle = summary?.status == .done || summary?.status == .unspecified
         let hasActiveTrailing: Bool = {
+            guard digest.hasActiveTrailing else { return false }
             if summarySettledIdle && !withinOptimistic {
-                return CascadeStep.hasFreshActiveTrailingStep(in: activeSteps, now: now)
+                guard let createdAt = digest.activeTrailingCreatedAt else { return true }
+                let ts = createdAt.timeIntervalSince1970
+                guard ts > 1_000_000_000 else { return true }
+                return now.timeIntervalSince(createdAt) <= 120.0
             }
-            return CascadeStep.hasActiveTrailingStep(in: activeSteps)
+            return true
         }()
         if hasActiveTrailing {
             return true
         }
-        if let summary = activeSummary {
+        if let summary {
             if summary.status == .pending {
                 if !isSummaryHostOnline(summary)
-                    || activeSteps.isEmpty
+                    || digest.isEmpty
                     || hasQueuedOutbox {
                     return false
                 }
@@ -1066,7 +1081,7 @@ extension AntigravitySessionStore {
                 if hasPairedBackend && !isSummaryHostOnline(summary) {
                     return false
                 }
-                return !activeSteps.isEmpty && !hasQueuedOutbox
+                return !digest.isEmpty && !hasQueuedOutbox
             }
         }
         return withinOptimistic

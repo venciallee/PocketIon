@@ -18,7 +18,6 @@ public struct SlashCommandAutocompletePopupView: View {
     public var onDismiss: () -> Void
 
     @State private var measuredChromeHeight: CGFloat = 0
-    @State private var measuredContentHeight: CGFloat = 0
 
     public init(
         commands: [SlashCommandItem],
@@ -34,39 +33,46 @@ public struct SlashCommandAutocompletePopupView: View {
         self.onDismiss = onDismiss
     }
 
-    private var actionCommands: [SlashCommandItem] {
-        commands.filter { !$0.isSkillSection }
-    }
-
-    private var skillCommands: [SlashCommandItem] {
-        commands.filter { $0.isSkillSection }
-    }
-
-    private var firstCommandId: String? {
-        actionCommands.first?.id ?? skillCommands.first?.id
-    }
-
-    private var estimatedContentHeight: CGFloat {
-        var total: CGFloat = 16 // top + bottom padding
-        if !actionCommands.isEmpty {
-            total += 28 // Actions section header
-            total += CGFloat(actionCommands.count) * 58
+    private func estimatedContentHeight(actionCount: Int, skillCount: Int) -> CGFloat {
+        // Vertical ScrollView padding (12pt) + section headers + 54pt per single-line row + 4pt spacing.
+        var total: CGFloat = 12
+        var itemCount = 0
+        if actionCount > 0 {
+            total += 24 // Actions section header
+            total += CGFloat(actionCount) * 54
+            itemCount += 1 + actionCount
         }
-        if !skillCommands.isEmpty {
-            total += !actionCommands.isEmpty ? 38 : 28 // Divider + Skills section header
-            total += CGFloat(skillCommands.count) * 58
+        if skillCount > 0 {
+            if actionCount > 0 {
+                total += 9 // Divider + vertical padding
+                itemCount += 1
+            }
+            total += 24 // Skills section header
+            total += CGFloat(skillCount) * 54
+            itemCount += 1 + skillCount
+        }
+        if itemCount > 1 {
+            total += CGFloat(itemCount - 1) * 4
         }
         return max(72, total)
     }
 
-    private var resolvedScrollHeight: CGFloat {
+    private func resolvedScrollHeight(actionCount: Int, skillCount: Int) -> CGFloat {
         let chromeHeight = measuredChromeHeight > 1 ? measuredChromeHeight : 46
-        let desired = measuredContentHeight > 0 ? measuredContentHeight : estimatedContentHeight
+        let desired = estimatedContentHeight(actionCount: actionCount, skillCount: skillCount)
         let upper = max(64, maxHeight - chromeHeight)
         return min(desired, upper)
     }
 
     public var body: some View {
+        let actionCommands = commands.filter { !$0.isSkillSection }
+        let skillCommands = commands.filter { $0.isSkillSection }
+        let firstCommandId = actionCommands.first?.id ?? skillCommands.first?.id
+        let scrollHeight = resolvedScrollHeight(
+            actionCount: actionCommands.count,
+            skillCount: skillCommands.count
+        )
+
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 // Compact top header bar with live count & explicit dismiss trigger
@@ -112,7 +118,7 @@ public struct SlashCommandAutocompletePopupView: View {
             }
 
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: 4) {
                     if !actionCommands.isEmpty {
                         sectionHeader(language.t("Actions", "快捷指令"))
                         ForEach(actionCommands) { cmd in
@@ -135,13 +141,8 @@ public struct SlashCommandAutocompletePopupView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                    if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
-                        measuredContentHeight = newHeight
-                    }
-                }
             }
-            .frame(height: resolvedScrollHeight)
+            .frame(height: scrollHeight)
             .antigravitySoftVerticalScrollEdges()
         }
         .antigravityLiquidGlassPopover(cornerRadius: 24)

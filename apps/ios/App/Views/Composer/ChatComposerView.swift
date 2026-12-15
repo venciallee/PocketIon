@@ -220,7 +220,9 @@ public struct ChatComposerView: View {
         if canSendDraft {
             return .send
         }
-        if store.isCascadeStreaming && !isHomeComposer {
+        // Check `!isHomeComposer` BEFORE `store.isCascadeStreaming` so Home composer
+        // never evaluates or subscribes to active-chat `stepsByCascadeId` when empty.
+        if !isHomeComposer && store.isCascadeStreaming {
             return .stop
         }
         return .disabledSend
@@ -247,31 +249,28 @@ public struct ChatComposerView: View {
         !isComposerExpanded && voiceManager.isVoiceSessionUIActive
     }
 
-    private var primaryActionIconName: String {
-        switch primaryActionMode {
+    private func primaryActionIconName(for mode: PrimaryActionMode, isMidTurnSteer: Bool) -> String {
+        switch mode {
         case .disabledSend:
             return "arrow.up"
         case .send:
-            if isMidTurnStreaming && defaultMidTurnIsSteer {
-                return "bolt.fill"
-            }
-            return "arrow.up"
+            return isMidTurnSteer ? "bolt.fill" : "arrow.up"
         case .stop:
             return "stop.fill"
         }
     }
 
-    private var primaryActionIconSize: CGFloat {
-        switch primaryActionMode {
+    private func primaryActionIconSize(for mode: PrimaryActionMode, isMidTurnSteer: Bool) -> CGFloat {
+        switch mode {
         case .disabledSend, .send:
-            return (isMidTurnStreaming && defaultMidTurnIsSteer) ? 14.0 : 15.0
+            return isMidTurnSteer ? 14.0 : 15.0
         case .stop:
             return 11.5
         }
     }
 
-    private var primaryActionForeground: Color {
-        switch primaryActionMode {
+    private func primaryActionForeground(for mode: PrimaryActionMode) -> Color {
+        switch mode {
         case .send:
             return AntigravityTheme.monochromeCTAForeground
         case .disabledSend:
@@ -281,8 +280,8 @@ public struct ChatComposerView: View {
         }
     }
 
-    private var primaryActionBackground: Color {
-        switch primaryActionMode {
+    private func primaryActionBackground(for mode: PrimaryActionMode) -> Color {
+        switch mode {
         case .send:
             return AntigravityTheme.monochromeCTABackground
         case .disabledSend:
@@ -292,8 +291,8 @@ public struct ChatComposerView: View {
         }
     }
 
-    private var primaryActionAccessibilityId: String {
-        switch primaryActionMode {
+    private func primaryActionAccessibilityId(for mode: PrimaryActionMode) -> String {
+        switch mode {
         case .disabledSend, .send:
             return "composer-btn-send"
         case .stop:
@@ -301,13 +300,13 @@ public struct ChatComposerView: View {
         }
     }
 
-    private var primaryActionAccessibilityLabel: String {
-        switch primaryActionMode {
+    private func primaryActionAccessibilityLabel(for mode: PrimaryActionMode, isMidTurn: Bool, isSteer: Bool) -> String {
+        switch mode {
         case .disabledSend:
             return lang.t("Send message", "发送消息")
         case .send:
-            if isMidTurnStreaming {
-                return defaultMidTurnIsSteer
+            if isMidTurn {
+                return isSteer
                     ? lang.t("Steer agent at next step", "下一步立即引导代理")
                     : lang.t("Queue follow-up message", "排队等待当前轮结束发送")
             }
@@ -1248,8 +1247,11 @@ public struct ChatComposerView: View {
     private var collapsedTrailingControls: some View {
         let isVoiceActive = voiceManager.isVoiceSessionUIActive
         let isFinishingVoice = voiceManager.isFinishingForSend
-        let showStop = !isVoiceActive && primaryActionMode == .stop
+        let mode = primaryActionMode
+        let showStop = !isVoiceActive && mode == .stop
         let canSendVoiceDraft = canSendDraft && !isSendBlocked
+        let isMidTurn = mode == .send && isMidTurnStreaming
+        let isSteer = isMidTurn && defaultMidTurnIsSteer
 
         return HStack(spacing: 4) {
             Button {
@@ -1341,9 +1343,9 @@ public struct ChatComposerView: View {
                 .accessibilityLabel(
                     isVoiceActive
                         ? lang.t("Finish dictation and send", "完成语音并发送")
-                        : primaryActionAccessibilityLabel
+                        : primaryActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn, isSteer: isSteer)
                 )
-                .accessibilityIdentifier(isVoiceActive ? "composer-btn-voice-send" : primaryActionAccessibilityId)
+                .accessibilityIdentifier(isVoiceActive ? "composer-btn-voice-send" : primaryActionAccessibilityId(for: mode))
             }
         }
     }
@@ -1353,28 +1355,31 @@ public struct ChatComposerView: View {
     private var unifiedComposerToolbar: some View {
         let isVoiceActive = voiceManager.isVoiceSessionUIActive
         let isFinishingVoice = voiceManager.isFinishingForSend
-        let isMidTurnSteer = isMidTurnStreaming && defaultMidTurnIsSteer
+        let isMidTurn = isMidTurnStreaming
+        let isMidTurnSteer = isMidTurn && defaultMidTurnIsSteer
+        let mode = primaryActionMode
+        let hasSendableDraft = canSendDraft
 
         let morphSpring = Animation.spring(duration: 0.36, bounce: 0.08)
         let waveSpring = Animation.spring(duration: 0.38, bounce: 0.08)
 
-        let canSendVoiceDraft = canSendDraft && !isSendBlocked
+        let canSendVoiceDraft = hasSendableDraft && !isSendBlocked
         let pinnedSendBackground: Color = isVoiceActive
             ? ((canSendVoiceDraft || isFinishingVoice) ? AntigravityTheme.monochromeCTABackground : AntigravityTheme.surfaceSheetChip)
-            : primaryActionBackground
+            : primaryActionBackground(for: mode)
         let pinnedSendForeground: Color = isVoiceActive
             ? ((canSendVoiceDraft || isFinishingVoice) ? AntigravityTheme.monochromeCTAForeground : AntigravityTheme.inkMuted)
-            : primaryActionForeground
+            : primaryActionForeground(for: mode)
         let isPinnedSendDisabled: Bool = isVoiceActive
             ? (!canSendVoiceDraft || isFinishingVoice)
-            : (primaryActionMode == .disabledSend)
-        let showPinnedStreamingStop: Bool = !isVoiceActive && primaryActionMode == .stop
+            : (mode == .disabledSend)
+        let showPinnedStreamingStop: Bool = !isVoiceActive && mode == .stop
         let pinnedSendIconName: String = isVoiceActive
             ? (isMidTurnSteer ? "bolt.fill" : "arrow.up")
-            : primaryActionIconName
+            : primaryActionIconName(for: mode, isMidTurnSteer: isMidTurnSteer)
         let pinnedSendIconSize: CGFloat = isVoiceActive
             ? (isMidTurnSteer ? 14.0 : 15.0)
-            : primaryActionIconSize
+            : primaryActionIconSize(for: mode, isMidTurnSteer: isMidTurnSteer)
 
         return HStack(spacing: 8) {
             // 1. Left Shared Anchor: `+` Add Context seamlessly rotates 45° into `×` Cancel & Restore
@@ -1575,7 +1580,7 @@ public struct ChatComposerView: View {
             .buttonStyle(.plain)
             .disabled(isPinnedSendDisabled)
             .contextMenu {
-                if !isVoiceActive && isMidTurnStreaming && canSendDraft && !isSendBlocked {
+                if !isVoiceActive && isMidTurn && hasSendableDraft && !isSendBlocked {
                     Button {
                         AntigravityHaptics.lightImpact()
                         submitMessage(deliveryStrategyOverride: .whenIdle)
@@ -1598,17 +1603,17 @@ public struct ChatComposerView: View {
                     }
                 }
             }
-            .animation(.snappy(duration: 0.2), value: primaryActionMode)
-            .animation(.snappy(duration: 0.2), value: canSendDraft)
+            .animation(.snappy(duration: 0.2), value: mode)
+            .animation(.snappy(duration: 0.2), value: hasSendableDraft)
             .animation(.snappy(duration: 0.2), value: isFinishingVoice)
             .accessibilityLabel(
                 isVoiceActive
                     ? (isMidTurnSteer
                         ? lang.t("Finish dictation and steer agent", "完成语音并立即引导代理")
                         : lang.t("Finish dictation and send", "完成语音并发送"))
-                    : primaryActionAccessibilityLabel
+                    : primaryActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn, isSteer: isMidTurnSteer)
             )
-            .accessibilityIdentifier(isVoiceActive ? "composer-btn-voice-send" : primaryActionAccessibilityId)
+            .accessibilityIdentifier(isVoiceActive ? "composer-btn-voice-send" : primaryActionAccessibilityId(for: mode))
         }
         .animation(morphSpring, value: isVoiceActive)
         .accessibilityElement(children: .contain)

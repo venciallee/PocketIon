@@ -4067,7 +4067,6 @@ private struct CascadeAutocompleteOverlay: View {
     var body: some View {
         let chatSlashMatches = activeChatSlashCommands
         let chatMentionContext = activeChatMentionContext(slashMatchesEmpty: chatSlashMatches.isEmpty)
-        let chatPopupAnimationKey = "\(chatSlashMatches.map(\.id).joined(separator: ","))|\(chatMentionContext?.query ?? "")"
         let isPopupVisible = !chatSlashMatches.isEmpty || chatMentionContext != nil
         let popupMaxHeight = min(
             340,
@@ -4125,7 +4124,9 @@ private struct CascadeAutocompleteOverlay: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.16), value: chatPopupAnimationKey)
+        // Only animate popup show/hide transitions; animating on every filtered match ID change
+        // forces frame-by-frame Liquid Glass material re-resolution on every keystroke.
+        .animation(.easeOut(duration: 0.16), value: isPopupVisible)
         .onChange(of: isPopupVisible, initial: true) { _, visible in
             if draftState.isAutocompletePopupVisible != visible {
                 draftState.isAutocompletePopupVisible = visible
