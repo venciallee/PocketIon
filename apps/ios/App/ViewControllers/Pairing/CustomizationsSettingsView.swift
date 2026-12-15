@@ -1,23 +1,51 @@
 import SwiftUI
 import AntigravityData
+#if canImport(LocalAuthentication)
+import LocalAuthentication
+#endif
 
-/// State `UE14_RULES_AND_SKILLS` + Global `Customizations` installed-plugins viewer.
-///
-/// - When opened from Left Sidebar `Customizations` (`scope == .global`): renders a lightweight,
-///   Antigravity-Web-inspired installed plugins overview (`Customizations`, search field, `(i)` callout,
-///   grouped Installed / Built-in plugins, optional Custom Agents) backed strictly by real remote RPC
-///   (`GetAllPlugins` + `GetAllCustomAgentConfigs`).
-/// - When opened from a project menu (`Project Rules & Skills`) or ESDD verification `UE14_RULES_AND_SKILLS`:
-///   renders the project-scoped `Rules & skills` view (1:1 aligned with `docs/ue/ios/ios-customizations.png`
-///   when `loadedTokensLabel` is populated, and strictly live-backed without fake defaults in live mode).
+/// Zero-`GeometryReader` proportional horizontal bar layout for the token-budget bar (Board `128`).
+/// Keeps multi-segment progress widths exact without triggering layout passes inside ScrollViews/Sheets.
+private struct TokenBudgetBarLayout: Layout {
+    var weights: [CGFloat]
+    var spacing: CGFloat = PocketIonSpacing.s2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 240
+        let height = proposal.height ?? 6
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
+        let availableWidth = max(0, bounds.width - totalSpacing)
+        let totalWeight = max(0.001, weights.prefix(subviews.count).reduce(0, +))
+        var cursorX = bounds.minX
+        for (idx, subview) in subviews.enumerated() {
+            let weight = idx < weights.count ? max(0, weights[idx]) : 0
+            let segmentWidth = availableWidth * (weight / totalWeight)
+            subview.place(
+                at: CGPoint(x: cursorX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: segmentWidth, height: bounds.height)
+            )
+            cursorX += segmentWidth + spacing
+        }
+    }
+}
+
+/// State `UE14_RULES_AND_SKILLS` + Global `Plugins` viewer (UE v2 Board `128` / `v2-ios-rules-skills.png`).
+/// Consumes centralized PocketIon v2 Stage 1 + Stage 2 Design System primitives.
 public struct CustomizationsSettingsView: View {
     @Bindable public var store: AntigravitySessionStore
     public var scope: CustomizationsPresentationScope
     public var onBack: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum CustomizationTab: Int, CaseIterable, Identifiable {
+    private enum CustomizationTab: Int, CaseIterable, Identifiable, Hashable {
         case skills = 0
         case rules = 1
         case plugins = 2
@@ -67,6 +95,15 @@ public struct CustomizationsSettingsView: View {
 
     private var isGlobalMode: Bool {
         scope.isGlobal
+    }
+
+    private var projectScopeName: String {
+        switch scope {
+        case .global:
+            return activeHostLabel ?? lang.t("Workspace", "工作区")
+        case .project(_, let projectName, _, _, _):
+            return projectName.isEmpty ? "ledger-svc" : projectName
+        }
     }
 
     private var activeHostLabel: String? {
@@ -121,7 +158,7 @@ public struct CustomizationsSettingsView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
                 titleHeader
 
                 if isGlobalMode {
@@ -132,9 +169,9 @@ public struct CustomizationsSettingsView: View {
 
                 desktopOnlyFootnote
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 20)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s4)
+            .padding(.bottom, PocketIonSpacing.s28)
         }
         .antigravitySoftTopScrollEdge()
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -185,12 +222,13 @@ public struct CustomizationsSettingsView: View {
         }
     }
 
-    // MARK: - Top Navigation
+    // MARK: - Top Navigation & Title (Board 128)
 
     private var topBackBar: some View {
         AntigravityFloatingBackBar(
             backAccessibilityLabel: lang.t("Back", "返回"),
             backAccessibilityIdentifier: "btn-back",
+            horizontalPadding: PocketIonSpacing.s12,
             onBack: {
                 if let onBack {
                     onBack()
@@ -204,54 +242,53 @@ public struct CustomizationsSettingsView: View {
             }
         ) {
             if !store.isVerificationMode {
-                Button {
+                AntigravityGlassIconButton(
+                    systemImage: "arrow.clockwise",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: PocketIonMetrics.IconSize.row,
+                    isLoading: store.isRefreshingCustomizations,
+                    accessibilityLabel: lang.t("Refresh plugins", "刷新插件列表"),
+                    accessibilityIdentifier: "btn-refresh-customizations"
+                ) {
                     Task {
                         await store.refreshCustomizations(scope: scope, probeIfOffline: true)
                     }
-                } label: {
-                    Group {
-                        if store.isRefreshingCustomizations {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(AntigravityTheme.inkReading)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 15.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                        }
-                    }
-                    .frame(width: 40, height: 40)
-                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                    .frame(
-                        minWidth: AntigravityTheme.minTouchTargetPt,
-                        minHeight: AntigravityTheme.minTouchTargetPt,
-                        alignment: .trailing
-                    )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .disabled(store.isRefreshingCustomizations)
-                .accessibilityLabel(lang.t("Refresh plugins", "刷新插件列表"))
-                .accessibilityIdentifier("btn-refresh-customizations")
             }
         }
     }
 
     private var titleHeader: some View {
-        Text(
-            isGlobalMode
-                ? lang.t("Plugins", "插件")
-                : lang.t("Rules & skills", "规则与技能")
-        )
-        .font(.system(size: 32, weight: .bold))
-        .tracking(-0.5)
-        .foregroundStyle(AntigravityTheme.textPrimary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
-        .accessibilityIdentifier("customizations-title")
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+            Text(
+                isGlobalMode
+                    ? lang.t("Plugins", "插件")
+                    : lang.t("Rules & skills", "规则与技能")
+            )
+            .pocketIonFont(.title1, maxPointSize: 34)
+            .foregroundStyle(AntigravityTheme.inkReading)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("customizations-title")
+
+            if !isGlobalMode {
+                Text(
+                    lang.t(
+                        "\(projectScopeName) · view and switch only",
+                        "\(projectScopeName) · 仅查看与开关"
+                    )
+                )
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, PocketIonSpacing.s4)
     }
 
-    // MARK: - Global Customizations Mode (Antigravity Web-Inspired Lightweight Installed Plugins)
+    // MARK: - Global Plugins Mode
 
     @ViewBuilder
     private var globalCustomizationsBody: some View {
@@ -269,13 +306,13 @@ public struct CustomizationsSettingsView: View {
             } else {
                 if !userInstalled.isEmpty {
                     pluginGroupSection(
-                        title: lang.t("INSTALLED PLUGINS", "已安装插件"),
+                        title: lang.t("Installed plugins", "已安装插件"),
                         plugins: userInstalled
                     )
                 }
                 if !builtIn.isEmpty {
                     pluginGroupSection(
-                        title: lang.t("BUILT-IN PLUGINS", "内置插件"),
+                        title: lang.t("Built-in plugins", "内置插件"),
                         plugins: builtIn
                     )
                 }
@@ -287,16 +324,16 @@ public struct CustomizationsSettingsView: View {
     }
 
     private var globalSearchBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: PocketIonSpacing.s8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textMuted)
+                .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .medium))
+                .foregroundStyle(AntigravityTheme.inkMuted)
             TextField(
-                lang.t("Search plugins...", "搜索已安装插件…"),
+                lang.t("Search plugins…", "搜索已安装插件…"),
                 text: $searchQuery
             )
-            .font(.system(size: 15))
-            .foregroundStyle(AntigravityTheme.textPrimary)
+            .pocketIonFont(.subhead, maxPointSize: 18)
+            .foregroundStyle(AntigravityTheme.inkReading)
             .autocorrectionDisabled()
             .accessibilityIdentifier("customizations-search-field")
 
@@ -305,30 +342,30 @@ public struct CustomizationsSettingsView: View {
                     searchQuery = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(AntigravityTheme.textMuted)
+                        .font(.system(size: PocketIonMetrics.IconSize.badge))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, PocketIonSpacing.s14)
+        .padding(.vertical, PocketIonSpacing.s10)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AntigravityTheme.surfaceSubtleBox)
+            Capsule()
+                .fill(AntigravityTheme.surfaceCard)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            Capsule()
                 .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
         )
     }
 
     private var globalInfoBanner: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
             Image(systemName: "info.circle")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .padding(.top, 1.5)
+                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .medium))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .padding(.top, PocketIonSpacing.s2)
             Text(
                 activeHostLabel.map { host in
                     lang.t(
@@ -340,18 +377,17 @@ public struct CustomizationsSettingsView: View {
                     "展示远程桌面已安装的插件；从市场安装或编辑请在 Antigravity 桌面端操作。"
                 )
             )
-            .font(.system(size: 12.5))
-            .lineSpacing(2)
-            .foregroundStyle(AntigravityTheme.textSecondary)
+            .pocketIonFont(.caption1, maxPointSize: 15)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
+        .padding(.horizontal, PocketIonSpacing.s4)
     }
 
-    // MARK: - Project Rules & Skills Mode (`UE14_RULES_AND_SKILLS`)
+    // MARK: - Project Rules & Skills Mode (Board 128 1:1)
 
     @ViewBuilder
     private var projectRulesAndSkillsBody: some View {
+        // Guard strictly so live mode never fabricates token numbers
         if !catalog.loadedTokensLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             tokenBudgetCard
         }
@@ -378,81 +414,87 @@ public struct CustomizationsSettingsView: View {
         }
     }
 
-    // MARK: - Live Loading / Disconnected / Unsupported / Error / Empty States
+    // MARK: - Live State Cards
 
     @ViewBuilder
     private var liveStateCard: some View {
         switch store.customizationsLoadPhase {
         case .idle, .loading:
-            VStack(spacing: 12) {
-                ProgressView()
-                    .tint(AntigravityTheme.accentPeriwinkle)
-                Text(
-                    activeHostLabel.map { host in
-                        lang.t("Loading installed plugins from \(host)…", "正在从 \(host) 读取已安装插件…")
-                    } ?? lang.t("Loading installed plugins…", "正在读取已安装插件…")
-                )
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .multilineTextAlignment(.center)
+            PocketIonGroupedCard {
+                VStack(spacing: PocketIonSpacing.s12) {
+                    PocketIonRingSpinner(
+                        isLoading: true,
+                        size: PocketIonMetrics.Progress.heroRingSize,
+                        tint: AntigravityTheme.brandRingStroke
+                    )
+                    Text(
+                        activeHostLabel.map { host in
+                            lang.t("Loading installed plugins from \(host)…", "正在从 \(host) 读取已安装插件…")
+                        } ?? lang.t("Loading installed plugins…", "正在读取已安装插件…")
+                    )
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, PocketIonSpacing.s32)
+                .padding(.horizontal, PocketIonSpacing.s16)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 32)
-            .padding(.horizontal, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AntigravityTheme.surfaceCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("customizations-loading-card")
 
         case .disconnected:
-            statusMessageCard(
-                icon: "wifi.slash",
-                iconColor: AntigravityTheme.statusWaiting,
+            PocketIonStateCard(
+                systemImage: "wifi.slash",
+                slot: .amber,
                 title: lang.t("Desktop Host Unavailable", "桌面端主机不可用"),
                 message: store.customizationsErrorMessage ?? lang.t(
                     "Connect to Antigravity Desktop to view installed plugins.",
                     "连接 Antigravity 桌面端后即可查看已安装的插件。"
                 ),
-                showRetry: true,
-                identifier: "customizations-status-card"
-            )
+                actionTitle: lang.t("Retry", "重试"),
+                actionRole: .secondary
+            ) {
+                Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
+            }
+            .accessibilityIdentifier("customizations-status-card")
 
         case .unsupported:
-            statusMessageCard(
-                icon: "puzzlepiece.extension",
-                iconColor: AntigravityTheme.textSecondary,
+            PocketIonStateCard(
+                systemImage: "puzzlepiece.extension.fill",
+                slot: .neutral,
                 title: lang.t("Not Supported by This Host", "当前主机暂不支持"),
                 message: store.customizationsErrorMessage ?? lang.t(
                     "This Antigravity Desktop host does not expose remote plugin inventory.",
                     "当前连接的 Antigravity 桌面端主机暂不支持远程查询插件列表。"
                 ),
-                showRetry: true,
-                identifier: "customizations-status-card"
-            )
+                actionTitle: lang.t("Retry", "重试"),
+                actionRole: .secondary
+            ) {
+                Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
+            }
+            .accessibilityIdentifier("customizations-status-card")
 
         case .error:
-            statusMessageCard(
-                icon: "exclamationmark.triangle",
-                iconColor: AntigravityTheme.statusError,
+            PocketIonStateCard(
+                systemImage: "exclamationmark.triangle.fill",
+                slot: .coral,
                 title: lang.t("Failed to Load Plugins", "加载插件失败"),
                 message: store.customizationsErrorMessage ?? lang.t(
                     "Unable to fetch installed plugins from Antigravity Desktop.",
                     "无法从 Antigravity 桌面端读取已安装的插件。"
                 ),
-                showRetry: true,
-                identifier: "customizations-status-card"
-            )
+                actionTitle: lang.t("Retry", "重试"),
+                actionRole: .secondary
+            ) {
+                Task { await store.refreshCustomizations(scope: scope, probeIfOffline: true) }
+            }
+            .accessibilityIdentifier("customizations-status-card")
 
         case .loaded:
-            statusMessageCard(
-                icon: "puzzlepiece.extension",
-                iconColor: AntigravityTheme.textSecondary,
+            PocketIonStateCard(
+                systemImage: "puzzlepiece.extension.fill",
+                slot: .neutral,
                 title: isGlobalMode
                     ? lang.t("No Plugins Installed", "暂未安装任何插件")
                     : lang.t("No Rules or Plugins Found", "未发现规则或插件"),
@@ -464,217 +506,109 @@ public struct CustomizationsSettingsView: View {
                 } ?? lang.t(
                     "Install plugins in Antigravity Desktop → Plugins.",
                     "请在 Antigravity 桌面端 → 插件中安装。"
-                ),
-                showRetry: false,
-                identifier: "customizations-empty-card"
+                )
             )
+            .accessibilityIdentifier("customizations-empty-card")
         }
     }
 
     private var emptySearchOrCatalogCard: some View {
-        statusMessageCard(
-            icon: "magnifyingglass",
-            iconColor: AntigravityTheme.textSecondary,
+        PocketIonStateCard(
+            systemImage: "magnifyingglass",
+            slot: .neutral,
             title: lang.t("No Matching Plugins", "没有匹配的插件"),
             message: lang.t(
                 "No installed plugins match \"\(searchQuery)\".",
                 "没有已安装插件匹配“\(searchQuery)”。"
-            ),
-            showRetry: false,
-            identifier: "customizations-empty-card"
+            )
         )
-    }
-
-    private func statusMessageCard(
-        icon: String,
-        iconColor: Color,
-        title: String,
-        message: String,
-        showRetry: Bool,
-        identifier: String
-    ) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(iconColor)
-            Text(title)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.textPrimary)
-                .multilineTextAlignment(.center)
-            Text(message)
-                .font(.system(size: 13.5))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if showRetry {
-                Button {
-                    Task {
-                        await store.refreshCustomizations(scope: scope, probeIfOffline: true)
-                    }
-                } label: {
-                    Text(lang.t("Retry", "重试"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(AntigravityTheme.surfaceSelectionTint)
-                        )
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 4)
-                .accessibilityIdentifier("btn-retry-customizations")
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 26)
-        .padding(.horizontal, 18)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(identifier)
+        .accessibilityIdentifier("customizations-empty-card")
     }
 
     private func tabEmptyCard(icon: String, message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(AntigravityTheme.textMuted)
-            Text(message)
-                .font(.system(size: 13.5))
-                .foregroundStyle(AntigravityTheme.textSecondary)
-            Spacer(minLength: 0)
+        PocketIonGroupedCard {
+            PocketIonListRow(
+                leading: .bareSymbol(systemName: icon, color: AntigravityTheme.inkMuted),
+                title: message,
+                titleColor: AntigravityTheme.inkSecondary
+            )
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 16)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
     }
 
-    // MARK: - Token Budget Card ("Loaded every turn · 6.2k tokens")
+    // MARK: - Token Budget Card (Board 128: Violet / Cyan / Ion Blue — Zero GeometryReader)
 
     private var tokenBudgetCard: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                Text(lang.t("Loaded every turn", "每轮自动加载"))
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkLabel)
-                Spacer()
-                Text(catalog.loadedTokensLabel)
-                    .font(.system(size: 14.5, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-            }
+        PocketIonGroupedCard {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                HStack {
+                    Text(lang.t("Loaded every turn", "每轮自动加载"))
+                        .pocketIonFont(.chrome, maxPointSize: 17)
+                        .fontWeight(.regular)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                    Spacer()
+                    Text(catalog.loadedTokensLabel)
+                        .pocketIonFont(.chrome, maxPointSize: 17)
+                        .fontWeight(.regular)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
 
-            GeometryReader { geo in
-                let totalW = max(1, geo.size.width)
-                HStack(spacing: 2) {
-                    Capsule()
-                        .fill(AntigravityTheme.accentPeriwinkle)
-                        .frame(width: totalW * 0.34)
-                    Capsule()
-                        .fill(AntigravityTheme.statusDone)
-                        .frame(width: totalW * 0.16)
-                    Capsule()
-                        .fill(AntigravityTheme.statusWaiting)
-                        .frame(width: totalW * 0.18)
-                    Capsule()
-                        .fill(AntigravityTheme.surfaceElevated)
-                        .frame(maxWidth: .infinity)
+                TokenBudgetBarLayout(weights: [31, 14, 17, 38], spacing: PocketIonSpacing.s2) {
+                    Rectangle().fill(PocketIonAccentSlot.violet.swatchColor)
+                    Rectangle().fill(PocketIonAccentSlot.cyan.swatchColor)
+                    Rectangle().fill(PocketIonAccentSlot.ionBlue.swatchColor)
+                    Rectangle().fill(AntigravityTheme.surfaceProgressTrack)
+                }
+                .frame(height: 6)
+                .clipShape(Capsule())
+
+                HStack(spacing: PocketIonSpacing.s14) {
+                    legendItem(label: lang.t("Rules", "规则"), slot: .violet)
+                    legendItem(label: lang.t("Skills", "技能"), slot: .cyan)
+                    legendItem(label: lang.t("Plugins", "插件"), slot: .ionBlue)
                 }
             }
-            .frame(height: 6)
-
-            HStack(spacing: 14) {
-                legendDot(label: lang.t("Rules", "规则"), color: AntigravityTheme.accentPeriwinkle)
-                legendDot(label: lang.t("Skills", "技能"), color: AntigravityTheme.statusDone)
-                legendDot(label: lang.t("Plugins", "插件"), color: AntigravityTheme.statusWaiting)
-            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s12)
         }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("rules-token-budget-card")
     }
 
-    private func legendDot(label: String, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(AntigravityTheme.inkSecondary.opacity(0.65))
-                .frame(width: 7, height: 7)
+    private func legendItem(label: String, slot: PocketIonAccentSlot) -> some View {
+        HStack(spacing: PocketIonSpacing.s6) {
+            PocketIonStatusDot(slot: slot, diameter: 7)
             Text(label)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(color)
+                .pocketIonFont(.caption1, maxPointSize: 14)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
         }
     }
 
-    // MARK: - 4-Segment Control (Skills | Rules | Plugins | Agents)
+    // MARK: - 4-Segment Control (Board 128)
 
     private var segmentedTabsBar: some View {
-        let labels: [(CustomizationTab, String)] = [
-            (.skills, lang.t("Skills \(catalog.skills.count)", "技能 \(catalog.skills.count)")),
-            (.rules, lang.t("Rules \(catalog.rules.count)", "规则 \(catalog.rules.count)")),
-            (.plugins, lang.t("Plugins \(catalog.plugins.count)", "插件 \(catalog.plugins.count)")),
-            (.agents, lang.t("Agents \(catalog.customAgents.count)", "智能体 \(catalog.customAgents.count)"))
-        ]
-        return HStack(spacing: 3) {
-            ForEach(labels, id: \.0.id) { tab, title in
-                let isSelected = (selectedTab == tab)
-                Button {
-                    selectedTab = tab
-                } label: {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? AntigravityTheme.textPrimary : AntigravityTheme.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(
-                            Group {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(AntigravityTheme.surfaceActiveTabSlot)
-                                }
-                            }
-                        )
-                        .contentShape(Rectangle())
+        AntigravitySegmentedPill(
+            options: CustomizationTab.allCases,
+            selected: selectedTab,
+            minItemHeight: 34,
+            cornerRadius: 19,
+            label: { tab in
+                switch tab {
+                case .skills: return lang.t("Skills \(catalog.skills.count)", "技能 \(catalog.skills.count)")
+                case .rules: return lang.t("Rules \(catalog.rules.count)", "规则 \(catalog.rules.count)")
+                case .plugins: return lang.t("Plugins \(catalog.plugins.count)", "插件 \(catalog.plugins.count)")
+                case .agents: return lang.t("Agents \(catalog.customAgents.count)", "智能体 \(catalog.customAgents.count)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("customizations-tab-\(tab.rawValue)")
+            },
+            accessibilityId: { tab in
+                "customizations-tab-\(tab.rawValue)"
+            },
+            onSelect: { tab in
+                selectedTab = tab
             }
-        }
-        .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AntigravityTheme.surfaceSubtleBox)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
         )
     }
 
-    // MARK: - Active Tab Catalog Card
+    // MARK: - Active Tab Catalog Card (Board 128 1:1)
 
     @ViewBuilder
     private var activeListCard: some View {
@@ -682,54 +616,33 @@ public struct CustomizationsSettingsView: View {
         case .skills:
             if catalog.skills.isEmpty {
                 tabEmptyCard(
-                    icon: "sparkle",
+                    icon: "sparkles",
                     message: lang.t("No plugin skills reported for this project.", "当前项目暂无插件技能。")
                 )
             } else {
-                VStack(spacing: 0) {
+                PocketIonGroupedCard {
                     ForEach(Array(catalog.skills.enumerated()), id: \.element.id) { idx, skill in
-                        HStack(alignment: .center, spacing: 12) {
-                            Image(systemName: skill.scope == "Plugin" ? "puzzlepiece.extension" : "sparkle")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
-                                .frame(width: 22)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(skill.name)
-                                        .font(.system(size: 15.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(AntigravityTheme.textPrimary)
-                                        .lineLimit(1)
-                                    if skill.scope == "Global" || skill.scope == "Plugin" {
-                                        scopeBadge(skill.scope)
-                                    }
-                                }
-                                Text(skill.description)
-                                    .font(.system(size: 13, weight: .regular))
-                                    .foregroundStyle(AntigravityTheme.textSecondary)
-                                    .lineLimit(2)
+                        let isPluginSkill = skill.scope.caseInsensitiveCompare("Plugin") == .orderedSame
+                        PocketIonListRow(
+                            leading: .badge(
+                                systemName: isPluginSkill ? "puzzlepiece.extension.fill" : "sparkles",
+                                slot: .cyan
+                            ),
+                            title: skill.name,
+                            subtitle: skill.description
+                        ) {
+                            if skill.scope.caseInsensitiveCompare("Global") == .orderedSame
+                                || isPluginSkill {
+                                scopePill(skill.scope)
                             }
-                            Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9.5)
                         .accessibilityIdentifier("skill-row-\(skill.name)")
 
                         if idx < catalog.skills.count - 1 {
-                            Divider()
-                                .overlay(AntigravityTheme.subtleDivider)
-                                .padding(.leading, 48)
+                            PocketIonInsetDivider()
                         }
                     }
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(AntigravityTheme.surfaceCard)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
             }
 
         case .rules:
@@ -739,48 +652,22 @@ public struct CustomizationsSettingsView: View {
                     message: lang.t("No plugin rules reported for this project.", "当前项目暂无插件规则。")
                 )
             } else {
-                VStack(spacing: 0) {
+                PocketIonGroupedCard {
                     ForEach(Array(catalog.rules.enumerated()), id: \.element.id) { idx, rule in
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                .frame(width: 22)
-                                .padding(.top, 2)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(rule.name)
-                                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(AntigravityTheme.textPrimary)
-                                    scopeBadge(rule.scope)
-                                }
-                                Text(rule.preview)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(AntigravityTheme.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
+                        PocketIonListRow(
+                            leading: .badge(systemName: "doc.text.fill", slot: .violet),
+                            title: rule.name,
+                            subtitle: rule.preview
+                        ) {
+                            scopePill(rule.scope)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
                         .accessibilityIdentifier("rule-row-\(rule.name)")
 
                         if idx < catalog.rules.count - 1 {
-                            Divider()
-                                .overlay(AntigravityTheme.subtleDivider)
-                                .padding(.leading, 48)
+                            PocketIonInsetDivider()
                         }
                     }
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(AntigravityTheme.surfaceCard)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
             }
 
         case .plugins:
@@ -799,93 +686,50 @@ public struct CustomizationsSettingsView: View {
     }
 
     private func customAgentsCompactSection(_ agents: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(lang.t("CUSTOM AGENTS", "自定义智能体"))
-                .font(.system(size: 11.5, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(AntigravityTheme.textMuted)
-                .padding(.leading, 2)
-                .padding(.top, 4)
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            PocketIonSectionEyebrow(lang.t("Custom agents", "自定义智能体"))
             customAgentsCard(agents)
         }
     }
 
     private func customAgentsCard(_ agents: [String]) -> some View {
-        VStack(spacing: 0) {
+        PocketIonGroupedCard {
             ForEach(Array(agents.enumerated()), id: \.element) { idx, agent in
-                HStack(spacing: 12) {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .frame(width: 22)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(agent)
-                            .font(.system(size: 15.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.textPrimary)
-                        Text(lang.t("Custom agent", "自定义智能体"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                PocketIonListRow(
+                    leading: .badge(systemName: "cpu.fill", slot: .ionBlue),
+                    title: agent,
+                    subtitle: lang.t("Custom agent", "自定义智能体")
+                )
                 .accessibilityIdentifier("agent-row-\(agent)")
 
                 if idx < agents.count - 1 {
-                    Divider()
-                        .overlay(AntigravityTheme.subtleDivider)
-                        .padding(.leading, 48)
+                    PocketIonInsetDivider()
                 }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
     }
 
-    // MARK: - Installed Plugins Section
+    // MARK: - Plugins in This Project Section (Board 128)
 
     private var pluginsInProjectSection: some View {
         pluginGroupSection(
-            title: lang.t("PLUGINS IN THIS PROJECT", "当前项目中的插件"),
+            title: lang.t("Plugins in this project", "当前项目中的插件"),
             plugins: catalog.plugins
         )
     }
 
     private func pluginGroupSection(title: String, plugins: [PluginCatalogItem]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(AntigravityTheme.textMuted)
-                .padding(.leading, 2)
-                .padding(.top, 2)
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            PocketIonSectionEyebrow(title)
 
-            VStack(spacing: 0) {
+            PocketIonGroupedCard {
                 ForEach(Array(plugins.enumerated()), id: \.element.id) { idx, plugin in
                     pluginRow(plugin)
-
                     if idx < plugins.count - 1 {
-                        Divider()
-                            .overlay(AntigravityTheme.subtleDivider)
-                            .padding(.leading, 42)
+                        PocketIonInsetDivider()
                     }
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AntigravityTheme.surfaceCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
         }
     }
 
@@ -901,63 +745,67 @@ public struct CustomizationsSettingsView: View {
             }
             return componentSummary.isEmpty ? lang.t("Installed plugin", "已安装插件") : componentSummary
         }()
-        let showComponentMetaLine = !hasError
-            && !componentSummary.isEmpty
-            && !plugin.description.isEmpty
-            && !plugin.description.localizedCaseInsensitiveContains(componentSummary)
 
-        return HStack(spacing: 9) {
-            Image(systemName: "puzzlepiece.extension")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(plugin.isEnabled ? AntigravityTheme.textSecondary : AntigravityTheme.textMuted)
-                .frame(width: 20)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(plugin.name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(plugin.isEnabled ? AntigravityTheme.textPrimary : AntigravityTheme.textSecondary)
-                    .lineLimit(1)
-                Text(secondaryLine)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(hasError ? AntigravityTheme.statusError : AntigravityTheme.textSecondary)
-                    .lineLimit(isGlobalMode ? 2 : 1)
-                    .minimumScaleFactor(0.84)
-                if isGlobalMode && showComponentMetaLine {
-                    Text(componentSummary)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textMuted)
-                        .lineLimit(1)
-                }
-            }
-            .layoutPriority(1)
-
-            Spacer(minLength: 4)
-
-            scopeBadge(plugin.scope)
-                .fixedSize(horizontal: true, vertical: false)
-
+        return PocketIonListRow(
+            leading: .badge(
+                systemName: "puzzlepiece.extension.fill",
+                slot: hasError ? .coral : .cyan
+            ),
+            title: plugin.name,
+            subtitle: secondaryLine
+        ) {
             if catalog.supportsPluginToggle {
                 Toggle(
                     "",
                     isOn: Binding(
                         get: { plugin.isEnabled },
                         set: { enabled in
-                            store.togglePlugin(plugin.id, isEnabled: enabled)
+                            handlePluginToggle(pluginId: plugin.id, enable: enabled)
                         }
                     )
                 )
                 .labelsHidden()
-                .tint(AntigravityTheme.statusDone)
+                .tint(AntigravityTheme.switchOn)
+                .accessibilityLabel(plugin.name)
                 .accessibilityIdentifier("switch-plugin-\(plugin.id)")
             } else {
-                pluginStatusPill(isEnabled: plugin.isEnabled)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityIdentifier("status-plugin-\(plugin.id)")
+                PocketIonStatusChip(
+                    plugin.isEnabled ? lang.t("On", "已启用") : lang.t("Off", "已停用"),
+                    slot: plugin.isEnabled ? .emerald : .neutral
+                )
+                .accessibilityIdentifier("status-plugin-\(plugin.id)")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
         .accessibilityIdentifier("plugin-row-\(plugin.id)")
+    }
+
+    private func handlePluginToggle(pluginId: String, enable: Bool) {
+        if !enable || store.isVerificationMode {
+            store.togglePlugin(pluginId, isEnabled: enable)
+            return
+        }
+        #if canImport(LocalAuthentication)
+        let context = LAContext()
+        var authError: NSError?
+        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) {
+            let reason = lang.t(
+                "Authenticate to enable this plugin and grant the agent new tools.",
+                "验证身份以启用此插件并为代理授予新工具权限。"
+            )
+            Task { @MainActor in
+                do {
+                    let ok = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+                    if ok {
+                        store.togglePlugin(pluginId, isEnabled: true)
+                    }
+                } catch {
+                    // User cancelled biometric confirmation; keep plugin disabled.
+                }
+            }
+            return
+        }
+        #endif
+        store.togglePlugin(pluginId, isEnabled: true)
     }
 
     private func pluginComponentSummary(_ plugin: PluginCatalogItem) -> String {
@@ -970,8 +818,8 @@ public struct CustomizationsSettingsView: View {
         }
         if plugin.mcpServerCount > 0 {
             parts.append(lang.t(
-                "\(plugin.mcpServerCount) \(plugin.mcpServerCount == 1 ? "MCP" : "MCPs")",
-                "\(plugin.mcpServerCount) 个 MCP"
+                "\(plugin.mcpServerCount) \(plugin.mcpServerCount == 1 ? "MCP server" : "MCP servers")",
+                "\(plugin.mcpServerCount) 个 MCP 服务"
             ))
         }
         if plugin.ruleCount > 0 {
@@ -992,21 +840,8 @@ public struct CustomizationsSettingsView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func pluginStatusPill(isEnabled: Bool) -> some View {
-        Text(isEnabled ? lang.t("On", "已启用") : lang.t("Off", "已停用"))
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(isEnabled ? AntigravityTheme.statusDone : AntigravityTheme.textMuted)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isEnabled ? AntigravityTheme.statusDone.opacity(0.14) : AntigravityTheme.surfaceBadge)
-            )
-    }
-
-    private func scopeBadge(_ scope: String) -> some View {
+    private func scopePill(_ scope: String) -> some View {
         let lower = scope.lowercased()
-        let isGlobal = lower == "global"
         let localizedScope: String
         switch lower {
         case "global": localizedScope = lang.t("Global", "全局")
@@ -1016,31 +851,32 @@ public struct CustomizationsSettingsView: View {
         default: localizedScope = scope
         }
         return Text(localizedScope)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(isGlobal ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.textSecondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .pocketIonFont(.caption1, maxPointSize: 14)
+            .fontWeight(.semibold)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .padding(.horizontal, PocketIonSpacing.s10)
+            .frame(height: 24)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isGlobal ? AntigravityTheme.surfaceSelectionTint : AntigravityTheme.surfaceBadge)
+                Capsule()
+                    .fill(AntigravityTheme.surfaceWell)
             )
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     private var desktopOnlyFootnote: some View {
         Text(
             catalog.supportsPluginToggle
                 ? lang.t(
-                    "Phone can view and switch plugins on or off. Installing from Marketplace, editing rules or SKILL.md, and entering API keys stay in Antigravity Desktop → Plugins.",
-                    "手机端可查看并开关插件；从市场安装、编辑规则或 SKILL.md 以及配置 API 密钥，请在 Antigravity 桌面端 → 插件中操作。"
+                    "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for Face ID / fingerprint first.",
+                    "关闭插件立即生效；开启插件会为代理授予新工具，因此会先请求面容 ID / 触控 ID 验证。"
                 )
                 : lang.t(
                     "Read-only view of plugins installed on Antigravity Desktop. Switching plugins, installing from Marketplace, editing rules or SKILL.md, and entering API keys stay in Antigravity Desktop → Plugins.",
                     "当前为只读视图，展示 Antigravity 桌面端已安装的插件。启停插件、从市场安装、编辑规则或 SKILL.md 以及配置 API 密钥，请在 Antigravity 桌面端 → 插件中操作。"
                 )
         )
-        .font(.system(size: 12.5, weight: .regular))
-        .lineSpacing(2.5)
-        .foregroundStyle(AntigravityTheme.textSecondary)
-        .padding(.top, 2)
+        .pocketIonFont(.footnote, maxPointSize: 16)
+        .foregroundStyle(AntigravityTheme.inkSecondary)
+        .padding(.horizontal, PocketIonSpacing.s4)
     }
 }
