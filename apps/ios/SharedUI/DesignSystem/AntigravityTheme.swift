@@ -89,6 +89,9 @@ public enum AntigravityTheme {
     /// Deep rich cobalt CTA fill (`#2B63D9` dark / `#2050CC` light) for crisp white-label action pills
     /// (such as error card `Retry`) on tinted alert surfaces where bright periwinkle looks too pale.
     public static let accentCobaltCTA = dynamicColor(dark: RGB(0x2B63D9), light: RGB(0x2050CC))
+    /// Soft semantic capsule icon hues (WCAG AA on tinted 12-14% capsules in Obsidian Dark & Porcelain Light).
+    public static let capsuleIndigo = dynamicColor(dark: RGB(0xA5B4FC), light: RGB(0x4F46E5))
+    public static let capsuleTeal = dynamicColor(dark: RGB(0x5EEAD4), light: RGB(0x0D9488))
     /// Subtle coral surface wash & border for compact terminal error cards (red accent without heavy muddiness).
     public static let surfaceErrorCardTint = dynamicColor(
         dark: RGB(0xF07167, alpha: 0.085),

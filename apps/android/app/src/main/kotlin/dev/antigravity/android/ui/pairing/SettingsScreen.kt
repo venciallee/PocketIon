@@ -490,7 +490,7 @@ fun SettingsAndCustomizationsScreen(
                     SettingsGroupHeader(tr("CONNECTION", "连接与主机"))
                     SettingsGroupedCard {
                         SettingsNavigationRow(
-                            title = tr("Hosts & Diagnostics", "主机与连接诊断"),
+                            title = tr("Hosts & Connection", "主机与连接"),
                             value = hostSummaryValue,
                             statusDotColor = heroTint,
                             testTag = "row-settings-hosts",
@@ -509,7 +509,7 @@ fun SettingsAndCustomizationsScreen(
                             value = appearance.appearanceMode.localizedTitle(lang),
                             testTag = "row-settings-appearance",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = Icons.Rounded.Contrast, tint = colors.accentPeriwinkle)
+                                SettingsCapsuleIcon(icon = Icons.Rounded.Contrast, tint = colors.capsuleIndigo)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.APPEARANCE },
                         )
@@ -523,7 +523,7 @@ fun SettingsAndCustomizationsScreen(
                                 value = appearance.language.displayTitle,
                                 testTag = "row-settings-language",
                                 leadingIcon = {
-                                    SettingsCapsuleIcon(icon = Icons.Rounded.Language, tint = colors.accentPeriwinkle)
+                                    SettingsCapsuleIcon(icon = Icons.Rounded.Language, tint = colors.capsuleTeal)
                                 },
                                 onClick = { languageMenuExpanded = true },
                             )
@@ -559,7 +559,7 @@ fun SettingsAndCustomizationsScreen(
                             value = activePermissionSummary,
                             testTag = "row-settings-permissions",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = Icons.Rounded.VerifiedUser, tint = colors.accentPeriwinkle)
+                                SettingsCapsuleIcon(icon = Icons.Rounded.VerifiedUser, tint = colors.statusWaiting)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.PERMISSIONS },
                         )
@@ -572,7 +572,7 @@ fun SettingsAndCustomizationsScreen(
                             value = notificationsSummary,
                             testTag = "row-settings-notifications",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = Icons.Rounded.Notifications, tint = colors.accentPeriwinkle)
+                                SettingsCapsuleIcon(icon = Icons.Rounded.Notifications, tint = colors.statusError)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.NOTIFICATIONS },
                         )
@@ -604,12 +604,12 @@ fun SettingsAndCustomizationsScreen(
                                     modifier = Modifier
                                         .size(width = 34.dp, height = 28.dp)
                                         .clip(RoundedCornerShape(100.dp))
-                                        .background(colors.accentPeriwinkle.copy(alpha = 0.13f)),
+                                        .background(colors.surfaceElevated),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     AntigravityBrandStatusGlyph(
                                         iconResId = PlatformR.drawable.ic_stat_brand,
-                                        tint = colors.accentPeriwinkle,
+                                        tint = colors.inkReading,
                                         size = 17.dp,
                                     )
                                 }
@@ -674,7 +674,7 @@ fun SettingsAndCustomizationsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = tr("Hosts & Diagnostics", "主机与连接诊断"),
+                        text = tr("Hosts & Connection", "主机与连接"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

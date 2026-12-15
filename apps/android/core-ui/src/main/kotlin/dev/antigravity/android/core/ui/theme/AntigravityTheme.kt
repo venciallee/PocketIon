@@ -94,6 +94,9 @@ data class AntigravityExtendedColors(
     val composerUserBubble: Color = if (isDark) Color(0xFF161920) else Color(0xFFE6ECF7),
     /** Deep rich cobalt CTA fill for crisp white-label pills (e.g. error card Retry) on tinted surfaces. */
     val accentCobaltCta: Color = if (isDark) Color(0xFF2B63D9) else Color(0xFF2050CC),
+    /** Soft semantic capsule icon hues (aligned with iOS `AntigravityTheme.capsuleIndigo` / `capsuleTeal`). */
+    val capsuleIndigo: Color = if (isDark) Color(0xFFA5B4FC) else Color(0xFF4F46E5),
+    val capsuleTeal: Color = if (isDark) Color(0xFF5EEAD4) else Color(0xFF0D9488),
 ) {
     /** Subtle coral surface tint for compact terminal error cards (aligned with iOS `surfaceErrorCardTint`). */
     val surfaceErrorCardTint: Color

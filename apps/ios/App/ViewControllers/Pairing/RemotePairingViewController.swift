@@ -260,11 +260,11 @@ public struct RemotePairingViewController: View {
                     .accessibilityIdentifier("banner-settings-connection-alert")
                 }
 
-                // 1. CONNECTION (`Hosts & Diagnostics`)
+                // 1. CONNECTION (`Hosts & Connection`)
                 settingsSectionHeader(lang.t("CONNECTION", "连接与主机"))
                 settingsGroupedCard {
                     settingsNavigationRow(
-                        title: lang.t("Hosts & Diagnostics", "主机与连接诊断"),
+                        title: lang.t("Hosts & Connection", "主机与连接"),
                         value: hostSummaryValue,
                         statusDotColor: conn.heroTint,
                         accessibilityId: "row-settings-hosts"
@@ -284,7 +284,7 @@ public struct RemotePairingViewController: View {
                         value: store.appearancePreferences.appearanceMode.localizedTitle(for: lang),
                         accessibilityId: "row-settings-appearance"
                     ) {
-                        settingsCapsuleIcon(systemName: "circle.lefthalf.filled", tint: AntigravityTheme.accentPeriwinkle)
+                        settingsCapsuleIcon(systemName: "circle.lefthalf.filled", tint: AntigravityTheme.capsuleIndigo)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .appearance
@@ -297,7 +297,7 @@ public struct RemotePairingViewController: View {
                         value: lang.displayLabel,
                         accessibilityId: "row-settings-language"
                     ) {
-                        settingsCapsuleIcon(systemName: "globe", tint: AntigravityTheme.accentPeriwinkle)
+                        settingsCapsuleIcon(systemName: "globe", tint: AntigravityTheme.capsuleTeal)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .language
@@ -312,7 +312,7 @@ public struct RemotePairingViewController: View {
                         value: activePermissionSummary,
                         accessibilityId: "row-settings-permissions"
                     ) {
-                        settingsCapsuleIcon(systemName: "checkmark.shield", tint: AntigravityTheme.accentPeriwinkle)
+                        settingsCapsuleIcon(systemName: "checkmark.shield", tint: AntigravityTheme.statusWaiting)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .permissions
@@ -325,7 +325,7 @@ public struct RemotePairingViewController: View {
                         value: notificationsSummary,
                         accessibilityId: "row-settings-notifications"
                     ) {
-                        settingsCapsuleIcon(systemName: "bell", tint: AntigravityTheme.accentPeriwinkle)
+                        settingsCapsuleIcon(systemName: "bell", tint: AntigravityTheme.statusError)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .notifications
@@ -655,7 +655,7 @@ public struct RemotePairingViewController: View {
     private func settingsSubpageView(for subpage: SettingsSubpage) -> some View {
         let title: String = {
             switch subpage {
-            case .hosts: return lang.t("Hosts & Diagnostics", "主机与连接诊断")
+            case .hosts: return lang.t("Hosts & Connection", "主机与连接")
             case .appearance: return lang.t("Appearance", "外观")
             case .language: return lang.t("Language", "语言")
             case .permissions: return lang.t("Permissions", "权限策略")
@@ -1954,10 +1954,10 @@ public struct RemotePairingViewController: View {
                 ) {
                     ZStack {
                         Capsule()
-                            .fill(AntigravityTheme.accentPeriwinkle.opacity(0.13))
+                            .fill(AntigravityTheme.surfaceElevated)
                             .frame(width: 34, height: 28)
                         AntigravityBrandMonochromeMark(
-                            tint: AntigravityTheme.accentPeriwinkle,
+                            tint: AntigravityTheme.textPrimary,
                             size: 17
                         )
                     }
