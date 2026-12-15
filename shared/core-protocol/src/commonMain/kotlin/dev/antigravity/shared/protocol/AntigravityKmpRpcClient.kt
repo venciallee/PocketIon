@@ -5878,6 +5878,13 @@ public class AntigravityKmpRpcClient(
             existingSteps.size - 1
         }
         val deltaOffset = baseIndex + anchorPos
+        // Never download a multi-hundred-step stale cache gap in one unpaginated RPC over Cloud Relay
+        // (e.g. cached 0..15 vs server 320+ = multi-MB 10-30s stall). Defer to tail-first fast-paint
+        // so the latest 48 steps paint in ~1.5s and earlier history pages on demand.
+        val maxIncrementalDeltaGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 80 else 250
+        if (knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap) {
+            return null
+        }
         val deltaSteps = try {
             fetchTrajectoryStepsProtobuf(
                 cascadeId = cascadeId,
@@ -8424,8 +8431,12 @@ public class AntigravityKmpRpcClient(
                 preferTailOnly -> 48
                 else -> 24
             }
+            val maxIncrementalGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 80 else 250
+            val hasLargeStaleCacheGap = existingStepsCount > 0 &&
+                knownStepCount >= tailMinSteps &&
+                (knownStepCount - existingStepsCount) > maxIncrementalGap
             val shouldAttemptTailFirst = (onPartialSteps != null || (preferTailOnly && channel == RemoteConnectionChannel.CLOUD_RELAY)) &&
-                existingStepsCount == 0 &&
+                (existingStepsCount == 0 || hasLargeStaleCacheGap) &&
                 knownStepCount >= tailMinSteps &&
                 !offsetIgnored
             if (shouldAttemptTailFirst) {

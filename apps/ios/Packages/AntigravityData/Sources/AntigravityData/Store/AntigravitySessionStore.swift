@@ -1400,8 +1400,10 @@ public final class AntigravitySessionStore {
         guard !existingConfirmed.isEmpty,
               let firstIncomingIdx = incoming.first?.stepIndex,
               let firstExistingIdx = existingConfirmed.first?.stepIndex,
+              let lastExistingIdx = existingConfirmed.last?.stepIndex,
               firstIncomingIdx > 0,
-              firstExistingIdx < firstIncomingIdx else {
+              firstExistingIdx < firstIncomingIdx,
+              firstIncomingIdx <= lastExistingIdx + 1 else {
             return incoming
         }
         var byIdx: [Int: CascadeStep] = [:]

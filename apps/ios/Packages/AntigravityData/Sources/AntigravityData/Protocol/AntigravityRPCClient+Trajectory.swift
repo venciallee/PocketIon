@@ -490,6 +490,10 @@ extension AntigravityRPCClient {
         let earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
         let anchorPos = min(existingSteps.count - 1, earliestNonTerminalPos ?? (existingSteps.count - 1))
         let deltaOffset = baseIndex + anchorPos
+        let maxIncrementalDeltaGap = (channel == .cloudRelay) ? 80 : 250
+        if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
+            return nil
+        }
         let deltaSteps: [CascadeStep]
         do {
             deltaSteps = try await fetchTrajectoryStepsProtobuf(
@@ -3045,8 +3049,12 @@ extension AntigravityRPCClient {
 
             let tailMinSteps = (channel == .cloudRelay) ? (preferTailOnly ? 60 : 50) : 80
             let tailWindow = (channel == .cloudRelay) ? (preferTailOnly ? 48 : 32) : 48
+            let maxIncrementalGap = (channel == .cloudRelay) ? 80 : 250
+            let hasLargeStaleCacheGap = existingStepsCount > 0
+                && knownStepCount >= tailMinSteps
+                && (knownStepCount - existingStepsCount) > maxIncrementalGap
             let shouldAttemptTailFirst = (onPartialSteps != nil || (preferTailOnly && channel == .cloudRelay))
-                && existingStepsCount == 0
+                && (existingStepsCount == 0 || hasLargeStaleCacheGap)
                 && knownStepCount >= tailMinSteps
                 && !stepOffsetIgnoredHosts.contains(hostKey)
             if shouldAttemptTailFirst {

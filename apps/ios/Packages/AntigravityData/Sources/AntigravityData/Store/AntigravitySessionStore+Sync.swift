@@ -2243,12 +2243,14 @@ extension AntigravitySessionStore {
         let canonicalExisting = CascadeStep.canonicalizeSteps(existing)
         let baseMerged: [CascadeStep] = {
             guard let firstIncomingIdx = canonicalIncoming.first?.stepIndex,
-                  let firstExistingIdx = canonicalExisting.first?.stepIndex else {
+                  let firstExistingIdx = canonicalExisting.first?.stepIndex,
+                  let lastExistingIdx = canonicalExisting.last?.stepIndex else {
                 return canonicalIncoming
             }
             let isSparseOrPartialUpdate = firstIncomingIdx > 0
                 || (!isSnapshotComplete && totalLengthHint != nil && canonicalIncoming.count < (totalLengthHint ?? 0))
-            guard isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx else {
+            let hasContiguousPrefix = !isSnapshotComplete || firstIncomingIdx <= lastExistingIdx + 1
+            guard isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx && hasContiguousPrefix else {
                 return canonicalIncoming
             }
             var byIdx: [Int: CascadeStep] = [:]
@@ -3763,6 +3765,10 @@ extension AntigravitySessionStore {
         let earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
         let anchorPos = min(existingSteps.count - 1, earliestNonTerminalPos ?? (existingSteps.count - 1))
         let deltaOffset = baseIndex + anchorPos
+        let maxIncrementalDeltaGap = (activeHost.channel == .cloudRelay) ? 80 : 250
+        if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
+            return nil
+        }
         let deltaSteps: [CascadeStep]
         do {
             deltaSteps = try await engine.fetchBinaryStepDelta(
@@ -3813,6 +3819,12 @@ extension AntigravitySessionStore {
         var merged = Array(existingSteps[0..<anchorPos])
         merged.reserveCapacity(anchorPos + deltaSteps.count)
         merged.append(contentsOf: deltaSteps)
+        if merged.count > 40 {
+            let snapshotToCanonicalize = merged
+            return await Task.detached(priority: .userInitiated) {
+                CascadeStep.canonicalizeSteps(snapshotToCanonicalize)
+            }.value
+        }
         return CascadeStep.canonicalizeSteps(merged)
     }
 

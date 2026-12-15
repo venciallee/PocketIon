@@ -1600,7 +1600,15 @@ public class CascadeChatDomainStore(
         if (existingConfirmed.isEmpty()) return incoming
         val firstIncomingIdx = incoming.first().stepIndex
         val firstExistingIdx = existingConfirmed.first().stepIndex
-        if (firstIncomingIdx > 0 && firstExistingIdx < firstIncomingIdx) {
+        val lastExistingIdx = existingConfirmed.last().stepIndex
+        // Only stitch an earlier cached prefix when it touches or overlaps the incoming slice.
+        // If a fresh tail slice leaps past a far-behind stale cache (`firstIncomingIdx > lastExistingIdx + 1`),
+        // adopt the clean contiguous tail slice directly so no middle gap is created and earlier history
+        // remains cleanly pageable backward.
+        if (firstIncomingIdx > 0 &&
+            firstExistingIdx < firstIncomingIdx &&
+            firstIncomingIdx <= lastExistingIdx + 1
+        ) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(existingConfirmed.size + incoming.size)
             for (step in existingConfirmed) {
                 if (step.stepIndex < firstIncomingIdx) {
@@ -3587,9 +3595,11 @@ public class CascadeChatDomainStore(
         val canonicalExisting = CascadeStep.canonicalizeSteps(existing)
         val firstIncomingIdx = canonicalIncoming.first().stepIndex
         val firstExistingIdx = canonicalExisting.first().stepIndex
+        val lastExistingIdx = canonicalExisting.last().stepIndex
         val isSparseOrPartialUpdate = firstIncomingIdx > 0 ||
             (!isSnapshotComplete && totalLengthHint != null && canonicalIncoming.size < totalLengthHint)
-        val baseMerged: List<CascadeStep> = if (isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx) {
+        val hasContiguousPrefix = !isSnapshotComplete || firstIncomingIdx <= lastExistingIdx + 1
+        val baseMerged: List<CascadeStep> = if (isSparseOrPartialUpdate && firstExistingIdx <= firstIncomingIdx && hasContiguousPrefix) {
             val byIndex = LinkedHashMap<Int, CascadeStep>(canonicalExisting.size + canonicalIncoming.size)
             for (step in canonicalExisting) {
                 if (totalLengthHint == null || totalLengthHint < 0 || step.stepIndex < totalLengthHint) {

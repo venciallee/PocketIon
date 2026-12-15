@@ -11214,6 +11214,80 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testStaleCacheLargeGapAdoptsCleanTailSliceWithoutMiddleHole() {
+        val cid = "cas-kmp-stale-gap-tail-1"
+        val store = CascadeChatDomainStore(
+            projectionStorage = InMemoryProjectionStorage(),
+            preferencesStore = InMemoryPreferencesStore(),
+        )
+        val stalePrefix = (0 until 16).map { idx ->
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = idx,
+                type = if (idx == 0) CortexStepType.USER_INPUT else CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                userInput = if (idx == 0) "initial prompt" else null,
+                plannerResponse = if (idx == 0) null else PlannerResponsePayload(response = "step $idx"),
+            )
+        }
+        val freshTail = (272 until 320).map { idx ->
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = idx,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "tail step $idx"),
+            )
+        }
+
+        // 1. Complete tail snapshot leaping over a large stale gap replaces stale prefix cleanly (no middle hole)
+        val mergedTail = store.mergeIncomingWithCachedPrefix(
+            existing = stalePrefix,
+            incoming = freshTail,
+            isSnapshotComplete = true,
+        )
+        assertEquals(272, mergedTail.first().stepIndex)
+        assertEquals(freshTail.size, mergedTail.size)
+
+        // 2. Contiguous suffix still stitches cleanly
+        val contiguousSuffix = (14 until 25).map { idx ->
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = idx,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.DONE,
+                plannerResponse = PlannerResponsePayload(response = "step $idx"),
+            )
+        }
+        val stitched = store.mergeIncomingWithCachedPrefix(
+            existing = stalePrefix,
+            incoming = contiguousSuffix,
+            isSnapshotComplete = true,
+        )
+        assertEquals(0, stitched.first().stepIndex)
+        assertEquals(24, stitched.last().stepIndex)
+        assertEquals(25, stitched.size)
+
+        // 3. Incomplete live stream delta still preserves cached prefix
+        val sparseFrame = listOf(
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 20,
+                type = CortexStepType.PLANNER_RESPONSE,
+                status = CortexStepStatus.IN_PROGRESS,
+                plannerResponse = PlannerResponsePayload(response = "streaming"),
+            )
+        )
+        val liveMerged = store.mergeIncomingWithCachedPrefix(
+            existing = stalePrefix,
+            incoming = sparseFrame,
+            isSnapshotComplete = false,
+        )
+        assertEquals(0, liveMerged.first().stepIndex)
+        assertEquals(20, liveMerged.last().stepIndex)
+    }
 }
 
 

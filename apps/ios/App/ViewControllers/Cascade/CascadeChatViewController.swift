@@ -384,8 +384,14 @@ public struct CascadeChatViewController: View {
                 "chat-loading-steps"
             )
         }
+        if isAwaitingHistoricalPrefix {
+            return (
+                lang.t("Loading older messages...", "正在加载历史消息..."),
+                "chat-loading-steps"
+            )
+        }
         return (
-            lang.t("Loading older messages...", "正在加载历史消息..."),
+            lang.t("Syncing latest messages...", "正在同步最新消息..."),
             "chat-loading-steps"
         )
     }

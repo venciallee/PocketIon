@@ -982,4 +982,80 @@ struct ChatScrollAndPagedHistoryTests {
 
         #expect(engine.startedLiveStreamIds.contains(cid))
     }
+
+    @Test("Large stale cache gap adopts clean tail slice without middle hole while contiguous and live sparse updates still stitch")
+    func staleCacheLargeGapAdoptsCleanTailSliceWithoutMiddleHole() {
+        let cid = "cas-stale-gap-tail-1"
+        let stalePrefix = (0..<16).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: idx == 0 ? .userInput : .plannerResponse,
+                status: .done,
+                userInput: idx == 0 ? "initial prompt" : nil,
+                plannerResponse: idx == 0 ? nil : PlannerResponsePayload(response: "step \(idx)")
+            )
+        }
+        let freshTail = (272..<320).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "tail step \(idx)")
+            )
+        }
+
+        // 1. Disjoint fresh tail snapshot must replace stale 0..15 cleanly (no 16..271 hole!)
+        let confirmedMerged = AntigravitySessionStore.mergeConfirmedServerPrefix(
+            existingConfirmed: stalePrefix,
+            incoming: freshTail
+        )
+        #expect(confirmedMerged.first?.stepIndex == 272)
+        #expect(confirmedMerged.count == freshTail.count)
+
+        let incomingMerged = AntigravitySessionStore.mergeIncomingStepsPreservingCachedPrefix(
+            existing: stalePrefix,
+            incoming: freshTail,
+            isSnapshotComplete: true
+        )
+        #expect(incomingMerged.first?.stepIndex == 272)
+        #expect(incomingMerged.count == freshTail.count)
+
+        // 2. Contiguous/overlapping suffix still stitches seamlessly
+        let contiguousSuffix = (14..<25).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "step \(idx)")
+            )
+        }
+        let stitched = AntigravitySessionStore.mergeConfirmedServerPrefix(
+            existingConfirmed: stalePrefix,
+            incoming: contiguousSuffix
+        )
+        #expect(stitched.first?.stepIndex == 0)
+        #expect(stitched.last?.stepIndex == 24)
+        #expect(stitched.count == 25)
+
+        // 3. Sparse incomplete live stream frame still preserves cached prefix
+        let sparseFrame = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 20,
+                type: .plannerResponse,
+                status: .inProgress,
+                plannerResponse: PlannerResponsePayload(response: "streaming")
+            )
+        ]
+        let liveMerged = AntigravitySessionStore.mergeIncomingStepsPreservingCachedPrefix(
+            existing: stalePrefix,
+            incoming: sparseFrame,
+            isSnapshotComplete: false
+        )
+        #expect(liveMerged.first?.stepIndex == 0)
+        #expect(liveMerged.last?.stepIndex == 20)
+    }
 }
