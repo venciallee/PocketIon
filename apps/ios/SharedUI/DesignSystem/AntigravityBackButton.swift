@@ -4,6 +4,7 @@ import SwiftUI
 /// `.glassEffect(.regular.interactive(), in:)` drive fluid lensing and highlight motion natively.
 private struct AntigravityLiquidGlassPressButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         #if compiler(>=6.2)
@@ -19,9 +20,9 @@ private struct AntigravityLiquidGlassPressButtonStyle: ButtonStyle {
 
     private func fallbackStyledLabel(_ configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1.0)
             .opacity(configuration.isPressed ? 0.84 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+            .animation(AntigravityMotion.pressFeedback(reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
