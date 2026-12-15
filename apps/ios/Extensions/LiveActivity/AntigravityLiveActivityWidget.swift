@@ -8,15 +8,15 @@ import ActivityKit
 import WidgetKit
 #endif
 
-// MARK: - Live Activity AppIntents (Approve w/ Foreground Face ID, Background Deny & Stop)
+// MARK: - Live Activity AppIntents (Foreground Approve, Background Deny & Stop)
 
 /// `LiveActivityIntent` approving a waiting command from Dynamic Island / Lock Screen (Board `141`).
-/// `openAppWhenRun = true` foregrounds PocketIon so `LAContext` Face ID confirmation always runs
-/// reliably without hitting `LAError.notInteractive` in a backgrounded extension/app process.
+/// `openAppWhenRun = true` unlocks and foregrounds PocketIon before dispatching approval (preventing
+/// accidental lock-screen taps without requiring `LocalAuthentication` / `NSFaceIDUsageDescription`).
 public struct ApproveWaitingStepIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Approve Waiting Step"
     public static let description = IntentDescription(
-        "Opens PocketIon to confirm with Face ID and approve the waiting command."
+        "Opens PocketIon to approve the waiting command."
     )
     public static let openAppWhenRun: Bool = true
 
@@ -489,7 +489,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
-                // Board 141 CTA row: Deny (84pt #232427) + Allow (flex #F4F5F6 / #08090A w/ Face ID icon)
+                // Board 141 CTA row: Deny (84pt #232427) + Allow (flex #F4F5F6 / #08090A)
                 HStack(spacing: PocketIonSpacing.s8) {
                     Button(intent: DenyWaitingStepIntent(
                         cascadeId: focusCascadeId,
@@ -509,9 +509,9 @@ public struct AntigravityLiveActivityWidget: Widget {
                         cascadeId: focusCascadeId,
                         stepIndex: state.pendingApprovalStepIndex ?? -1
                     )) {
-                        HStack(spacing: 7) {
-                            Image(systemName: "faceid")
-                                .font(.system(size: 15, weight: .medium))
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 13, weight: .bold))
                             Text(LiveActivityLocale.t("Allow", "允许", isChinese: isZh))
                                 .font(.system(size: 14, weight: .semibold))
                         }
@@ -522,7 +522,7 @@ public struct AntigravityLiveActivityWidget: Widget {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(LiveActivityLocale.t("Allow, confirms with Face ID", "允许，将使用面容 ID 确认", isChinese: isZh))
+                    .accessibilityLabel(LiveActivityLocale.t("Allow command", "允许执行命令", isChinese: isZh))
                 }
             }
             .padding(.horizontal, PocketIonSpacing.s4)
@@ -747,8 +747,8 @@ public struct AntigravityLiveActivityView: View {
                         stepIndex: state.pendingApprovalStepIndex ?? -1
                     )) {
                         HStack(spacing: PocketIonSpacing.s6) {
-                            Image(systemName: "faceid")
-                                .font(.system(size: 14, weight: .medium))
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12.5, weight: .bold))
                             Text(LiveActivityLocale.t("Allow", "允许", isChinese: isZh))
                                 .font(.system(size: 13, weight: .semibold))
                         }
@@ -760,7 +760,7 @@ public struct AntigravityLiveActivityView: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(LiveActivityLocale.t("Allow, confirms with Face ID", "允许，将使用面容 ID 确认", isChinese: isZh))
+                    .accessibilityLabel(LiveActivityLocale.t("Allow command", "允许执行命令", isChinese: isZh))
                 }
             } else {
                 Text(state.lockScreenDetailSubtitle(
@@ -929,7 +929,7 @@ public struct AntigravityLiveActivityView: View {
 /// 3. `di-minimal-ring` (`36.67pt` / `28pt` limited PocketIon mark w/ amber dot)
 /// 4. `di-compact-done` (`22pt` emerald ring mark + `18pt` emerald checkmark)
 /// 5. `di-expanded-running` (NO Stop/Open buttons; `12pt` spinner + `go test ./internal/...` + `5 of 7` + 3-state 7-seg bar)
-/// 6. `di-expanded-waiting` (`84pt` `#232427` `Deny` + flex Porcelain `#F4F5F6`/`#08090A` Face ID `Allow`)
+/// 6. `di-expanded-waiting` (`84pt` `#232427` `Deny` + flex Porcelain `#F4F5F6`/`#08090A` `Allow`)
 /// 7. `lockscreen-multi-agent-card` (`PocketIon · 2 running · 1 needs you`, privacy-safe rows, `36pt`-inset divider, Porcelain `Review` pill)
 public struct AntigravityLiveActivitySpecShowcaseView: View {
     @State private var isWaitingApproved: Bool = false
@@ -1252,9 +1252,9 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
                     Button {
                         isWaitingApproved = true
                     } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: isWaitingApproved ? "checkmark" : "faceid")
-                                .font(.system(size: 15, weight: .medium))
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 13, weight: .bold))
                             Text(isWaitingApproved ? "Allowed" : "Allow")
                                 .font(.system(size: 14, weight: .semibold))
                         }
@@ -1276,7 +1276,7 @@ public struct AntigravityLiveActivitySpecShowcaseView: View {
             )
             .accessibilityIdentifier("di-expanded-waiting")
 
-            Text("Expanded · Needs you (command opt-in, Face ID Allow)")
+            Text("Expanded · Needs you (command opt-in, monochrome Allow)")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LiveActivityStyle.inkPrimary)
         }

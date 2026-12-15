@@ -267,7 +267,7 @@ public struct PocketIonAgentsWidgetProvider: TimelineProvider {
 /// (`/tmp/pocketion_ue_v2/docs_ue/system/v2-widgets.png`).
 ///
 /// Privacy invariant: Commands NEVER appear on any widget family — only titles and step counts.
-/// Tapping any row deep-links to `pocketion://cascade/<id>` (where Face ID confirms approvals).
+/// Tapping any row deep-links to `pocketion://cascade/<id>` to review and approve in-app.
 public struct PocketIonAgentsWidget: Widget {
     public static let kind = "com.thousandtimes.pocketion.widgets.agents"
 

@@ -6,9 +6,6 @@ import ActivityKit
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
-#if canImport(LocalAuthentication)
-import LocalAuthentication
-#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -26,8 +23,8 @@ import UIKit
 /// - Sends `AlertConfiguration` strictly once per waiting approval request (never for progress or failure).
 /// - Ends settled Done Live Activities after 8 seconds (`Board 141`/`156`) and collapses transient
 ///   Allowed checkmark feedback after 4 seconds (`Board 156`).
-/// - Evaluates foreground `LAContext` Face ID / device authentication on `ApproveWaitingStepIntent`
-///   before sending the approval RPC.
+/// - Foregrounds PocketIon on `ApproveWaitingStepIntent` (`openAppWhenRun = true`) so approval
+///   never fires silently from a locked screen (zero `LocalAuthentication` / `NSFaceIDUsageDescription` dependency).
 @MainActor
 public final class LiveActivityCoordinator {
     public static let shared = LiveActivityCoordinator()
@@ -554,8 +551,8 @@ public final class LiveActivityCoordinator {
     }
 
     /// Executes an interactive Dynamic Island / Lock Screen button action (`Allow`, `Deny`, `Stop`).
-    /// For `.approve`, `ApproveWaitingStepIntent.openAppWhenRun = true` foregrounds the app first,
-    /// enabling real `LAContext` Face ID / device authentication before dispatching the RPC.
+    /// For `.approve`, `ApproveWaitingStepIntent.openAppWhenRun = true` unlocks and foregrounds PocketIon
+    /// before dispatching the approval RPC (zero `LocalAuthentication` dependency, ITMS-90683 safe).
     public func performIntentAction(
         cascadeId: String,
         stepIndex: Int?,
@@ -565,18 +562,8 @@ public final class LiveActivityCoordinator {
         guard !trimmedCascadeId.isEmpty else { return }
 
         let store = await resolveStoreForIntentAction()
-        let isZh = SharedAppGroupLanguageStore.resolveIsChinese(
-            explicitLanguageTag: store?.appearancePreferences.language.rawValue
-        )
-
         if action == .approve {
-            // Focus the conversation immediately so if Face ID is cancelled or inspected, the user lands directly on it.
             store?.selectCascade(trimmedCascadeId, prioritizeLatestRefresh: true)
-            let authenticated = await authenticateWithBiometricsForApproval(isChinese: isZh)
-            guard authenticated else {
-                // User cancelled Face ID: safely abort without approving.
-                return
-            }
         }
 
         if let store, store.isNetworkingSuspended {
@@ -616,29 +603,6 @@ public final class LiveActivityCoordinator {
             rpcSucceeded: rpcSucceeded,
             store: store
         )
-    }
-
-    /// Prompts Face ID / Touch ID / device passcode in the foregrounded app before approving a waiting command.
-    /// Falls back gracefully only when biometrics/passcode are not enrolled (e.g., fresh iOS Simulator).
-    private func authenticateWithBiometricsForApproval(isChinese: Bool) async -> Bool {
-        #if canImport(LocalAuthentication) && os(iOS)
-        let context = LAContext()
-        var canEvalError: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &canEvalError) else {
-            // Simulator or device without passcode/biometrics enrolled: allow gracefully.
-            return true
-        }
-        let reason = isChinese
-            ? "确认允许 PocketIon 执行待批准命令"
-            : "Confirm with Face ID to allow the pending command in PocketIon"
-        do {
-            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-        } catch {
-            return false
-        }
-        #else
-        return true
-        #endif
     }
 
     // MARK: - iOS Home/Lock Screen Widget & Share Extension Snapshot Sync (Board 143 & v2-ios-share)
