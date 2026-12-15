@@ -17,6 +17,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
@@ -619,7 +620,11 @@ class DuplicateSendPreventionTest {
                     path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
                         val inner = extractInnerProxyJson(req.body.toByteArray())
                         val cid = (inner["cascadeId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        val text = (inner["userResponse"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val firstItemText = ((inner["items"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                            ?.get("text")
+                            ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                        val text = firstItemText
+                            ?: (inner["userResponse"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                         val hasMedia = (inner["media"] as? JsonArray)?.isNotEmpty() == true
                         if (hasMedia) {
                             firstImageUploadEntered.complete(Unit)
@@ -656,7 +661,7 @@ class DuplicateSendPreventionTest {
             )
             val storage = InMemoryProjectionStorage()
             val chatStore = CascadeChatDomainStore(storage)
-            val draftCid = "cas-fifo0001"
+            val draftCid = "cas-f1f00001"
             val photoChip = ComposerAttachmentChip(
                 id = "photo-1",
                 kind = ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
@@ -684,7 +689,7 @@ class DuplicateSendPreventionTest {
 
             // 2. While message 1 is still uploading images, send message 2 WITHOUT images using
             //    the already-migrated server UUID AND message 3 WITHOUT images using the draft ID.
-            val textSendOnMigratedId = async {
+            val textSendOnMigratedId = async(start = CoroutineStart.UNDISPATCHED) {
                 chatStore.sendMessage(
                     client = client,
                     cascadeId = "srv-fifo-1",
@@ -694,7 +699,7 @@ class DuplicateSendPreventionTest {
                     isOptimisticDraft = false,
                 )
             }
-            val textSendOnDraftId = async {
+            val textSendOnDraftId = async(start = CoroutineStart.UNDISPATCHED) {
                 chatStore.sendMessage(
                     client = client,
                     cascadeId = draftCid,
@@ -754,7 +759,11 @@ class DuplicateSendPreventionTest {
                     )
                     path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
                         val inner = extractInnerProxyJson(req.body.toByteArray())
-                        val text = (inner["userResponse"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val firstItemText = ((inner["items"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                            ?.get("text")
+                            ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                        val text = firstItemText
+                            ?: (inner["userResponse"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                         val hasMedia = (inner["media"] as? JsonArray)?.isNotEmpty() == true
                         val failThis = recordLock.withLock {
                             if (hasMedia && imageUploadFailuresRemaining > 0) {
