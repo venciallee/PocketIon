@@ -3746,7 +3746,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, height: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -3869,7 +3869,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, height: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
