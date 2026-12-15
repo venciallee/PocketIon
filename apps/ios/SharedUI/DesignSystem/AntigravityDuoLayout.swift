@@ -80,6 +80,9 @@ public struct AntigravityDuoLayoutProfile: Sendable, Equatable {
     public var sidebarIdealWidth: CGFloat { 248.0 }
     public var sidebarMaxWidth: CGFloat { 276.0 }
 
+    /// Standard slide-over drawer width on compact iPhones (`324pt` per v2 Motion 03 / Board 155).
+    public var compactDrawerWidth: CGFloat { PocketIonSpacing.drawerWidthPt }
+
     /// Trailing Inspector column width bounds (Implementation Plan / Turn Diff).
     public var inspectorMinWidth: CGFloat { 260.0 }
     public var inspectorIdealWidth: CGFloat { 300.0 }

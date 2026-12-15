@@ -66,8 +66,19 @@ public struct AntigravityDesignProfile: Sendable, Equatable {
         usesLiquidGlass
     }
 
+    /// Standard v2 modal sheet corner radius (`40pt` per Board 001).
     public var sheetCornerRadius: CGFloat {
         AntigravityTheme.sheetCornerRadiusPt
+    }
+
+    /// Floating inset glass sheet corner radius (`44pt` per Board 153).
+    public var floatingSheetCornerRadius: CGFloat {
+        PocketIonRadii.floatingSheet
+    }
+
+    /// Floating inset glass sheet horizontal/bottom outer inset (`8pt` per Board 153).
+    public var floatingSheetOuterInset: CGFloat {
+        PocketIonSpacing.floatingSheetOuterInset
     }
 
     /// Full-height edge-to-edge straight trailing edge (`0pt`) per iPhone HIG sidebar conventions,
@@ -76,7 +87,18 @@ public struct AntigravityDesignProfile: Sendable, Equatable {
         0.0
     }
 
-    /// Adaptive drawer dimming scrim opacity (`0.24` light / `0.54` dark) keeping Light Mode airy
+    /// Standard iOS sidebar drawer width (`324pt` per Board 155).
+    public var drawerWidthPt: CGFloat {
+        PocketIonSpacing.drawerWidthPt
+    }
+
+    /// Adaptive modal sheet dimming scrim opacity (`0.35` dark / `0.18` light per Board 153 Motion 01).
+    /// Dims the page behind without blurring to black.
+    public func sheetScrimOpacity(for colorScheme: ColorScheme) -> Double {
+        colorScheme == .dark ? 0.35 : 0.18
+    }
+
+    /// Adaptive drawer dimming scrim opacity (`0.54` dark / `0.24` light) keeping Light Mode airy
     /// and status-bar legibility crisp while preserving clear depth separation in Dark Mode.
     public func drawerScrimOpacity(for colorScheme: ColorScheme) -> Double {
         colorScheme == .dark ? 0.54 : 0.24
@@ -130,7 +152,7 @@ public enum AntigravitySurfaceRole: Sendable, Equatable {
     case sheetContainer
     /// Standard grouped content cards (messages, settings sections, model groups).
     case contentCard
-    /// Elevated inner controls such as search inputs or secondary pills.
+    /// Elevated inner controls such as search inputs or secondary pills (`well`).
     case elevatedControl
     /// Active segmented control slot or highlighted selection pill.
     case selectionSlot
@@ -193,19 +215,14 @@ public struct AntigravityAdaptiveSurfaceModifier<SurfaceShape: InsettableShape>:
 
         case .elevatedControl:
             content
-                .background(shape.fill(AntigravityTheme.surfaceElevated))
+                .background(shape.fill(AntigravityTheme.surfaceWell))
                 .overlay(shape.strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
 
         case .selectionSlot:
+            // Zero offscreen `.shadow(...)` so cards & segmented slots inside resizing Liquid Glass sheets stay 120fps.
             content
                 .background(shape.fill(AntigravityTheme.surfaceActiveTabSlot))
                 .overlay(shape.strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
-                .shadow(
-                    color: colorScheme == .light ? Color.black.opacity(0.08) : Color.clear,
-                    radius: colorScheme == .light ? 4 : 0,
-                    x: 0,
-                    y: colorScheme == .light ? 1 : 0
-                )
         }
     }
 }
