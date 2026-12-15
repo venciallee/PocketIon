@@ -1,22 +1,24 @@
 <!--
-  PocketIon — Monochrome Brand Silhouette Master (Single Source of Truth)
+  PocketIon v2 — Monochrome Brand Silhouette Master (Single Source of Truth)
   Copyright (c) 2026 PocketIon Contributors. All rights reserved.
   Drives iOS Tinted AppIcon, shared iOS/Watch/Extension SwiftUI brand marks,
   Android 13+ Material You monochrome adaptive icon, and Android 24dp status-bar notification icon.
+  Board 003 canonical 24x24 open ring + prompt mark mapped at 56.25% (576px centered in 1024x1024,
+  scale=24, offset=224), stroke-width=52.8 (2.2 in 24x24).
   Tag inner inline-safe elements with data-role="core" so tiny badges (e.g., inside progress rings)
   automatically stay in sync when you replace this icon.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
-  <!-- Continuous 324-Degree Orbital Arc -->
+  <!-- Open Ring (305-degree arc with top-right 1:30 opening) -->
   <path data-role="ring"
-    d="M795.53 703.24 A342 342 0 1 1 853.79 500.06"
-    stroke="#FFFFFF" stroke-width="58" stroke-linecap="round" />
+    d="M690.32 428.72 A196.8 196.8 0 1 1 546.08 318.08"
+    stroke="#FFFFFF" stroke-width="52.8" stroke-linecap="round" stroke-linejoin="round" />
 
   <!-- Central Terminal Core (`>_`) -->
   <path data-role="core"
-    d="M392 434 L480 510 L392 586"
-    stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" />
+    d="M432.8 452 L492.8 512 L432.8 572"
+    stroke="#FFFFFF" stroke-width="52.8" stroke-linecap="round" stroke-linejoin="round" />
   <line data-role="core"
-    x1="516" y1="588" x2="636" y2="588"
-    stroke="#FFFFFF" stroke-width="38" stroke-linecap="round" />
+    x1="526.4" y1="576.8" x2="598.4" y2="576.8"
+    stroke="#FFFFFF" stroke-width="52.8" stroke-linecap="round" stroke-linejoin="round" />
 </svg>
