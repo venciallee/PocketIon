@@ -58,8 +58,7 @@ class AndroidEmulatorE2eTest {
             composeRule.onNodeWithTag("chat-diff-pill").assertIsDisplayed()
             composeRule.onNodeWithTag("card-task-progress-7seg").assertIsDisplayed()
             composeRule.onNodeWithTag("card-command-approval").assertIsDisplayed()
-            composeRule.onNodeWithTag("composer-pill-model").assertIsDisplayed()
-            composeRule.onNodeWithTag("composer-pill-permissions").assertIsDisplayed()
+            composeRule.onNodeWithTag("composer-btn-add-context").assertIsDisplayed()
             composeRule.onNodeWithTag("composer-btn-send").assertIsDisplayed()
         }
     }
@@ -143,7 +142,7 @@ class AndroidEmulatorE2eTest {
     @Test
     fun emulatorPlanReviewAndTurnDiffScreens() {
         launchVerifyScene("UE11_PLAN_REVIEW").use {
-            composeRule.onNodeWithTag("plan-paused-banner").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-back-from-plan").assertIsDisplayed()
             composeRule.onNodeWithTag("btn-plan-proceed").assertIsDisplayed()
         }
         launchVerifyScene("UE12_TURN_DIFF_REVIEW").use {

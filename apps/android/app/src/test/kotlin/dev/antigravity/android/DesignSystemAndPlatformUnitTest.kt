@@ -478,6 +478,16 @@ class DesignSystemAndPlatformUnitTest {
             dev.antigravity.android.core.platform.R.drawable.ic_stat_brand,
             builtApproval.smallIcon?.resId,
         )
+        // Board 142 Lock Screen privacy: VISIBILITY_PRIVATE + redacted publicVersion (zero command text)
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, builtApproval.visibility)
+        val publicApprovalText = builtApproval.publicVersion?.extras
+            ?.getCharSequence(android.app.Notification.EXTRA_TEXT)
+            ?.toString()
+            .orEmpty()
+        assertFalse(
+            "Lock screen publicVersion must never leak raw command text: $publicApprovalText",
+            publicApprovalText.contains("gh pr merge"),
+        )
         val builtDone = AndroidLiveUpdateBuilder.buildStatusAlertNotification(
             context = context,
             event = doneEvent,

@@ -164,7 +164,7 @@ class AndroidPerfRegressionTest {
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-slash-popup").assertIsDisplayed()
-        composeRule.onNodeWithTag("composer-slash-dismiss").performClick()
+        composeRule.onNodeWithTag("home-composer-input").performTextReplacement("")
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("btn-model-picker").performClick()
