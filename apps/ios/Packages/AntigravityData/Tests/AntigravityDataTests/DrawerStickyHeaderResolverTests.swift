@@ -776,4 +776,106 @@ final class DrawerStickyHeaderResolverTests: XCTestCase {
         XCTAssertEqual(scrolled.tier1Height, 46)
         XCTAssertEqual(scrolled.tier1OffsetY, 0)
     }
+
+    func testScrollResetKeyChangesAcrossQuickStatusFiltersAndScopeMutations() {
+        let baseKey = DrawerStickyHeaderResolver.scrollResetKey(
+            archivedOnly: false,
+            filterScopeLabel: "All conversations",
+            groupByRawValue: "project",
+            hostScopeId: "all-hosts",
+            statusFilter: nil,
+            searchQuery: ""
+        )
+        let runningKey = DrawerStickyHeaderResolver.scrollResetKey(
+            archivedOnly: false,
+            filterScopeLabel: "All conversations",
+            groupByRawValue: "project",
+            hostScopeId: "all-hosts",
+            statusFilter: .running,
+            searchQuery: ""
+        )
+        let waitingKey = DrawerStickyHeaderResolver.scrollResetKey(
+            archivedOnly: false,
+            filterScopeLabel: "All conversations",
+            groupByRawValue: "project",
+            hostScopeId: "all-hosts",
+            statusFilter: .waiting,
+            searchQuery: ""
+        )
+        let doneKey = DrawerStickyHeaderResolver.scrollResetKey(
+            archivedOnly: false,
+            filterScopeLabel: "All conversations",
+            groupByRawValue: "project",
+            hostScopeId: "all-hosts",
+            statusFilter: .unreadDone,
+            searchQuery: ""
+        )
+        let cloudScopeKey = DrawerStickyHeaderResolver.scrollResetKey(
+            archivedOnly: false,
+            filterScopeLabel: "All conversations",
+            groupByRawValue: "project",
+            hostScopeId: "antigravity-cloud",
+            statusFilter: nil,
+            searchQuery: ""
+        )
+        let searchKey = DrawerStickyHeaderResolver.scrollResetKey(
+            archivedOnly: false,
+            filterScopeLabel: "All conversations",
+            groupByRawValue: "project",
+            hostScopeId: "all-hosts",
+            statusFilter: nil,
+            searchQuery: "  Rate Limiter  "
+        )
+        let sameSearchKey = DrawerStickyHeaderResolver.scrollResetKey(
+            archivedOnly: false,
+            filterScopeLabel: "All conversations",
+            groupByRawValue: "project",
+            hostScopeId: "all-hosts",
+            statusFilter: nil,
+            searchQuery: "rate limiter"
+        )
+
+        XCTAssertNotEqual(baseKey, runningKey)
+        XCTAssertNotEqual(runningKey, waitingKey)
+        XCTAssertNotEqual(waitingKey, doneKey)
+        XCTAssertNotEqual(baseKey, cloudScopeKey)
+        XCTAssertNotEqual(baseKey, searchKey)
+        XCTAssertEqual(searchKey, sameSearchKey)
+    }
+
+    func testFilteringToRunningResetsStickyOverlayWhenShrunkenListResetsToTop() {
+        let filteredEntries = [
+            "spacer-before-projects",
+            "section-projects",
+            "section-status-summary-bar",
+            "proj-header-demo-app",
+            "proj-conv-demo-app-run-1"
+        ]
+        let filteredMap = DrawerStickyIndexMap(
+            entryIds: filteredEntries,
+            sections: [
+                DrawerStickySectionRange(kind: .projects, headerIndex: 1, endIndexInclusive: 4)
+            ],
+            projects: [
+                DrawerStickyProjectRange(projectId: "demo-app", section: .projects, headerIndex: 3, endIndexInclusive: 4)
+            ]
+        )
+        let freshFrames: [Int: DrawerStickyBounds] = [
+            0: DrawerStickyBounds(minY: 0, maxY: 12),
+            1: DrawerStickyBounds(minY: 12, maxY: 54),
+            2: DrawerStickyBounds(minY: 54, maxY: 88),
+            3: DrawerStickyBounds(minY: 88, maxY: 130),
+            5: DrawerStickyBounds(minY: 174, maxY: 174)
+        ]
+
+        // After scroll reset to y = 0, no sticky overlay should cover the filtered Projects header.
+        let atTop = DrawerStickyHeaderResolver.resolveFromContentFrames(
+            indexMap: filteredMap,
+            contentFramesByIndex: freshFrames,
+            scrollOffsetY: 0,
+            sectionHeaderHeights: [.projects: 42],
+            projectHeaderHeights: ["demo-app": 42]
+        )
+        XCTAssertEqual(atTop, .none)
+    }
 }

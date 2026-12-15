@@ -433,4 +433,21 @@ public enum DrawerStickyHeaderResolver {
     private static func quantizeHalfPoint(_ value: Double) -> Double {
         (value * 2.0).rounded() / 2.0
     }
+
+    /// Stable scroll-container identity key for the sidebar drawer. Any filter/scope/grouping change
+    /// that can shrink the flat `LazyVStack` (including quick status filters like Running / Needs you
+    /// / Done) must produce a distinct key so SwiftUI resets the `ScrollView` cleanly to `y = 0`
+    /// instead of stranding `LazyVStack` on a blank offset beyond the end of the shrunken list.
+    public static func scrollResetKey(
+        archivedOnly: Bool,
+        filterScopeLabel: String,
+        groupByRawValue: String,
+        hostScopeId: String,
+        statusFilter: SidebarQuickStatusFilter?,
+        searchQuery: String
+    ) -> String {
+        let filterSegment = statusFilter?.rawValue ?? "all"
+        let normalizedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(archivedOnly)|\(filterScopeLabel)|\(groupByRawValue)|\(hostScopeId)|\(filterSegment)|\(normalizedQuery)"
+    }
 }

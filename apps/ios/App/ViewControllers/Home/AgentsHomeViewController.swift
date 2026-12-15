@@ -3138,10 +3138,17 @@ public struct AgentsSidebarDrawerPanelView: View {
                 .overlay(AntigravityTheme.subtleDivider)
                 .padding(.horizontal, 14)
 
-            // Reset scroll offset and sticky header state whenever filter/grouping changes so
-            // shrinking the list (e.g., enabling Archived Only while scrolled down) never leaves
-            // the LazyVStack viewport stranded on a blank offset.
-            let drawerScrollResetKey = "\(store.displayOptions.archivedOnly)|\(store.displayOptions.filterScopeLabel)|\(store.displayOptions.groupBy.rawValue)"
+            // Reset scroll offset and sticky header state whenever filter/scope/grouping/status-filter
+            // changes so shrinking the list (e.g., tapping Running/Needs you/Done or enabling Archived Only
+            // while scrolled down) never leaves the LazyVStack viewport stranded on a blank offset.
+            let drawerScrollResetKey = DrawerStickyHeaderResolver.scrollResetKey(
+                archivedOnly: store.displayOptions.archivedOnly,
+                filterScopeLabel: store.displayOptions.filterScopeLabel,
+                groupByRawValue: store.displayOptions.groupBy.rawValue,
+                hostScopeId: store.selectedHostScope.id,
+                statusFilter: effectiveStatusFilter,
+                searchQuery: searchQuery
+            )
 
             // Single flat LazyVStack (zero nested LazyVStacks) to avoid SwiftUI iOS 18+/26 lazy virtualization
             // collapse / blank-viewport bugs while scrolling long lists. Sticky headers track per-row frames.
@@ -3149,7 +3156,11 @@ public struct AgentsSidebarDrawerPanelView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(flatLayout.entries) { entry in
-                            drawerFlatEntryView(entry, isStatusFiltered: effectiveStatusFilter != nil)
+                            drawerFlatEntryView(
+                                entry,
+                                isStatusFiltered: effectiveStatusFilter != nil,
+                                scrollResetKey: drawerScrollResetKey
+                            )
                         }
 
                     // Zero-height bottom sentinel anchoring the trailing edge of the final section/project
@@ -3160,7 +3171,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                             DrawerStickyHeaderBoundsModifier(
                                 entryId: DrawerStickyIndexMap.listEndSentinelId,
                                 coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                                tracker: stickyTracker
+                                tracker: stickyTracker,
+                                resetKey: drawerScrollResetKey
                             )
                         )
 
@@ -3230,7 +3242,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                     await store.reconnectNow(userInitiated: true)
                 }
             }
-            .id(drawerScrollResetKey)
             .onScrollGeometryChange(for: Double.self) { geometry in
                 Double(geometry.contentOffset.y + geometry.contentInsets.top)
             } action: { _, offsetY in
@@ -3241,8 +3252,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                     store.requestPreloadForVisibleConversations(ids)
                 }
             }
-            .onChange(of: drawerScrollResetKey) { _, _ in
-                stickyTracker.reset()
+            .id(drawerScrollResetKey)
+            .onChange(of: drawerScrollResetKey, initial: true) { _, newKey in
+                stickyTracker.syncResetKey(newKey)
             }
             .onChange(of: effectiveStatusFilter) { _, newFilter in
                 if newFilter == nil && activeStatusFilter != nil {
@@ -3649,9 +3661,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             if activeFilter != nil {
                 Button {
                     AntigravityHaptics.selection()
-                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                        activeStatusFilter = nil
-                    }
+                    activeStatusFilter = nil
                 } label: {
                     Text(lang.t("All", "全部"))
                         .font(.system(size: 12, weight: .medium))
@@ -3684,9 +3694,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         let isDimmed = activeFilter != nil && !isSelected
         return Button {
             AntigravityHaptics.selection()
-            withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                activeStatusFilter = isSelected ? nil : filter
-            }
+            activeStatusFilter = isSelected ? nil : filter
         } label: {
             HStack(spacing: 4.5) {
                 icon()
@@ -3975,7 +3983,11 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     @ViewBuilder
-    private func drawerFlatEntryView(_ entry: DrawerFlatEntry, isStatusFiltered: Bool) -> some View {
+    private func drawerFlatEntryView(
+        _ entry: DrawerFlatEntry,
+        isStatusFiltered: Bool,
+        scrollResetKey: String
+    ) -> some View {
         switch entry {
         case .sectionSpacer(let id, let height):
             Color.clear
@@ -3984,7 +3996,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     DrawerStickyHeaderBoundsModifier(
                         entryId: id,
                         coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                        tracker: stickyTracker
+                        tracker: stickyTracker,
+                        resetKey: scrollResetKey
                     )
                 )
 
@@ -4001,7 +4014,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     entryId: entry.id,
                     coordinateSpaceName: Self.drawerContentCoordinateSpace,
                     tracker: stickyTracker,
-                    sectionKind: .pinned
+                    sectionKind: .pinned,
+                    resetKey: scrollResetKey
                 )
             )
 
@@ -4021,7 +4035,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                         entryId: entry.id,
                         coordinateSpaceName: Self.drawerContentCoordinateSpace,
                         tracker: stickyTracker,
-                        sectionKind: .projects
+                        sectionKind: .projects,
+                        resetKey: scrollResetKey
                     )
                 )
 
@@ -4031,7 +4046,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     DrawerStickyHeaderBoundsModifier(
                         entryId: entry.id,
                         coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                        tracker: stickyTracker
+                        tracker: stickyTracker,
+                        resetKey: scrollResetKey
                     )
                 )
 
@@ -4048,7 +4064,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     DrawerStickyHeaderBoundsModifier(
                         entryId: entry.id,
                         coordinateSpaceName: Self.drawerContentCoordinateSpace,
-                        tracker: stickyTracker
+                        tracker: stickyTracker,
+                        resetKey: scrollResetKey
                     )
                 )
 
@@ -4071,7 +4088,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     entryId: entry.id,
                     coordinateSpaceName: Self.drawerContentCoordinateSpace,
                     tracker: stickyTracker,
-                    projectId: group.id
+                    projectId: group.id,
+                    resetKey: scrollResetKey
                 )
             )
 
@@ -4113,7 +4131,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                     entryId: entry.id,
                     coordinateSpaceName: Self.drawerContentCoordinateSpace,
                     tracker: stickyTracker,
-                    sectionKind: .recents
+                    sectionKind: .recents,
+                    resetKey: scrollResetKey
                 )
             )
 

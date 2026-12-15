@@ -16,13 +16,31 @@ import AntigravityData
 final class DrawerStickyTracker {
     @ObservationIgnored private var indexMap: DrawerStickyIndexMap = .empty
     @ObservationIgnored private var indexById: [String: Int] = [:]
-    @ObservationIgnored private var contentFramesById: [String: DrawerStickyBounds] = [:]
+    @ObservationIgnored private var currentResetKey: String = ""
+    @ObservationIgnored private var framesByResetKey: [String: [String: DrawerStickyBounds]] = [:]
     @ObservationIgnored private var contentFramesByIndex: [Int: DrawerStickyBounds] = [:]
     @ObservationIgnored private var scrollOffsetY: Double = 0
     @ObservationIgnored private var sectionHeaderHeights: [DrawerStickySectionKind: Double] = [:]
     @ObservationIgnored private var projectHeaderHeights: [String: Double] = [:]
 
     private(set) var snapshot: DrawerStickySnapshot = .none
+
+    /// Switches the active `ScrollView` identity key, pruning stale pre-reset frames while retaining
+    /// any fresh frames already reported by the newly mounted `ScrollView` for `resetKey`.
+    func syncResetKey(_ resetKey: String) {
+        if currentResetKey == resetKey { return }
+        currentResetKey = resetKey
+        if let freshFrames = framesByResetKey[resetKey] {
+            framesByResetKey = [resetKey: freshFrames]
+        } else {
+            framesByResetKey.removeAll(keepingCapacity: true)
+        }
+        scrollOffsetY = 0
+        rebuildContentFramesByIndex()
+        if snapshot != .none {
+            snapshot = .none
+        }
+    }
 
     func updateIndexMap(_ map: DrawerStickyIndexMap) {
         if indexMap == map { return }
@@ -38,7 +56,9 @@ final class DrawerStickyTracker {
         // (plus `listEndSentinelId`), not just active sticky boundaries. Collapsing a section or
         // project removes it from `structuralBoundaryEntryIds` while its header row stays mounted
         // at the same frame; evicting it would prevent `.onGeometryChange` from re-firing on re-expand.
-        contentFramesById = contentFramesById.filter { ids[$0.key] != nil }
+        if let activeFrames = framesByResetKey[currentResetKey] {
+            framesByResetKey[currentResetKey] = activeFrames.filter { ids[$0.key] != nil }
+        }
         rebuildContentFramesByIndex()
         recompute()
     }
@@ -48,36 +68,44 @@ final class DrawerStickyTracker {
         id: String,
         bounds: DrawerStickyBounds,
         sectionKind: DrawerStickySectionKind? = nil,
-        projectId: String? = nil
+        projectId: String? = nil,
+        resetKey: String = ""
     ) {
+        if currentResetKey.isEmpty {
+            currentResetKey = resetKey
+        }
+        let isCurrentKey = (resetKey == currentResetKey)
         let height = max(0, bounds.maxY - bounds.minY)
         var changed = false
-        if let sectionKind {
-            let existing = sectionHeaderHeights[sectionKind]
-            if existing == nil || abs(existing! - height) >= 0.25 {
-                sectionHeaderHeights[sectionKind] = height
-                changed = true
+        if isCurrentKey {
+            if let sectionKind {
+                let existing = sectionHeaderHeights[sectionKind]
+                if existing == nil || abs(existing! - height) >= 0.25 {
+                    sectionHeaderHeights[sectionKind] = height
+                    changed = true
+                }
+            }
+            if let projectId {
+                let existing = projectHeaderHeights[projectId]
+                if existing == nil || abs(existing! - height) >= 0.25 {
+                    projectHeaderHeights[projectId] = height
+                    changed = true
+                }
             }
         }
-        if let projectId {
-            let existing = projectHeaderHeights[projectId]
-            if existing == nil || abs(existing! - height) >= 0.25 {
-                projectHeaderHeights[projectId] = height
-                changed = true
-            }
-        }
+        let existingFrame = framesByResetKey[resetKey]?[id]
         let frameUnchanged: Bool = {
-            guard let existing = contentFramesById[id] else { return false }
+            guard let existing = existingFrame else { return false }
             return abs(existing.minY - bounds.minY) < 0.5 && abs(existing.maxY - bounds.maxY) < 0.5
         }()
         if !frameUnchanged {
-            contentFramesById[id] = bounds
-            if let index = indexById[id] {
+            framesByResetKey[resetKey, default: [:]][id] = bounds
+            if isCurrentKey, let index = indexById[id] {
                 contentFramesByIndex[index] = bounds
                 changed = true
             }
         }
-        if changed {
+        if isCurrentKey && changed {
             recompute()
         }
     }
@@ -113,9 +141,10 @@ final class DrawerStickyTracker {
     }
 
     private func rebuildContentFramesByIndex() {
+        let activeFrames = framesByResetKey[currentResetKey] ?? [:]
         var mapped: [Int: DrawerStickyBounds] = [:]
-        mapped.reserveCapacity(contentFramesById.count)
-        for (id, bounds) in contentFramesById {
+        mapped.reserveCapacity(activeFrames.count)
+        for (id, bounds) in activeFrames {
             if let index = indexById[id] {
                 mapped[index] = bounds
             }
@@ -257,6 +286,7 @@ struct DrawerStickyHeaderBoundsModifier: ViewModifier {
     let tracker: DrawerStickyTracker
     var sectionKind: DrawerStickySectionKind? = nil
     var projectId: String? = nil
+    var resetKey: String = ""
 
     func body(content: Content) -> some View {
         content.onGeometryChange(for: DrawerStickyBounds.self) { proxy in
@@ -267,7 +297,8 @@ struct DrawerStickyHeaderBoundsModifier: ViewModifier {
                 id: entryId,
                 bounds: bounds,
                 sectionKind: sectionKind,
-                projectId: projectId
+                projectId: projectId,
+                resetKey: resetKey
             )
         }
     }

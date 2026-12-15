@@ -3823,7 +3823,13 @@ fun AgentsSidebarDrawerContent(
                 .fillMaxWidth()
                 .testTag("sidebar-pull-refresh"),
         ) {
-            LaunchedEffect(displayOptions.archivedOnly, displayOptions.filterScopeLabel, displayOptions.groupBy) {
+            LaunchedEffect(
+                displayOptions.archivedOnly,
+                displayOptions.filterScopeLabel,
+                displayOptions.groupBy,
+                hostScope,
+                effectiveStatusFilter,
+            ) {
                 listState.scrollToItem(0)
             }
             LazyColumn(

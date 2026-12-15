@@ -957,4 +957,123 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.onNodeWithTag("sidebar-loading-state").assertIsDisplayed()
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
+
+    @Test
+    fun sidebarDrawerRunningFilterResetsScrollToTopWhenScrolledPastPinned() {
+        val host = RemoteHostInstance(
+            instanceId = "inst-filter-scroll",
+            hostname = "dev-mac",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/inst-filter-scroll",
+            isOnline = true,
+        )
+        val demoApp = ProjectWorkspace(
+            id = "demo-app",
+            name = "demo-app",
+            pathDisplay = "~/demo-app",
+            workspaceUri = "file:///Users/dev/demo-app",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = host.hostname,
+            originInstanceUuid = host.instanceId,
+        )
+        val summaries = buildList {
+            for (i in 1..14) {
+                add(
+                    CascadeSummary(
+                        cascadeId = "cas-pin-done-$i",
+                        title = "Pinned completed task $i",
+                        projectSlug = demoApp.id,
+                        workspaceUri = demoApp.workspaceUri,
+                        status = CortexStepStatus.DONE,
+                        stepCount = 2,
+                        updatedAtEpochMs = 2_000_000L - i * 1000L,
+                        isPinned = true,
+                        originInstanceUuid = host.instanceId,
+                        originHostName = host.hostname,
+                    ),
+                )
+            }
+            add(
+                CascadeSummary(
+                    cascadeId = "cas-running-1",
+                    title = "Active running migration",
+                    projectSlug = demoApp.id,
+                    workspaceUri = demoApp.workspaceUri,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 3,
+                    updatedAtEpochMs = 1_950_000L,
+                    isPinned = false,
+                    originInstanceUuid = host.instanceId,
+                    originHostName = host.hostname,
+                ),
+            )
+            for (i in 1..12) {
+                add(
+                    CascadeSummary(
+                        cascadeId = "cas-done-$i",
+                        title = "Completed task $i",
+                        projectSlug = demoApp.id,
+                        workspaceUri = demoApp.workspaceUri,
+                        status = CortexStepStatus.DONE,
+                        stepCount = 2,
+                        updatedAtEpochMs = 1_800_000L - i * 1000L,
+                        isPinned = false,
+                        originInstanceUuid = host.instanceId,
+                        originHostName = host.hostname,
+                    ),
+                )
+            }
+        }
+
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        coordinator.connectionStore.seedVerificationConnection(
+            activeHost = host,
+            knownHosts = listOf(host),
+            userDisplayName = "Dev",
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = listOf(demoApp),
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = demoApp.id,
+        )
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = listOf(demoApp),
+            summaries = summaries,
+        )
+        coordinator.selectHostScope(AgentsHostFilterScope.AllHosts)
+
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = null,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn-sidebar").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-drawer-list").assertIsDisplayed()
+
+        // Scroll past the tall Pinned section so the Projects header and Running chip are in view.
+        // Index layout: 0=Pinned header, 1..14=pinned convs, 15=spacer, 16=Projects header, 17=status bar.
+        composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(16)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Shrinking from 27 rows down to 1 running row must scroll cleanly back to top with no blank viewport.
+        composeRule.onNodeWithTag("sidebar-section-projects").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-running-1").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("sticky-drawer-overlay").fetchSemanticsNodes().size)
+
+        // Clearing the filter resets cleanly back to the top showing Pinned again.
+        composeRule.onNodeWithTag("sidebar-status-filter-clear").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
 }
