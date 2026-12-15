@@ -1934,6 +1934,29 @@ public struct CascadeChatViewController: View {
     }
 
     public var body: some View {
+        applyChatAlertModifiers(
+            applyChatToolbar(
+                applyChatSheetModifiers(
+                    applyChatLifecycleModifiers(chatContentColumn)
+                )
+            )
+        )
+    }
+
+    private var chatAutocompleteOverlay: some View {
+        CascadeAutocompleteOverlay(
+            store: store,
+            draftState: draftState,
+            isActiveSessionCloud: isActiveSessionCloud,
+            isNewConversation: activePendingDraft != nil,
+            workspaceUri: activeChatMentionWorkspaceUri,
+            instanceUuidOverride: activePendingDraft?.originInstanceUuid ?? store.activeSummary?.originInstanceUuid,
+            lang: lang
+        )
+        .antigravityReadableContentWidth()
+    }
+
+    private var chatContentColumn: some View {
         let allDisplayItems = store.displayItems
         let allItemIds = allDisplayItems.map(\.id)
         let isSameWindowCascade = windowStateCascadeId == store.activeCascadeId
@@ -1970,7 +1993,7 @@ public struct CascadeChatViewController: View {
         let pullToRefreshPolicy = currentPullToRefreshPolicy(hiddenPrefixCount: hiddenPrefixCount)
         let floatingPill = floatingHistoryLoadingPillState
 
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             chatTopNavigationBar
                 .antigravityDismissKeyboardOnTap()
 
@@ -2011,16 +2034,7 @@ public struct CascadeChatViewController: View {
                     chatBottomOverlayDock
                 }
 
-                    CascadeAutocompleteOverlay(
-                        store: store,
-                        draftState: draftState,
-                        isActiveSessionCloud: isActiveSessionCloud,
-                        isNewConversation: activePendingDraft != nil,
-                        workspaceUri: activeChatMentionWorkspaceUri,
-                        instanceUuidOverride: activePendingDraft?.originInstanceUuid ?? store.activeSummary?.originInstanceUuid,
-                        lang: lang
-                    )
-                    .antigravityReadableContentWidth()
+                chatAutocompleteOverlay
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
@@ -2030,235 +2044,265 @@ public struct CascadeChatViewController: View {
             }
         }
         .background(AntigravityTheme.canvasObsidian)
-        .onChange(of: store.isCascadeStreaming) { _, streaming in
-            if streaming {
-                isTurnStopped = false
+    }
+
+    private func applyChatLifecycleModifiers<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: store.isCascadeStreaming) { _, streaming in
+                if streaming {
+                    isTurnStopped = false
+                }
             }
-        }
-        .onChange(of: store.isLiveBackendConnected) { _, nowConnected in
-            if nowConnected && !store.activeCascadeId.isEmpty
-                && !store.isUnsentLocalNewConversation(store.activeCascadeId)
-                && !store.isBrandNewEmptyCascade(store.activeCascadeId) {
-                store.syncStepsForCascade(
-                    store.activeCascadeId,
-                    pollUntilIdle: true,
-                    forceRefresh: false,
-                    bypassIdleCache: true,
-                    showLatestSyncIndicator: store.isSyncingLatestSteps
-                )
-                store.flushNextQueuedMessageIfIdle()
-            }
-        }
-        .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
-            if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {
-                if !store.isUnsentLocalNewConversation(store.activeCascadeId)
+            .onChange(of: store.isLiveBackendConnected) { _, nowConnected in
+                if nowConnected && !store.activeCascadeId.isEmpty
+                    && !store.isUnsentLocalNewConversation(store.activeCascadeId)
                     && !store.isBrandNewEmptyCascade(store.activeCascadeId) {
                     store.syncStepsForCascade(
                         store.activeCascadeId,
                         pollUntilIdle: true,
                         forceRefresh: false,
-                        bypassIdleCache: true
+                        bypassIdleCache: true,
+                        showLatestSyncIndicator: store.isSyncingLatestSteps
                     )
-                }
-                store.flushNextQueuedMessageIfIdle()
-            }
-        }
-        .onChange(of: store.activeCascadeId) { _, newCid in
-            isHostInfoPopoverPresented = false
-            didCopyHostPathInPopover = false
-            if (store.hasPairedBackend || store.isLiveBackendConnected)
-                && !newCid.isEmpty
-                && (store.stepsByCascadeId[newCid] ?? []).isEmpty
-                && !store.isUnsentLocalNewConversation(newCid)
-                && !store.isBrandNewEmptyCascade(newCid)
-                && !store.hasActiveStepSync(for: newCid) {
-                store.syncStepsForCascade(newCid, pollUntilIdle: true, forceRefresh: false)
-            }
-        }
-        .task(id: store.activeCascadeId) {
-            if !isStaticESDDFixtureView && draftState.draftText != store.composerDraftText {
-                draftState.draftText = store.composerDraftText
-            }
-            isTurnStopped = false
-            isHostInfoPopoverPresented = false
-            didCopyHostPathInPopover = false
-            draftState.isMentionPopupDismissed = false
-            pendingRevertStep = nil
-            scrollBookkeeping.cancelAllTasks()
-            isLoadingOlderMessages = false
-            isPullRefreshing = false
-            scrollBookkeeping.isUserScrolling = false
-            scrollBookkeeping.isScrollPhaseIdle = true
-            scrollBookkeeping.isAutoScrollPinnedSnapshot = true
-            store.isAutoScrollPinnedToBottom = true
-            if windowStateCascadeId != store.activeCascadeId {
-                windowStateCascadeId = store.activeCascadeId
-                anchoredTopItemId = nil
-                anchoredHiddenPrefixCount = 0
-                lastTotalDisplayItemCount = 0
-            }
-            if anchoredCascadeId != store.activeCascadeId {
-                hasSettledInitialScroll = false
-                scrollBookkeeping.hasSettledInitialScrollSnapshot = false
-                scrollBookkeeping.initialSettleSnapCount = 0
-                if store.displayItems.isEmpty {
-                    scrollOverlayState.isContentOccludedBelowComposer = false
-                    scrollBookkeeping.latestScrollLayoutSnapshot = .empty
+                    store.flushNextQueuedMessageIfIdle()
                 }
             }
-            if (store.hasPairedBackend || store.isLiveBackendConnected)
-                && !store.activeCascadeId.isEmpty
-                && !store.hasActiveStepSync(for: store.activeCascadeId) {
-                if store.isUnsentLocalNewConversation(store.activeCascadeId)
-                    || AntigravitySessionStore.isOptimisticLocalDraftId(store.activeCascadeId) {
-                    store.isLoadingSteps = false
-                } else {
-                    store.syncStepsForCascade(
-                        store.activeCascadeId,
-                        pollUntilIdle: true,
-                        forceRefresh: false
-                    )
+            .onChange(of: isActiveSessionHostOnline) { wasOnline, nowOnline in
+                if !wasOnline && nowOnline && !store.activeCascadeId.isEmpty {
+                    if !store.isUnsentLocalNewConversation(store.activeCascadeId)
+                        && !store.isBrandNewEmptyCascade(store.activeCascadeId) {
+                        store.syncStepsForCascade(
+                            store.activeCascadeId,
+                            pollUntilIdle: true,
+                            forceRefresh: false,
+                            bypassIdleCache: true
+                        )
+                    }
+                    store.flushNextQueuedMessageIfIdle()
                 }
             }
-            if !store.isCascadeStreaming && isActiveSessionHostOnline {
-                store.flushNextQueuedMessageIfIdle()
+            .onChange(of: store.activeCascadeId) { _, newCid in
+                isHostInfoPopoverPresented = false
+                didCopyHostPathInPopover = false
+                if (store.hasPairedBackend || store.isLiveBackendConnected)
+                    && !newCid.isEmpty
+                    && (store.stepsByCascadeId[newCid] ?? []).isEmpty
+                    && !store.isUnsentLocalNewConversation(newCid)
+                    && !store.isBrandNewEmptyCascade(newCid)
+                    && !store.hasActiveStepSync(for: newCid) {
+                    store.syncStepsForCascade(newCid, pollUntilIdle: true, forceRefresh: false)
+                }
             }
-            if activePendingDraft != nil,
-               !store.isVerificationMode,
-               store.hasPairedBackend,
-               store.isDeviceNetworkReachable,
-               store.activeHost.channel == .cloudRelay {
-                await store.refreshAvailableRelayHostsIfStale(
-                    minIntervalSeconds: 3.0,
-                    verifyEndToEnd: false
-                )
+            .task(id: store.activeCascadeId) {
+                await handleActiveCascadeTask()
             }
+            .onDisappear {
+                handleChatDisappear()
+            }
+    }
+
+    @MainActor
+    private func handleActiveCascadeTask() async {
+        if !isStaticESDDFixtureView && draftState.draftText != store.composerDraftText {
+            draftState.draftText = store.composerDraftText
         }
-        .onDisappear {
-            pendingRevertStep = nil
-            isRenameAlertPresented = false
-            scrollBookkeeping.cancelAllTasks()
-            isLoadingOlderMessages = false
-            isPullRefreshing = false
-            if case .cascadeChat = store.activeRoute {
-                return
-            }
-            dismissChatKeyboard()
-            anchoredCascadeId = nil
-            windowStateCascadeId = ""
+        isTurnStopped = false
+        isHostInfoPopoverPresented = false
+        didCopyHostPathInPopover = false
+        draftState.isMentionPopupDismissed = false
+        pendingRevertStep = nil
+        scrollBookkeeping.cancelAllTasks()
+        isLoadingOlderMessages = false
+        isPullRefreshing = false
+        scrollBookkeeping.isUserScrolling = false
+        scrollBookkeeping.isScrollPhaseIdle = true
+        scrollBookkeeping.isAutoScrollPinnedSnapshot = true
+        store.isAutoScrollPinnedToBottom = true
+        if windowStateCascadeId != store.activeCascadeId {
+            windowStateCascadeId = store.activeCascadeId
             anchoredTopItemId = nil
             anchoredHiddenPrefixCount = 0
             lastTotalDisplayItemCount = 0
+        }
+        if anchoredCascadeId != store.activeCascadeId {
             hasSettledInitialScroll = false
             scrollBookkeeping.hasSettledInitialScrollSnapshot = false
             scrollBookkeeping.initialSettleSnapCount = 0
-            scrollBookkeeping.latestScrollLayoutSnapshot = .empty
-            scrollBookkeeping.isUserScrolling = false
-            scrollBookkeeping.isScrollPhaseIdle = true
-            Task { @MainActor in
-                if case .cascadeChat = store.activeRoute {
-                    return
-                }
-                store.stopLiveChatStream()
+            if store.displayItems.isEmpty {
+                scrollOverlayState.isContentOccludedBelowComposer = false
+                scrollBookkeeping.latestScrollLayoutSnapshot = .empty
             }
         }
-        .sheet(item: $pendingRevertStep) { target in
-            RevertConfirmationSheetView(
-                store: store,
-                targetStep: target,
-                onCancel: {
-                    pendingRevertStep = nil
-                },
-                onConfirm: { conversationOnly in
-                    store.revertUserMessage(target, conversationOnly: conversationOnly)
-                    pendingRevertStep = nil
-                }
+        if (store.hasPairedBackend || store.isLiveBackendConnected)
+            && !store.activeCascadeId.isEmpty
+            && !store.hasActiveStepSync(for: store.activeCascadeId) {
+            if store.isUnsentLocalNewConversation(store.activeCascadeId)
+                || AntigravitySessionStore.isOptimisticLocalDraftId(store.activeCascadeId) {
+                store.isLoadingSteps = false
+            } else {
+                store.syncStepsForCascade(
+                    store.activeCascadeId,
+                    pollUntilIdle: true,
+                    forceRefresh: false
+                )
+            }
+        }
+        if !store.isCascadeStreaming && isActiveSessionHostOnline {
+            store.flushNextQueuedMessageIfIdle()
+        }
+        if activePendingDraft != nil,
+           !store.isVerificationMode,
+           store.hasPairedBackend,
+           store.isDeviceNetworkReachable,
+           store.activeHost.channel == .cloudRelay {
+            await store.refreshAvailableRelayHostsIfStale(
+                minIntervalSeconds: 3.0,
+                verifyEndToEnd: false
             )
-            .antigravityAdaptiveSheet(detents: [.height(320), .medium])
         }
-        .background {
-            // Dedicated sibling anchors for hoisted artifact & full-screen image preview modals
-            // (eliminates per-cell `.sheet` / `.fullScreenCover` hosts inside `LazyVStack`, CLI-IOS-008).
-            Color.clear
-                .frame(width: 0, height: 0)
-                .sheet(
-                    isPresented: Binding(
-                        get: { inspectedArtifactURI != nil },
-                        set: { if !$0 { inspectedArtifactURI = nil } }
-                    )
-                ) {
-                    if let uri = inspectedArtifactURI {
-                        RemoteArtifactPreviewSheet(uri: uri, store: store)
-                    }
-                }
-        }
-        .background {
-            #if os(iOS)
-            Color.clear
-                .frame(width: 0, height: 0)
-                .fullScreenCover(item: $imagePreviewPresentation) { presentation in
-                    FullScreenImagePreviewSheet(
-                        items: presentation.items,
-                        initialIndex: presentation.initialIndex,
-                        store: store
-                    )
-                }
-            #else
-            Color.clear
-                .frame(width: 0, height: 0)
-                .sheet(item: $imagePreviewPresentation) { presentation in
-                    FullScreenImagePreviewSheet(
-                        items: presentation.items,
-                        initialIndex: presentation.initialIndex,
-                        store: store
-                    )
-                }
-            #endif
-        }
-        .toolbar {
-            if duoLayout.usesVerticalSystemBar {
-                if activePendingDraft == nil && (!(store.hasPairedBackend || store.isLiveBackendConnected) || store.totalDiffAdditions > 0 || store.totalDiffDeletions > 0) {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            store.currentRoute = .turnDiffReview
-                        } label: {
-                            Label(
-                                "+\(store.totalDiffAdditions) -\(store.totalDiffDeletions)",
-                                systemImage: "plus.forwardslash.minus"
-                            )
-                        }
-                        .accessibilityIdentifier("toolbar-chat-diff")
-                    }
-                    .antigravityDuoToolbarVisibilityPriority(.high)
-                }
+    }
 
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        store.presentedSheet = .conversationOverview
-                    } label: {
-                        Label(
-                            lang.t("Artifacts", "产物"),
-                            systemImage: "square.stack.3d.up"
+    private func handleChatDisappear() {
+        pendingRevertStep = nil
+        isRenameAlertPresented = false
+        scrollBookkeeping.cancelAllTasks()
+        isLoadingOlderMessages = false
+        isPullRefreshing = false
+        if case .cascadeChat = store.activeRoute {
+            return
+        }
+        dismissChatKeyboard()
+        anchoredCascadeId = nil
+        windowStateCascadeId = ""
+        anchoredTopItemId = nil
+        anchoredHiddenPrefixCount = 0
+        lastTotalDisplayItemCount = 0
+        hasSettledInitialScroll = false
+        scrollBookkeeping.hasSettledInitialScrollSnapshot = false
+        scrollBookkeeping.initialSettleSnapCount = 0
+        scrollBookkeeping.latestScrollLayoutSnapshot = .empty
+        scrollBookkeeping.isUserScrolling = false
+        scrollBookkeeping.isScrollPhaseIdle = true
+        Task { @MainActor in
+            if case .cascadeChat = store.activeRoute {
+                return
+            }
+            store.stopLiveChatStream()
+        }
+    }
+
+    private func applyChatSheetModifiers<Content: View>(_ content: Content) -> some View {
+        content
+            .sheet(item: $pendingRevertStep) { target in
+                RevertConfirmationSheetView(
+                    store: store,
+                    targetStep: target,
+                    onCancel: {
+                        pendingRevertStep = nil
+                    },
+                    onConfirm: { conversationOnly in
+                        store.revertUserMessage(target, conversationOnly: conversationOnly)
+                        pendingRevertStep = nil
+                    }
+                )
+                .antigravityAdaptiveSheet(detents: [.height(320), .medium])
+            }
+            .background {
+                // Dedicated sibling anchors for hoisted artifact & full-screen image preview modals
+                // (eliminates per-cell `.sheet` / `.fullScreenCover` hosts inside `LazyVStack`, CLI-IOS-008).
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(
+                        isPresented: Binding(
+                            get: { inspectedArtifactURI != nil },
+                            set: { if !$0 { inspectedArtifactURI = nil } }
+                        )
+                    ) {
+                        if let uri = inspectedArtifactURI {
+                            RemoteArtifactPreviewSheet(uri: uri, store: store)
+                        }
+                    }
+            }
+            .background {
+                #if os(iOS)
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .fullScreenCover(item: $imagePreviewPresentation) { presentation in
+                        FullScreenImagePreviewSheet(
+                            items: presentation.items,
+                            initialIndex: presentation.initialIndex,
+                            store: store
                         )
                     }
-                    .accessibilityIdentifier("toolbar-chat-overview")
-                }
-                .antigravityDuoToolbarVisibilityPriority(.automatic)
+                #else
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .sheet(item: $imagePreviewPresentation) { presentation in
+                        FullScreenImagePreviewSheet(
+                            items: presentation.items,
+                            initialIndex: presentation.initialIndex,
+                            store: store
+                        )
+                    }
+                #endif
+            }
+    }
 
-                if activePendingDraft == nil {
+    private func applyChatToolbar<Content: View>(_ content: Content) -> some View {
+        content
+            .toolbar {
+                if duoLayout.usesVerticalSystemBar {
+                    if activePendingDraft == nil && (!(store.hasPairedBackend || store.isLiveBackendConnected) || store.totalDiffAdditions > 0 || store.totalDiffDeletions > 0) {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                store.currentRoute = .turnDiffReview
+                            } label: {
+                                Label(
+                                    "+\(store.totalDiffAdditions) -\(store.totalDiffDeletions)",
+                                    systemImage: "plus.forwardslash.minus"
+                                )
+                            }
+                            .accessibilityIdentifier("toolbar-chat-diff")
+                        }
+                        .antigravityDuoToolbarVisibilityPriority(.high)
+                    }
+
                     ToolbarItem(placement: .primaryAction) {
-                        ChatHeaderActivityToolbarButton(store: store)
+                        Button {
+                            store.presentedSheet = .conversationOverview
+                        } label: {
+                            Label(
+                                lang.t("Artifacts", "产物"),
+                                systemImage: "square.stack.3d.up"
+                            )
+                        }
+                        .accessibilityIdentifier("toolbar-chat-overview")
                     }
                     .antigravityDuoToolbarVisibilityPriority(.automatic)
-                }
 
-                if activePendingDraft == nil && !store.activeCascadeId.isEmpty {
-                    #if ANTIGRAVITY_IOS27_SDK && os(iOS)
-                    if #available(iOS 27.0, *) {
-                        ToolbarOverflowMenu {
-                            chatOverflowMenuActions
+                    if activePendingDraft == nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            ChatHeaderActivityToolbarButton(store: store)
                         }
-                    } else {
+                        .antigravityDuoToolbarVisibilityPriority(.automatic)
+                    }
+
+                    if activePendingDraft == nil && !store.activeCascadeId.isEmpty {
+                        #if ANTIGRAVITY_IOS27_SDK && os(iOS)
+                        if #available(iOS 27.0, *) {
+                            ToolbarOverflowMenu {
+                                chatOverflowMenuActions
+                            }
+                        } else {
+                            ToolbarItem(placement: .primaryAction) {
+                                Menu {
+                                    chatOverflowMenuActions
+                                } label: {
+                                    Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
+                                }
+                            }
+                        }
+                        #else
                         ToolbarItem(placement: .primaryAction) {
                             Menu {
                                 chatOverflowMenuActions
@@ -2266,48 +2310,43 @@ public struct CascadeChatViewController: View {
                                 Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
                             }
                         }
+                        #endif
                     }
-                    #else
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            chatOverflowMenuActions
-                        } label: {
-                            Label(lang.t("More options", "更多操作"), systemImage: "ellipsis")
+                }
+            }
+    }
+
+    private func applyChatAlertModifiers<Content: View>(_ content: Content) -> some View {
+        content
+            .background {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .alert(
+                        desktopOnlyLinkNotice?.alertTitle(language: lang) ?? "",
+                        isPresented: Binding(
+                            get: { desktopOnlyLinkNotice != nil },
+                            set: { if !$0 { desktopOnlyLinkNotice = nil } }
+                        ),
+                        presenting: desktopOnlyLinkNotice
+                    ) { _ in
+                        Button(lang.t("OK", "知道了"), role: .cancel) {
+                            desktopOnlyLinkNotice = nil
                         }
+                    } message: { kind in
+                        Text(kind.alertMessage(language: lang))
                     }
-                    #endif
-                }
             }
-        }
-        .background {
-            Color.clear
-                .frame(width: 0, height: 0)
-                .alert(
-                    desktopOnlyLinkNotice?.alertTitle(language: lang) ?? "",
-                    isPresented: Binding(
-                        get: { desktopOnlyLinkNotice != nil },
-                        set: { if !$0 { desktopOnlyLinkNotice = nil } }
-                    ),
-                    presenting: desktopOnlyLinkNotice
-                ) { _ in
-                    Button(lang.t("OK", "知道了"), role: .cancel) {
-                        desktopOnlyLinkNotice = nil
+            .alert(lang.t("Rename Conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
+                TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
+                Button(lang.t("Cancel", "取消"), role: .cancel) {}
+                Button(lang.t("Save", "保存")) {
+                    let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && !store.activeCascadeId.isEmpty {
+                        store.renameCascade(store.activeCascadeId, newTitle: trimmed)
                     }
-                } message: { kind in
-                    Text(kind.alertMessage(language: lang))
                 }
-        }
-        .alert(lang.t("Rename Conversation", "重命名会话"), isPresented: $isRenameAlertPresented) {
-            TextField(lang.t("Conversation name", "会话名称"), text: $renameDraftTitle)
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
-            Button(lang.t("Save", "保存")) {
-                let trimmed = renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty && !store.activeCascadeId.isEmpty {
-                    store.renameCascade(store.activeCascadeId, newTitle: trimmed)
-                }
+                .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .disabled(renameDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
     }
 
     @ViewBuilder
