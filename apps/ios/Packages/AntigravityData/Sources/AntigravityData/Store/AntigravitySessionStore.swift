@@ -666,6 +666,8 @@ public final class AntigravitySessionStore {
     public var conversationOverview: ConversationOverviewSnapshot = ConversationOverviewSnapshot()
     public var resolvedPullRequestsByKey: [String: GitHubPullRequestInfo] = [:]
     internal var externallyOpenedPullRequestKeys: Set<String> = []
+    public var latestAppUpdateResult: AppUpdateCheckResult? = nil
+    public var isCheckingAppUpdate: Bool = false
     public var sideQuestionThread: SideQuestionThread = SideQuestionThread()
     public var queuedMessages: [QueuedMessageItem] = []
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
@@ -707,6 +709,60 @@ public final class AntigravitySessionStore {
         guard !isVerificationMode, !isInteractiveDemoMode else { return }
         guard hasPairedBackend || isLiveBackendConnected else { return }
         onUserTaskDispatched?()
+    }
+
+    public func checkForAppUpdate(
+        currentVersion: String,
+        channel: AppDistributionChannel = PocketIonAppMetadata.detectDistributionChannel(),
+        iosAppStoreId: String = PocketIonAppMetadata.configuredAppStoreId(),
+        forceRefresh: Bool = false
+    ) async -> AppUpdateCheckResult {
+        if isVerificationMode {
+            let normalized = SemanticVersionComparator.normalize(currentVersion)
+            let version = normalized.isEmpty ? currentVersion : normalized
+            let result = AppUpdateCheckResult(
+                status: .upToDate,
+                currentVersion: version,
+                latestVersion: version,
+                releasePageURL: PocketIonAppMetadata.githubReleasesURLString,
+                sourceLabel: "GitHub Releases"
+            )
+            if latestAppUpdateResult != result {
+                latestAppUpdateResult = result
+            }
+            return result
+        }
+
+        if isCheckingAppUpdate && !forceRefresh, let existing = latestAppUpdateResult {
+            return existing
+        }
+
+        isCheckingAppUpdate = true
+        defer { isCheckingAppUpdate = false }
+
+        let resolved: AppUpdateCheckResult
+        if let engine = kmpEngine,
+           let kmpResult = await engine.checkForAppUpdate(
+               currentVersion: currentVersion,
+               channel: channel,
+               iosAppStoreId: iosAppStoreId,
+               forceRefresh: forceRefresh
+           ) {
+            resolved = kmpResult
+        } else {
+            resolved = await AppReleaseUpdateResolver.shared.checkForUpdate(
+                currentVersion: currentVersion,
+                channel: channel,
+                iosAppStoreId: iosAppStoreId
+            )
+        }
+
+        if resolved.status != .failed || latestAppUpdateResult == nil {
+            if latestAppUpdateResult != resolved {
+                latestAppUpdateResult = resolved
+            }
+        }
+        return resolved
     }
     /// Tracks whether the iOS app scene is currently active in the foreground so alerts for the
     /// open chat are suppressed only while actively viewed on screen.

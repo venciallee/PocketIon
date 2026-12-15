@@ -15,6 +15,17 @@ public struct RemotePairingViewController: View {
         var id: String { rawValue }
     }
 
+    private enum SettingsSubpage: String, Hashable, Identifiable {
+        case hosts
+        case appearance
+        case language
+        case permissions
+        case notifications
+        case midTurn
+
+        var id: String { rawValue }
+    }
+
     private struct PendingCloudSignInPayload {
         let targetRelayURL: String
         let cookieHeader: String
@@ -28,6 +39,7 @@ public struct RemotePairingViewController: View {
     public var onConnected: (() -> Void)?
     public var onBack: (() -> Void)?
     public var onDismiss: (() -> Void)?
+    public var onOpenAbout: (() -> Void)?
     public var onModalPresentationChanged: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,6 +51,8 @@ public struct RemotePairingViewController: View {
     @State private var selectedPermissionsScopeRemote: Bool = false
     @State private var isDiagnosticsExpanded: Bool = false
     @State private var didCopyDiagnostics: Bool = false
+    @State private var isShowingAboutLocal: Bool = false
+    @State private var activeSubpage: SettingsSubpage? = nil
 
     public init(
         store: AntigravitySessionStore,
@@ -46,6 +60,7 @@ public struct RemotePairingViewController: View {
         onConnected: (() -> Void)? = nil,
         onBack: (() -> Void)? = nil,
         onDismiss: (() -> Void)? = nil,
+        onOpenAbout: (() -> Void)? = nil,
         onModalPresentationChanged: ((Bool) -> Void)? = nil
     ) {
         self.store = store
@@ -53,6 +68,7 @@ public struct RemotePairingViewController: View {
         self.onConnected = onConnected
         self.onBack = onBack
         self.onDismiss = onDismiss
+        self.onOpenAbout = onOpenAbout
         self.onModalPresentationChanged = onModalPresentationChanged
     }
 
@@ -85,7 +101,16 @@ public struct RemotePairingViewController: View {
         store.appearancePreferences.language
     }
 
-    public var body: some View {
+    private var currentConnectionSnapshot: (
+        isDemoMode: Bool,
+        isNoInternet: Bool,
+        isOnlineConnected: Bool,
+        isCloudOnlyOnline: Bool,
+        isOfflinePaired: Bool,
+        isGoogleAuthExpired: Bool,
+        isUnpaired: Bool,
+        heroTint: Color
+    ) {
         let isDemoMode = store.isInteractiveDemoMode
         let isNoInternet = !isDemoMode && store.hasPairedBackend && !store.isDeviceNetworkReachable
         let isOnlineConnected = (!isDemoMode && store.isVerificationMode)
@@ -99,7 +124,6 @@ public struct RemotePairingViewController: View {
             && (store.isCloudReauthRequired
                 || store.connectionStatusText.contains("Expired")
                 || (store.connectionErrorText?.lowercased().contains("unauthorized") ?? false))
-
         let isUnpaired = !store.isVerificationMode
             && !isDemoMode
             && !store.hasPairedBackend
@@ -118,6 +142,62 @@ public struct RemotePairingViewController: View {
             }
             return AntigravityTheme.statusError
         }()
+        return (
+            isDemoMode,
+            isNoInternet,
+            isOnlineConnected,
+            isCloudOnlyOnline,
+            isOfflinePaired,
+            isGoogleAuthExpired,
+            isUnpaired,
+            heroTint
+        )
+    }
+
+    public var body: some View {
+        let conn = currentConnectionSnapshot
+        let hostSummaryValue: String = {
+            if store.isSwitchingHost {
+                return lang.t("Switching…", "切换中…")
+            }
+            if store.isConnectingToBackend {
+                return lang.t("Connecting…", "连接中…")
+            }
+            if conn.isDemoMode {
+                return lang.t("Offline Demo", "离线演示")
+            }
+            if conn.isOnlineConnected {
+                return store.activeHost.hostname
+            }
+            if conn.isCloudOnlyOnline {
+                return "Antigravity Cloud"
+            }
+            if conn.isNoInternet {
+                return lang.t("No Internet", "无网络")
+            }
+            if conn.isOfflinePaired {
+                return conn.isGoogleAuthExpired
+                    ? lang.t("Sign-in Expired", "登录已过期")
+                    : lang.t("Offline", "主机离线")
+            }
+            return lang.t("Not Connected", "未连接")
+        }()
+        let hostLeadingSymbol: String = conn.isDemoMode
+            ? "play.circle.fill"
+            : (conn.isOnlineConnected
+                ? "laptopcomputer"
+                : (conn.isCloudOnlyOnline
+                    ? "checkmark.icloud"
+                    : (conn.isOfflinePaired
+                        ? (conn.isGoogleAuthExpired ? "person.crop.circle.badge.exclamationmark" : "wifi.slash")
+                        : "qrcode")))
+        let activePermissionSummary = store.permissionPreset(isRemote: false).localizedTitle(for: lang)
+        let notificationsSummary = store.appearancePreferences.notificationsEnabled
+            ? lang.t("On", "已开启")
+            : lang.t("Off", "已关闭")
+        let midTurnSummary = store.appearancePreferences.queuedMessageDeliveryStrategy == .nextInvocation
+            ? lang.t("Steer", "立即插话")
+            : lang.t("Queue", "排队等待")
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
@@ -126,9 +206,561 @@ public struct RemotePairingViewController: View {
                     .tracking(-0.5)
                     .foregroundStyle(AntigravityTheme.textPrimary)
 
-                // 1. Unified Compact Horizontal Connection Hero Card (iOS & Android parity)
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(alignment: .center, spacing: 14) {
+                // Conditional 1-line safe recovery strip only when disconnected / auth expired
+                if conn.isGoogleAuthExpired || conn.isOfflinePaired || conn.isNoInternet || conn.isUnpaired {
+                    Button {
+                        AntigravityHaptics.selection()
+                        if conn.isGoogleAuthExpired {
+                            let targetURL = store.lastScannedRelayURL.isEmpty
+                                ? store.activeHost.endpointURL.absoluteString
+                                : store.lastScannedRelayURL
+                            pendingRelayURL = targetURL
+                            presentModalSheet(.googleSignIn)
+                        } else if conn.isUnpaired {
+                            presentModalSheet(.qrScanner)
+                        } else {
+                            activeSubpage = .hosts
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: conn.isGoogleAuthExpired ? "exclamationmark.triangle.fill" : (conn.isUnpaired ? "qrcode" : "wifi.slash"))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(conn.heroTint)
+                            Text(
+                                conn.isGoogleAuthExpired
+                                    ? lang.t("Google sign-in expired · Tap to sign in again", "Google 登录已过期 · 点击重新登录")
+                                    : (conn.isNoInternet
+                                        ? lang.t("No internet connection · Tap to inspect diagnostics", "无网络连接 · 点击查看诊断")
+                                        : (conn.isUnpaired
+                                            ? lang.t("Not paired yet · Tap to scan desktop QR code", "尚未配对主机 · 点击扫码配对")
+                                            : lang.t("Host offline · Tap to retry or switch host", "主机当前离线 · 点击重试或切换主机")))
+                            )
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(conn.heroTint)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            Spacer(minLength: 6)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(conn.heroTint.opacity(0.8))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(conn.heroTint.opacity(0.11))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(conn.heroTint.opacity(0.32), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("banner-settings-connection-alert")
+                }
+
+                // 1. CONNECTION (`Hosts & Diagnostics`)
+                settingsSectionHeader(lang.t("CONNECTION", "连接与主机"))
+                settingsGroupedCard {
+                    settingsNavigationRow(
+                        title: lang.t("Hosts & Diagnostics", "主机与连接诊断"),
+                        value: hostSummaryValue,
+                        statusDotColor: conn.heroTint,
+                        accessibilityId: "row-settings-hosts"
+                    ) {
+                        settingsCapsuleIcon(systemName: hostLeadingSymbol, tint: conn.heroTint)
+                    } action: {
+                        AntigravityHaptics.selection()
+                        activeSubpage = .hosts
+                    }
+                }
+
+                // 2. GENERAL (`Appearance` + `Language`)
+                settingsSectionHeader(lang.t("GENERAL", "通用"))
+                settingsGroupedCard {
+                    settingsNavigationRow(
+                        title: lang.t("Appearance", "外观"),
+                        value: store.appearancePreferences.appearanceMode.localizedTitle(for: lang),
+                        accessibilityId: "row-settings-appearance"
+                    ) {
+                        settingsCapsuleIcon(systemName: "circle.lefthalf.filled", tint: AntigravityTheme.accentPeriwinkle)
+                    } action: {
+                        AntigravityHaptics.selection()
+                        activeSubpage = .appearance
+                    }
+
+                    settingsRowDivider
+
+                    settingsNavigationRow(
+                        title: lang.t("Language", "语言"),
+                        value: lang.displayLabel,
+                        accessibilityId: "row-settings-language"
+                    ) {
+                        settingsCapsuleIcon(systemName: "globe", tint: AntigravityTheme.accentPeriwinkle)
+                    } action: {
+                        AntigravityHaptics.selection()
+                        activeSubpage = .language
+                    }
+                }
+
+                // 3. AGENT & ALERTS (`Permissions`, `Notifications`, `Mid-Turn Messages`)
+                settingsSectionHeader(lang.t("AGENT & ALERTS", "代理与提醒"))
+                settingsGroupedCard {
+                    settingsNavigationRow(
+                        title: lang.t("Permissions", "权限策略"),
+                        value: activePermissionSummary,
+                        accessibilityId: "row-settings-permissions"
+                    ) {
+                        settingsCapsuleIcon(systemName: "checkmark.shield", tint: AntigravityTheme.accentPeriwinkle)
+                    } action: {
+                        AntigravityHaptics.selection()
+                        activeSubpage = .permissions
+                    }
+
+                    settingsRowDivider
+
+                    settingsNavigationRow(
+                        title: lang.t("Notifications", "通知与实时进度"),
+                        value: notificationsSummary,
+                        accessibilityId: "row-settings-notifications"
+                    ) {
+                        settingsCapsuleIcon(systemName: "bell", tint: AntigravityTheme.accentPeriwinkle)
+                    } action: {
+                        AntigravityHaptics.selection()
+                        activeSubpage = .notifications
+                    }
+
+                    settingsRowDivider
+
+                    settingsNavigationRow(
+                        title: lang.t("Mid-Turn Messages", "运行中消息"),
+                        value: midTurnSummary,
+                        accessibilityId: "row-settings-midturn"
+                    ) {
+                        settingsCapsuleIcon(systemName: "clock.arrow.circlepath", tint: AntigravityTheme.accentPeriwinkle)
+                    } action: {
+                        AntigravityHaptics.selection()
+                        activeSubpage = .midTurn
+                    }
+                }
+
+                // 4. ABOUT (`About PocketIon`)
+                aboutPocketIonEntryCard
+
+                // 5. Sign Out & Disconnect Capsule CTA
+                if store.hasPairedBackend || store.isLiveBackendConnected || store.isVerificationMode {
+                    Button {
+                        Task {
+                            if store.isInteractiveDemoMode {
+                                await store.exitInteractiveDemoMode()
+                            } else {
+                                await CloudRelayCookieExtractor.clearGoogleCookies()
+                                await store.disconnectBackendAndClearKeychain()
+                            }
+                        }
+                    } label: {
+                        Text(store.isInteractiveDemoMode
+                            ? lang.t("Exit Offline Demo Mode", "退出离线演示模式")
+                            : lang.t("Sign Out & Disconnect Host", "退出登录并断开主机"))
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.statusError)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(
+                                Capsule()
+                                    .fill(AntigravityTheme.statusError.opacity(0.12))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("btn-disconnect-host")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+            .antigravityPullToRefreshStyle()
+        }
+        .antigravityRefreshable {
+            if store.hasPairedBackend && !store.isVerificationMode {
+                await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
+            }
+            await store.reconnectNow(userInitiated: true)
+            await store.refreshPermissionSettings()
+        }
+        .antigravitySoftTopScrollEdge()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            AntigravityFloatingBackBar(
+                backAccessibilityLabel: lang.t("Back", "返回"),
+                backAccessibilityIdentifier: "btn-settings-back",
+                onBack: {
+                    if let onBack {
+                        onBack()
+                    } else if let onDismiss {
+                        onDismiss()
+                    } else {
+                        store.activeRoute = .tabRoot
+                    }
+                }
+            ) {
+                Button {
+                    AntigravityHaptics.selection()
+                    presentModalSheet(.qrScanner)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(lang.t("Scan QR", "扫码配对"))
+                            .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .background(
+                        Capsule()
+                            .fill(AntigravityTheme.accentPeriwinkle.opacity(0.13))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(AntigravityTheme.accentPeriwinkle.opacity(0.20), lineWidth: 1)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-scan-new-qr")
+            }
+        }
+        .toolbar {
+            if duoLayout.usesVerticalSystemBar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        presentModalSheet(.qrScanner)
+                    } label: {
+                        Label(lang.t("Scan QR", "扫描二维码"), systemImage: "qrcode.viewfinder")
+                    }
+                    .accessibilityIdentifier("toolbar-settings-scan-qr")
+                }
+                .antigravityDuoToolbarVisibilityPriority(.high)
+
+                if store.hasPairedBackend && !store.isVerificationMode {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            Task {
+                                await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
+                                await store.refreshPermissionSettings()
+                            }
+                        } label: {
+                            Label(lang.t("Refresh", "刷新"), systemImage: "arrow.clockwise")
+                        }
+                        .disabled(store.isRefreshingRelayHosts)
+                        .accessibilityIdentifier("toolbar-settings-refresh-hosts")
+                    }
+                    .antigravityDuoToolbarVisibilityPriority(.automatic)
+                }
+
+                if store.hasPairedBackend || store.isLiveBackendConnected || store.isVerificationMode {
+                    #if ANTIGRAVITY_IOS27_SDK && os(iOS)
+                    if #available(iOS 27.0, *) {
+                        ToolbarOverflowMenu {
+                            settingsOverflowMenuActions
+                        }
+                    } else {
+                        ToolbarItem(placement: .primaryAction) {
+                            Menu {
+                                settingsOverflowMenuActions
+                            } label: {
+                                Label(lang.t("More", "更多"), systemImage: "ellipsis")
+                            }
+                        }
+                    }
+                    #else
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            settingsOverflowMenuActions
+                        } label: {
+                            Label(lang.t("More", "更多"), systemImage: "ellipsis")
+                        }
+                    }
+                    #endif
+                }
+            }
+        }
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .task {
+            if store.hasPairedBackend
+                && !store.isVerificationMode
+                && !store.isConnectingToBackend
+                && store.activeHost.channel == .cloudRelay {
+                await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
+            }
+            if !store.isVerificationMode && (store.hasPairedBackend || store.isLiveBackendConnected) {
+                await store.refreshPermissionSettings()
+            }
+        }
+        .onChange(of: externalScannerTrigger?.wrappedValue ?? false) { _, triggered in
+            if triggered {
+                presentModalSheet(.qrScanner)
+                externalScannerTrigger?.wrappedValue = false
+            }
+        }
+        .onChange(of: activeSubpage) { _, newValue in
+            onModalPresentationChanged?(newValue != nil || activeModalSheet != nil)
+        }
+        .onDisappear {
+            onModalPresentationChanged?(false)
+        }
+        .navigationDestination(item: $activeSubpage) { subpage in
+            settingsSubpageView(for: subpage)
+        }
+        .navigationDestination(isPresented: $isShowingAboutLocal) {
+            AboutPocketIonView(
+                store: store,
+                onBack: { isShowingAboutLocal = false }
+            )
+        }
+        .sheet(
+            item: $activeModalSheet,
+            onDismiss: {
+                handleModalSheetDismissed()
+            }
+        ) { sheet in
+            switch sheet {
+            case .qrScanner:
+                RemoteControlQRScannerSheet(
+                    onScannedQR: { scannedValue in
+                        pendingScannedQRCode = scannedValue
+                        activeModalSheet = nil
+                    },
+                    onDismiss: {
+                        pendingScannedQRCode = nil
+                        activeModalSheet = nil
+                    }
+                )
+            case .googleSignIn:
+                let targetRelayURL = pendingRelayURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : pendingRelayURL
+                CloudRelaySignInSheet(
+                    targetRelayURLString: targetRelayURL,
+                    clearExistingSession: store.shouldClearCookiesOnNextCloudReauth,
+                    onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
+                        // Defer connect + root/navigation transition until `onDismiss` fires so
+                        // UIKit completes sheet teardown cleanly before the presenter can unmount.
+                        let effectiveURL = RemoteHostInstance.resolveEffectiveRelayTarget(
+                            scannedInput: targetRelayURL,
+                            webViewFinalURL: finalURL
+                        )
+                        store.beginCloudRelayReauthReconnect(targetRelayURLString: effectiveURL)
+                        pendingCloudSignInPayload = PendingCloudSignInPayload(
+                            targetRelayURL: pendingRelayURL,
+                            cookieHeader: cookieHeader,
+                            finalURL: finalURL,
+                            authUser: detectedAuthUser,
+                            relayApiKey: detectedRelayApiKey
+                        )
+                        activeModalSheet = nil
+                    },
+                    onDismiss: {
+                        pendingCloudSignInPayload = nil
+                        activeModalSheet = nil
+                    }
+                )
+            }
+        }
+    }
+
+    // MARK: - Option A Grouped Row Primitives & Subpages
+
+    private func settingsSectionHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .tracking(0.8)
+            .foregroundStyle(AntigravityTheme.textMuted)
+            .padding(.top, 2)
+    }
+
+    private func settingsGroupedCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(AntigravityTheme.surfaceCard)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+        )
+    }
+
+    private var settingsRowDivider: some View {
+        Rectangle()
+            .fill(AntigravityTheme.subtleDivider)
+            .frame(height: 1)
+            .padding(.leading, 59)
+    }
+
+    private func settingsCapsuleIcon(systemName: String, tint: Color) -> some View {
+        ZStack {
+            Capsule()
+                .fill(tint.opacity(0.13))
+                .frame(width: 34, height: 28)
+            Image(systemName: systemName)
+                .font(.system(size: 14.5, weight: .semibold))
+                .foregroundStyle(tint)
+        }
+    }
+
+    private func settingsNavigationRow<LeadingIcon: View>(
+        title: String,
+        value: String,
+        statusDotColor: Color? = nil,
+        accessibilityId: String,
+        @ViewBuilder icon: () -> LeadingIcon,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                icon()
+
+                Text(title)
+                    .font(.system(size: 15.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.textPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    if let statusDotColor {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 7, height: 7)
+                    }
+                    Text(value)
+                        .font(.system(size: 13.5, weight: .regular))
+                        .foregroundStyle(AntigravityTheme.textSecondary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.textMuted)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityId)
+    }
+
+    @ViewBuilder
+    private func settingsSubpageView(for subpage: SettingsSubpage) -> some View {
+        let title: String = {
+            switch subpage {
+            case .hosts: return lang.t("Hosts & Diagnostics", "主机与连接诊断")
+            case .appearance: return lang.t("Appearance", "外观")
+            case .language: return lang.t("Language", "语言")
+            case .permissions: return lang.t("Permissions", "权限策略")
+            case .notifications: return lang.t("Notifications", "通知与实时进度")
+            case .midTurn: return lang.t("Mid-Turn Messages", "运行中消息")
+            }
+        }()
+
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(title)
+                    .font(.system(size: 30, weight: .bold))
+                    .tracking(-0.4)
+                    .foregroundStyle(AntigravityTheme.textPrimary)
+
+                switch subpage {
+                case .hosts:
+                    hostsAndDiagnosticsContent
+                case .appearance:
+                    appearanceModeCard
+                case .language:
+                    languageSelectionSubpageContent
+                case .permissions:
+                    defaultPermissionsCard
+                case .notifications:
+                    notificationsCard
+                case .midTurn:
+                    midTurnMessagesCard
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+        }
+        .antigravitySoftTopScrollEdge()
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .safeAreaInset(edge: .top, spacing: 0) {
+            AntigravityFloatingBackBar(
+                backAccessibilityLabel: lang.t("Back", "返回"),
+                backAccessibilityIdentifier: "btn-settings-subpage-back",
+                onBack: {
+                    activeSubpage = nil
+                }
+            )
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings-subpage-\(subpage.rawValue)")
+    }
+
+    private var languageSelectionSubpageContent: some View {
+        settingsGroupedCard {
+            ForEach(Array(AppLanguage.allCases.enumerated()), id: \.element.id) { index, option in
+                let isSelected = (lang == option)
+                Button {
+                    AntigravityHaptics.selection()
+                    withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
+                        store.setAppLanguage(option)
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(option.displayLabel)
+                            .font(.system(size: 15.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(AntigravityTheme.textPrimary)
+                        Spacer()
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 54)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("btn-lang-\(option.rawValue)")
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+
+                if index < AppLanguage.allCases.count - 1 {
+                    Rectangle()
+                        .fill(AntigravityTheme.subtleDivider)
+                        .frame(height: 1)
+                        .padding(.leading, 16)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var hostsAndDiagnosticsContent: some View {
+        let conn = currentConnectionSnapshot
+        let isDemoMode = conn.isDemoMode
+        let isNoInternet = conn.isNoInternet
+        let isOnlineConnected = conn.isOnlineConnected
+        let isCloudOnlyOnline = conn.isCloudOnlyOnline
+        let isOfflinePaired = conn.isOfflinePaired
+        let isGoogleAuthExpired = conn.isGoogleAuthExpired
+        let isUnpaired = conn.isUnpaired
+        let heroTint = conn.heroTint
+
+        // 1. Unified Compact Horizontal Connection Hero Card (iOS & Android parity)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(heroTint.opacity(0.14))
@@ -692,210 +1324,14 @@ public struct RemotePairingViewController: View {
                             .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.98))
                             .accessibilityIdentifier("settings-host-\(inst.uuid)")
                             .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                            .accessibilityLabel(
-                                [inst.name, statusBadge, versionA11y]
-                                    .compactMap { $0 }
-                                    .joined(separator: ", ")
-                            )
-                        }
-                    }
-                }
-
-                // 3. GENERAL (`Appearance` + `Theme` + `Language`, `ios-settings.png`)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(lang.t("GENERAL", "通用"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(AntigravityTheme.textMuted)
-
-                    appearanceModeCard
-                    languageCard
-                }
-
-                // 4. Permissions, Notifications, Mid-Turn Delivery, Disconnect & About (`ios-settings-more.png`)
-                defaultPermissionsCard
-                notificationsCard
-                midTurnMessagesCard
-
-                if store.hasPairedBackend || store.isLiveBackendConnected || store.isVerificationMode {
-                    Button {
-                        Task {
-                            if store.isInteractiveDemoMode {
-                                await store.exitInteractiveDemoMode()
-                            } else {
-                                await CloudRelayCookieExtractor.clearGoogleCookies()
-                                await store.disconnectBackendAndClearKeychain()
-                            }
-                        }
-                    } label: {
-                        Text(store.isInteractiveDemoMode
-                            ? lang.t("Exit Offline Demo Mode", "退出离线演示模式")
-                            : lang.t("Sign Out & Disconnect Host", "退出登录并断开主机"))
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusError)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(
-                                Capsule()
-                                    .fill(AntigravityTheme.statusError.opacity(0.12))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-disconnect-host")
-                }
-
-                aboutAndCopyrightCard
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 28)
-            .antigravityPullToRefreshStyle()
-        }
-        .antigravityRefreshable {
-            if store.hasPairedBackend && !store.isVerificationMode {
-                await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-            }
-            await store.reconnectNow(userInitiated: true)
-            await store.refreshPermissionSettings()
-        }
-        .antigravitySoftTopScrollEdge()
-        .safeAreaInset(edge: .top, spacing: 0) {
-            AntigravityFloatingBackBar(
-                backAccessibilityLabel: lang.t("Back", "返回"),
-                backAccessibilityIdentifier: "btn-settings-back",
-                onBack: {
-                    if let onBack {
-                        onBack()
-                    } else if let onDismiss {
-                        onDismiss()
-                    } else {
-                        store.activeRoute = .tabRoot
-                    }
-                }
-            )
-        }
-        .toolbar {
-            if duoLayout.usesVerticalSystemBar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        presentModalSheet(.qrScanner)
-                    } label: {
-                        Label(lang.t("Scan QR", "扫描二维码"), systemImage: "qrcode.viewfinder")
-                    }
-                    .accessibilityIdentifier("toolbar-settings-scan-qr")
-                }
-                .antigravityDuoToolbarVisibilityPriority(.high)
-
-                if store.hasPairedBackend && !store.isVerificationMode {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            Task {
-                                await store.refreshAvailableRelayHosts(verifyEndToEnd: true)
-                                await store.refreshPermissionSettings()
-                            }
-                        } label: {
-                            Label(lang.t("Refresh", "刷新"), systemImage: "arrow.clockwise")
-                        }
-                        .disabled(store.isRefreshingRelayHosts)
-                        .accessibilityIdentifier("toolbar-settings-refresh-hosts")
-                    }
-                    .antigravityDuoToolbarVisibilityPriority(.automatic)
-                }
-
-                if store.hasPairedBackend || store.isLiveBackendConnected || store.isVerificationMode {
-                    #if ANTIGRAVITY_IOS27_SDK && os(iOS)
-                    if #available(iOS 27.0, *) {
-                        ToolbarOverflowMenu {
-                            settingsOverflowMenuActions
-                        }
-                    } else {
-                        ToolbarItem(placement: .primaryAction) {
-                            Menu {
-                                settingsOverflowMenuActions
-                            } label: {
-                                Label(lang.t("More", "更多"), systemImage: "ellipsis")
+                                .accessibilityLabel(
+                                    [inst.name, statusBadge, versionA11y]
+                                        .compactMap { $0 }
+                                        .joined(separator: ", ")
+                                )
                             }
                         }
                     }
-                    #else
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            settingsOverflowMenuActions
-                        } label: {
-                            Label(lang.t("More", "更多"), systemImage: "ellipsis")
-                        }
-                    }
-                    #endif
-                }
-            }
-        }
-        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-        .task {
-            if store.hasPairedBackend
-                && !store.isVerificationMode
-                && !store.isConnectingToBackend
-                && store.activeHost.channel == .cloudRelay {
-                await store.refreshAvailableRelayHosts(verifyEndToEnd: false)
-            }
-            if !store.isVerificationMode && (store.hasPairedBackend || store.isLiveBackendConnected) {
-                await store.refreshPermissionSettings()
-            }
-        }
-        .onChange(of: externalScannerTrigger?.wrappedValue ?? false) { _, triggered in
-            if triggered {
-                presentModalSheet(.qrScanner)
-                externalScannerTrigger?.wrappedValue = false
-            }
-        }
-        .onDisappear {
-            onModalPresentationChanged?(false)
-        }
-        .sheet(
-            item: $activeModalSheet,
-            onDismiss: {
-                handleModalSheetDismissed()
-            }
-        ) { sheet in
-            switch sheet {
-            case .qrScanner:
-                RemoteControlQRScannerSheet(
-                    onScannedQR: { scannedValue in
-                        pendingScannedQRCode = scannedValue
-                        activeModalSheet = nil
-                    },
-                    onDismiss: {
-                        pendingScannedQRCode = nil
-                        activeModalSheet = nil
-                    }
-                )
-            case .googleSignIn:
-                let targetRelayURL = pendingRelayURL.isEmpty ? SAPISIDHashGenerator.defaultOrigin : pendingRelayURL
-                CloudRelaySignInSheet(
-                    targetRelayURLString: targetRelayURL,
-                    clearExistingSession: store.shouldClearCookiesOnNextCloudReauth,
-                    onAuthenticated: { cookieHeader, finalURL, detectedAuthUser, detectedRelayApiKey in
-                        // Defer connect + root/navigation transition until `onDismiss` fires so
-                        // UIKit completes sheet teardown cleanly before the presenter can unmount.
-                        let effectiveURL = RemoteHostInstance.resolveEffectiveRelayTarget(
-                            scannedInput: targetRelayURL,
-                            webViewFinalURL: finalURL
-                        )
-                        store.beginCloudRelayReauthReconnect(targetRelayURLString: effectiveURL)
-                        pendingCloudSignInPayload = PendingCloudSignInPayload(
-                            targetRelayURL: pendingRelayURL,
-                            cookieHeader: cookieHeader,
-                            finalURL: finalURL,
-                            authUser: detectedAuthUser,
-                            relayApiKey: detectedRelayApiKey
-                        )
-                        activeModalSheet = nil
-                    },
-                    onDismiss: {
-                        pendingCloudSignInPayload = nil
-                        activeModalSheet = nil
-                    }
-                )
-            }
-        }
     }
 
     @ViewBuilder
@@ -1500,121 +1936,41 @@ public struct RemotePairingViewController: View {
         .accessibilityIdentifier("card-midturn-messages-preferences")
     }
 
-    private var appVersionLabel: String {
-        let info = Bundle.main.infoDictionary
-        let version = (info?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
-        let build = (info?["CFBundleVersion"] as? String) ?? "1"
-        return "v\(version) (\(build))"
+    private var appShortVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
     }
 
-    private var aboutAndCopyrightCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(lang.t("ABOUT & COPYRIGHT · 版权与商标声明", "关于与版权 · 版权与商标声明"))
-                .font(.system(size: 11.5, weight: .semibold))
-                .tracking(0.8)
-                .foregroundStyle(AntigravityTheme.textMuted)
+    private var aboutPocketIonEntryCard: some View {
+        let hasUpdate = store.latestAppUpdateResult?.isUpdateAvailable == true
+        return VStack(alignment: .leading, spacing: 10) {
+            settingsSectionHeader(lang.t("ABOUT", "关于"))
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    AntigravityBrandAppIconView(size: 48, cornerRadius: 11)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+            settingsGroupedCard {
+                settingsNavigationRow(
+                    title: lang.t("About PocketIon", "关于 PocketIon"),
+                    value: lang.t("Version \(appShortVersion)", "版本 \(appShortVersion)"),
+                    statusDotColor: hasUpdate ? AntigravityTheme.accentPeriwinkle : nil,
+                    accessibilityId: "row-settings-about"
+                ) {
+                    ZStack {
+                        Capsule()
+                            .fill(AntigravityTheme.accentPeriwinkle.opacity(0.13))
+                            .frame(width: 34, height: 28)
+                        AntigravityBrandMonochromeMark(
+                            tint: AntigravityTheme.accentPeriwinkle,
+                            size: 17
                         )
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            HStack(alignment: .center, spacing: 0.5) {
-                                Text("Pocket")
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.textPrimary)
-                                Canvas { context, size in
-                                    let barH = max(1.6, size.height * 0.145)
-                                    let stemW = max(1.8, size.width * 0.27)
-                                    let barW = size.width * 0.88
-                                    let barX = (size.width - barW) / 2
-                                    let stemX = (size.width - stemW) / 2
-                                    let topRect = CGRect(x: barX, y: 0, width: barW, height: barH)
-                                    let stemRect = CGRect(x: stemX, y: 0, width: stemW, height: size.height)
-                                    let bottomRect = CGRect(x: barX, y: size.height - barH, width: barW, height: barH)
-                                    let ink = GraphicsContext.Shading.color(AntigravityTheme.textPrimary)
-                                    context.fill(Path(roundedRect: topRect, cornerRadius: 0.5), with: ink)
-                                    context.fill(Path(stemRect), with: ink)
-                                    context.fill(Path(roundedRect: bottomRect, cornerRadius: 0.5), with: ink)
-                                }
-                                .frame(width: 7.5, height: 11.4)
-                                .padding(.horizontal, 0.6)
-                                .offset(y: 0.2)
-                                Text("on")
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.textPrimary)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("PocketIon")
-                            Text(appVersionLabel)
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        Text(lang.t("Companion for Antigravity", "Antigravity 移动伴侣"))
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
                     }
-                }
-
-                if let privacyURL = URL(string: "https://github.com/venciallee/PocketIon/blob/main/PRIVACY.md") {
-                    Link(destination: privacyURL) {
-                        HStack(spacing: 8) {
-                            Text(lang.t("Privacy Policy", "隐私政策"))
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            Spacer()
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
+                } action: {
+                    AntigravityHaptics.selection()
+                    if let onOpenAbout {
+                        onOpenAbout()
+                    } else {
+                        isShowingAboutLocal = true
                     }
-                    .accessibilityIdentifier("btn-privacy-policy")
-                }
-
-                Rectangle()
-                    .fill(AntigravityTheme.subtleDivider)
-                    .frame(height: 1)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(lang.t(
-                        "Original App Icon & Client Code © 2026 PocketIon Contributors.",
-                        "原创应用图标与客户端代码 © 2026 PocketIon Contributors。"
-                    ))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-
-                    Text("PocketIon is an independent, unofficial third-party companion client and is not affiliated with, endorsed by, or sponsored by Google LLC. \"Google\" and \"Antigravity\" are trademarks of Google LLC, referenced solely to describe compatibility with user-hosted Antigravity Desktop and Cloud instances.")
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("原创 7 段轨道应用图标与客户端代码版权归 © 2026 PocketIon Contributors 所有（不含任何第三方官方品牌图形资产）。“Google” 与 “Antigravity” 为 Google LLC 的商标，仅用于说明伴侣客户端兼容性，与 Google LLC 无隶属或官方背书关系。")
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AntigravityTheme.surfaceCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("card-about-copyright")
         }
-        .padding(.top, 4)
     }
 
     private func presentModalSheet(_ sheet: PairingModalSheet) {

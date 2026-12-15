@@ -606,9 +606,9 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings-customizations-screen").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("row-settings-more").performScrollTo().performClick()
+        composeRule.onNodeWithTag("row-settings-permissions").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings-subpage-permissions").assertIsDisplayed()
 
         composeRule.runOnUiThread { backDispatcher!!.onBackPressed() }
         composeRule.waitForIdle()

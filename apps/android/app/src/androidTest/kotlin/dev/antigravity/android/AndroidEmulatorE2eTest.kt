@@ -175,9 +175,13 @@ class AndroidEmulatorE2eTest {
         }
         launchVerifyScene("UE15_SETTINGS").use {
             composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
+            composeRule.onNodeWithTag("row-settings-hosts").assertIsDisplayed()
             composeRule.onNodeWithTag("row-settings-language").assertIsDisplayed()
-            composeRule.onNodeWithTag("row-settings-more").performClick()
-            composeRule.onNodeWithTag("settings-more-subpage").assertIsDisplayed()
+            composeRule.onNodeWithTag("row-settings-permissions").performClick()
+            composeRule.onNodeWithTag("settings-subpage-permissions").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+            composeRule.onNodeWithTag("row-settings-about").performClick()
+            composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
         }
     }
 }
