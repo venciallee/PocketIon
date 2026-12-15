@@ -3100,9 +3100,8 @@ extension AntigravityRPCClient {
                                 return tailSteps.count >= max(existingStepsCount, tailOffset + 1)
                                     && Self.isStepAnchorMatch(cached: existingFirstStep, remote: firstTail)
                             }
-                            return tailSteps.count >= knownStepCount
-                                && tailSteps.count >= tailOffset + 1
-                                && tailSteps.first?.type == .userInput
+                            return (tailSteps.first?.type == .userInput && tailSteps.count > tailWindow)
+                                || (tailSteps.count == knownStepCount && tailSteps.count > tailWindow + 4)
                         }()
                         if serverIgnoredOffset {
                             stepOffsetIgnoredHosts.insert(hostKey)

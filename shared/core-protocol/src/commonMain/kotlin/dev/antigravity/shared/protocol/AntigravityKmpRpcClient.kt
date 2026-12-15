@@ -9016,9 +9016,8 @@ public class AntigravityKmpRpcClient(
                                 tailSteps.size >= maxOf(existingStepsCount, tailOffset + 1) &&
                                     isStepAnchorMatch(existingFirstStep, tailSteps.first())
                             else ->
-                                tailSteps.size >= knownStepCount &&
-                                    tailSteps.size >= tailOffset + 1 &&
-                                    tailSteps.first().type == CortexStepType.USER_INPUT
+                                (tailSteps.first().type == CortexStepType.USER_INPUT && tailSteps.size > tailWindow) ||
+                                    (tailSteps.size == knownStepCount && tailSteps.size > tailWindow + 4)
                         }
                         if (serverIgnoredOffset) {
                             stateMutex.withLock {

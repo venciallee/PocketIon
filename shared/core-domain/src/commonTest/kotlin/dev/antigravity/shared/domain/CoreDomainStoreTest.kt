@@ -11557,24 +11557,20 @@ class CoreDomainStoreTest {
                 )
             }
             val coordinator = AntigravityCoreCoordinator(
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-                secretStore = InMemorySecretStore(),
-                networkMonitor = StaticNetworkMonitor(true),
-                powerStateProvider = StaticPowerStateProvider(false),
-                preferencesStore = InMemoryPreferencesStore(),
-                projectionStorage = InMemoryProjectionStorage(),
-                clientFactory = { host, csrf, cookie, _, uuid, key, _ ->
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
                     AntigravityKmpRpcClient(
                         host = host,
                         csrfToken = csrf,
                         sessionCookie = cookie,
-                        resolvedInstanceUuid = uuid,
-                        relayApiKey = key,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
                         httpClientOverride = HttpClient(engine),
                     )
                 },
-                enableForegroundHeartbeatLoop = false,
-                enablePostConnectHydration = false,
             )
             try {
                 assertEquals(0L, coordinator.currentConnectGeneration())
