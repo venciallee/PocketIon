@@ -90,6 +90,19 @@ public struct AgentsHomeViewController: View {
         }
     }
 
+    /// True only when at least one failed-send conversation is actually visible in the drawer
+    /// under the active host scope and archive filter, preventing phantom/orphan red dots.
+    private var hasVisibleFailedSendInActiveScope: Bool {
+        guard !store.lastFailedSendByCascadeId.isEmpty else { return false }
+        let archivedOnly = store.displayOptions.archivedOnly
+        return store.summaries.contains { summary in
+            guard store.lastFailedSendByCascadeId[summary.cascadeId] != nil else { return false }
+            guard !store.isUnsentLocalNewConversation(summary.cascadeId) else { return false }
+            guard archivedOnly ? summary.isArchived : !summary.isArchived else { return false }
+            return !usesLiveStoreData || store.summaryMatchesHostScope(summary)
+        }
+    }
+
     private var selectableProjects: [ProjectWorkspace] {
         let scoped = store.projects.filter { proj in
             !proj.isNoProject && store.projectMatchesHostScope(proj)
@@ -575,7 +588,7 @@ public struct AgentsHomeViewController: View {
                     .font(.system(size: 19, weight: .regular))
                     .foregroundStyle(AntigravityTheme.textPrimary)
                     .overlay(alignment: .topTrailing) {
-                        if !store.lastFailedSendByCascadeId.isEmpty {
+                        if hasVisibleFailedSendInActiveScope {
                             Circle()
                                 .fill(AntigravityTheme.statusError)
                                 .frame(width: 7, height: 7)
@@ -1973,11 +1986,13 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     nonisolated private static func countStatuses(in rows: [DrawerConversationRow]) -> SidebarTaskStatusCounts {
+        var failed = 0
         var running = 0
         var waiting = 0
         var unreadDone = 0
         for row in rows {
             switch row.statusCategory {
+            case .failed: failed += 1
             case .running: running += 1
             case .waiting: waiting += 1
             case .unreadDone: unreadDone += 1
@@ -1987,7 +2002,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         return SidebarTaskStatusCounts(
             runningCount: running,
             waitingCount: waiting,
-            unreadDoneCount: unreadDone
+            unreadDoneCount: unreadDone,
+            failedCount: failed
         )
     }
 
@@ -3518,6 +3534,24 @@ public struct AgentsSidebarDrawerPanelView: View {
         if counts.hasAny {
             let suffix = idSuffix.isEmpty ? "" : "-\(idSuffix)"
             HStack(spacing: 8) {
+                if counts.failedCount > 0 {
+                    HStack(spacing: 3.5) {
+                        Circle()
+                            .fill(AntigravityTheme.statusError)
+                            .frame(width: 6, height: 6)
+                        Text("\(counts.failedCount)")
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(AntigravityTheme.statusError)
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(
+                        counts.failedCount == 1
+                            ? lang.t("1 failed send", "1 条发送失败")
+                            : lang.t("\(counts.failedCount) failed sends", "\(counts.failedCount) 条发送失败")
+                    )
+                    .accessibilityIdentifier("\(idPrefix)-failed\(suffix)")
+                }
                 if counts.waitingCount > 0 {
                     HStack(spacing: 3.5) {
                         Circle()
@@ -3584,6 +3618,20 @@ public struct AgentsSidebarDrawerPanelView: View {
         activeFilter: SidebarQuickStatusFilter?
     ) -> some View {
         HStack(spacing: 6) {
+            if counts.failedCount > 0 {
+                drawerStatusSummaryChip(
+                    filter: .failed,
+                    count: counts.failedCount,
+                    label: lang.t("Failed", "发送失败"),
+                    tint: AntigravityTheme.statusError,
+                    activeFilter: activeFilter,
+                    accessibilityId: "sidebar-status-filter-failed"
+                ) {
+                    Circle()
+                        .fill(AntigravityTheme.statusError)
+                        .frame(width: 6.5, height: 6.5)
+                }
+            }
             if counts.runningCount > 0 {
                 drawerStatusSummaryChip(
                     filter: .running,

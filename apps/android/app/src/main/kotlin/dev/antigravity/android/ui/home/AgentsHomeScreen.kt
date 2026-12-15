@@ -249,10 +249,10 @@ fun AgentsHomeScreen(
     }.collectAsStateWithLifecycle(
         initialValue = remember(coordinator) { coordinator.chatState.value.composerWorkflowCommand },
     )
-    val hasFailedSend by remember(coordinator) {
-        coordinator.chatState.map { it.lastFailedSendByCascadeId.isNotEmpty() }.distinctUntilChanged()
+    val failedSendCascadeIds by remember(coordinator) {
+        coordinator.chatState.map { it.lastFailedSendByCascadeId.keys }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(
-        initialValue = remember(coordinator) { coordinator.chatState.value.lastFailedSendByCascadeId.isNotEmpty() },
+        initialValue = remember(coordinator) { coordinator.chatState.value.lastFailedSendByCascadeId.keys },
     )
     val unsentLocalDraftIds by remember(coordinator) {
         combine(coordinator.chatState, coordinator.syncState) { _, sync ->
@@ -466,6 +466,18 @@ fun AgentsHomeScreen(
     val waitingApprovalSummaries = remember(scopedSummaries) {
         scopedSummaries.filter {
             !it.isArchived && (it.pendingInteractionTitle != null || it.status == CortexStepStatus.WAITING || it.status == CortexStepStatus.BLOCKED)
+        }
+    }
+
+    val hasFailedSend = remember(scopedSummaries, failedSendCascadeIds, workspaceState.displayOptions.archivedOnly) {
+        if (failedSendCascadeIds.isEmpty()) {
+            false
+        } else {
+            val archivedOnly = workspaceState.displayOptions.archivedOnly
+            scopedSummaries.any { summary ->
+                summary.cascadeId in failedSendCascadeIds &&
+                    (if (archivedOnly) summary.isArchived else !summary.isArchived)
+            }
         }
     }
 
@@ -4346,6 +4358,31 @@ private fun DrawerCollapsedStatusSignals(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(end = 2.dp),
     ) {
+        if (counts.failedCount > 0) {
+            val failedDesc = if (counts.failedCount == 1) {
+                tr("1 failed send", "1 条发送失败")
+            } else {
+                tr("${counts.failedCount} failed sends", "${counts.failedCount} 条发送失败")
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) { contentDescription = failedDesc }
+                    .testTag("$tagPrefix-failed$suffix"),
+            ) {
+                StatusDot(color = colors.statusError, size = 6.dp, glow = false)
+                Text(
+                    text = "${counts.failedCount}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.statusError,
+                )
+            }
+        }
         if (counts.waitingCount > 0) {
             val waitingDesc = if (counts.waitingCount == 1) {
                 tr("1 task needs confirmation", "1 个任务待确认")
@@ -4445,6 +4482,23 @@ private fun DrawerStatusSummaryBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (counts.failedCount > 0) {
+            DrawerStatusSummaryChip(
+                filter = SidebarQuickStatusFilter.FAILED,
+                count = counts.failedCount,
+                label = tr("Failed", "发送失败"),
+                tint = colors.statusError,
+                activeFilter = activeFilter,
+                testTag = "sidebar-status-filter-failed",
+                onClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onToggleFilter(SidebarQuickStatusFilter.FAILED)
+                },
+                icon = {
+                    StatusDot(color = colors.statusError, size = 6.5.dp, glow = false)
+                },
+            )
+        }
         if (counts.runningCount > 0) {
             DrawerStatusSummaryChip(
                 filter = SidebarQuickStatusFilter.RUNNING,

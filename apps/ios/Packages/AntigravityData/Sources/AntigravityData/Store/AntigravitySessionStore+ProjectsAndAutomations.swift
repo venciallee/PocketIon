@@ -2431,7 +2431,7 @@ extension AntigravitySessionStore {
             knownCloudCascadeIds.remove(cid)
             clearPendingPinOverride(cascadeId: cid)
             conversationPermissionPresets.removeValue(forKey: cid)
-            lastFailedSendByCascadeId.removeValue(forKey: cid)
+            clearResolvedFailedSend(for: cid)
             if activeCascadeId == cid {
                 activeCascadeId = ""
             }

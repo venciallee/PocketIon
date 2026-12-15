@@ -3987,6 +3987,113 @@ final class KmpEnginePortTests: XCTestCase {
     }
 
     @MainActor
+    func testLiveChatUpdateAndDeleteClearPersistedFailedSendWithoutZombieResurrection() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pocketion-zombie-fail-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let cid = "11111111-2222-3333-4444-555555555555"
+        let failedRecord = PersistedFailedSendRecord(
+            cascadeId: cid,
+            stepIndex: 2,
+            message: "Timed out prompt",
+            attachments: [],
+            deliveryStrategy: .unspecified,
+            errorMessage: "504 ProxyCommand timed out",
+            attemptCount: 1,
+            failedAt: Date()
+        )
+        await projection.saveFailedSend(failedRecord)
+
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: nil
+        )
+        defer { store.suspendNetworkingForBackground() }
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: cid,
+                title: "Timed out prompt",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                status: .error,
+                stepCount: 2,
+                updatedAt: Date(),
+                statusSubtitle: "Send failed · Tap to retry"
+            )
+        ]
+        store.stepsByCascadeId[cid] = [
+            CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Initial"),
+            CascadeStep(cascadeId: cid, stepIndex: 1, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Reply"))
+        ]
+        await store.hydratePersistedDeliveryState()
+        XCTAssertTrue(store.hasFailedSend(for: cid))
+
+        // Server live stream delivers the actually-committed prompt + AI reply -> must clear memory AND disk
+        store.applyKmpLiveChatUpdate(
+            KmpLiveChatUpdate(
+                cascadeId: cid,
+                steps: [
+                    CascadeStep(cascadeId: cid, stepIndex: 0, type: .userInput, status: .done, userInput: "Initial"),
+                    CascadeStep(cascadeId: cid, stepIndex: 1, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Reply")),
+                    CascadeStep(cascadeId: cid, stepIndex: 2, type: .userInput, status: .done, userInput: "Timed out prompt"),
+                    CascadeStep(cascadeId: cid, stepIndex: 3, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Actually succeeded!"))
+                ],
+                totalLength: 4,
+                runStatus: "CASCADE_RUN_STATUS_IDLE",
+                isSnapshotComplete: true
+            )
+        )
+        XCTAssertFalse(store.hasFailedSend(for: cid))
+        for _ in 0..<40 {
+            let remaining = await projection.loadFailedSends()
+            if remaining.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let persistedAfterLive = await projection.loadFailedSends()
+        XCTAssertTrue(persistedAfterLive.isEmpty, "Resolved failed send must be deleted from LocalProjectionStore")
+
+        // Delete conversation must also clear any persisted failed send
+        let deleteCid = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+        let failedToDelete = PersistedFailedSendRecord(
+            cascadeId: deleteCid,
+            stepIndex: 0,
+            message: "To delete",
+            attachments: [],
+            deliveryStrategy: .unspecified,
+            errorMessage: "Offline",
+            attemptCount: 4,
+            failedAt: Date()
+        )
+        await projection.saveFailedSend(failedToDelete)
+        store.summaries.append(
+            CascadeSummary(
+                cascadeId: deleteCid,
+                title: "To delete",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                status: .error,
+                stepCount: 1,
+                updatedAt: Date()
+            )
+        )
+        store.lastFailedSendByCascadeId[deleteCid] = failedToDelete
+        store.deleteCascade(deleteCid)
+        XCTAssertFalse(store.hasFailedSend(for: deleteCid))
+        for _ in 0..<40 {
+            let remaining = await projection.loadFailedSends()
+            if !remaining.contains(where: { $0.cascadeId == deleteCid }) { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let persistedAfterDelete = await projection.loadFailedSends()
+        XCTAssertFalse(persistedAfterDelete.contains(where: { $0.cascadeId == deleteCid }))
+    }
+
+    @MainActor
     func testKmpSummaryStreamEmitsApprovalNotificationsForAllWaitingTransitions() async throws {
         let engine = ConnectionRecoveryKmpEngineDouble(stepsToReturn: [])
         let store = AntigravitySessionStore.makeLiveStore(kmpEngine: engine)

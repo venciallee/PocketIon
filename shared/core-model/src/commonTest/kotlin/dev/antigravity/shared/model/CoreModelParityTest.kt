@@ -1243,7 +1243,10 @@ class CoreModelParityTest {
             SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.DONE, isUnread = true),
         )
         assertNull(SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.DONE, isUnread = false))
-        assertNull(SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.IN_PROGRESS, hasFailedSend = true))
+        assertEquals(
+            SidebarQuickStatusFilter.FAILED,
+            SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.IN_PROGRESS, hasFailedSend = true),
+        )
         assertNull(SidebarTaskStatusHelper.classifyConversation(status = CortexStepStatus.PENDING, isRetryingSend = true))
 
         val counts = SidebarTaskStatusHelper.countStatuses(
@@ -1251,8 +1254,9 @@ class CoreModelParityTest {
             failedCascadeIds = setOf("cas-failed-send"),
             retryingCascadeIds = setOf("cas-retrying-send"),
         )
-        assertEquals(SidebarTaskStatusCounts(runningCount = 2, waitingCount = 2, unreadDoneCount = 1), counts)
+        assertEquals(SidebarTaskStatusCounts(runningCount = 2, waitingCount = 2, unreadDoneCount = 1, failedCount = 1), counts)
         assertTrue(counts.hasAny)
+        assertEquals(1, counts.count(SidebarQuickStatusFilter.FAILED))
         assertEquals(2, counts.count(SidebarQuickStatusFilter.RUNNING))
         assertEquals(2, counts.count(SidebarQuickStatusFilter.WAITING))
         assertEquals(1, counts.count(SidebarQuickStatusFilter.UNREAD_DONE))

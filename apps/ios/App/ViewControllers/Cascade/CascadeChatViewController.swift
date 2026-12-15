@@ -1600,12 +1600,13 @@ public struct CascadeChatViewController: View {
                 let hasInlineFailedBubble: Bool = {
                     guard let failed = store.activeFailedSend else { return false }
                     let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lastUserIdx = store.activeSteps.last(where: { $0.type == .userInput })?.stepIndex
                     return store.activeSteps.contains { step in
-                        step.type == .userInput && (
-                            step.stepIndex == failed.stepIndex
-                                || (!trimmedFailed.isEmpty
-                                    && step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedFailed)
-                        )
+                        guard step.type == .userInput else { return false }
+                        if step.stepIndex == failed.stepIndex { return true }
+                        return step.stepIndex == lastUserIdx
+                            && !trimmedFailed.isEmpty
+                            && step.userInput?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedFailed
                     }
                 }()
                 if store.isForkingConversation {
@@ -1718,7 +1719,11 @@ public struct CascadeChatViewController: View {
                             .accessibilityIdentifier("chat-inline-error-retry")
 
                             Button(lang.t("Dismiss", "关闭")) {
-                                store.stepLoadErrorText = nil
+                                if store.activeFailedSend != nil {
+                                    store.dismissFailedSend()
+                                } else {
+                                    store.stepLoadErrorText = nil
+                                }
                             }
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(AntigravityTheme.textSecondary)
@@ -1920,9 +1925,9 @@ public struct CascadeChatViewController: View {
             }
             if (store.hasPairedBackend || store.isLiveBackendConnected)
                 && !store.activeCascadeId.isEmpty
-                && store.lastFailedSendByCascadeId[store.activeCascadeId] == nil
                 && !store.hasActiveStepSync(for: store.activeCascadeId) {
-                if store.isUnsentLocalNewConversation(store.activeCascadeId) {
+                if store.isUnsentLocalNewConversation(store.activeCascadeId)
+                    || AntigravitySessionStore.isOptimisticLocalDraftId(store.activeCascadeId) {
                     store.isLoadingSteps = false
                 } else {
                     store.syncStepsForCascade(

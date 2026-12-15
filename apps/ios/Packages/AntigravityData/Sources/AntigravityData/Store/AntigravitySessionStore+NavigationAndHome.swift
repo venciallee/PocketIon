@@ -2733,6 +2733,8 @@ extension AntigravitySessionStore {
         clearPendingPinOverride(cascadeId: cascadeId)
         clearPendingUnreadOverride(cascadeId: cascadeId)
         removeDraft(forCascadeId: cascadeId)
+        retryingOutboxByCascadeId.removeValue(forKey: cascadeId)
+        clearResolvedFailedSend(for: cascadeId)
         let originUuid = removedSummary.originInstanceUuid
         if activeCascadeId == cascadeId, let next = filteredSummaries.first {
             activeCascadeId = next.cascadeId
