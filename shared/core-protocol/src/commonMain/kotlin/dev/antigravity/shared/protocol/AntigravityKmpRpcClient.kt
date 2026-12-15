@@ -58,6 +58,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -491,6 +492,49 @@ public class AntigravityKmpRpcClient(
             }
             return sb.toString()
         }
+
+        private val originApiKeyCacheMutex = Mutex()
+        private val originApiKeyCache = linkedMapOf<String, String>()
+
+        @Throws(Throwable::class)
+        public suspend fun loadCachedOriginRelayApiKey(origin: String): String? {
+            val normalized = SapisidHashGenerator.normalizeOrigin(origin)
+            if (normalized.isEmpty() || SapisidHashGenerator.isLoopbackOrigin(normalized)) return null
+            return originApiKeyCacheMutex.withLock { originApiKeyCache[normalized] }
+        }
+
+        @Throws(Throwable::class)
+        public suspend fun cacheOriginRelayApiKey(origin: String, apiKey: String) {
+            val normalized = SapisidHashGenerator.normalizeOrigin(origin)
+            val trimmed = apiKey.trim()
+            if (normalized.isEmpty() ||
+                SapisidHashGenerator.isLoopbackOrigin(normalized) ||
+                !SapisidHashGenerator.isPlausibleGoogleApiKey(trimmed)
+            ) {
+                return
+            }
+            originApiKeyCacheMutex.withLock {
+                originApiKeyCache[normalized] = trimmed
+            }
+        }
+
+        @Throws(Throwable::class)
+        public suspend fun clearCachedOriginRelayApiKey(origin: String, matchingKey: String? = null) {
+            val normalized = SapisidHashGenerator.normalizeOrigin(origin)
+            if (normalized.isEmpty()) return
+            originApiKeyCacheMutex.withLock {
+                if (matchingKey == null || originApiKeyCache[normalized] == matchingKey.trim()) {
+                    originApiKeyCache.remove(normalized)
+                }
+            }
+        }
+
+        @Throws(Throwable::class)
+        public suspend fun clearAllCachedOriginRelayApiKeys() {
+            originApiKeyCacheMutex.withLock {
+                originApiKeyCache.clear()
+            }
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -515,14 +559,27 @@ public class AntigravityKmpRpcClient(
         parsedTarget?.instanceId?.takeIf { it.isNotEmpty() } ?: host.instanceId
     private var targetHostName: String = host.hostname
     private var resolvedInstanceUuidState: String? = resolvedInstanceUuid
-    private var currentRelayApiKey: String? = relayApiKey?.trim()?.takeIf { it.isNotEmpty() }
+    private val isLoopbackRelayOrigin: Boolean = SapisidHashGenerator.isLoopbackOrigin(relayOrigin)
+    internal var enableSharedOriginApiKeyCache: Boolean = ownsHttpClients
+    private var currentRelayApiKey: String? = relayApiKey?.trim()?.takeIf { isUsableRelayApiKey(it) }
     private var discoveredRelayApiKeyCandidates: List<String> = emptyList()
     private val rejectedRelayApiKeys = mutableSetOf<String>()
     private var attemptedApiKeyDiscovery: Boolean = false
     private var didRunOriginApiKeyDiscovery: Boolean = false
+    private var didForceRefreshInvalidApiKey: Boolean = false
     private val apiKeyDiscoveryMutex = Mutex()
-    internal var apiKeyDiscoveryTimeoutMs: Long = 10_000L
+    internal var apiKeyDiscoveryTimeoutMs: Long = 14_000L
     internal var handshakeBudgetMs: Long = 20_000L
+
+    private fun isUsableRelayApiKey(rawKey: String?): Boolean {
+        val trimmed = rawKey?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        if (isLoopbackRelayOrigin) return true
+        if (SapisidHashGenerator.isPlausibleGoogleApiKey(trimmed)) return true
+        // Allow synthetic test keys only on injected MockEngine clients; production origins strictly
+        // require a valid 39-char Google AIza... API key so XSRF/config strings never cause HTTP 400.
+        return !ownsHttpClients
+    }
     @kotlin.concurrent.Volatile
     private var activeHandshakeDeadlineMs: Long = 0L
     @kotlin.concurrent.Volatile
@@ -692,7 +749,7 @@ public class AntigravityKmpRpcClient(
                 // Cleared stale near-expiry marker until fresh Set-Cookie or Cookie Jar reports a new expiry.
                 earliestCookieExpiryAtMs = null
             }
-            if (trimmedKey != null && trimmedKey !in rejectedRelayApiKeys) {
+            if (trimmedKey != null && isUsableRelayApiKey(trimmedKey) && trimmedKey !in rejectedRelayApiKeys) {
                 currentRelayApiKey = trimmedKey
                 handshakeKeySource = "renewed(len=${trimmedKey.length})"
             }
@@ -732,9 +789,10 @@ public class AntigravityKmpRpcClient(
     internal suspend fun attemptSilentSessionRenewal(
         reason: String,
         force: Boolean = false,
+        allowDuringFreshHandshake: Boolean = false,
     ): Boolean {
         if (channel != RemoteConnectionChannel.CLOUD_RELAY) return false
-        if (!force && suppressSilentRenewalForHandshake) {
+        if (!force && !allowDuringFreshHandshake && suppressSilentRenewalForHandshake) {
             recordHandshakeTrace("silentRenew:skipFresh")
             return false
         }
@@ -744,9 +802,14 @@ public class AntigravityKmpRpcClient(
         }
         val renewer = onSilentSessionRenew ?: return false
         val cookieBeforeWait = currentSessionCookieHeader()
+        val keyBeforeWait = stateMutex.withLock { currentRelayApiKey }
         return silentRenewalMutex.withLock {
             val currentCookie = currentSessionCookieHeader()
-            if (!force && !currentCookie.isNullOrEmpty() && currentCookie != cookieBeforeWait) {
+            val currentKey = stateMutex.withLock { currentRelayApiKey }
+            if (!force &&
+                ((!currentCookie.isNullOrEmpty() && currentCookie != cookieBeforeWait) ||
+                    (!currentKey.isNullOrEmpty() && currentKey != keyBeforeWait))
+            ) {
                 return@withLock true
             }
             val nowMs = currentTimeMillis()
@@ -770,6 +833,11 @@ public class AntigravityKmpRpcClient(
                     authUser = outcome.authUser,
                     earliestCookieExpiresAtEpochMs = outcome.earliestCookieExpiresAtEpochMs,
                 )
+                if (applied && enableSharedOriginApiKeyCache) {
+                    outcome.relayApiKey?.trim()?.takeIf { it.isNotEmpty() }?.let { freshKey ->
+                        cacheOriginRelayApiKey(relayOrigin, freshKey)
+                    }
+                }
                 recordHandshakeTrace("silentRenew:${if (applied) "ok" else "invalid"}")
                 applied
             } else {
@@ -1423,6 +1491,9 @@ public class AntigravityKmpRpcClient(
         rejectedKey: String? = null,
     ): String? {
         val normalizedRejected = rejectedKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalizedRejected != null && enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+            clearCachedOriginRelayApiKey(relayOrigin, matchingKey = normalizedRejected)
+        }
         val fastPath = stateMutex.withLock {
             if (normalizedRejected != null) {
                 rejectedRelayApiKeys.add(normalizedRejected)
@@ -1433,40 +1504,58 @@ public class AntigravityKmpRpcClient(
             if (forceRefresh) {
                 currentRelayApiKey?.takeIf { it.isNotEmpty() }?.let { rejectedRelayApiKeys.add(it) }
                 currentRelayApiKey = null
-                val nextCached = discoveredRelayApiKeyCandidates.firstOrNull { it.isNotBlank() && it !in rejectedRelayApiKeys }
+                val nextCached = discoveredRelayApiKeyCandidates.firstOrNull { isUsableRelayApiKey(it) && it !in rejectedRelayApiKeys }
                 if (nextCached != null) {
                     currentRelayApiKey = nextCached
                     return@withLock nextCached
                 }
                 return@withLock null
             }
-            if (!currentRelayApiKey.isNullOrEmpty() && currentRelayApiKey !in rejectedRelayApiKeys) {
+            if (!currentRelayApiKey.isNullOrEmpty() && isUsableRelayApiKey(currentRelayApiKey) && currentRelayApiKey !in rejectedRelayApiKeys) {
                 return@withLock currentRelayApiKey
             }
-            val nextCandidate = discoveredRelayApiKeyCandidates.firstOrNull { it.isNotBlank() && it !in rejectedRelayApiKeys }
+            val nextCandidate = discoveredRelayApiKeyCandidates.firstOrNull { isUsableRelayApiKey(it) && it !in rejectedRelayApiKeys }
             if (nextCandidate != null) {
                 currentRelayApiKey = nextCandidate
                 return@withLock nextCandidate
             }
             if (attemptedApiKeyDiscovery || didRunOriginApiKeyDiscovery) {
-                return@withLock currentRelayApiKey
+                return@withLock currentRelayApiKey?.takeIf { isUsableRelayApiKey(it) && it !in rejectedRelayApiKeys }
             }
             null
         }
         if (fastPath != null) return fastPath
 
+        if (!forceRefresh && enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+            val sharedCached = loadCachedOriginRelayApiKey(relayOrigin)
+            if (sharedCached != null && isUsableRelayApiKey(sharedCached)) {
+                val accepted = stateMutex.withLock {
+                    if (sharedCached !in rejectedRelayApiKeys) {
+                        currentRelayApiKey = sharedCached
+                        if (handshakeKeySource == "none") {
+                            handshakeKeySource = "originCache(len=${sharedCached.length})"
+                        }
+                        sharedCached
+                    } else {
+                        null
+                    }
+                }
+                if (accepted != null) return accepted
+            }
+        }
+
         // Single-flight coalescing: concurrent 403s across ListInstances / Direct Cloud prewarm share one origin crawl.
         return apiKeyDiscoveryMutex.withLock {
             val rechecked = stateMutex.withLock {
-                if (!currentRelayApiKey.isNullOrEmpty() && currentRelayApiKey !in rejectedRelayApiKeys) {
+                if (!currentRelayApiKey.isNullOrEmpty() && isUsableRelayApiKey(currentRelayApiKey) && currentRelayApiKey !in rejectedRelayApiKeys) {
                     return@withLock currentRelayApiKey
                 }
-                val nextCached = discoveredRelayApiKeyCandidates.firstOrNull { it.isNotBlank() && it !in rejectedRelayApiKeys }
+                val nextCached = discoveredRelayApiKeyCandidates.firstOrNull { isUsableRelayApiKey(it) && it !in rejectedRelayApiKeys }
                 if (nextCached != null) {
                     currentRelayApiKey = nextCached
                     return@withLock nextCached
                 }
-                if (didRunOriginApiKeyDiscovery) {
+                if (didRunOriginApiKeyDiscovery && !forceRefresh) {
                     return@withLock ""
                 }
                 attemptedApiKeyDiscovery = true
@@ -1483,7 +1572,7 @@ public class AntigravityKmpRpcClient(
                 if (discovered.isNotEmpty()) {
                     discoveredRelayApiKeyCandidates = (discoveredRelayApiKeyCandidates + discovered).distinct()
                 }
-                val nextValid = discoveredRelayApiKeyCandidates.firstOrNull { it.isNotBlank() && it !in rejectedRelayApiKeys }
+                val nextValid = discoveredRelayApiKeyCandidates.firstOrNull { isUsableRelayApiKey(it) && it !in rejectedRelayApiKeys }
                 if (!nextValid.isNullOrEmpty()) {
                     currentRelayApiKey = nextValid
                 }
@@ -1494,8 +1583,7 @@ public class AntigravityKmpRpcClient(
 
     private suspend fun discoverCandidateRelayApiKeys(forceRefresh: Boolean = false): List<String> {
         val fastCached = stateMutex.withLock {
-            // Never re-crawl HTML/JS a second time within the same client handshake once origin discovery has run.
-            if (didRunOriginApiKeyDiscovery || (!forceRefresh && discoveredRelayApiKeyCandidates.isNotEmpty())) {
+            if (!forceRefresh && (didRunOriginApiKeyDiscovery || discoveredRelayApiKeyCandidates.isNotEmpty())) {
                 discoveredRelayApiKeyCandidates
             } else {
                 null
@@ -1505,7 +1593,7 @@ public class AntigravityKmpRpcClient(
 
         return apiKeyDiscoveryMutex.withLock {
             val rechecked = stateMutex.withLock {
-                if (didRunOriginApiKeyDiscovery || (!forceRefresh && discoveredRelayApiKeyCandidates.isNotEmpty())) {
+                if (!forceRefresh && (didRunOriginApiKeyDiscovery || discoveredRelayApiKeyCandidates.isNotEmpty())) {
                     discoveredRelayApiKeyCandidates
                 } else {
                     null
@@ -1555,22 +1643,22 @@ public class AntigravityKmpRpcClient(
                 recordHandshakeTrace("discoverKey:skipBudget")
                 return emptyList()
             }
-            remainingHandshakeBudgetMs(minMs = 200L, maxMs = minOf(configuredBudgetMs, 8_000L))
+            remainingHandshakeBudgetMs(minMs = 200L, maxMs = minOf(configuredBudgetMs, 14_000L))
         } else {
             configuredBudgetMs
         }
-        val page0TimeoutMs = minOf(4_500L, maxOf(150L, (totalBudgetMs * 45L) / 100L))
-        val page1TimeoutMs = minOf(3_000L, maxOf(150L, (totalBudgetMs * 30L) / 100L))
-        val page1CutoffMs = minOf(5_500L, (totalBudgetMs * 55L) / 100L)
+        val page0TimeoutMs = minOf(5_000L, maxOf(150L, (totalBudgetMs * 40L) / 100L))
+        val page1TimeoutMs = minOf(3_000L, maxOf(150L, (totalBudgetMs * 25L) / 100L))
+        val page1CutoffMs = minOf(5_500L, (totalBudgetMs * 45L) / 100L)
         val scriptCutoffMs = maxOf(100L, totalBudgetMs - 500L)
-        val scriptCapMs = minOf(6_500L, maxOf(150L, (totalBudgetMs * 65L) / 100L))
+        val scriptCapMs = minOf(10_500L, maxOf(150L, (totalBudgetMs * 75L) / 100L))
 
         fun hasUsableHighConfidenceKey(): Boolean =
             highConfidenceKeys.any { it !in knownRejected }
 
-        // Enforce a hard wall-clock ceiling across HTML (typically 1.8–3.2s over VPN) +
-        // the gzipped ~1.5MB boq-jetski base bundle (typically 2.0–5.5s over VPN) so discovery
-        // succeeds reliably on mobile VPN while still leaving room for key rotation & sync.
+        // Enforce a hard wall-clock ceiling across HTML (typically 1.5–3.2s over VPN) +
+        // streaming scan of the gzipped ~2.1MB (~11MB raw) boq-jetski base bundle with early-stop
+        // as soon as `ConfigService.API_KEY` (~4.75MB offset) is observed.
         withSafeTimeoutOrNull(totalBudgetMs) {
             for ((pageIdx, pageUrl) in candidatePages.withIndex()) {
                 currentCoroutineContext().ensureActive()
@@ -1608,7 +1696,7 @@ public class AntigravityKmpRpcClient(
                             recordHandshakeTrace("discoverKey:p$pageIdx:redir")
                             return@withSafeTimeoutOrNull null
                         }
-                        val headerKey = pageResp.headers["X-Goog-Api-Key"]?.trim()?.takeIf { it.isNotEmpty() }
+                        val headerKey = pageResp.headers["X-Goog-Api-Key"]?.trim()?.takeIf { isUsableRelayApiKey(it) }
                         val html = try {
                             pageResp.bodyAsText()
                         } catch (ce: CancellationException) {
@@ -1633,9 +1721,10 @@ public class AntigravityKmpRpcClient(
                 val (effectiveBaseUrl, headerKey, html) = fetchedPage
                 headerKey?.let { highConfidenceKeys.add(it) }
                 val htmlHighKeys = SapisidHashGenerator.extractHighConfidenceWebApiKeys(html)
+                    .filter(::isUsableRelayApiKey)
                 highConfidenceKeys.addAll(htmlHighKeys)
                 for (key in SapisidHashGenerator.extractAllWebApiKeys(html)) {
-                    if (key !in highConfidenceKeys) {
+                    if (isUsableRelayApiKey(key) && key !in highConfidenceKeys) {
                         fallbackKeys.add(key)
                     }
                 }
@@ -1653,8 +1742,8 @@ public class AntigravityKmpRpcClient(
             )
 
             // Inspect at most 2 prioritized bootstrap script bundles IN PARALLEL whenever HTML did NOT
-            // yield an explicit ConfigService.API_KEY / meta relay key (even if HTML had >=2 generic
-            // WIZ_global_data keys, since OGS/OneBar keys in WIZ_global_data get 403 API_KEY_SERVICE_BLOCKED).
+            // yield an explicit ConfigService.API_KEY / meta relay key. Stream in 64KB chunks up to a
+            // hard 16MB cap and stop immediately once `ConfigService.API_KEY` is found.
             val elapsedBeforeScripts = currentTimeMillis() - discoveryStartMs
             if (!hasUsableHighConfidenceKey() && scriptUrlsToInspect.isNotEmpty() && elapsedBeforeScripts < scriptCutoffMs) {
                 val perScriptTimeoutMs = (totalBudgetMs - 200L - elapsedBeforeScripts).coerceIn(100L, scriptCapMs)
@@ -1665,23 +1754,66 @@ public class AntigravityKmpRpcClient(
                             val scriptHost = extractHostFromUrl(scriptUrl).lowercase()
                             try {
                                 withSafeTimeoutOrNull(perScriptTimeoutMs) {
-                                    val sResp = httpClient.get(scriptUrl) {
+                                    httpClient.prepareGet(scriptUrl) {
                                         header("Accept", "application/javascript,*/*;q=0.8")
                                         header("User-Agent", effectiveUa)
                                         header("Referer", "${relayOrigin.trimEnd('/')}/")
                                         if (scriptHost == originHost && cleanedCookie != null) {
                                             header("Cookie", cleanedCookie)
                                         }
-                                    }
-                                    if (sResp.status.value in 200..299) {
-                                        val scriptBody = sResp.bodyAsText()
-                                        currentCoroutineContext().ensureActive()
-                                        Pair(
-                                            SapisidHashGenerator.extractHighConfidenceWebApiKeys(scriptBody),
-                                            SapisidHashGenerator.extractAllWebApiKeys(scriptBody),
-                                        )
-                                    } else {
-                                        Pair(emptyList(), emptyList())
+                                    }.execute { sResp ->
+                                        if (sResp.status.value in 200..299) {
+                                            val bodyChannel = sResp.bodyAsChannel()
+                                            val chunkBuf = ByteArray(65_536)
+                                            val hiFound = linkedSetOf<String>()
+                                            val fallbackFound = linkedSetOf<String>()
+                                            var overlap = ""
+                                            var totalBytesRead = 0
+                                            val maxScriptBytes = 16 * 1024 * 1024
+                                            val suffixGuardChars = 192
+                                            val overlapChars = 512
+                                            while (totalBytesRead < maxScriptBytes) {
+                                                currentCoroutineContext().ensureActive()
+                                                val readCount = bodyChannel.readAvailable(chunkBuf, 0, chunkBuf.size)
+                                                if (readCount <= 0) break
+                                                totalBytesRead += readCount
+                                                val chunkText = chunkBuf.decodeToString(0, readCount)
+                                                val window = if (overlap.isEmpty()) chunkText else overlap + chunkText
+                                                for (k in SapisidHashGenerator.extractHighConfidenceWebApiKeys(window)) {
+                                                    if (isUsableRelayApiKey(k)) {
+                                                        hiFound.add(k)
+                                                    }
+                                                }
+                                                if (hiFound.any { it !in knownRejected }) {
+                                                    break
+                                                }
+                                                if (fallbackFound.size < 4 && window.length > suffixGuardChars) {
+                                                    val safeInterior = window.substring(0, window.length - suffixGuardChars)
+                                                    for (k in SapisidHashGenerator.extractAllWebApiKeys(safeInterior)) {
+                                                        if (isUsableRelayApiKey(k) && k !in hiFound) {
+                                                            fallbackFound.add(k)
+                                                            if (fallbackFound.size >= 4) break
+                                                        }
+                                                    }
+                                                }
+                                                overlap = if (window.length > overlapChars) {
+                                                    window.substring(window.length - overlapChars)
+                                                } else {
+                                                    window
+                                                }
+                                            }
+                                            if (hiFound.none { it !in knownRejected } && overlap.isNotEmpty() && fallbackFound.size < 4) {
+                                                for (k in SapisidHashGenerator.extractAllWebApiKeys(overlap)) {
+                                                    if (isUsableRelayApiKey(k) && k !in hiFound) {
+                                                        fallbackFound.add(k)
+                                                        if (fallbackFound.size >= 4) break
+                                                    }
+                                                }
+                                            }
+                                            Pair(hiFound.toList(), fallbackFound.toList())
+                                        } else {
+                                            Pair(emptyList(), emptyList())
+                                        }
                                     }
                                 } ?: Pair(emptyList(), emptyList())
                             } catch (e: CancellationException) {
@@ -1708,6 +1840,11 @@ public class AntigravityKmpRpcClient(
         ordered.addAll(highConfidenceKeys)
         ordered.addAll(fallbackKeys)
         val result = ordered.toList()
+        if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+            highConfidenceKeys.firstOrNull { it !in knownRejected }?.let { verifiedConfigKey ->
+                cacheOriginRelayApiKey(relayOrigin, verifiedConfigKey)
+            }
+        }
         if (result.isNotEmpty() && handshakeKeySource == "none") {
             handshakeKeySource = "discovered(n=${result.size},len=${result.first().length})"
         }
@@ -1889,12 +2026,45 @@ public class AntigravityKmpRpcClient(
         var respHeaders = response.flattenHeaders()
         recordHandshakeTrace("list(u=$activeAuthUser):http$statusCode")
 
+        // Retry transient server-side 429/500/502/503 blips on this idempotent read (up to 2 times,
+        // strictly bounded by handshake budget). Server-returned 504 intentionally fails fast so
+        // an already-slow backend gateway timeout never compounds past the handshake watchdog.
+        var transientRetry = 0
+        while (statusCode in setOf(429, 500, 502, 503) &&
+            transientRetry < 2 &&
+            hasHandshakeBudgetAtLeast(2_500L)
+        ) {
+            transientRetry += 1
+            recordHandshakeTrace("list(u=$activeAuthUser):srv${statusCode}_retry$transientRetry")
+            if (statusCode == 502 || statusCode == 503) {
+                resetTransportConnectionPool(
+                    reason = "list_instances_http_${statusCode}_retry",
+                    force = true,
+                    includeStreaming = false,
+                )
+            }
+            if (transportRetryDelayMs > 0L) {
+                val backoffMs = if (transientRetry == 1) 350L else 800L
+                delay(backoffMs)
+            }
+            val retryTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = minOf(timeoutMs, 5_500L))
+            val retryPair = perform(activeApiKey, retryTimeoutMs)
+            response = retryPair.first
+            rawBytes = retryPair.second
+            statusCode = response.status.value
+            respHeaders = response.flattenHeaders()
+            recordHandshakeTrace("list(u=$activeAuthUser):srvRetry${transientRetry}_http$statusCode")
+        }
+
         if (statusCode == 400 || statusCode == 403) {
             val unwrappedText = unwrapErrorBodyText(rawBytes, respHeaders)
             val isExplicitKeyError = SapisidHashGenerator.isInvalidApiKeyError(statusCode, unwrappedText)
             if (isExplicitKeyError) {
                 recordHandshakeTrace("list(u=$activeAuthUser):keyErr")
                 if (!activeApiKey.isNullOrEmpty()) {
+                    if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                        clearCachedOriginRelayApiKey(relayOrigin, matchingKey = activeApiKey)
+                    }
                     stateMutex.withLock {
                         rejectedRelayApiKeys.add(activeApiKey!!)
                         if (currentRelayApiKey == activeApiKey) {
@@ -1907,14 +2077,23 @@ public class AntigravityKmpRpcClient(
             // invalid/blocked API key — never crawl JS or retry on generic 403 account permission errors.
             val shouldRotateApiKey = activeApiKey.isNullOrEmpty() || isExplicitKeyError
             if (shouldRotateApiKey) {
-                val candidates = discoverCandidateRelayApiKeys(forceRefresh = false)
+                val hadPriorDiscovery = stateMutex.withLock { didRunOriginApiKeyDiscovery }
+                var candidates = discoverCandidateRelayApiKeys(forceRefresh = false)
+                val knownRejectedBefore = stateMutex.withLock { rejectedRelayApiKeys.toSet() }
+                val hasUntried = candidates.any { isUsableRelayApiKey(it) && it !in knownRejectedBefore && it !in triedKeys }
+                if (hadPriorDiscovery && !hasUntried && (isExplicitKeyError || activeApiKey.isNullOrEmpty()) &&
+                    !didForceRefreshInvalidApiKey && hasHandshakeBudgetAtLeast(3_000L)
+                ) {
+                    didForceRefreshInvalidApiKey = true
+                    candidates = discoverCandidateRelayApiKeys(forceRefresh = true)
+                }
                 val knownRejected = stateMutex.withLock { rejectedRelayApiKeys.toSet() }
                 var rotationAttempts = 0
                 for (candidateKey in candidates) {
                     if (rotationAttempts >= 3) break
                     if (rotationAttempts > 0 && currentTimeMillis() - listStartMs >= 16_000L) break
                     if (activeHandshakeDeadlineMs > 0L && !hasHandshakeBudgetAtLeast(1_500L)) break
-                    if (candidateKey.isBlank() || candidateKey in knownRejected || !triedKeys.add(candidateKey)) continue
+                    if (!isUsableRelayApiKey(candidateKey) || candidateKey in knownRejected || !triedKeys.add(candidateKey)) continue
                     rotationAttempts += 1
                     recordHandshakeTrace("list(u=$activeAuthUser):rot$rotationAttempts")
                     val rotTimeoutMs = remainingHandshakeBudgetMs(minMs = 1_500L, maxMs = 4_500L)
@@ -1933,6 +2112,9 @@ public class AntigravityKmpRpcClient(
                     if ((statusCode == 400 || statusCode == 403) &&
                         SapisidHashGenerator.isInvalidApiKeyError(statusCode, unwrapErrorBodyText(rawBytes, respHeaders))
                     ) {
+                        if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                            clearCachedOriginRelayApiKey(relayOrigin, matchingKey = candidateKey)
+                        }
                         stateMutex.withLock {
                             rejectedRelayApiKeys.add(candidateKey)
                             if (currentRelayApiKey == candidateKey) {
@@ -1947,12 +2129,18 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        if (statusCode == 401 || statusCode == 403) {
-            if (suppressSilentRenewalForHandshake) {
+        val isKeyRecoveryNeeded = (statusCode == 400 || statusCode == 403) &&
+            (activeApiKey.isNullOrEmpty() || SapisidHashGenerator.isInvalidApiKeyError(statusCode, unwrapErrorBodyText(rawBytes, respHeaders)))
+        if (statusCode == 401 || statusCode == 403 || isKeyRecoveryNeeded) {
+            if (suppressSilentRenewalForHandshake && !isKeyRecoveryNeeded) {
                 recordHandshakeTrace("list(u=$activeAuthUser):skipRenewFresh")
             } else if (!hasHandshakeBudgetAtLeast(4_000L)) {
                 recordHandshakeTrace("list(u=$activeAuthUser):skipRenewBudget")
-            } else if (attemptSilentSessionRenewal(reason = "http-$statusCode-ListInstances")) {
+            } else if (attemptSilentSessionRenewal(
+                    reason = if (isKeyRecoveryNeeded) "http-$statusCode-apiKey-ListInstances" else "http-$statusCode-ListInstances",
+                    allowDuringFreshHandshake = isKeyRecoveryNeeded,
+                )
+            ) {
                 val renewedKey = stateMutex.withLock { currentRelayApiKey } ?: activeApiKey
                 val renewRetryTimeoutMs = remainingHandshakeBudgetMs(minMs = 2_000L, maxMs = timeoutMs)
                 val retry = perform(renewedKey, attemptTimeoutMs = renewRetryTimeoutMs)
@@ -1982,6 +2170,9 @@ public class AntigravityKmpRpcClient(
         }
         if (!activeApiKey.isNullOrEmpty()) {
             stateMutex.withLock { currentRelayApiKey = activeApiKey }
+            if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                cacheOriginRelayApiKey(relayOrigin, activeApiKey!!)
+            }
         }
         return CloudRelayJspbCodec.decodeListInstancesResponse(rawBytes, respHeaders)
     }
@@ -3380,10 +3571,34 @@ public class AntigravityKmpRpcClient(
             var code = response.status.value
             var respHeaders = response.flattenHeaders()
 
+            // Retry transient 500/502/503 once for idempotent read-only ProxyCommand calls so brief
+            // edge/backend blips right after login don't surface spurious sync failures.
+            if (code in setOf(500, 502, 503) &&
+                method in IDEMPOTENT_READ_ONLY_PROXY_METHODS &&
+                hasHandshakeBudgetAtLeast(2_500L)
+            ) {
+                if (code == 502 || code == 503) {
+                    resetTransportConnectionPool(
+                        reason = "proxy_http_${code}_retry_$method",
+                        force = true,
+                        includeStreaming = false,
+                    )
+                }
+                if (transportRetryDelayMs > 0L) delay(350L)
+                val retry = postWithKey(activeApiKey, timeoutMs = minOf(effectiveTimeoutMs, 6_000L))
+                response = retry.first
+                rawBytes = retry.second
+                code = response.status.value
+                respHeaders = response.flattenHeaders()
+            }
+
             if (code == 400 || code == 403) {
                 val unwrappedText = unwrapErrorBodyText(rawBytes, respHeaders)
                 val isExplicitKeyError = SapisidHashGenerator.isInvalidApiKeyError(code, unwrappedText)
                 if (isExplicitKeyError && !activeApiKey.isNullOrEmpty()) {
+                    if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                        clearCachedOriginRelayApiKey(relayOrigin, matchingKey = activeApiKey)
+                    }
                     stateMutex.withLock { rejectedRelayApiKeys.add(activeApiKey!!) }
                 }
                 val shouldRotate = activeApiKey.isNullOrEmpty() || isExplicitKeyError
@@ -3393,7 +3608,7 @@ public class AntigravityKmpRpcClient(
                     var rotationAttempts = 0
                     for (candidateKey in candidates) {
                         if (rotationAttempts >= 2) break
-                        if (candidateKey.isBlank() || candidateKey in knownRejected || !triedKeys.add(candidateKey)) continue
+                        if (!isUsableRelayApiKey(candidateKey) || candidateKey in knownRejected || !triedKeys.add(candidateKey)) continue
                         rotationAttempts += 1
                         val retry = postWithKey(candidateKey, timeoutMs = minOf(effectiveTimeoutMs, 4_000L))
                         response = retry.first
@@ -3403,11 +3618,17 @@ public class AntigravityKmpRpcClient(
                         activeApiKey = candidateKey
                         if (code in 200..299) {
                             stateMutex.withLock { currentRelayApiKey = candidateKey }
+                            if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                                cacheOriginRelayApiKey(relayOrigin, candidateKey)
+                            }
                             break
                         }
                         if ((code == 400 || code == 403) &&
                             SapisidHashGenerator.isInvalidApiKeyError(code, unwrapErrorBodyText(rawBytes, respHeaders))
                         ) {
+                            if (enableSharedOriginApiKeyCache && !isLoopbackRelayOrigin) {
+                                clearCachedOriginRelayApiKey(relayOrigin, matchingKey = candidateKey)
+                            }
                             stateMutex.withLock { rejectedRelayApiKeys.add(candidateKey) }
                         }
                         if (code != 400 && code != 403) {
@@ -3417,8 +3638,13 @@ public class AntigravityKmpRpcClient(
                 }
             }
 
-            if ((code == 401 || code == 403) &&
-                attemptSilentSessionRenewal(reason = "http-$code-ProxyCommand/$method")
+            val isProxyKeyRecoveryNeeded = (code == 400 || code == 403) &&
+                (activeApiKey.isNullOrEmpty() || SapisidHashGenerator.isInvalidApiKeyError(code, unwrapErrorBodyText(rawBytes, respHeaders)))
+            if ((code == 401 || code == 403 || isProxyKeyRecoveryNeeded) &&
+                attemptSilentSessionRenewal(
+                    reason = if (isProxyKeyRecoveryNeeded) "http-$code-apiKey-ProxyCommand/$method" else "http-$code-ProxyCommand/$method",
+                    allowDuringFreshHandshake = isProxyKeyRecoveryNeeded,
+                )
             ) {
                 val renewedKey = stateMutex.withLock { currentRelayApiKey } ?: activeApiKey
                 val retry = postWithKey(renewedKey)

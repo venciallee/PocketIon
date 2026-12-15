@@ -151,6 +151,20 @@ public object SapisidHashGenerator {
     private fun isGoogleApiKeyChar(ch: Char): Boolean =
         ch in '0'..'9' || ch in 'A'..'Z' || ch in 'a'..'z' || ch == '_' || ch == '-'
 
+    /**
+     * Validates Google public browser API keys (`AIza[0-9A-Za-z_-]{31,41}`, standard 39 chars).
+     * Used on non-loopback origins so XSRF tokens (e.g. `SNlM0e`) or arbitrary config strings can
+     * never be transmitted as `X-Goog-Api-Key` (which triggers HTTP 400 `API_KEY_INVALID`).
+     */
+    public fun isPlausibleGoogleApiKey(rawKey: String?): Boolean {
+        val trimmed = rawKey?.trim() ?: return false
+        if (trimmed.length !in 35..45 || !trimmed.startsWith("AIza")) return false
+        for (i in 4 until trimmed.length) {
+            if (!isGoogleApiKeyChar(trimmed[i])) return false
+        }
+        return true
+    }
+
     private fun isMetaOrHeaderKeyChar(ch: Char): Boolean =
         isGoogleApiKeyChar(ch) || ch == '.'
 
@@ -433,17 +447,6 @@ public object SapisidHashGenerator {
             excludedNonRelayKeys = excludedNonRelayKeys,
             out = ordered,
         )
-        extractAssignedQuotedValues(
-            sourceText = sourceText,
-            keyToken = "SNlM0e",
-            requireQuotedKey = true,
-            minLen = 16,
-            maxLen = 128,
-            charValidator = { ch -> !ch.isWhitespace() && ch != '"' && ch != '\'' },
-            filterThirdParty = true,
-            excludedNonRelayKeys = excludedNonRelayKeys,
-            out = ordered,
-        )
         return ordered.toList()
     }
 
@@ -538,8 +541,12 @@ public object SapisidHashGenerator {
                 val rel = extractHtmlAttribute(tag, "rel")?.trim().orEmpty()
                 if (rel.equals("modulepreload", ignoreCase = true) || rel.equals("preload", ignoreCase = true)) {
                     val href = extractHtmlAttribute(tag, "href")?.trim().orEmpty()
+                    val asAttr = extractHtmlAttribute(tag, "as")?.trim().orEmpty()
                     val pathWithoutQuery = href.substringBefore('?').substringBefore('#').lowercase()
-                    if (pathWithoutQuery.endsWith(".js") || pathWithoutQuery.endsWith(".mjs")) {
+                    if (pathWithoutQuery.endsWith(".js") ||
+                        pathWithoutQuery.endsWith(".mjs") ||
+                        asAttr.equals("script", ignoreCase = true)
+                    ) {
                         considerRawUrl(href)
                     }
                 }

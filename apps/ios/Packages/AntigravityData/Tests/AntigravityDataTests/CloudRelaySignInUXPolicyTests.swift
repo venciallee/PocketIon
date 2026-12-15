@@ -285,5 +285,25 @@ final class CloudRelaySignInUXPolicyTests: XCTestCase {
                 errorText: "   "
             )
         )
+
+        // Direct retry failures caused by 400/403 API key errors or session expiry must auto-present Sign-In
+        XCTAssertTrue(
+            CloudRelaySignInUXPolicy.shouldAutoPresentSignInAfterDirectRetryFailure(
+                statusText: "Cloud Relay Handshake Failed",
+                errorText: #"Cloud Relay error (400): [3,"API key not valid. Please pass a valid API key.",[["type.googleapis.com/google.rpc.ErrorInfo",["API_KEY_INVALID","googleapis.com",[["service","cloudcode-pa.googleapis.com"]]]]]]"#
+            )
+        )
+        XCTAssertTrue(
+            CloudRelaySignInUXPolicy.shouldAutoPresentSignInAfterDirectRetryFailure(
+                statusText: "Google Sign-In Expired",
+                errorText: "Google session unauthorized"
+            )
+        )
+        XCTAssertFalse(
+            CloudRelaySignInUXPolicy.shouldAutoPresentSignInAfterDirectRetryFailure(
+                statusText: "Cloud Relay Handshake Failed",
+                errorText: "Cloud Relay error (504): Cloud Relay handshake timed out after 28s."
+            )
+        )
     }
 }

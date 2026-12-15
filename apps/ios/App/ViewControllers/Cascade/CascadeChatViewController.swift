@@ -1209,6 +1209,9 @@ public struct CascadeChatViewController: View {
                                         if store.isAutoScrollPinnedToBottom != isPinned {
                                             store.isAutoScrollPinnedToBottom = isPinned
                                         }
+                                        if scrollOverlayState.isPinnedToBottom != isPinned {
+                                            scrollOverlayState.isPinnedToBottom = isPinned
+                                        }
                                     },
                                     onTriggerLoadOlder: { anchorId in
                                         if hasSettledInitialScroll
@@ -1301,6 +1304,9 @@ public struct CascadeChatViewController: View {
                                     scrollBookkeeping.isAutoScrollPinnedSnapshot = isPinned
                                     if store.isAutoScrollPinnedToBottom != isPinned {
                                         store.isAutoScrollPinnedToBottom = isPinned
+                                    }
+                                    if scrollOverlayState.isPinnedToBottom != isPinned {
+                                        scrollOverlayState.isPinnedToBottom = isPinned
                                     }
                                 }
                             }
@@ -1491,10 +1497,8 @@ public struct CascadeChatViewController: View {
                 .modifier(
                     CascadeScrollToBottomOverlayHost(
                         overlayState: scrollOverlayState,
-                        isEligible: (isStaticESDDFixtureView
-                            || hasSettledInitialScroll
-                            || !store.isAutoScrollPinnedToBottom)
-                            && (isStaticESDDFixtureView || !allDisplayItems.isEmpty),
+                        isBaseEligible: isStaticESDDFixtureView || hasSettledInitialScroll,
+                        hasItems: isStaticESDDFixtureView || !allDisplayItems.isEmpty,
                         accessibilityLabel: lang.t("Scroll to bottom", "滚动到底部"),
                         isAnimated: shouldAnimateLive
                     ) {
@@ -3358,22 +3362,25 @@ private final class ChatDraftUIState {
     }
 }
 
-/// Isolated occlusion state so toggling the floating scroll-to-bottom button while scrolling
-/// up and down never invalidates `CascadeChatViewController.body` or `ChatTimelineCollectionView`.
+/// Isolated occlusion & pin state so toggling the floating scroll-to-bottom button while
+/// scrolling up and down never invalidates `CascadeChatViewController.body` or `ChatTimelineCollectionView`.
 @MainActor
 @Observable
 private final class ChatScrollOverlayState {
     var isContentOccludedBelowComposer: Bool = false
+    var isPinnedToBottom: Bool = true
 }
 
 private struct CascadeScrollToBottomOverlayHost: ViewModifier {
     let overlayState: ChatScrollOverlayState
-    let isEligible: Bool
+    let isBaseEligible: Bool
+    let hasItems: Bool
     let accessibilityLabel: String
     let isAnimated: Bool
     let action: () -> Void
 
     func body(content: Content) -> some View {
+        let isEligible = (isBaseEligible || !overlayState.isPinnedToBottom) && hasItems
         content.antigravityScrollToBottomOverlay(
             isVisible: isEligible && overlayState.isContentOccludedBelowComposer,
             accessibilityLabel: accessibilityLabel,
@@ -3992,6 +3999,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     enum CellReuseKind {
         case userPrompt
         case assistantMarkdown
+        case assistantRichEmbed
         case evidenceGroupHeader
         case evidenceStepRow
         case interactiveOrSpecial
@@ -4016,6 +4024,10 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             case .userInput:
                 return .userPrompt
             case .plannerResponse, .notifyUser:
+                if let text = step.plannerResponse?.response,
+                   (text.contains("<agent-embed") || text.contains("```mermaid") || text.contains("~~~mermaid")) {
+                    return .assistantRichEmbed
+                }
                 return .assistantMarkdown
             default:
                 return .interactiveOrSpecial
@@ -4120,6 +4132,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         }
         let userPromptRegistration = makeRegistration()
         let assistantMarkdownRegistration = makeRegistration()
+        let assistantRichEmbedRegistration = makeRegistration()
         let evidenceHeaderRegistration = makeRegistration()
         let evidenceStepRegistration = makeRegistration()
         let interactiveSpecialRegistration = makeRegistration()
@@ -4133,6 +4146,8 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 registration = userPromptRegistration
             case .assistantMarkdown:
                 registration = assistantMarkdownRegistration
+            case .assistantRichEmbed:
+                registration = assistantRichEmbedRegistration
             case .evidenceGroupHeader:
                 registration = evidenceHeaderRegistration
             case .evidenceStepRow:

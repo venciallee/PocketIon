@@ -7819,7 +7819,13 @@ public class AntigravityCoreCoordinator(
                 }
                 if (!isActive) return@launch
                 val conn = connectionStore.state.value
-                if (conn.isConnecting || conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable) return@launch
+                if (conn.isConnecting ||
+                    conn.isNetworkingSuspended ||
+                    !conn.isDeviceNetworkReachable ||
+                    (conn.requiresCloudSignIn && (conn.activeHost == null || conn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
+                ) {
+                    return@launch
+                }
                 reconnectNow()
             } catch (e: CancellationException) {
                 throw e
@@ -7970,7 +7976,11 @@ public class AntigravityCoreCoordinator(
         if (isVerificationMode || !enableForegroundHeartbeatLoop) return
         if (connectivityHeartbeatJob?.isActive == true) return
         val initialConn = connectionStore.state.value
-        if (initialConn.isNetworkingSuspended || !initialConn.isDeviceNetworkReachable || !initialConn.hasPairedBackend) {
+        if (initialConn.isNetworkingSuspended ||
+            !initialConn.isDeviceNetworkReachable ||
+            !initialConn.hasPairedBackend ||
+            (initialConn.requiresCloudSignIn && (initialConn.activeHost == null || initialConn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
+        ) {
             return
         }
 
@@ -8040,7 +8050,11 @@ public class AntigravityCoreCoordinator(
                         if (!isActive) break
 
                         val liveConn = connectionStore.state.value
-                        if (liveConn.isNetworkingSuspended || !liveConn.isDeviceNetworkReachable || !liveConn.hasPairedBackend) {
+                        if (liveConn.isNetworkingSuspended ||
+                            !liveConn.isDeviceNetworkReachable ||
+                            !liveConn.hasPairedBackend ||
+                            (liveConn.requiresCloudSignIn && (liveConn.activeHost == null || liveConn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
+                        ) {
                             break
                         }
                         if (!liveConn.isConnected || liveConn.activeHost?.isOnline != true) {
@@ -8153,6 +8167,9 @@ public class AntigravityCoreCoordinator(
                             }
                         }
                     } else {
+                        if (activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY && conn.requiresCloudSignIn) {
+                            break
+                        }
                         val hasActiveCloudTasks = conn.isCloudOnline && !conn.requiresCloudSignIn && hasActiveLiveTasks()
                         val attempt = connectionStore.currentReconnectAttempt()
                         val baseDelaySec = ConnectionPowerPolicy.offlineBackoffDelaySeconds(
@@ -8176,7 +8193,11 @@ public class AntigravityCoreCoordinator(
                         if (!isActive) break
 
                         val liveConn = connectionStore.state.value
-                        if (liveConn.isNetworkingSuspended || !liveConn.isDeviceNetworkReachable || !liveConn.hasPairedBackend) {
+                        if (liveConn.isNetworkingSuspended ||
+                            !liveConn.isDeviceNetworkReachable ||
+                            !liveConn.hasPairedBackend ||
+                            (liveConn.requiresCloudSignIn && (liveConn.activeHost == null || liveConn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
+                        ) {
                             break
                         }
                         if (liveConn.isConnected && liveConn.activeHost?.isOnline == true) {

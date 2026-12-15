@@ -698,6 +698,10 @@ extension AntigravitySessionStore {
                         let elapsedSinceActivity = Date().timeIntervalSince(referenceActivity)
                         return max(2.0, heartbeatInterval - elapsedSinceActivity)
                     } else {
+                        if self.isAnyCloudSignInSheetPresented
+                            || (self.activeHost.channel == .cloudRelay && self.isCloudReauthRequired) {
+                            return nil
+                        }
                         let attempt = self.reconnectAttemptCount
                         let baseDelay = ConnectionPowerPolicy.offlineBackoffDelay(
                             attempt: attempt,
@@ -1530,7 +1534,13 @@ extension AntigravitySessionStore {
     }
 
     internal func performOfflineRecoveryProbe() async -> Bool {
-        guard !isNetworkingSuspended, isDeviceNetworkReachable, (kmpEngine != nil || rpcClient != nil) else { return false }
+        guard !isNetworkingSuspended,
+              isDeviceNetworkReachable,
+              !isAnyCloudSignInSheetPresented,
+              !(activeHost.channel == .cloudRelay && isCloudReauthRequired),
+              (kmpEngine != nil || rpcClient != nil) else {
+            return false
+        }
         let generation = hostSwitchGeneration
         let isRelay = (activeHost.channel == .cloudRelay)
         let probeTimeout: TimeInterval = isRelay ? 10.0 : 3.0
@@ -3208,7 +3218,7 @@ extension AntigravitySessionStore {
                             self.markBackendOffline(error: error)
                             self.connectionStatusText = "Google Sign-In Expired"
                             self.connectionErrorText = "Google session unauthorized: please sign in again. (\(reason))"
-                            if !self.isVerificationMode && self.hasPairedBackend {
+                            if !self.isVerificationMode && self.hasPairedBackend && !self.isAnyCloudSignInSheetPresented {
                                 self.isPresentingCloudReauthSheet = true
                             }
                         } else if !summaryIsCloud && Self.isLocalHostOfflineSyncError(error) {

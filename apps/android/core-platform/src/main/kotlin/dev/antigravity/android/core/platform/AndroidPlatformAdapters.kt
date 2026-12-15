@@ -56,6 +56,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 private val PlatformJson: Json = Json {
     ignoreUnknownKeys = true
@@ -1048,13 +1050,30 @@ class AndroidHeadlessCookieRenewer(
     suspend fun renewSession(
         originUrl: String,
         reason: String,
-    ): SilentCookieRenewalResult = renewalMutex.withLock {
+    ): SilentCookieRenewalResult {
+        if (isInteractiveSignInActive()) {
+            runCatching {
+                Log.d(TAG, "Skipping headless WebView renewal reason=$reason (interactive sign-in active)")
+            }
+            return SilentCookieRenewalResult(
+                requiresInteractiveSignIn = true,
+                failureReason = "interactive-signin-active",
+            )
+        }
+        return renewalMutex.withLock {
+        if (isInteractiveSignInActive()) {
+            return@withLock SilentCookieRenewalResult(
+                requiresInteractiveSignIn = true,
+                failureReason = "interactive-signin-active",
+            )
+        }
         val normalizedOrigin = SapisidHashGenerator.normalizeOrigin(originUrl)
         val startUrl = "${normalizedOrigin.trimEnd('/')}/"
         val targetHost = runCatching { Uri.parse(startUrl).host }.getOrNull()
             ?.takeIf { it.isNotBlank() }
             ?: "antigravity.google.com"
         val resultDeferred = CompletableDeferred<SilentCookieRenewalResult>()
+        activeRenewalDeferred.set(resultDeferred)
         val mainHandler = Handler(Looper.getMainLooper())
         var webView: WebView? = null
         var postLoadRunnable: Runnable? = null
@@ -1100,10 +1119,12 @@ class AndroidHeadlessCookieRenewer(
                     val freshCookie = CloudRelayCookieBridge.extractSessionCookieHeaderForHost(host)
                     if (!freshCookie.isNullOrBlank()) {
                         val parsed = RemoteHostInstance.parseRemoteControlTarget(latestUrl)
+                        val isLoopback = SapisidHashGenerator.isLoopbackOrigin(latestUrl)
+                        val emittedKey = explicitKey ?: verifiedApiKey ?: if (isLoopback) fallbackApiKey else null
                         completeOnce(
                             SilentCookieRenewalResult(
                                 cookieHeader = freshCookie,
-                                relayApiKey = explicitKey ?: verifiedApiKey ?: fallbackApiKey,
+                                relayApiKey = emittedKey,
                                 authUser = capturedAuthUser ?: parsed?.authUser,
                                 requiresInteractiveSignIn = false,
                             ),
@@ -1182,7 +1203,14 @@ class AndroidHeadlessCookieRenewer(
                                         val unquoted = raw?.trim()?.trim('"')?.takeIf {
                                             it.isNotEmpty() && !it.equals("null", ignoreCase = true)
                                         }
-                                        val domKey = unquoted?.let { SapisidHashGenerator.extractWebApiKey(it) ?: it }
+                                        val isLoopback = SapisidHashGenerator.isLoopbackOrigin(latestUrl)
+                                        val isHighConfidence = unquoted?.startsWith("hi:") == true
+                                        val payload = unquoted?.removePrefix("hi:")?.removePrefix("lo:")?.trim()
+                                        val domKey = if (payload != null && payload.isNotEmpty() && (isHighConfidence || isLoopback)) {
+                                            SapisidHashGenerator.extractWebApiKey(payload) ?: payload
+                                        } else {
+                                            null
+                                        }
                                         extractFreshCookiesAndComplete(explicitKey = verifiedApiKey ?: domKey)
                                     }
                                 }.onFailure {
@@ -1271,6 +1299,7 @@ class AndroidHeadlessCookieRenewer(
                 failureReason = "webview-unavailable:${t::class.simpleName}",
             )
         } finally {
+            activeRenewalDeferred.compareAndSet(resultDeferred, null)
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 cancelPendingRunnables()
                 webView?.let { wv ->
@@ -1283,11 +1312,30 @@ class AndroidHeadlessCookieRenewer(
                 runCatching { CookieManager.getInstance().flush() }
             }
         }
+        }
     }
 
     companion object {
         private const val TAG = "CloudRelayHeadlessRenew"
         private const val JS_BRIDGE_NAME = "AntigravityHeadlessBridge"
+        private val interactiveSignInCount = AtomicInteger(0)
+        private val activeRenewalDeferred = AtomicReference<CompletableDeferred<SilentCookieRenewalResult>?>(null)
+
+        fun beginInteractiveSignIn() {
+            interactiveSignInCount.incrementAndGet()
+            activeRenewalDeferred.get()?.complete(
+                SilentCookieRenewalResult(
+                    requiresInteractiveSignIn = true,
+                    failureReason = "interactive-signin-active",
+                ),
+            )
+        }
+
+        fun endInteractiveSignIn() {
+            interactiveSignInCount.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        }
+
+        fun isInteractiveSignInActive(): Boolean = interactiveSignInCount.get() > 0
 
         fun isInteractiveGoogleSignInUrl(rawUrl: String): Boolean {
             val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
@@ -1442,14 +1490,14 @@ class AndroidHeadlessCookieRenewer(
             (function() {
               try {
                 var meta = document.querySelector('meta[name="antigravity-relay-api-key"]');
-                if (meta && meta.getAttribute('content')) { return meta.getAttribute('content'); }
+                if (meta && meta.getAttribute('content')) { return 'hi:' + meta.getAttribute('content'); }
                 var cfgPat = new RegExp("ConfigService\\.API_KEY\\s*=\\s*[\"'](AI" + "za[0-9A-Za-z_-]{35})[\"']", "i");
                 var scripts = document.scripts || [];
                 for (var s = 0; s < scripts.length && s < 24; s++) {
                   var txt = scripts[s] && scripts[s].textContent ? scripts[s].textContent : '';
                   if (txt.length > 0 && txt.length < 250000) {
                     var cm = txt.match(cfgPat);
-                    if (cm && cm[1]) { return cm[1]; }
+                    if (cm && cm[1]) { return 'hi:' + cm[1]; }
                   }
                 }
                 var keyPattern = new RegExp("^AI" + "za[0-9A-Za-z_-]{35}$");
@@ -1458,7 +1506,7 @@ class AndroidHeadlessCookieRenewer(
                   var priority = ['WIu0Nc', 'QrtxK', 'P10xbc', 'apiKey', 'api_key', 'webApiKey'];
                   for (var i = 0; i < priority.length; i++) {
                     var v = wiz[priority[i]];
-                    if (typeof v === 'string' && keyPattern.test(v.trim())) { return v.trim(); }
+                    if (typeof v === 'string' && keyPattern.test(v.trim())) { return 'lo:' + v.trim(); }
                   }
                 }
               } catch (_) {}

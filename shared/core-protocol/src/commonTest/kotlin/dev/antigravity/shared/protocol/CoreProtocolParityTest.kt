@@ -146,7 +146,16 @@ class CoreProtocolParityTest {
             timestampSeconds = 1_700_000_000L,
         )
         assertEquals("runtime-relay-key", keyedHeaders["X-Goog-Api-Key"])
-        assertEquals("mock-wiz-key-123456", SapisidHashGenerator.extractWebApiKey("""{"SNlM0e":"mock-wiz-key-123456"}"""))
+        // Google Boq `SNlM0e` is an XSRF anti-CSRF token, NOT an API key — never emit it as X-Goog-Api-Key.
+        assertEquals(null, SapisidHashGenerator.extractWebApiKey("""{"SNlM0e":"AM1234567890abcdef:1740000000000"}"""))
+        assertTrue(SapisidHashGenerator.isPlausibleGoogleApiKey("AI" + "zaSyVALIDKEY0000000000000000000000000"))
+        assertTrue(!SapisidHashGenerator.isPlausibleGoogleApiKey("AM1234567890abcdef:1740000000000"))
+        assertTrue(
+            SapisidHashGenerator.extractBootstrapScriptUrls(
+                html = """<html><head><link rel="preload" href="https://www.gstatic.com/_/mss/boq-jetski/_/js/k=test/m=SIH86" as="script"></head></html>""",
+                baseUrl = "https://antigravity.google.com/",
+            ).contains("https://www.gstatic.com/_/mss/boq-jetski/_/js/k=test/m=SIH86"),
+        )
         assertTrue(SapisidHashGenerator.isInvalidApiKeyError(400, "API_KEY_INVALID: API key not valid"))
         assertTrue(!SapisidHashGenerator.isInvalidApiKeyError(401, "UNAUTHENTICATED: session expired"))
 

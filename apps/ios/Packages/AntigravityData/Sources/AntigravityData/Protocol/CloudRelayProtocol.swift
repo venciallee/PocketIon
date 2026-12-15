@@ -253,6 +253,21 @@ public enum SAPISIDHashGenerator: Sendable {
             || byte == 45                 // -
     }
 
+    /// Validates Google public browser API keys (`AIza[0-9A-Za-z_-]{31,41}`, standard 39 chars).
+    /// Prevents non-key tokens (such as Google Boq `SNlM0e` XSRF tokens) from being sent in `X-Goog-Api-Key`.
+    public static func isPlausibleGoogleApiKey(_ rawKey: String?) -> Bool {
+        guard let trimmed = rawKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+              trimmed.hasPrefix("AIza") else {
+            return false
+        }
+        let bytes = Array(trimmed.utf8)
+        guard bytes.count >= 35, bytes.count <= 45 else { return false }
+        for idx in 4..<bytes.count where !isGoogleApiKeyByte(bytes[idx]) {
+            return false
+        }
+        return true
+    }
+
     @inline(__always)
     private static func isMetaOrHeaderKeyByte(_ byte: UInt8) -> Bool {
         isGoogleApiKeyByte(byte) || byte == 46 // .
@@ -682,10 +697,13 @@ public enum SAPISIDHashGenerator: Sendable {
                    let href = extractHTMLAttribute(from: tagSlice, attrName: "href")?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
                    !href.isEmpty {
+                    let asAttr = extractHTMLAttribute(from: tagSlice, attrName: "as")?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .lowercased()
                     let pathPart = href.split(separator: "?", maxSplits: 1).first
                         .map { String($0).split(separator: "#", maxSplits: 1).first.map(String.init) ?? "" }?
                         .lowercased() ?? ""
-                    if pathPart.hasSuffix(".js") || pathPart.hasSuffix(".mjs") {
+                    if pathPart.hasSuffix(".js") || pathPart.hasSuffix(".mjs") || asAttr == "script" {
                         considerRawURL(href)
                     }
                 }
