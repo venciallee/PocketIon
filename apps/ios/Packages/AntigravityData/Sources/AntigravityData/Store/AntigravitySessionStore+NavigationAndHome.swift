@@ -1216,7 +1216,8 @@ extension AntigravitySessionStore {
                 probe = try await client.probeHostReachability(
                     timeoutInterval: 10.0,
                     allowCrossHostFallback: allowCrossHostFallback,
-                    verifyEndToEnd: verifyEndToEnd
+                    verifyEndToEnd: verifyEndToEnd,
+                    preserveLiveCacheOnOffline: shouldDeferSoftOffline
                 )
             } else {
                 return
