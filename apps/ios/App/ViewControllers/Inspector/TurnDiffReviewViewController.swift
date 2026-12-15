@@ -1,18 +1,22 @@
 import SwiftUI
 import AntigravityData
+#if canImport(UIKit)
+import UIKit
+#endif
 
-/// State `UE12_TURN_DIFF_REVIEW`: Minimalist Changed Files & Unified Diff view aligned with
-/// Antigravity Web/Browser ("Make Things Simple and Safe").
+/// State `UE12_TURN_DIFF_REVIEW`: Native v2 Conversation Changes & Unified Diff Review
+/// (Boards `107_iOS_Diff_本次会话改动`, `109_iOS_Diff_加载_失败_空`, `110_iOS_Diff_撤销文件`, `157_动效_展开_折叠`).
 ///
-/// Surfaces only real-protocol capabilities:
-/// - Compact top bar (`Changed files` + conversation title + `N files +A -D` pill that opens the
-///   Go-to-file list when there is more than one file).
-/// - Every changed file in one continuous scroll, each under a sticky file header with `↗` (open the
-///   single-file sheet) and, live-only, `⋯` -> `Revert file` with confirmation when the active host
-///   supports `.turnDiff`.
-/// - Unified syntax-highlighted code diff with word-level emphasis.
-/// - On-demand inline line comment composer (collapsed by default; tap any line to ask the agent
-///   directly via `SendUserCascadeMessage`).
+/// Surfaces strictly real-protocol capabilities ("Make Things Simple and Safe"):
+/// - Floating glass top bar (`44pt` Back circle + centered `Conversation changes` + `40pt` `Go to file` glass pill)
+/// - Summary strip (`N files · +A −D · since your first message`) + `4pt` proportional emerald/coral diff ratio bar
+/// - Collapsible solid `r=18pt` file cards (first file expanded by default, others collapsed; Board 157 springs)
+///   with MIT Material Icon Theme file capsules (`34×28pt`), stable `⋯` menu (`Open file`, `Copy path`, and
+///   live `.gitVcs`-only `Revert file`), and `#0B0C0E`/`#F6F7F9` unified diff wells with `2pt` leading stripes
+/// - In-place `"N unchanged lines"` expansion when full file text can be fetched via `resolveEmbedResource`
+/// - Board 110 floating Liquid Glass confirmation dialog wired to verified `store.discardDiffFile(at:)`
+///   (`LanguageServerService/GitDiscard` / Companion Bridge `GitDiscardFile`, gated on `.gitVcs`, hidden on Cloud Direct)
+/// - On-demand tap-any-line inline comment composer sending directly to agent via `SendUserCascadeMessage`.
 public struct TurnDiffReviewViewController: View {
     private enum DiffRowKind {
         case context
@@ -24,7 +28,6 @@ public struct TurnDiffReviewViewController: View {
         let id: String
         let lineNumber: Int?
         let lineNumLabel: String
-        let prefixSymbol: String
         let text: String
         let emphasizedSpan: String?
         let kind: DiffRowKind
@@ -39,7 +42,7 @@ public struct TurnDiffReviewViewController: View {
         let rows: [DiffCodeRowSpec]
     }
 
-    /// One changed file in the continuous list, from the verification fixture or the live host.
+    /// One changed file in the list, from the verification fixture or the live host.
     private struct DiffFileItem: Identifiable {
         enum Content {
             case fixture(DiffFilePageSpec)
@@ -47,7 +50,7 @@ public struct TurnDiffReviewViewController: View {
         }
 
         let id: String
-        /// Path as the host reports it; used to open the single-file sheet and to revert.
+        /// Path as the host reports it; used to open the single-file sheet and to discard changes.
         let sourcePath: String
         let displayPath: String
         let additions: Int
@@ -62,7 +65,7 @@ public struct TurnDiffReviewViewController: View {
         /// Parent directory with a trailing `/`, or empty for a top-level file.
         var directory: String {
             let dir = (displayPath as NSString).deletingLastPathComponent
-            return dir.isEmpty ? "" : dir + "/"
+            return dir.isEmpty || dir == "." ? "" : (dir.hasSuffix("/") ? dir : dir + "/")
         }
     }
 
@@ -90,13 +93,16 @@ public struct TurnDiffReviewViewController: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
 
+    @State private var expandedFileIds: Set<String> = []
+    @State private var hasSeededInitialExpansion: Bool = false
+    @State private var expandedGapKeys: Set<String> = []
+    @State private var loadingGapKeys: Set<String> = []
+    @State private var fullFileLinesByPath: [String: [String]] = [:]
     @State private var selectedLine: LineSelection? = nil
     @State private var commentDraft: String = ""
     @State private var revertTarget: DiffFileItem? = nil
     @State private var presentedSheet: ReviewSheet? = nil
-    /// File whose header the list scrolls to next (Go-to-file, or a file another screen asked for).
     @State private var scrollTargetFileId: String? = nil
-    /// File another screen asked for, kept until it shows up in the list.
     @State private var requestedFilePath: String? = nil
     /// `false` until the first load pass ends, so the first frame shows a skeleton, not "No changed files".
     @State private var hasFinishedInitialLoad: Bool = false
@@ -106,27 +112,27 @@ public struct TurnDiffReviewViewController: View {
 
     private let verificationFiles: [DiffFilePageSpec] = [
         DiffFilePageSpec(
-            id: "middleware/ratelimit.go",
-            filePath: "middleware/ratelimit.go",
+            id: "internal/middleware/ratelimit.go",
+            filePath: "internal/middleware/ratelimit.go",
             additions: 96,
             deletions: 4,
             hunkHeader: "@@ -18,9 +18,27 @@ Allow",
             rows: [
-                DiffCodeRowSpec(id: "18", lineNumber: 18, lineNumLabel: "18", prefixSymbol: " ", text: "type bucket struct {", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "19", lineNumber: 19, lineNumLabel: "19", prefixSymbol: " ", text: "    tokens float64", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "20", lineNumber: 20, lineNumLabel: "20", prefixSymbol: " ", text: "    last   time.Time", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "21", lineNumber: 21, lineNumLabel: "21", prefixSymbol: "+", text: "    mu     sync.Mutex", emphasizedSpan: "sync.Mutex", kind: .addition),
-                DiffCodeRowSpec(id: "22", lineNumber: 22, lineNumLabel: "22", prefixSymbol: " ", text: "}", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "23", lineNumber: 23, lineNumLabel: "23", prefixSymbol: " ", text: "", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "24-del", lineNumber: 24, lineNumLabel: "24", prefixSymbol: "-", text: "const ttl = 5 * time.Minute", emphasizedSpan: "5 * time.Minute", kind: .deletion),
-                DiffCodeRowSpec(id: "24-add", lineNumber: 24, lineNumLabel: "24", prefixSymbol: "+", text: "const ttl = cfg.BucketTTL", emphasizedSpan: "cfg.BucketTTL", kind: .addition),
-                DiffCodeRowSpec(id: "25", lineNumber: 25, lineNumLabel: "25", prefixSymbol: " ", text: "", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "26", lineNumber: 26, lineNumLabel: "26", prefixSymbol: " ", text: "func (l *Limiter) Allow(tenant string) bool {", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "27", lineNumber: 27, lineNumLabel: "27", prefixSymbol: "+", text: "    b := l.bucketFor(tenant)", emphasizedSpan: nil, kind: .addition),
-                DiffCodeRowSpec(id: "28", lineNumber: 28, lineNumLabel: "28", prefixSymbol: "+", text: "    b.mu.Lock(); defer b.mu.Unlock()", emphasizedSpan: nil, kind: .addition),
-                DiffCodeRowSpec(id: "29", lineNumber: 29, lineNumLabel: "29", prefixSymbol: "+", text: "    now := time.Now()", emphasizedSpan: nil, kind: .addition),
-                DiffCodeRowSpec(id: "30", lineNumber: 30, lineNumLabel: "30", prefixSymbol: "+", text: "    elapsed := now.Sub(b.last).Seconds()", emphasizedSpan: nil, kind: .addition),
-                DiffCodeRowSpec(id: "31", lineNumber: 31, lineNumLabel: "31", prefixSymbol: "+", text: "    b.tokens = min(l.burst, b.tokens+elapsed*l.rate)", emphasizedSpan: nil, kind: .addition)
+                DiffCodeRowSpec(id: "18", lineNumber: 18, lineNumLabel: "18", text: "type bucket struct {", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "19", lineNumber: 19, lineNumLabel: "19", text: "    tokens float64", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "20", lineNumber: 20, lineNumLabel: "20", text: "    last   time.Time", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "21", lineNumber: 21, lineNumLabel: "21", text: "    mu     sync.Mutex", emphasizedSpan: "sync.Mutex", kind: .addition),
+                DiffCodeRowSpec(id: "22", lineNumber: 22, lineNumLabel: "22", text: "}", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "23", lineNumber: 23, lineNumLabel: "23", text: "", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "24-del", lineNumber: 24, lineNumLabel: "24", text: "const ttl = 5 * time.Minute", emphasizedSpan: "5 * time.Minute", kind: .deletion),
+                DiffCodeRowSpec(id: "24-add", lineNumber: 24, lineNumLabel: "24", text: "const ttl = cfg.BucketTTL", emphasizedSpan: "cfg.BucketTTL", kind: .addition),
+                DiffCodeRowSpec(id: "25", lineNumber: 25, lineNumLabel: "25", text: "", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "26", lineNumber: 26, lineNumLabel: "26", text: "func (l *Limiter) Allow(tenant string) bool {", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "27", lineNumber: 27, lineNumLabel: "27", text: "    b := l.bucketFor(tenant)", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "28", lineNumber: 28, lineNumLabel: "28", text: "    b.mu.Lock(); defer b.mu.Unlock()", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "29", lineNumber: 29, lineNumLabel: "29", text: "    now := time.Now()", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "30", lineNumber: 30, lineNumLabel: "30", text: "    elapsed := now.Sub(b.last).Seconds()", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "31", lineNumber: 31, lineNumLabel: "31", text: "    b.tokens = min(l.burst, b.tokens+elapsed*l.rate)", emphasizedSpan: nil, kind: .addition)
             ]
         ),
         DiffFilePageSpec(
@@ -136,24 +142,24 @@ public struct TurnDiffReviewViewController: View {
             deletions: 6,
             hunkHeader: "@@ -42,8 +42,20 @@ RegisterTransferRoutes",
             rows: [
-                DiffCodeRowSpec(id: "43", lineNumber: 43, lineNumLabel: "43", prefixSymbol: " ", text: "func RegisterTransferRoutes(r Router, lim *Limiter) {", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "44", lineNumber: 44, lineNumLabel: "44", prefixSymbol: "-", text: "    r.Post(\"/transfers\", handleTransfer)", emphasizedSpan: nil, kind: .deletion),
-                DiffCodeRowSpec(id: "45", lineNumber: 45, lineNumLabel: "45", prefixSymbol: "+", text: "    r.Use(middleware.RateLimit(lim))", emphasizedSpan: "middleware.RateLimit(lim)", kind: .addition),
-                DiffCodeRowSpec(id: "46", lineNumber: 46, lineNumLabel: "46", prefixSymbol: "+", text: "    r.Post(\"/transfers\", handleTransfer)", emphasizedSpan: nil, kind: .addition),
-                DiffCodeRowSpec(id: "47", lineNumber: 47, lineNumLabel: "47", prefixSymbol: " ", text: "}", emphasizedSpan: nil, kind: .context)
+                DiffCodeRowSpec(id: "43", lineNumber: 43, lineNumLabel: "43", text: "func RegisterTransferRoutes(r Router, lim *Limiter) {", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "44", lineNumber: 44, lineNumLabel: "44", text: "    r.Post(\"/transfers\", handleTransfer)", emphasizedSpan: nil, kind: .deletion),
+                DiffCodeRowSpec(id: "45", lineNumber: 45, lineNumLabel: "45", text: "    r.Use(middleware.RateLimit(lim))", emphasizedSpan: "middleware.RateLimit(lim)", kind: .addition),
+                DiffCodeRowSpec(id: "46", lineNumber: 46, lineNumLabel: "46", text: "    r.Post(\"/transfers\", handleTransfer)", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "47", lineNumber: 47, lineNumLabel: "47", text: "}", emphasizedSpan: nil, kind: .context)
             ]
         ),
         DiffFilePageSpec(
-            id: "middleware/ratelimit_test.go",
-            filePath: "middleware/ratelimit_test.go",
+            id: "internal/middleware/ratelimit_test.go",
+            filePath: "internal/middleware/ratelimit_test.go",
             additions: 10,
             deletions: 2,
             hunkHeader: "@@ -1,6 +1,14 @@ TestLimiterAllow",
             rows: [
-                DiffCodeRowSpec(id: "10", lineNumber: 10, lineNumLabel: "10", prefixSymbol: " ", text: "func TestLimiterAllow(t *testing.T) {", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "11", lineNumber: 11, lineNumLabel: "11", prefixSymbol: "+", text: "    lim := NewLimiter(10, 2)", emphasizedSpan: nil, kind: .addition),
-                DiffCodeRowSpec(id: "12", lineNumber: 12, lineNumLabel: "12", prefixSymbol: "+", text: "    require.True(t, lim.Allow(\"tenant-acme\"))", emphasizedSpan: nil, kind: .addition),
-                DiffCodeRowSpec(id: "13", lineNumber: 13, lineNumLabel: "13", prefixSymbol: " ", text: "}", emphasizedSpan: nil, kind: .context)
+                DiffCodeRowSpec(id: "10", lineNumber: 10, lineNumLabel: "10", text: "func TestLimiterAllow(t *testing.T) {", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "11", lineNumber: 11, lineNumLabel: "11", text: "    lim := NewLimiter(10, 2)", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "12", lineNumber: 12, lineNumLabel: "12", text: "    require.True(t, lim.Allow(\"tenant-acme\"))", emphasizedSpan: nil, kind: .addition),
+                DiffCodeRowSpec(id: "13", lineNumber: 13, lineNumLabel: "13", text: "}", emphasizedSpan: nil, kind: .context)
             ]
         ),
         DiffFilePageSpec(
@@ -163,9 +169,9 @@ public struct TurnDiffReviewViewController: View {
             deletions: 2,
             hunkHeader: "@@ -8,4 +8,6 @@ transfers:",
             rows: [
-                DiffCodeRowSpec(id: "8", lineNumber: 8, lineNumLabel: "8", prefixSymbol: " ", text: "transfers:", emphasizedSpan: nil, kind: .context),
-                DiffCodeRowSpec(id: "9", lineNumber: 9, lineNumLabel: "9", prefixSymbol: "-", text: "  bucket_ttl: 5m", emphasizedSpan: "5m", kind: .deletion),
-                DiffCodeRowSpec(id: "10", lineNumber: 10, lineNumLabel: "10", prefixSymbol: "+", text: "  bucket_ttl: 10m", emphasizedSpan: "10m", kind: .addition)
+                DiffCodeRowSpec(id: "8", lineNumber: 8, lineNumLabel: "8", text: "transfers:", emphasizedSpan: nil, kind: .context),
+                DiffCodeRowSpec(id: "9", lineNumber: 9, lineNumLabel: "9", text: "  bucket_ttl: 5m", emphasizedSpan: "5m", kind: .deletion),
+                DiffCodeRowSpec(id: "10", lineNumber: 10, lineNumLabel: "10", text: "  bucket_ttl: 10m", emphasizedSpan: "10m", kind: .addition)
             ]
         )
     ]
@@ -208,21 +214,15 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
-    private var headerSubtitle: String {
-        if isVerify {
-            return "Add rate limiter to /transfers"
-        }
-        let title = store.activeSummary?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return title.isEmpty ? lang.t("Conversation changes", "当前对话变更") : title
-    }
-
-    /// Revert is offered only for live files the host can discard (`.turnDiff`).
+    /// Per-file discard is backed by verified Desktop `LanguageServerService/GitDiscard`
+    /// (Companion Bridge `GitDiscardFile` fallback), gated on `.gitVcs` (hidden on Cloud Direct).
     private func canRevert(_ file: DiffFileItem) -> Bool {
-        guard !isVerify, store.isCapabilitySupportedOnActiveHost(.turnDiff) else { return false }
+        guard !isVerify,
+              !store.isActiveSessionCloud,
+              store.isCapabilitySupportedOnActiveHost(.gitVcs) else { return false }
         return store.activeTurnDiffs.contains { $0.filePath == file.sourcePath }
     }
 
-    /// A live load is pending or in flight (shown as a skeleton, or as a sync strip over visible content).
     private var isLoadingLiveDiffs: Bool {
         !isVerify && (store.isLoadingTurnDiffs || !hasFinishedInitialLoad)
     }
@@ -236,111 +236,134 @@ public struct TurnDiffReviewViewController: View {
         Task { await store.loadLiveArtifactsAndDiffs() }
     }
 
-    private var interactionAnimation: Animation {
-        AntigravityMotion.disclosure(reduceMotion: reduceMotion)
-    }
-
     public var body: some View {
         let files = fileItems
-        return VStack(spacing: 0) {
-            topNavigationBar(files)
+        return ZStack(alignment: .top) {
+            AntigravityTheme.canvasObsidian.ignoresSafeArea()
 
-            if !files.isEmpty {
-                if isLoadingLiveDiffs {
-                    DiffSyncStrip(lang: lang)
-                } else if let failure = liveLoadFailure {
-                    DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
-                }
-
-                if duoLayout.isPartiallyFolded,
-                   let activeLine = selectedLine,
-                   let activeFile = files.first(where: { $0.id == activeLine.fileId }) {
-                    AntigravityDuoFoldedSplitContainer {
-                        continuousDiffList(files)
-                    } secondary: {
-                        inlineLineCommentCard(
-                            filePath: activeFile.displayPath,
-                            lineNumber: activeLine.lineNumber
-                        )
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .antigravityReadableContentWidth()
+            VStack(spacing: 0) {
+                if !files.isEmpty {
+                    if duoLayout.isPartiallyFolded,
+                       let activeLine = selectedLine,
+                       let activeFile = files.first(where: { $0.id == activeLine.fileId }) {
+                        AntigravityDuoFoldedSplitContainer {
+                            continuousDiffScroll(files)
+                        } secondary: {
+                            inlineLineCommentCard(
+                                filePath: activeFile.displayPath,
+                                lineNumber: activeLine.lineNumber
+                            )
+                            .padding(.horizontal, PocketIonSpacing.s14)
+                            .padding(.vertical, PocketIonSpacing.s10)
+                            .antigravityReadableContentWidth()
+                        }
+                    } else {
+                        continuousDiffScroll(files)
                     }
+                } else if isLoadingLiveDiffs {
+                    ScrollView {
+                        DiffLoadingCard(lang: lang, rowCount: 3)
+                            .padding(.horizontal, PocketIonSpacing.s12)
+                            .padding(.top, 64)
+                    }
+                } else if let failure = liveLoadFailure {
+                    DiffLoadFailureView(failure: failure, lang: lang, onRetry: retryLiveLoad)
+                        .padding(.top, 52)
                 } else {
-                    continuousDiffList(files)
+                    DiffEmptyStateCard(lang: lang)
+                        .padding(.top, 52)
                 }
-            } else if isLoadingLiveDiffs {
-                DiffSkeletonRows(rowCount: 18)
-                    .padding(.top, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .clipped()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(lang.t("Loading changed files…", "正在加载变更文件…"))
-                    .accessibilityIdentifier("diff-loading-skeleton")
-            } else if let failure = liveLoadFailure {
-                DiffLoadFailureView(failure: failure, lang: lang, onRetry: retryLiveLoad)
-            } else {
-                liveEmptyDiffState
             }
+
+            // Top soft scroll fade gradient behind floating chrome (Board 107)
+            LinearGradient(
+                stops: [
+                    .init(color: AntigravityTheme.canvasObsidian, location: 0.0),
+                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.92), location: 0.35),
+                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 92)
+            .allowsHitTesting(false)
+
+            floatingTopBar(files)
         }
-        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-        .confirmationDialog(
-            lang.t("Revert file changes?", "还原此文件的更改？"),
+        .pocketIonConfirmDialog(
             isPresented: Binding(
                 get: { revertTarget != nil },
                 set: { if !$0 { revertTarget = nil } }
             ),
-            titleVisibility: .visible,
-            presenting: revertTarget
-        ) { file in
-            Button(lang.t("Revert file", "还原文件"), role: .destructive) {
-                revert(file)
+            title: lang.t("Revert file changes?", "还原此文件的更改？"),
+            message: lang.t(
+                "— discards uncommitted edits in this file on the connected host.",
+                "— 将丢弃已连接主机上此文件的未提交更改。"
+            ),
+            highlightedCodePrefix: revertTarget?.fileName,
+            confirmTitle: lang.t("Revert file", "还原文件"),
+            confirmRole: .destructive,
+            cancelTitle: lang.t("Cancel", "取消"),
+            onConfirm: {
+                if let target = revertTarget {
+                    revert(target)
+                }
+                revertTarget = nil
+            },
+            onCancel: {
+                revertTarget = nil
             }
-            Button(lang.t("Cancel", "取消"), role: .cancel) {}
-        } message: { file in
-            Text(
-                lang.t(
-                    "This discards uncommitted edits in \(file.displayPath) on the connected host.",
-                    "此操作将丢弃远程主机上 \(file.displayPath) 的未提交更改。"
-                )
-            )
-        }
+        )
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
             case .goToFile:
                 goToFileSheet(files)
             case .file(let file):
                 SingleFileDiffSheetView(store: store, filePath: file.sourcePath, showsReviewAllFiles: false)
+                    .antigravityLiquidGlassSheet(detents: [.fraction(0.86), .large], dragIndicator: .visible)
             }
         }
         .onAppear {
-            guard !isVerify else { return }
-            // Read before hydration, which may consume the pending path.
+            if isVerify {
+                seedDefaultExpansionIfNeeded(files)
+                return
+            }
             requestedFilePath = store.pendingSelectedDiffFilePath
             store.hydrateLiveTurnDiffsFromStepsIfEmpty()
-            // Otherwise start at the file selected last time (same as Android).
             let selectedIndex = store.selectedDiffFileIndex
             if requestedFilePath == nil, selectedIndex > 0, store.activeTurnDiffs.indices.contains(selectedIndex) {
                 requestedFilePath = store.activeTurnDiffs[selectedIndex].filePath
             }
             scrollToRequestedFileIfListed()
+            seedDefaultExpansionIfNeeded(fileItems)
         }
         .onChange(of: store.pendingSelectedDiffFilePath) { _, _ in
             scrollToRequestedFileIfListed()
         }
         .onChange(of: store.activeTurnDiffs.count) { _, _ in
             scrollToRequestedFileIfListed()
+            seedDefaultExpansionIfNeeded(fileItems)
         }
         .task {
             if !isVerify {
                 await store.loadLiveArtifactsAndDiffs()
                 scrollToRequestedFileIfListed()
+                seedDefaultExpansionIfNeeded(fileItems)
             }
             hasFinishedInitialLoad = true
         }
     }
 
-    /// Scrolls to the file another screen asked for (`selectedDiffFilePath`) once that file is listed.
+    private func seedDefaultExpansionIfNeeded(_ files: [DiffFileItem]) {
+        guard !hasSeededInitialExpansion, !files.isEmpty else { return }
+        hasSeededInitialExpansion = true
+        if let targetId = scrollTargetFileId, files.contains(where: { $0.id == targetId }) {
+            expandedFileIds.insert(targetId)
+        } else if let first = files.first {
+            expandedFileIds.insert(first.id)
+        }
+    }
+
     private func scrollToRequestedFileIfListed() {
         guard !isVerify, let path = store.pendingSelectedDiffFilePath ?? requestedFilePath else { return }
         let list = liveDiffs
@@ -350,27 +373,49 @@ public struct TurnDiffReviewViewController: View {
             store.pendingSelectedDiffFilePath = nil
         }
         store.selectedDiffFileIndex = index
-        scrollTargetFileId = list[index].id
+        let id = list[index].id
+        expandedFileIds.insert(id)
+        hasSeededInitialExpansion = true
+        scrollTargetFileId = id
     }
 
     private func goToFile(_ file: DiffFileItem) {
         AntigravityHaptics.selection()
         presentedSheet = nil
+        expandedFileIds.insert(file.id)
         scrollTargetFileId = file.id
         if !isVerify, let storeIdx = store.activeTurnDiffs.firstIndex(where: { $0.filePath == file.sourcePath }) {
             store.selectedDiffFileIndex = storeIdx
         }
     }
 
+    /// Calls verified `store.discardDiffFile(at:)` (`LanguageServerService/GitDiscard` / Companion Bridge `GitDiscardFile`).
     private func revert(_ file: DiffFileItem) {
         guard let idx = store.activeTurnDiffs.firstIndex(where: { $0.filePath == file.sourcePath }) else { return }
-        store.selectedDiffFileIndex = idx
-        store.revertCurrentDiffFile()
+        store.discardDiffFile(at: idx)
+        if store.activeTurnDiffs.isEmpty {
+            store.currentRoute = .chatAndComposer
+        }
+    }
+
+    private func toggleFileExpanded(_ fileId: String) {
+        AntigravityHaptics.selection()
+        let isCurrentlyExpanded = expandedFileIds.contains(fileId)
+        let anim = isCurrentlyExpanded
+            ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+            : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+        withAnimation(anim) {
+            if isCurrentlyExpanded {
+                expandedFileIds.remove(fileId)
+            } else {
+                expandedFileIds.insert(fileId)
+            }
+        }
     }
 
     private func toggleLineSelection(_ selection: LineSelection) {
         AntigravityHaptics.selection()
-        withAnimation(interactionAnimation) {
+        withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
             if selectedLine == selection {
                 selectedLine = nil
             } else {
@@ -390,123 +435,83 @@ public struct TurnDiffReviewViewController: View {
         store.addDiffComment(filePath: filePath, lineNumber: lineNumber, text: trimmed)
         store.composerDraftText = "\(filePath):\(lineNumber) — \(trimmed)"
         store.sendCurrentDraft()
-        withAnimation(interactionAnimation) {
+        withAnimation(AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)) {
             commentDraft = ""
             selectedLine = nil
         }
         store.currentRoute = .chatAndComposer
     }
 
-    // MARK: - 1. Minimal Top Bar
+    // MARK: - 1. Floating Top Bar (Board 107)
 
-    private func topNavigationBar(_ files: [DiffFileItem]) -> some View {
-        HStack(spacing: 10) {
-            AntigravityBackButton(
-                diameter: 38,
-                iconSize: 15.5,
-                accessibilityLabel: lang.t("Back", "返回"),
-                accessibilityIdentifier: "btn-back-from-diff"
-            ) {
-                store.currentRoute = .chatAndComposer
-            }
+    private func floatingTopBar(_ files: [DiffFileItem]) -> some View {
+        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                AntigravityGlassIconButton(
+                    systemImage: "chevron.left",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: 18,
+                    iconWeight: .semibold,
+                    accessibilityLabel: lang.t("Back", "返回"),
+                    accessibilityIdentifier: "btn-back-from-diff"
+                ) {
+                    AntigravityHaptics.selection()
+                    store.currentRoute = .chatAndComposer
+                }
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(lang.t("Changed files", "变更文件"))
-                    .font(.system(size: 16.5, weight: .bold))
+                Text(lang.t("Conversation changes", "本次会话改动"))
+                    .pocketIonFont(.headline, maxPointSize: 20)
+                    .fontWeight(.bold)
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
-                Text(headerSubtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
+                    .frame(maxWidth: .infinity)
 
-            Spacer(minLength: 6)
-
-            if !files.isEmpty {
-                summaryPill(files)
+                if files.count > 1 {
+                    AntigravityGlassCapsuleButton(
+                        title: lang.t("Go to file", "跳转文件"),
+                        leadingSystemImage: "list.bullet",
+                        height: 40,
+                        accessibilityIdentifier: "diff-summary-pill"
+                    ) {
+                        AntigravityHaptics.selection()
+                        presentedSheet = .goToFile
+                    }
+                } else {
+                    Color.clear
+                        .frame(
+                            width: PocketIonMetrics.GlassControl.iconButtonSize,
+                            height: PocketIonMetrics.GlassControl.iconButtonSize
+                        )
+                }
             }
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 14)
-        .padding(.vertical, 4)
-    }
-
-    /// `N files +A -D`. With more than one file it is the Go-to-file button.
-    @ViewBuilder
-    private func summaryPill(_ files: [DiffFileItem]) -> some View {
-        let additions = files.reduce(0) { $0 + max(0, $1.additions) }
-        let deletions = files.reduce(0) { $0 + max(0, $1.deletions) }
-        let countLabel = files.count == 1
-            ? lang.t("1 file", "1 个文件")
-            : lang.t("\(files.count) files", "\(files.count) 个文件")
-        let canGoToFile = files.count > 1
-        let label = HStack(spacing: 5) {
-            Text(countLabel)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            Text("+\(additions)")
-                .foregroundStyle(AntigravityTheme.statusDone)
-            Text("-\(deletions)")
-                .foregroundStyle(AntigravityTheme.statusError)
-            if canGoToFile {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-        }
-        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-        .lineLimit(1)
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
-        .background(AntigravityTheme.surfacePill, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
-        .fixedSize(horizontal: true, vertical: false)
-
-        if canGoToFile {
-            Button {
-                AntigravityHaptics.selection()
-                presentedSheet = .goToFile
-            } label: {
-                label
-                    .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(lang.t("Go to file", "跳转到文件"))
-            .accessibilityIdentifier("diff-summary-pill")
-        } else {
-            label
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("diff-summary-pill")
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.top, PocketIonSpacing.s10)
         }
     }
 
-    // MARK: - 2. Go-to-file List
+    // MARK: - 2. Go-to-File Sheet (Board 107 & 153)
 
     private func goToFileSheet(_ files: [DiffFileItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(lang.t("Go to file", "跳转到文件"))
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .padding(.horizontal, 20)
-                .padding(.top, 22)
-                .padding(.bottom, 8)
-                .accessibilityAddTraits(.isHeader)
+            PocketIonSheetHeaderBar(
+                title: lang.t("Go to file", "跳转到文件"),
+                closeAccessibilityLabel: lang.t("Close", "关闭"),
+                closeAccessibilityIdentifier: "btn-close-go-to-file",
+                onClose: { presentedSheet = nil }
+            )
+            .padding(.top, PocketIonSpacing.s12)
+            .padding(.bottom, PocketIonSpacing.s8)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                PocketIonGroupedCard(cornerRadius: 20) {
                     ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
                         Button {
                             goToFile(file)
                         } label: {
-                            HStack(spacing: 10) {
-                                AntigravityFileIconView(path: file.displayPath, size: 18)
-                                VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                                PocketIonFileIconCapsule(path: file.displayPath)
+
+                                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                                     Text(file.fileName)
                                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(AntigravityTheme.inkReading)
@@ -515,59 +520,78 @@ public struct TurnDiffReviewViewController: View {
                                     if !file.directory.isEmpty {
                                         Text(file.directory)
                                             .font(.system(size: 11.5, design: .monospaced))
-                                            .foregroundStyle(AntigravityTheme.inkMuted)
+                                            .foregroundStyle(AntigravityTheme.inkSecondary)
                                             .lineLimit(1)
                                             .truncationMode(.head)
                                     }
                                 }
-                                Spacer(minLength: 8)
-                                additionsDeletions(file, fontSize: 12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                additionsDeletions(file, fontSize: 12.5)
                             }
-                            .padding(.horizontal, 20)
-                            .frame(minHeight: 52)
+                            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+                            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
+                            .frame(minHeight: 54)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("diff-file-row-\(index)")
+
+                        if index < files.count - 1 {
+                            PocketIonInsetDivider()
+                        }
                     }
                 }
-                .padding(.bottom, 16)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.bottom, PocketIonSpacing.s24)
             }
+            .antigravitySoftVerticalScrollEdges()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-file-switcher")
         .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
     }
 
-    // MARK: - 3. Continuous Diff of Every File Under Sticky Headers
+    // MARK: - 3. Summary Header, Diff Bar & Collapsible File Cards (Board 107)
 
-    private func continuousDiffList(_ files: [DiffFileItem]) -> some View {
-        ScrollViewReader { proxy in
+    private func continuousDiffScroll(_ files: [DiffFileItem]) -> some View {
+        let totalAdd = files.reduce(0) { $0 + max(0, $1.additions) }
+        let totalDel = files.reduce(0) { $0 + max(0, $1.deletions) }
+
+        return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
-                        Section {
-                            fileRows(file)
-                        } header: {
-                            fileHeader(file, index: index)
+                LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                    summaryHeaderStrip(fileCount: files.count, additions: totalAdd, deletions: totalDel)
+
+                    if isLoadingLiveDiffs {
+                        DiffSyncStrip(lang: lang)
+                    } else if let failure = liveLoadFailure {
+                        DiffRefreshFailedBanner(failure: failure, lang: lang, onRetry: retryLiveLoad)
+                    }
+
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                        ForEach(Array(files.enumerated()), id: \.element.id) { index, file in
+                            collapsibleFileCard(file, index: index)
+                                .id(file.id)
                         }
                     }
 
                     tapLineHintFooter
                 }
-                .padding(.bottom, 24)
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.top, 64)
+                .padding(.bottom, PocketIonSpacing.s28)
             }
-            .antigravitySoftTopScrollEdge()
             .onChange(of: scrollTargetFileId) { _, target in
                 guard let target else { return }
-                withAnimation(interactionAnimation) {
+                withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                     proxy.scrollTo(target, anchor: .top)
                 }
                 scrollTargetFileId = nil
             }
             .onAppear {
-                // A file requested before the list existed (first load) is scrolled to once it appears.
                 guard let target = scrollTargetFileId else { return }
                 scrollTargetFileId = nil
                 Task { @MainActor in
@@ -577,89 +601,161 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
-    private func fileHeader(_ file: DiffFileItem, index: Int) -> some View {
-        HStack(spacing: 8) {
-            AntigravityFileIconView(path: file.displayPath, size: 16)
+    private func summaryHeaderStrip(fileCount: Int, additions: Int, deletions: Int) -> some View {
+        let countText = fileCount == 1
+            ? lang.t("1 file", "1 个文件")
+            : lang.t("\(fileCount) files", "\(fileCount) 个文件")
+        let scopeText = lang.t("since your first message", "自首条消息以来")
 
-            HStack(spacing: 0) {
-                if !file.directory.isEmpty {
-                    Text(file.directory)
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-                Text(file.fileName)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
-            }
-            .font(.system(size: 12.5, design: .monospaced))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(file.displayPath)
-
-            Spacer(minLength: 6)
-
-            additionsDeletions(file, fontSize: 11.5)
-
-            Button {
-                AntigravityHaptics.selection()
-                presentedSheet = .file(file)
-            } label: {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 13, weight: .semibold))
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+            HStack(spacing: PocketIonSpacing.s6) {
+                Text("\(countText) ·")
+                    .pocketIonFont(.footnote, maxPointSize: 16)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt)
-                    .contentShape(Rectangle())
+
+                HStack(spacing: PocketIonSpacing.s4) {
+                    Text("+\(additions)")
+                        .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+                    Text("−\(deletions)")
+                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                }
+                .font(.system(size: 13, design: .monospaced))
+
+                Text("· \(scopeText)")
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 0)
+            }
+
+            PocketIonDiffRatioBar(additions: additions, deletions: deletions)
+        }
+    }
+
+    private func collapsibleFileCard(_ file: DiffFileItem, index: Int) -> some View {
+        let isExpanded = expandedFileIds.contains(file.id)
+
+        return PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+            fileCardHeader(file, index: index, isExpanded: isExpanded)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 0) {
+                    Rectangle()
+                        .fill(AntigravityTheme.subtleDivider)
+                        .frame(height: 1)
+
+                    fileRows(file)
+                }
+                .padding(.vertical, PocketIonSpacing.s4)
+                .background(AntigravityTheme.surfaceCode)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func fileCardHeader(_ file: DiffFileItem, index: Int, isExpanded: Bool) -> some View {
+        HStack(spacing: PocketIonSpacing.s10) {
+            Button {
+                toggleFileExpanded(file.id)
+            } label: {
+                HStack(spacing: PocketIonSpacing.s10) {
+                    PocketIonFileIconCapsule(path: file.displayPath)
+
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                        Text(file.fileName)
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        if !file.directory.isEmpty {
+                            Text(file.directory)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    additionsDeletions(file, fontSize: 12.5)
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(lang.t("Open \(file.fileName)", "打开 \(file.fileName)"))
-            .accessibilityIdentifier("btn-open-file-\(index)")
 
-            if canRevert(file) {
-                Menu {
+            // Stable `Menu` anchor (zero dynamic `.id` / `.animation` per SKILL.md §4)
+            Menu {
+                Button {
+                    AntigravityHaptics.selection()
+                    presentedSheet = .file(file)
+                } label: {
+                    Label(lang.t("Open file", "打开文件"), systemImage: "arrow.up.right")
+                }
+
+                Button {
+                    AntigravityHaptics.selection()
+                    #if canImport(UIKit)
+                    UIPasteboard.general.string = file.displayPath
+                    #endif
+                } label: {
+                    Label(lang.t("Copy path", "复制路径"), systemImage: "doc.on.doc")
+                }
+
+                if canRevert(file) {
+                    Divider()
                     Button(role: .destructive) {
                         revertTarget = file
                     } label: {
                         Label(lang.t("Revert file", "还原此文件"), systemImage: "arrow.uturn.backward")
                     }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt)
-                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel(lang.t("More actions for \(file.fileName)", "\(file.fileName) 的更多操作"))
-                .accessibilityIdentifier("btn-file-menu-\(index)")
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel(lang.t("More actions for \(file.fileName)", "\(file.fileName) 的更多操作"))
+            .accessibilityIdentifier("btn-file-menu-\(index)")
+
+            Button {
+                toggleFileExpanded(file.id)
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
+                    .frame(width: 28, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Toggle \(file.fileName)", "展开或折叠 \(file.fileName)"))
+            .accessibilityValue(isExpanded ? lang.t("Expanded", "已展开") : lang.t("Collapsed", "已折叠"))
+            .accessibilityIdentifier("btn-open-file-\(index)")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
-        .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-        // Opaque so code scrolling under the pinned header does not show through.
-        .background(AntigravityTheme.surfaceCodeBlock)
-        .background(AntigravityTheme.canvasObsidian)
-        .overlay(alignment: .top) {
-            Divider().overlay(AntigravityTheme.subtleDivider)
-        }
-        .overlay(alignment: .bottom) {
-            Divider().overlay(AntigravityTheme.subtleDivider)
-        }
+        .padding(.leading, PocketIonSpacing.s12)
+        .padding(.trailing, PocketIonSpacing.s8)
+        .frame(minHeight: 54)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-file-header-\(index)")
     }
 
     private func additionsDeletions(_ file: DiffFileItem, fontSize: CGFloat) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: PocketIonSpacing.s4) {
             Text("+\(file.additions)")
-                .foregroundStyle(AntigravityTheme.statusDone)
-            Text("-\(file.deletions)")
-                .foregroundStyle(AntigravityTheme.statusError)
+                .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
+            Text("−\(file.deletions)")
+                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
         }
-        .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
+        .font(.system(size: fontSize, design: .monospaced))
     }
+
+    // MARK: - 4. Diff Hunks, In-Place Context Expansion & Code Lines
 
     @ViewBuilder
     private func fileRows(_ file: DiffFileItem) -> some View {
@@ -675,11 +771,10 @@ public struct TurnDiffReviewViewController: View {
                     file: file,
                     rowId: row.id,
                     lineNumber: row.lineNumber,
-                    prefixSymbol: row.prefixSymbol,
                     text: row.text,
                     emphasizedSpan: row.emphasizedSpan,
                     kind: row.kind,
-                    accessibilityId: (spec.filePath == "middleware/ratelimit.go" && row.lineNumber == 29)
+                    accessibilityId: (spec.filePath.hasSuffix("ratelimit.go") && row.lineNumber == 29)
                         ? "diff-line-29"
                         : nil
                 )
@@ -700,17 +795,15 @@ public struct TurnDiffReviewViewController: View {
         }
 
         if liveDiff.lines.isEmpty && store.isLoadingTurnDiffs {
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(AntigravityTheme.inkMuted)
+            HStack(spacing: PocketIonSpacing.s6) {
+                PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
                 Text(lang.t("Fetching line changes…", "正在获取逐行变更…"))
-                    .font(.system(size: 12))
+                    .pocketIonFont(.caption1, maxPointSize: 15)
                     .foregroundStyle(AntigravityTheme.inkMuted)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s10)
+            .padding(.bottom, PocketIonSpacing.s4)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("diff-file-lines-loading")
             DiffSkeletonRows(rowCount: 4, seed: 2)
@@ -721,16 +814,55 @@ public struct TurnDiffReviewViewController: View {
                     "当前主机未返回此文件的逐行变更内容。"
                 )
             )
-            .font(.system(size: 12.5))
+            .pocketIonFont(.footnote, maxPointSize: 15)
             .foregroundStyle(AntigravityTheme.inkSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s12)
         } else {
             let hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(liveDiff.lines)
-            ForEach(liveDiff.lines) { line in
+            ForEach(Array(liveDiff.lines.enumerated()), id: \.element.id) { lineIndex, line in
                 if line.kind == .hunkHeader {
-                    DiffHunkGapRow(header: line.text, hiddenLineCount: hiddenLineCounts[line.id], lang: lang)
+                    let gapKey = "\(file.id)#\(line.id)"
+                    let hiddenCount = hiddenLineCounts[line.id]
+                    let isGapExpanded = expandedGapKeys.contains(gapKey)
+                    let revealedLines = isGapExpanded
+                        ? revealedContextLines(
+                            filePath: file.sourcePath,
+                            allDiffLines: liveDiff.lines,
+                            hunkLineIndex: lineIndex,
+                            hiddenCount: hiddenCount ?? 0
+                        )
+                        : []
+
+                    if isGapExpanded && !revealedLines.isEmpty {
+                        ForEach(revealedLines, id: \.lineNumber) { item in
+                            selectableCodeRow(
+                                file: file,
+                                rowId: "ctx-\(line.id)-\(item.lineNumber)",
+                                lineNumber: item.lineNumber,
+                                text: item.text,
+                                emphasizedSpan: nil,
+                                kind: .context,
+                                accessibilityId: nil
+                            )
+                        }
+                        DiffHunkGapRow(
+                            header: line.text,
+                            hiddenLineCount: nil,
+                            lang: lang
+                        )
+                    } else {
+                        DiffHunkGapRow(
+                            header: line.text,
+                            hiddenLineCount: hiddenCount,
+                            lang: lang,
+                            isExpanding: loadingGapKeys.contains(gapKey),
+                            onExpand: (hiddenCount ?? 0) > 0 && !isVerify
+                                ? { expandGapInPlace(gapKey: gapKey, filePath: file.sourcePath) }
+                                : nil
+                        )
+                    }
                 } else {
                     let rowKind: DiffRowKind = line.kind == .addition
                         ? .addition
@@ -739,7 +871,6 @@ public struct TurnDiffReviewViewController: View {
                         file: file,
                         rowId: String(line.id),
                         lineNumber: line.displayLineNumber,
-                        prefixSymbol: rowKind == .addition ? "+" : (rowKind == .deletion ? "-" : " "),
                         text: line.text,
                         emphasizedSpan: line.wordHighlightRange,
                         kind: rowKind,
@@ -750,188 +881,156 @@ public struct TurnDiffReviewViewController: View {
         }
     }
 
+    private func expandGapInPlace(gapKey: String, filePath: String) {
+        if fullFileLinesByPath[filePath] != nil {
+            withAnimation(AntigravityMotion.expandHeight(reduceMotion: reduceMotion)) {
+                _ = expandedGapKeys.insert(gapKey)
+            }
+            return
+        }
+        guard !loadingGapKeys.contains(gapKey) else { return }
+        loadingGapKeys.insert(gapKey)
+        Task {
+            defer { loadingGapKeys.remove(gapKey) }
+            let cached = store.cachedEmbedResource(for: filePath)?.textContent
+            let text: String?
+            if let cached, !cached.isEmpty {
+                text = cached
+            } else {
+                text = await store.resolveEmbedResource(uri: filePath)?.textContent
+            }
+            guard let text, !text.isEmpty else { return }
+            let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            fullFileLinesByPath[filePath] = lines
+            withAnimation(AntigravityMotion.expandHeight(reduceMotion: reduceMotion)) {
+                _ = expandedGapKeys.insert(gapKey)
+            }
+        }
+    }
+
+    private func revealedContextLines(
+        filePath: String,
+        allDiffLines: [DiffLine],
+        hunkLineIndex: Int,
+        hiddenCount: Int
+    ) -> [(lineNumber: Int, text: String)] {
+        guard hiddenCount > 0, let allLines = fullFileLinesByPath[filePath], !allLines.isEmpty else { return [] }
+        let nextNewLine: Int? = allDiffLines[(hunkLineIndex + 1)...].first(where: { $0.newLineNumber != nil })?.newLineNumber
+        guard let endExclusive = nextNewLine, endExclusive > 1 else { return [] }
+        let startLine = max(1, endExclusive - hiddenCount)
+        let upper = min(endExclusive - 1, allLines.count)
+        guard startLine <= upper else { return [] }
+        return (startLine...upper).map { num in
+            (lineNumber: num, text: allLines[num - 1])
+        }
+    }
+
     /// A code row plus, when it is the tapped row, the inline comment composer under it.
     @ViewBuilder
     private func selectableCodeRow(
         file: DiffFileItem,
         rowId: String,
         lineNumber: Int?,
-        prefixSymbol: String,
         text: String,
         emphasizedSpan: String?,
         kind: DiffRowKind,
         accessibilityId: String?
     ) -> some View {
         let isSelected = selectedLine?.fileId == file.id && selectedLine?.rowId == rowId
-        diffCodeRow(
-            lineNumLabel: lineNumber.map(String.init) ?? "",
-            prefixSymbol: prefixSymbol,
-            text: text,
-            emphasizedSpan: emphasizedSpan,
-            kind: kind,
-            isSelected: isSelected,
-            accessibilityId: accessibilityId
-        ) {
+        let tone: DiffUnifiedCodeLineRow.LineTone = {
+            switch kind {
+            case .addition: return .addition
+            case .deletion: return .deletion
+            case .context: return .context
+            }
+        }()
+
+        Button {
             if let lineNumber {
                 toggleLineSelection(LineSelection(fileId: file.id, rowId: rowId, lineNumber: lineNumber))
             }
+        } label: {
+            DiffUnifiedCodeLineRow(
+                lineNumberLabel: lineNumber.map(String.init) ?? "",
+                tone: tone,
+                code: highlightedCode(text, kind: kind, emphasizedSpan: emphasizedSpan),
+                isSelected: isSelected
+            )
         }
+        .buttonStyle(.plain)
+        .modifier(OptionalAccessibilityIdentifier(id: accessibilityId))
 
         if isSelected, !duoLayout.isPartiallyFolded, let lineNumber {
             inlineLineCommentCard(filePath: file.displayPath, lineNumber: lineNumber)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.vertical, PocketIonSpacing.s8)
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }
 
-    private func diffCodeRow(
-        lineNumLabel: String,
-        prefixSymbol: String,
-        text: String,
-        emphasizedSpan: String?,
-        kind: DiffRowKind,
-        isSelected: Bool,
-        accessibilityId: String?,
-        action: @escaping () -> Void
-    ) -> some View {
-        let rowBg: Color = {
-            if isSelected { return AntigravityTheme.surfaceSelectionTint }
-            switch kind {
-            case .addition: return AntigravityTheme.surfaceDiffAdd
-            case .deletion: return AntigravityTheme.surfaceDiffRemove
-            case .context: return Color.clear
-            }
-        }()
-
-        let lineNumTint: Color = {
-            if isSelected { return AntigravityTheme.accentPeriwinkle }
-            switch kind {
-            case .addition: return AntigravityTheme.statusDone.opacity(0.88)
-            case .deletion: return AntigravityTheme.statusError.opacity(0.88)
-            case .context: return AntigravityTheme.inkMuted
-            }
-        }()
-
-        let signTint: Color = {
-            switch kind {
-            case .addition: return AntigravityTheme.statusDone
-            case .deletion: return AntigravityTheme.statusError
-            case .context: return .clear
-            }
-        }()
-
-        return Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(lineNumLabel)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(lineNumTint)
-                    .frame(width: 24, alignment: .trailing)
-
-                Text(prefixSymbol)
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(signTint)
-                    .frame(width: 11)
-
-                // Long lines wrap instead of being cut off with an ellipsis.
-                Text(highlightedCode(text, kind: kind, emphasizedSpan: emphasizedSpan))
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 12)
-            .padding(.vertical, isSelected ? 7 : 4.5)
-            .frame(minHeight: isSelected ? 34 : 26)
-            .background(rowBg)
-            // Selection bar spans the full row height, including wrapped lines.
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Rectangle()
-                        .fill(AntigravityTheme.accentPeriwinkle)
-                        .frame(width: 3)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .modifier(OptionalAccessibilityIdentifier(id: accessibilityId))
-    }
-
     private func inlineLineCommentCard(filePath: String, lineNumber: Int) -> some View {
         let canSend = !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(lang.t("Line \(lineNumber)", "第 \(lineNumber) 行"))
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+        return PocketIonGroupedCard(cornerRadius: PocketIonRadii.card, isHighlighted: true) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                HStack {
+                    Text(lang.t("Line \(lineNumber)", "第 \(lineNumber) 行"))
+                        .pocketIonFont(.monoSmall, maxPointSize: 15)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
 
-                Spacer()
+                    Spacer()
 
-                Button {
-                    withAnimation(interactionAnimation) {
-                        selectedLine = nil
+                    Button {
+                        AntigravityHaptics.selection()
+                        withAnimation(AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)) {
+                            selectedLine = nil
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(lang.t("Close comment", "关闭评论"))
+                    .accessibilityIdentifier("btn-close-line-comment")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Close comment", "关闭评论"))
-                .accessibilityIdentifier("btn-close-line-comment")
-            }
 
-            TextField(
-                lang.t("Ask agent about this line…", "针对此行向智能体提问或提出建议…"),
-                text: $commentDraft,
-                axis: .vertical
-            )
-            .lineLimit(1...4)
-            .font(.system(size: 14.5))
-            .foregroundStyle(AntigravityTheme.inkReading)
-            .accessibilityIdentifier("line-comment-input")
+                TextField(
+                    lang.t("Ask agent about this line…", "针对此行向智能体提问或提出建议…"),
+                    text: $commentDraft,
+                    axis: .vertical
+                )
+                .lineLimit(1...4)
+                .pocketIonFont(.subhead, maxPointSize: 17)
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .accessibilityIdentifier("line-comment-input")
 
-            HStack {
-                Spacer()
+                HStack {
+                    Spacer()
 
-                Button {
-                    sendLineComment(filePath: filePath, lineNumber: lineNumber)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(lang.t("Send to agent", "发送给智能体"))
-                            .font(.system(size: 13.5, weight: .bold))
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .bold))
+                    PocketIonCapsuleButton(
+                        lang.t("Send to agent", "发送给智能体"),
+                        systemImage: "arrow.up",
+                        role: .prominent,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-send-to-agent"
+                    ) {
+                        sendLineComment(filePath: filePath, lineNumber: lineNumber)
                     }
-                    .foregroundStyle(
-                        canSend ? AntigravityTheme.inkOnPrimaryCTA : AntigravityTheme.inkMuted
-                    )
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 38)
-                    .background(
-                        canSend ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.surfacePill,
-                        in: Capsule()
-                    )
-                    .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-                    .contentShape(Rectangle())
+                    .disabled(!canSend)
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .accessibilityIdentifier("btn-send-to-agent")
             }
+            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.vertical, PocketIonSpacing.s12)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .antigravityGlass(cornerRadius: 16, isHighlighted: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("line-comment-composer")
     }
 
     private var tapLineHintFooter: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: PocketIonSpacing.s6) {
             Image(systemName: "text.bubble")
                 .font(.system(size: 12))
             Text(
@@ -940,37 +1039,14 @@ public struct TurnDiffReviewViewController: View {
                     "轻点任意代码行即可评论并发送给智能体"
                 )
             )
-            .font(.system(size: 12.5))
+            .pocketIonFont(.caption1, maxPointSize: 15)
         }
         .foregroundStyle(AntigravityTheme.inkMuted)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .padding(.horizontal, 16)
+        .padding(.vertical, PocketIonSpacing.s16)
+        .padding(.horizontal, PocketIonSpacing.s16)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("diff-tap-line-hint")
-    }
-
-    private var liveEmptyDiffState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 28))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-            Text(lang.t("No changed files yet", "暂无变更文件"))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkReading)
-            Text(
-                lang.t(
-                    "Files edited during this conversation will appear here.",
-                    "当前对话中修改过的文件会显示在这里。"
-                )
-            )
-            .font(.system(size: 13))
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 32)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("diff-empty-state")
     }
 
     // MARK: - Lightweight Syntax Highlighting (Dark & Light Adaptive)
@@ -1003,8 +1079,8 @@ public struct TurnDiffReviewViewController: View {
                 var seg = AttributedString(line[hr])
                 seg.swiftUI.foregroundColor = AntigravityTheme.inkReading
                 seg.swiftUI.backgroundColor = kind == .deletion
-                    ? AntigravityTheme.statusError.opacity(colorScheme == .dark ? 0.32 : 0.22)
-                    : AntigravityTheme.statusDone.opacity(colorScheme == .dark ? 0.30 : 0.22)
+                    ? PocketIonAccentSlot.coral.swatchColor.opacity(colorScheme == .dark ? 0.30 : 0.22)
+                    : PocketIonAccentSlot.emerald.swatchColor.opacity(colorScheme == .dark ? 0.28 : 0.22)
                 result.append(seg)
                 idx = hr.upperBound
                 continue
@@ -1038,7 +1114,7 @@ public struct TurnDiffReviewViewController: View {
                 } else if types.contains(token) {
                     seg.swiftUI.foregroundColor = AntigravityTheme.syntaxType
                 } else {
-                    seg.swiftUI.foregroundColor = AntigravityTheme.inkReading
+                    seg.swiftUI.foregroundColor = AntigravityTheme.inkLabel
                 }
                 result.append(seg)
                 idx = end
@@ -1046,7 +1122,7 @@ public struct TurnDiffReviewViewController: View {
             }
 
             var seg = AttributedString(String(ch))
-            seg.swiftUI.foregroundColor = ch.isNumber ? AntigravityTheme.syntaxNumber : AntigravityTheme.inkReading
+            seg.swiftUI.foregroundColor = ch.isNumber ? AntigravityTheme.syntaxNumber : AntigravityTheme.inkLabel
             result.append(seg)
             idx = line.index(after: idx)
         }

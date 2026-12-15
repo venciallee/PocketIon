@@ -1,65 +1,184 @@
 import SwiftUI
 import AntigravityData
 
-// Loading, refresh and failure states shared by `TurnDiffReviewViewController` and
-// `SingleFileDiffSheetView`, so a slow or failed load never reads as "no changes".
+// Loading, refresh, fallback, failure, empty states, and shared v2 diff primitives used by
+// `TurnDiffReviewViewController`, `SingleFileDiffSheetView`, and `ConversationOverviewSheetView`
+// (Boards 103, 104, 107, 108, 109, 154, 157).
 // Android parity: `ui/review/DiffLoadStates.kt`.
 
-/// Placeholder code rows shown while a diff is loading; keeps the final layout so nothing jumps.
+// MARK: - Proportional Diff Ratio Bar (Boards 103, 104 & 107 — Zero GeometryReader)
+
+/// Proportional emerald/coral 4pt diff ratio bar (`gap: 2pt, r: 2pt`) rendered with a custom `Layout`
+/// so it never uses `GeometryReader` inside resizable sheets or scrolling lists.
+struct PocketIonDiffRatioBar: View {
+    let additions: Int
+    let deletions: Int
+
+    private var safeAdd: Int { max(0, additions) }
+    private var safeDel: Int { max(0, deletions) }
+    private var total: Int { safeAdd + safeDel }
+
+    var body: some View {
+        if total > 0 {
+            DiffRatioBarLayout(
+                firstFraction: Double(safeAdd) / Double(total),
+                gap: safeAdd > 0 && safeDel > 0 ? PocketIonSpacing.s2 : 0
+            ) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(PocketIonAccentSlot.emerald.swatchColor)
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(PocketIonAccentSlot.coral.swatchColor)
+            }
+            .frame(height: 4)
+            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(safeAdd) added, \(safeDel) removed")
+        }
+    }
+}
+
+private struct DiffRatioBarLayout: Layout {
+    let firstFraction: Double
+    let gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 4)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let clamped = min(max(firstFraction, 0), 1)
+        let usable = max(0, bounds.width - gap)
+        let firstWidth: CGFloat
+        let secondWidth: CGFloat
+        if clamped <= 0 {
+            firstWidth = 0
+            secondWidth = bounds.width
+        } else if clamped >= 1 {
+            firstWidth = bounds.width
+            secondWidth = 0
+        } else {
+            let minSegment = min(4, usable * 0.25)
+            firstWidth = max(minSegment, min(usable - minSegment, usable * CGFloat(clamped)))
+            secondWidth = max(0, usable - firstWidth)
+        }
+
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            proposal: ProposedViewSize(width: firstWidth, height: bounds.height)
+        )
+        let secondX = bounds.minX + firstWidth + (firstWidth > 0 && secondWidth > 0 ? gap : 0)
+        subviews[1].place(
+            at: CGPoint(x: secondX, y: bounds.minY),
+            proposal: ProposedViewSize(width: secondWidth, height: bounds.height)
+        )
+    }
+}
+
+// MARK: - 1. Loading Card & Code Skeleton Rows (Board 109 & Board 154 — Zero GeometryReader)
+
+/// Board 109 **LOADING** card: solid `r=18pt` card with brand open-ring spinner + `"Loading changed files…"`
+/// header and shimmering file-card placeholder rows (Board 154, zero `GeometryReader`).
+struct DiffLoadingCard: View {
+    let lang: AppLanguage
+    var rowCount: Int = 3
+
+    private static let titleWidths: [CGFloat] = [184, 148, 168]
+    private static let subtitleWidths: [CGFloat] = [118, 86, 102]
+
+    var body: some View {
+        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                PocketIonRingSpinner(
+                    isLoading: true,
+                    size: 13,
+                    respectsShowDelay: false
+                )
+                Text(lang.t("Loading changed files…", "正在加载变更文件…"))
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, PocketIonSpacing.s10)
+            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.bottom, PocketIonSpacing.s4)
+
+            ForEach(0..<max(1, rowCount), id: \.self) { idx in
+                PocketIonSkeletonRow(
+                    showsSubtitle: true,
+                    titleWidth: Self.titleWidths[idx % Self.titleWidths.count],
+                    subtitleWidth: Self.subtitleWidths[idx % Self.subtitleWidths.count]
+                )
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(lang.t("Loading changed files…", "正在加载变更文件…"))
+        .accessibilityIdentifier("diff-loading-skeleton")
+    }
+}
+
+/// Zero-`GeometryReader` shimmering code-row placeholders for inline file diff loading
+/// (`SingleFileDiffSheetView` & expanded per-file loading in `TurnDiffReviewViewController`).
 struct DiffSkeletonRows: View {
     var rowCount: Int = 12
     var seed: Int = 0
 
-    private static let widthFractions: [CGFloat] = [0.62, 0.38, 0.74, 0.55, 0.81, 0.46, 0.69, 0.33, 0.77, 0.58, 0.5, 0.72]
+    private static let lineWidths: [CGFloat] = [210, 128, 250, 184, 268, 152, 232, 114, 258, 196, 166, 240]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(0..<rowCount, id: \.self) { idx in
-                HStack(spacing: 14) {
-                    bar.frame(width: 16)
-                    GeometryReader { geo in
-                        bar.frame(width: geo.size.width * Self.widthFractions[(idx + seed) % Self.widthFractions.count])
-                    }
-                    .frame(height: 9)
+                HStack(spacing: PocketIonSpacing.s12) {
+                    PocketIonSkeletonBar(width: 18, height: 9, cornerRadius: 4.5)
+                    PocketIonSkeletonBar(
+                        width: Self.lineWidths[(idx + seed) % Self.lineWidths.count],
+                        height: 9,
+                        cornerRadius: 4.5
+                    )
+                    Spacer(minLength: 0)
                 }
-                .frame(height: 23)
-                .padding(.leading, 18)
-                .padding(.trailing, 14)
+                .frame(height: 24)
+                .padding(.leading, PocketIonSpacing.s16)
+                .padding(.trailing, PocketIonSpacing.s14)
             }
         }
         .accessibilityHidden(true)
     }
-
-    private var bar: some View {
-        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-            .fill(AntigravityTheme.surfaceSubtleBox)
-            .frame(height: 9)
-    }
 }
 
-/// Slim "still syncing" strip shown while fresher changes load behind content that is already visible.
+// MARK: - 2. Syncing Card (Board 109 — SYNCING)
+
+/// Solid `r=18pt` card shown while fresher changes sync behind visible content (`PocketIonRingSpinner`).
 struct DiffSyncStrip: View {
     let lang: AppLanguage
 
     var body: some View {
-        HStack(spacing: 6) {
-            ProgressView()
-                .controlSize(.mini)
-                .tint(AntigravityTheme.inkSecondary)
-            Text(lang.t("Syncing latest changes from host…", "正在从主机同步最新变更…"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
+        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+            HStack(spacing: PocketIonSpacing.s10) {
+                PocketIonRingSpinner(
+                    isLoading: true,
+                    size: 14,
+                    respectsShowDelay: false
+                )
+                Text(lang.t("Syncing latest changes from host…", "正在从主机同步最新变更…"))
+                    .pocketIonFont(.subhead, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.vertical, PocketIonSpacing.s12)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("diff-sync-strip")
     }
 }
 
-/// Full-area failure state with the reason and a retry, used when there is nothing else to show.
+// MARK: - 3. Failure State Card (Board 109 — ERROR 401/403 & OTHER)
+
+/// Solid `r=18pt` failure state card with Coral `34×28pt` capsule badge (`lock.fill` for 401/403)
+/// and monochrome `.prominent` Retry CTA with refresh glyph.
 struct DiffLoadFailureView: View {
     let failure: DiffLoadFailure
     let lang: AppLanguage
@@ -67,50 +186,53 @@ struct DiffLoadFailureView: View {
     let onRetry: () -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.statusError)
-                .frame(width: 52, height: 52)
-                .background(AntigravityTheme.statusError.opacity(0.12), in: Circle())
+        VStack(spacing: PocketIonSpacing.s10) {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                VStack(spacing: PocketIonSpacing.s8) {
+                    AntigravityIconBadge(
+                        systemName: failure.kind == .auth ? "lock.fill" : "exclamationmark.triangle.fill",
+                        slot: .coral
+                    )
 
-            Text(title ?? Self.defaultTitle(for: failure, lang: lang))
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkReading)
-                .multilineTextAlignment(.center)
+                    Text(title ?? Self.defaultTitle(for: failure, lang: lang))
+                        .pocketIonFont(.subheadSemibold, maxPointSize: 19)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .multilineTextAlignment(.center)
 
-            Text(Self.message(for: failure, lang: lang))
-                .font(.system(size: 13))
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(4)
+                    Text(Self.message(for: failure, lang: lang))
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
 
-            if failure.kind == .auth {
-                Text(failure.detail)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-            }
+                    if failure.kind == .auth, !failure.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(failure.detail)
+                            .pocketIonFont(.monoSmall, maxPointSize: 14)
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
 
-            if failure.kind != .unsupported {
-                Button(action: onRetry) {
-                    Text(lang.t("Retry", "重试"))
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                        .padding(.horizontal, 26)
-                        .frame(minHeight: 40)
-                        .background(AntigravityTheme.accentPeriwinkle, in: Capsule())
-                        .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-                        .contentShape(Rectangle())
+                    if failure.kind != .unsupported {
+                        PocketIonCapsuleButton(
+                            lang.t("Retry", "重试"),
+                            systemImage: "arrow.clockwise",
+                            role: .prominent,
+                            size: .regular,
+                            accessibilityIdentifier: "btn-diff-retry",
+                            action: onRetry
+                        )
+                        .padding(.top, PocketIonSpacing.s4)
+                    }
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 4)
-                .accessibilityIdentifier("btn-diff-retry")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+                .padding(.horizontal, PocketIonSpacing.s16)
             }
         }
-        .padding(.horizontal, 30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, PocketIonSpacing.s12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, PocketIonSpacing.s16)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-load-failed")
     }
@@ -131,7 +253,11 @@ struct DiffLoadFailureView: View {
     }
 }
 
-/// Banner shown above content that is still visible after a refresh failed (e.g. step fallback).
+// MARK: - 4. Stale Refresh Failed & Fallback Banners (Board 109 — STALE & FALLBACK)
+
+/// Card banner shown above still-visible diff content:
+/// - `.unsupported` renders Board 109's **neutral FALLBACK** card (`info.circle.fill`, no amber tint).
+/// - `.auth` / `.other` renders Board 109's **STALE · REFRESH FAILED** amber-washed card with compact Retry pill.
 struct DiffRefreshFailedBanner: View {
     let failure: DiffLoadFailure
     let lang: AppLanguage
@@ -140,87 +266,270 @@ struct DiffRefreshFailedBanner: View {
     private var text: String {
         switch failure.kind {
         case .auth:
-            return lang.t("Host rejected access · these may not be the latest changes", "主机拒绝了访问，当前显示的可能不是最新变更")
+            return lang.t(
+                "Host rejected access · these may not be the latest changes",
+                "主机拒绝了访问，当前显示的可能不是最新变更"
+            )
         case .unsupported:
-            return lang.t("Full diff unavailable · showing edits recorded in this conversation", "主机不支持完整对比，以下是对话中记录的编辑")
+            return lang.t(
+                "Full diff unavailable · showing edits recorded in this conversation",
+                "主机不支持完整对比，以下是对话中记录的编辑"
+            )
         case .other:
-            return lang.t("Couldn't refresh · these may not be the latest changes", "未能刷新，当前显示的可能不是最新变更")
+            return lang.t(
+                "Couldn’t refresh · these may not be the latest changes",
+                "未能刷新，当前显示的可能不是最新变更"
+            )
         }
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.statusWaiting)
-            Text(text)
-                .font(.system(size: 12.5))
-                .foregroundStyle(AntigravityTheme.inkLabel)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if failure.kind != .unsupported {
-                Button(lang.t("Retry", "重试"), action: onRetry)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .frame(minHeight: AntigravityTheme.minTouchTargetPt)
-                    .accessibilityIdentifier("btn-diff-banner-retry")
+        Group {
+            if failure.kind == .unsupported {
+                PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                    HStack(spacing: PocketIonSpacing.s10) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .accessibilityHidden(true)
+
+                        Text(text)
+                            .pocketIonFont(.subhead, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkLabel)
+                            .lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.vertical, PocketIonSpacing.s12)
+                }
+            } else {
+                PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                    HStack(spacing: PocketIonSpacing.s10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
+                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                            .accessibilityHidden(true)
+
+                        Text(text)
+                            .pocketIonFont(.subhead, maxPointSize: 16)
+                            .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                            .lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        PocketIonCapsuleButton(
+                            lang.t("Retry", "重试"),
+                            role: .secondary,
+                            size: .compact,
+                            accessibilityIdentifier: "btn-diff-banner-retry",
+                            action: onRetry
+                        )
+                    }
+                    .padding(.leading, PocketIonSpacing.s14)
+                    .padding(.trailing, PocketIonSpacing.s10)
+                    .padding(.vertical, PocketIonSpacing.s10)
+                    .background(PocketIonAccentSlot.amber.swatchColor.opacity(0.10))
+                }
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .background(
-            AntigravityTheme.statusWaiting.opacity(0.09),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(AntigravityTheme.statusWaiting.opacity(0.22), lineWidth: 1)
-        )
-        .padding(.horizontal, 14)
-        .padding(.bottom, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-refresh-failed-banner")
     }
 }
 
-/// Separator between hunks: "N unchanged lines" when the ranges parse, the raw `@@` header otherwise,
-/// and nothing when no lines are hidden.
+// MARK: - 5. Empty State Card (Board 109 — EMPTY)
+
+/// Board 109 **EMPTY** state card (`34×28pt` neutral doc capsule badge inside solid `r=18pt` card).
+struct DiffEmptyStateCard: View {
+    let lang: AppLanguage
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PocketIonStateCard(
+                systemImage: "doc.text.fill",
+                slot: .neutral,
+                title: lang.t("No changed files yet", "暂无变更文件"),
+                message: lang.t(
+                    "Edits show up here as the agent makes them.",
+                    "智能体修改文件后会显示在这里。"
+                )
+            )
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.top, PocketIonSpacing.s16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityIdentifier("diff-empty-state")
+    }
+}
+
+// MARK: - 6. Hunk Gap & Hunk Header Rows (Board 107, 108 & 157)
+
+/// Separator between hunks:
+/// - When `hiddenLineCount > 0`, renders Board 107's centered `⌄ N unchanged lines` row (expandable when `onExpand != nil`).
+/// - Also renders Board 107/108's italic monospace `@@ ... @@` hunk header line.
 struct DiffHunkGapRow: View {
     let header: String
     let hiddenLineCount: Int?
     let lang: AppLanguage
+    var showsRawHunkHeader: Bool = true
+    var isExpanding: Bool = false
+    var onExpand: (() -> Void)? = nil
 
     var body: some View {
-        if let count = hiddenLineCount {
-            if count > 0 {
-                HStack(spacing: 10) {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .frame(width: 24)
-                    Text(count == 1 ? lang.t("1 unchanged line", "1 行未改动") : lang.t("\(count) unchanged lines", "\(count) 行未改动"))
-                        .font(.system(size: 12))
+        VStack(alignment: .leading, spacing: 0) {
+            if let count = hiddenLineCount, count > 0 {
+                unchangedGapControl(count: count)
+            }
+
+            if showsRawHunkHeader, !header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Spacer()
+                        .frame(width: 50)
+                    Text(header)
+                        .font(.system(size: 11.5, design: .monospaced).italic())
                         .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 12)
-                .padding(.vertical, 7)
-                .background(AntigravityTheme.surfaceObsidian)
+                .padding(.trailing, PocketIonSpacing.s12)
+                .frame(minHeight: 24)
+                .background(AntigravityTheme.surfaceCode)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func unchangedGapControl(count: Int) -> some View {
+        let labelText = count == 1
+            ? lang.t("1 unchanged line", "1 行未改动")
+            : lang.t("\(count) unchanged lines", "\(count) 行未改动")
+
+        let rowLabel = HStack(spacing: PocketIonSpacing.s6) {
+            if isExpanding {
+                PocketIonRingSpinner(isLoading: true, size: 12, respectsShowDelay: false)
+            } else {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
+            Text(labelText)
+                .pocketIonFont(.caption1, maxPointSize: 15)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
+        .background(AntigravityTheme.surfaceCode)
+
+        if let onExpand {
+            Button {
+                AntigravityHaptics.selection()
+                onExpand()
+            } label: {
+                rowLabel
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isExpanding)
+            .accessibilityLabel(labelText)
+            .accessibilityIdentifier("diff-hunk-gap")
+        } else {
+            rowLabel
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("diff-hunk-gap")
-            }
-        } else {
-            HStack {
-                Text(header)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(AntigravityTheme.surfaceObsidian)
         }
+    }
+}
+
+// MARK: - 7. Unified Diff Code Line Row (Board 107 & Board 108)
+
+/// Pixel-exact unified diff row (`minHeight: 24pt`, `2pt` leading emerald/coral bar,
+/// `36pt` right-aligned line number, `14pt` `+`/`−` sign, `12.5pt` monospaced code).
+struct DiffUnifiedCodeLineRow: View {
+    enum LineTone {
+        case context
+        case addition
+        case deletion
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    let lineNumberLabel: String
+    let tone: LineTone
+    let code: AttributedString
+    var isSelected: Bool = false
+
+    private var rowBackground: Color {
+        if isSelected {
+            return AntigravityTheme.surfaceSelectionTint
+        }
+        switch tone {
+        case .addition:
+            return PocketIonAccentSlot.emerald.swatchColor.opacity(colorScheme == .dark ? 0.09 : 0.10)
+        case .deletion:
+            return PocketIonAccentSlot.coral.swatchColor.opacity(colorScheme == .dark ? 0.10 : 0.10)
+        case .context:
+            return Color.clear
+        }
+    }
+
+    private var leadingAccentColor: Color {
+        if isSelected {
+            return PocketIonAccentSlot.ionBlue.swatchColor
+        }
+        switch tone {
+        case .addition:
+            return PocketIonAccentSlot.emerald.swatchColor
+        case .deletion:
+            return PocketIonAccentSlot.coral.swatchColor
+        case .context:
+            return Color.clear
+        }
+    }
+
+    private var signSymbol: String {
+        switch tone {
+        case .addition: return "+"
+        case .deletion: return "−"
+        case .context: return ""
+        }
+    }
+
+    private var signColor: Color {
+        switch tone {
+        case .addition: return PocketIonAccentSlot.emerald.textColor
+        case .deletion: return PocketIonAccentSlot.coral.textColor
+        case .context: return Color.clear
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(lineNumberLabel)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(isSelected ? PocketIonAccentSlot.ionBlue.textColor : AntigravityTheme.inkMuted)
+                .frame(width: 36, alignment: .trailing)
+                .padding(.trailing, PocketIonSpacing.s10)
+
+            Text(signSymbol)
+                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(signColor)
+                .frame(width: 14, alignment: .leading)
+
+            Text(code)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(AntigravityTheme.inkLabel)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.trailing, PocketIonSpacing.s12)
+        .padding(.vertical, isSelected ? 6 : 3)
+        .frame(minHeight: isSelected ? 32 : 24)
+        .background(rowBackground)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(leadingAccentColor)
+                .frame(width: isSelected ? 3 : 2)
+        }
+        .contentShape(Rectangle())
     }
 }
