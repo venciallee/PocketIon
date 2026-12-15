@@ -11,73 +11,83 @@ import UIKit
 /// Pure-vector monochrome PocketIon brand mark derived directly from `assets/brand/app-icon-monochrome.svg`.
 /// Safe for all Apple targets (iOS App, WidgetKit Live Activity, Share Extension, watchOS App & Complications)
 /// with zero raster memory overhead and zero `UIApplication.shared` usage.
+/// Pass an optional `statusDotColor` (e.g. Amber `#F2B866` for Needs You) to place the Board 003
+/// indicator dot cleanly inside the open ring's top-right gap.
 public struct AntigravityBrandMonochromeMark: View {
     public let tint: Color
     public let size: CGFloat
+    public let statusDotColor: Color?
 
-    public init(tint: Color, size: CGFloat) {
+    public init(tint: Color, size: CGFloat, statusDotColor: Color? = nil) {
         self.tint = tint
         self.size = size
+        self.statusDotColor = statusDotColor
     }
 
     public var body: some View {
         ZStack {
             Path { path in
-                path.move(to: CGPoint(x: size * 0.87571, y: size * 0.72615))
+                path.move(to: CGPoint(x: size * 0.89957, y: size * 0.31369))
                 path.addCurve(
-                    to: CGPoint(x: size * 0.33996, y: size * 0.87473),
-                    control1: CGPoint(x: size * 0.75798, y: size * 0.90070),
-                    control2: CGPoint(x: size * 0.53078, y: size * 0.96370)
+                    to: CGPoint(x: size * 0.77601, y: size * 0.84382),
+                    control1: CGPoint(x: size * 0.98542, y: size * 0.49777),
+                    control2: CGPoint(x: size * 0.93440, y: size * 0.71667)
                 )
                 path.addCurve(
-                    to: CGPoint(x: size * 0.10941, y: size * 0.36882),
-                    control1: CGPoint(x: size * 0.14914, y: size * 0.78575),
-                    control2: CGPoint(x: size * 0.05137, y: size * 0.57121)
+                    to: CGPoint(x: size * 0.23171, y: size * 0.84983),
+                    control1: CGPoint(x: size * 0.61762, y: size * 0.97096),
+                    control2: CGPoint(x: size * 0.39287, y: size * 0.97345)
                 )
                 path.addCurve(
-                    to: CGPoint(x: size * 0.57302, y: size * 0.06195),
-                    control1: CGPoint(x: size * 0.16744, y: size * 0.16643),
-                    control2: CGPoint(x: size * 0.36404, y: size * 0.03630)
+                    to: CGPoint(x: size * 0.09646, y: size * 0.32257),
+                    control1: CGPoint(x: size * 0.07055, y: size * 0.72621),
+                    control2: CGPoint(x: size * 0.01471, y: size * 0.50849)
                 )
                 path.addCurve(
-                    to: CGPoint(x: size * 0.94863, y: size * 0.47186),
-                    control1: CGPoint(x: size * 0.78200, y: size * 0.08761),
-                    control2: CGPoint(x: size * 0.94128, y: size * 0.26144)
+                    to: CGPoint(x: size * 0.57646, y: size * 0.06584),
+                    control1: CGPoint(x: size * 0.17822, y: size * 0.13664),
+                    control2: CGPoint(x: size * 0.37642, y: size * 0.03063)
                 )
             }
             .stroke(
                 tint,
                 style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.07259),
-                    lineCap: .round,
-                    lineJoin: .miter
-                )
-            )
-            Path { path in
-                path.move(to: CGPoint(x: size * 0.37067, y: size * 0.38918))
-                path.addLine(to: CGPoint(x: size * 0.48081, y: size * 0.48430))
-                path.addLine(to: CGPoint(x: size * 0.37067, y: size * 0.57941))
-            }
-            .stroke(
-                tint,
-                style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.05507),
+                    lineWidth: max(1.25, size * 0.11828),
                     lineCap: .round,
                     lineJoin: .round
                 )
             )
             Path { path in
-                path.move(to: CGPoint(x: size * 0.52587, y: size * 0.58192))
-                path.addLine(to: CGPoint(x: size * 0.67605, y: size * 0.58192))
+                path.move(to: CGPoint(x: size * 0.32269, y: size * 0.36584))
+                path.addLine(to: CGPoint(x: size * 0.45710, y: size * 0.50025))
+                path.addLine(to: CGPoint(x: size * 0.32269, y: size * 0.63466))
             }
             .stroke(
                 tint,
                 style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.04756),
+                    lineWidth: max(1.25, size * 0.11828),
                     lineCap: .round,
-                    lineJoin: .miter
+                    lineJoin: .round
                 )
             )
+            Path { path in
+                path.move(to: CGPoint(x: size * 0.53237, y: size * 0.64541))
+                path.addLine(to: CGPoint(x: size * 0.69366, y: size * 0.64541))
+            }
+            .stroke(
+                tint,
+                style: StrokeStyle(
+                    lineWidth: max(1.25, size * 0.11828),
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            if let statusDotColor {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: size * 0.22581, height: size * 0.22581)
+                    .position(x: size * 0.77162, y: size * 0.15294)
+            }
         }
         .frame(width: size, height: size)
     }
@@ -97,28 +107,28 @@ public struct AntigravityBrandCoreGlyph: View {
     public var body: some View {
         ZStack {
             Path { path in
-                path.move(to: CGPoint(x: size * 0.07719, y: size * 0.23333))
-                path.addLine(to: CGPoint(x: size * 0.38596, y: size * 0.50000))
-                path.addLine(to: CGPoint(x: size * 0.07719, y: size * 0.76667))
+                path.move(to: CGPoint(x: size * 0.12088, y: size * 0.21429))
+                path.addLine(to: CGPoint(x: size * 0.39560, y: size * 0.48901))
+                path.addLine(to: CGPoint(x: size * 0.12088, y: size * 0.76374))
             }
             .stroke(
                 tint,
                 style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.15439),
+                    lineWidth: max(1.25, size * 0.24176),
                     lineCap: .round,
                     lineJoin: .round
                 )
             )
             Path { path in
-                path.move(to: CGPoint(x: size * 0.51228, y: size * 0.77368))
-                path.addLine(to: CGPoint(x: size * 0.93333, y: size * 0.77368))
+                path.move(to: CGPoint(x: size * 0.54945, y: size * 0.78571))
+                path.addLine(to: CGPoint(x: size * 0.87912, y: size * 0.78571))
             }
             .stroke(
                 tint,
                 style: StrokeStyle(
-                    lineWidth: max(1.25, size * 0.13333),
+                    lineWidth: max(1.25, size * 0.24176),
                     lineCap: .round,
-                    lineJoin: .miter
+                    lineJoin: .round
                 )
             )
         }
@@ -126,15 +136,21 @@ public struct AntigravityBrandCoreGlyph: View {
     }
 }
 
-/// Self-contained vector brand icon tile using the canonical `assets/brand/icon-spec.json` palette.
+/// Self-contained adaptive vector brand icon tile using the canonical `assets/brand/icon-spec.json` palette
+/// (Board 003 iOS Dark `#1A1B1D -> #0E0F11` with 1px top rim in Dark Mode; iOS Light `#FFFFFF` in Light Mode).
 /// Works seamlessly inside extensions (Share, Watch, Complications) without duplicating PNG catalogs.
 public struct AntigravityBrandVectorBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     public let size: CGFloat
     public let cornerRadius: CGFloat
 
-    private static let bgTop = Color(red: 0.0824, green: 0.0941, blue: 0.1255)
-    private static let bgBottom = Color(red: 0.0275, green: 0.0314, blue: 0.0471)
-    private static let accent = Color(red: 0.5569, green: 0.7059, blue: 1.0000)
+    private static let darkBgTop = Color(red: 0.1020, green: 0.1059, blue: 0.1137)
+    private static let darkBgBottom = Color(red: 0.0549, green: 0.0588, blue: 0.0667)
+    private static let darkGlyph = Color(red: 0.9569, green: 0.9608, blue: 0.9647)
+    private static let lightBg = Color(red: 1.0000, green: 1.0000, blue: 1.0000)
+    private static let lightGlyph = Color(red: 0.0471, green: 0.0510, blue: 0.0627)
+    private static let lightBorder = Color(red: 0.0471, green: 0.0510, blue: 0.0627)
 
     public init(size: CGFloat, cornerRadius: CGFloat? = nil) {
         self.size = size
@@ -142,35 +158,55 @@ public struct AntigravityBrandVectorBadge: View {
     }
 
     public var body: some View {
+        let isDark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
-            LinearGradient(
-                colors: [Self.bgTop, Self.bgBottom],
-                startPoint: .top,
-                endPoint: .bottom
+            if isDark {
+                LinearGradient(
+                    colors: [Self.darkBgTop, Self.darkBgBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            } else {
+                Self.lightBg
+            }
+            AntigravityBrandMonochromeMark(
+                tint: isDark ? Self.darkGlyph : Self.lightGlyph,
+                size: size * 0.43594
             )
-            RadialGradient(
-                colors: [Self.accent.opacity(0.24), Color.clear],
-                center: .center,
-                startRadius: 0,
-                endRadius: size * 0.56
-            )
-            AntigravityBrandMonochromeMark(tint: Color.white.opacity(0.96), size: size * 0.68)
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .clipShape(shape)
         .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Self.accent.opacity(0.26), lineWidth: max(0.75, size * 0.015))
+            shape.strokeBorder(
+                isDark ? Color.white.opacity(0.12) : Self.lightBorder.opacity(0.06),
+                lineWidth: max(0.75, size * 0.0104)
+            )
         )
+        .overlay(alignment: .top) {
+            if isDark {
+                LinearGradient(
+                    colors: [Color.white.opacity(0.14), Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: max(1.0, size * 0.015))
+                .clipShape(shape)
+            }
+        }
     }
 }
 
-/// Unified in-app PocketIon icon badge (Welcome hero, Settings About card, etc.).
-/// Loads the rendered `AntigravityAppIconPreview` asset when present in the main app bundle,
+/// Unified in-app PocketIon icon badge (Welcome hero, Settings About card, Drawer header, etc.).
+/// Loads the appearance-matched `AntigravityAppIconPreview` asset when present in the main app bundle,
 /// and falls back cleanly to `AntigravityBrandVectorBadge` in extensions or previews.
 public struct AntigravityBrandAppIconView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     public let size: CGFloat
     public let cornerRadius: CGFloat
+
+    private static let lightBorder = Color(red: 0.0471, green: 0.0510, blue: 0.0627)
 
     public init(size: CGFloat, cornerRadius: CGFloat? = nil) {
         self.size = size
@@ -179,13 +215,22 @@ public struct AntigravityBrandAppIconView: View {
 
     public var body: some View {
         #if canImport(UIKit) && !os(watchOS)
-        if let uiImage = UIImage(named: "AntigravityAppIconPreview") {
+        let isDark = colorScheme == .dark
+        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if let uiImage = UIImage(named: "AntigravityAppIconPreview", in: .main, compatibleWith: traits) {
             Image(uiImage: uiImage)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFill()
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(
+                        isDark ? Color.white.opacity(0.12) : Self.lightBorder.opacity(0.06),
+                        lineWidth: max(0.75, size * 0.0104)
+                    )
+                )
         } else {
             AntigravityBrandVectorBadge(size: size, cornerRadius: cornerRadius)
         }

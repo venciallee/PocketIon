@@ -407,6 +407,27 @@ def transform_path_for_android(d: str, scale: float, tx: float, ty: float) -> st
 def compute_shapes_bbox(shapes: list[SvgShape]) -> tuple[float, float, float, float]:
     xs: list[float] = []
     ys: list[float] = []
+
+    def sample_cubic(x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, pad: float) -> None:
+        steps = 32
+        for k in range(steps + 1):
+            t = k / steps
+            mt = 1.0 - t
+            px = (mt ** 3) * x0 + 3 * (mt ** 2) * t * x1 + 3 * mt * (t ** 2) * x2 + (t ** 3) * x3
+            py = (mt ** 3) * y0 + 3 * (mt ** 2) * t * y1 + 3 * mt * (t ** 2) * y2 + (t ** 3) * y3
+            xs.extend([px - pad, px + pad])
+            ys.extend([py - pad, py + pad])
+
+    def sample_quad(x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, pad: float) -> None:
+        steps = 24
+        for k in range(steps + 1):
+            t = k / steps
+            mt = 1.0 - t
+            px = (mt ** 2) * x0 + 2 * mt * t * x1 + (t ** 2) * x2
+            py = (mt ** 2) * y0 + 2 * mt * t * y1 + (t ** 2) * y2
+            xs.extend([px - pad, px + pad])
+            ys.extend([py - pad, py + pad])
+
     for sh in shapes:
         pad = sh.stroke_width / 2.0
         cx = cy = 0.0
@@ -416,20 +437,16 @@ def compute_shapes_bbox(shapes: list[SvgShape]) -> tuple[float, float, float, fl
                 xs.extend([cx - pad, cx + pad])
                 ys.extend([cy - pad, cy + pad])
             elif op == "C":
-                for i in (0, 2, 4):
-                    xs.extend([vals[i] - pad, vals[i] + pad])
-                    ys.extend([vals[i + 1] - pad, vals[i + 1] + pad])
+                sample_cubic(cx, cy, vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], pad)
                 cx, cy = vals[4], vals[5]
             elif op == "Q":
-                for i in (0, 2):
-                    xs.extend([vals[i] - pad, vals[i] + pad])
-                    ys.extend([vals[i + 1] - pad, vals[i + 1] + pad])
+                sample_quad(cx, cy, vals[0], vals[1], vals[2], vals[3], pad)
                 cx, cy = vals[2], vals[3]
             elif op == "A":
+                px, py = cx, cy
                 for c in _arc_to_cubics(cx, cy, vals[0], vals[1], vals[2], int(vals[3]), int(vals[4]), vals[5], vals[6]):
-                    for i in (0, 2, 4):
-                        xs.extend([c[i] - pad, c[i] + pad])
-                        ys.extend([c[i + 1] - pad, c[i + 1] + pad])
+                    sample_cubic(px, py, c[0], c[1], c[2], c[3], c[4], c[5], pad)
+                    px, py = c[4], c[5]
                 cx, cy = vals[5], vals[6]
     if not xs:
         return 0.0, 0.0, 1024.0, 1024.0
@@ -441,6 +458,23 @@ def compute_shapes_bbox(shapes: list[SvgShape]) -> tuple[float, float, float, fl
 # ---------------------------------------------------------------------------
 
 def generate_android_background_xml(spec: dict[str, Any]) -> str:
+    adaptive = spec["canvas"].get("androidAdaptive")
+    if adaptive and adaptive.get("backgroundColor"):
+        bg = hex_to_argb(adaptive["backgroundColor"])
+        return f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated from assets/brand/icon-spec.json by scripts/render-brand-icons.py. Do not edit manually. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="{bg}"
+        android:pathData="M0,0 L108,0 L108,108 L0,108 Z" />
+</vector>
+"""
+
     c = spec["canvas"]["default"]
     top = hex_to_argb(c["gradientTop"])
     mid = hex_to_argb(c["gradientMid"])
@@ -635,10 +669,12 @@ def generate_android_foreground_xml(
         else:
             blocks.append(f"    <path\n{attr_str} />")
 
+    uses_aapt = any("<aapt:attr" in b for b in blocks)
+    aapt_ns = '\n    xmlns:aapt="http://schemas.android.com/aapt"' if uses_aapt else ""
+    src_name = color_svg_path.name
     return f"""<?xml version="1.0" encoding="utf-8"?>
-<!-- Auto-generated from assets/brand/app-icon.svg by scripts/render-brand-icons.py. Do not edit manually. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
+<!-- Auto-generated from assets/brand/{src_name} by scripts/render-brand-icons.py. Do not edit manually. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"{aapt_ns}
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
@@ -793,6 +829,7 @@ def _emit_swift_path_statements(
 
 def generate_apple_swift_brand_mark(mono_svg_path: Path, spec: dict[str, Any]) -> str:
     root = ET.fromstring(mono_svg_path.read_text(encoding="utf-8"))
+    _, _, vw, vh = parse_viewbox(root)
     shapes = collect_shapes(root)
 
     # Full monochrome mark normalized tightly to its own artwork bbox
@@ -810,9 +847,36 @@ def generate_apple_swift_brand_mark(mono_svg_path: Path, spec: dict[str, Any]) -
     c_oy = (cy0 + cy1) / 2.0 - c_span / 2.0
     core_layers = _emit_swift_path_statements(core_shapes, c_ox, c_oy, c_span, min_line_width=1.25)
 
-    bg_top = hex_to_rgb_floats(spec["canvas"]["default"]["gradientTop"])
-    bg_bot = hex_to_rgb_floats(spec["canvas"]["default"]["gradientBottom"])
-    accent = hex_to_rgb_floats(spec["canvas"].get("vectorBadgeAccentColor", "#8EB4FF"))
+    # Optional status dot inside the top-right ring opening (Board 003 Complication / conversation badge)
+    mark_cfg = spec.get("mark", {})
+    dot_cfg = mark_cfg.get("statusDot", {"cx": 17.05, "cy": 5.54, "r": 2.1})
+    vb = float(mark_cfg.get("viewBox", 24.0))
+    ios_scale = float(mark_cfg.get("iosMarkScale", 0.5625))
+    canvas_dim = max(vw, vh)
+    mark_px = canvas_dim * ios_scale
+    mark_off = (canvas_dim - mark_px) / 2.0
+    dot_cx_1024 = mark_off + (float(dot_cfg["cx"]) / vb) * mark_px
+    dot_cy_1024 = mark_off + (float(dot_cfg["cy"]) / vb) * mark_px
+    dot_d_1024 = (2.0 * float(dot_cfg["r"]) / vb) * mark_px
+    dot_nx = (dot_cx_1024 - f_ox) / f_span
+    dot_ny = (dot_cy_1024 - f_oy) / f_span
+    dot_nd = dot_d_1024 / f_span
+
+    # Ratio of tight mark bbox to full icon tile (Board 003: 54px SVG in 96px tile -> 0.43594)
+    tile_mark_ratio = f_span / canvas_dim
+
+    dark_cfg = spec["canvas"]["dark"]
+    light_cfg = spec["canvas"]["default"]
+    dark_top = hex_to_rgb_floats(dark_cfg["gradientTop"])
+    dark_bot = hex_to_rgb_floats(dark_cfg["gradientBottom"])
+    dark_glyph = hex_to_rgb_floats(dark_cfg.get("glyphColor", "#F4F5F6"))
+    dark_border_alpha = float(dark_cfg.get("borderAlpha", 0.12))
+    dark_top_rim_alpha = float(dark_cfg.get("topRimAlpha", 0.14))
+
+    light_bg = hex_to_rgb_floats(light_cfg["gradientTop"])
+    light_glyph = hex_to_rgb_floats(light_cfg.get("glyphColor", "#0C0D10"))
+    light_border = hex_to_rgb_floats(light_cfg.get("borderColor", "#0C0D10"))
+    light_border_alpha = float(light_cfg.get("borderAlpha", 0.06))
 
     return f"""// Auto-generated from assets/brand/app-icon-monochrome.svg & assets/brand/icon-spec.json
 // by scripts/render-brand-icons.py. Do not edit manually.
@@ -827,18 +891,28 @@ import UIKit
 /// Pure-vector monochrome PocketIon brand mark derived directly from `assets/brand/app-icon-monochrome.svg`.
 /// Safe for all Apple targets (iOS App, WidgetKit Live Activity, Share Extension, watchOS App & Complications)
 /// with zero raster memory overhead and zero `UIApplication.shared` usage.
+/// Pass an optional `statusDotColor` (e.g. Amber `#F2B866` for Needs You) to place the Board 003
+/// indicator dot cleanly inside the open ring's top-right gap.
 public struct AntigravityBrandMonochromeMark: View {{
     public let tint: Color
     public let size: CGFloat
+    public let statusDotColor: Color?
 
-    public init(tint: Color, size: CGFloat) {{
+    public init(tint: Color, size: CGFloat, statusDotColor: Color? = nil) {{
         self.tint = tint
         self.size = size
+        self.statusDotColor = statusDotColor
     }}
 
     public var body: some View {{
         ZStack {{
 {chr(10).join(full_layers)}
+            if let statusDotColor {{
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: size * {dot_nd:.5f}, height: size * {dot_nd:.5f})
+                    .position(x: size * {dot_nx:.5f}, y: size * {dot_ny:.5f})
+            }}
         }}
         .frame(width: size, height: size)
     }}
@@ -863,15 +937,21 @@ public struct AntigravityBrandCoreGlyph: View {{
     }}
 }}
 
-/// Self-contained vector brand icon tile using the canonical `assets/brand/icon-spec.json` palette.
+/// Self-contained adaptive vector brand icon tile using the canonical `assets/brand/icon-spec.json` palette
+/// (Board 003 iOS Dark `#1A1B1D -> #0E0F11` with 1px top rim in Dark Mode; iOS Light `#FFFFFF` in Light Mode).
 /// Works seamlessly inside extensions (Share, Watch, Complications) without duplicating PNG catalogs.
 public struct AntigravityBrandVectorBadge: View {{
+    @Environment(\\.colorScheme) private var colorScheme
+
     public let size: CGFloat
     public let cornerRadius: CGFloat
 
-    private static let bgTop = Color(red: {bg_top[0]:.4f}, green: {bg_top[1]:.4f}, blue: {bg_top[2]:.4f})
-    private static let bgBottom = Color(red: {bg_bot[0]:.4f}, green: {bg_bot[1]:.4f}, blue: {bg_bot[2]:.4f})
-    private static let accent = Color(red: {accent[0]:.4f}, green: {accent[1]:.4f}, blue: {accent[2]:.4f})
+    private static let darkBgTop = Color(red: {dark_top[0]:.4f}, green: {dark_top[1]:.4f}, blue: {dark_top[2]:.4f})
+    private static let darkBgBottom = Color(red: {dark_bot[0]:.4f}, green: {dark_bot[1]:.4f}, blue: {dark_bot[2]:.4f})
+    private static let darkGlyph = Color(red: {dark_glyph[0]:.4f}, green: {dark_glyph[1]:.4f}, blue: {dark_glyph[2]:.4f})
+    private static let lightBg = Color(red: {light_bg[0]:.4f}, green: {light_bg[1]:.4f}, blue: {light_bg[2]:.4f})
+    private static let lightGlyph = Color(red: {light_glyph[0]:.4f}, green: {light_glyph[1]:.4f}, blue: {light_glyph[2]:.4f})
+    private static let lightBorder = Color(red: {light_border[0]:.4f}, green: {light_border[1]:.4f}, blue: {light_border[2]:.4f})
 
     public init(size: CGFloat, cornerRadius: CGFloat? = nil) {{
         self.size = size
@@ -879,35 +959,55 @@ public struct AntigravityBrandVectorBadge: View {{
     }}
 
     public var body: some View {{
+        let isDark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {{
-            LinearGradient(
-                colors: [Self.bgTop, Self.bgBottom],
-                startPoint: .top,
-                endPoint: .bottom
+            if isDark {{
+                LinearGradient(
+                    colors: [Self.darkBgTop, Self.darkBgBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }} else {{
+                Self.lightBg
+            }}
+            AntigravityBrandMonochromeMark(
+                tint: isDark ? Self.darkGlyph : Self.lightGlyph,
+                size: size * {tile_mark_ratio:.5f}
             )
-            RadialGradient(
-                colors: [Self.accent.opacity(0.24), Color.clear],
-                center: .center,
-                startRadius: 0,
-                endRadius: size * 0.56
-            )
-            AntigravityBrandMonochromeMark(tint: Color.white.opacity(0.96), size: size * 0.68)
         }}
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .clipShape(shape)
         .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Self.accent.opacity(0.26), lineWidth: max(0.75, size * 0.015))
+            shape.strokeBorder(
+                isDark ? Color.white.opacity({dark_border_alpha:.2f}) : Self.lightBorder.opacity({light_border_alpha:.2f}),
+                lineWidth: max(0.75, size * 0.0104)
+            )
         )
+        .overlay(alignment: .top) {{
+            if isDark {{
+                LinearGradient(
+                    colors: [Color.white.opacity({dark_top_rim_alpha:.2f}), Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: max(1.0, size * 0.015))
+                .clipShape(shape)
+            }}
+        }}
     }}
 }}
 
-/// Unified in-app PocketIon icon badge (Welcome hero, Settings About card, etc.).
-/// Loads the rendered `AntigravityAppIconPreview` asset when present in the main app bundle,
+/// Unified in-app PocketIon icon badge (Welcome hero, Settings About card, Drawer header, etc.).
+/// Loads the appearance-matched `AntigravityAppIconPreview` asset when present in the main app bundle,
 /// and falls back cleanly to `AntigravityBrandVectorBadge` in extensions or previews.
 public struct AntigravityBrandAppIconView: View {{
+    @Environment(\\.colorScheme) private var colorScheme
+
     public let size: CGFloat
     public let cornerRadius: CGFloat
+
+    private static let lightBorder = Color(red: {light_border[0]:.4f}, green: {light_border[1]:.4f}, blue: {light_border[2]:.4f})
 
     public init(size: CGFloat, cornerRadius: CGFloat? = nil) {{
         self.size = size
@@ -916,13 +1016,22 @@ public struct AntigravityBrandAppIconView: View {{
 
     public var body: some View {{
         #if canImport(UIKit) && !os(watchOS)
-        if let uiImage = UIImage(named: "AntigravityAppIconPreview") {{
+        let isDark = colorScheme == .dark
+        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if let uiImage = UIImage(named: "AntigravityAppIconPreview", in: .main, compatibleWith: traits) {{
             Image(uiImage: uiImage)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFill()
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(
+                        isDark ? Color.white.opacity({dark_border_alpha:.2f}) : Self.lightBorder.opacity({light_border_alpha:.2f}),
+                        lineWidth: max(0.75, size * 0.0104)
+                    )
+                )
         }} else {{
             AntigravityBrandVectorBadge(size: size, cornerRadius: cornerRadius)
         }}
@@ -1052,36 +1161,80 @@ func compositeMaster(
     }
 
     let ctx = makeContext(width: size, height: size, opaque: true)
-    let top = RGB(cfg["gradientTop"] as! String)
-    let mid = RGB(cfg["gradientMid"] as! String)
-    let bot = RGB(cfg["gradientBottom"] as! String)
-    let bgGrad = CGGradient(
-        colorsSpace: srgbSpace,
-        colors: [top.cgColor(), mid.cgColor(), bot.cgColor()] as CFArray,
-        locations: [0.0, 0.52, 1.0]
-    )!
-    ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: 1024), end: CGPoint(x: 512, y: 0), options: [])
-
-    let auraAlpha = CGFloat((cfg["auraAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
-    if auraAlpha > 0 {
-        let aura = RGB(cfg["auraColor"] as! String)
-        let auraMid = RGB(cfg["auraMidColor"] as! String)
-        let auraMidAlpha = CGFloat((cfg["auraMidAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
-        let auraCY = CGFloat((cfg["auraCenterY"] as? NSNumber)?.doubleValue ?? 0.48)
-        let auraGrad = CGGradient(
+    let gradType = (cfg["gradientType"] as? String) ?? "linear"
+    if gradType == "radial" {
+        let inner = RGB((cfg["gradientInner"] as? String) ?? "#1E1F22")
+        let outer = RGB((cfg["gradientOuter"] as? String) ?? "#0A0A0B")
+        let cx = f * CGFloat((cfg["radialCenterX"] as? NSNumber)?.doubleValue ?? 0.5)
+        let cyTop = CGFloat((cfg["radialCenterY"] as? NSNumber)?.doubleValue ?? 0.3)
+        let cy = f * (1.0 - cyTop)
+        let rad = f * CGFloat((cfg["radialRadius"] as? NSNumber)?.doubleValue ?? 0.8)
+        let radGrad = CGGradient(
             colorsSpace: srgbSpace,
-            colors: [aura.cgColor(alpha: auraAlpha), auraMid.cgColor(alpha: auraMidAlpha), bot.cgColor(alpha: 0.0)] as CFArray,
-            locations: [0.0, 0.55, 1.0]
+            colors: [inner.cgColor(), outer.cgColor()] as CFArray,
+            locations: [0.0, 1.0]
         )!
         ctx.drawRadialGradient(
-            auraGrad,
-            startCenter: CGPoint(x: 512, y: f * (1.0 - auraCY)), startRadius: 0,
-            endCenter: CGPoint(x: 512, y: 512), endRadius: 540,
+            radGrad,
+            startCenter: CGPoint(x: cx, y: cy), startRadius: 0,
+            endCenter: CGPoint(x: cx, y: cy), endRadius: rad,
             options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
+    } else if let solidBg = cfg["backgroundColor"] as? String {
+        ctx.setFillColor(RGB(solidBg).cgColor())
+        ctx.fill(CGRect(x: 0, y: 0, width: f, height: f))
+    } else {
+        let top = RGB(cfg["gradientTop"] as! String)
+        let mid = RGB(cfg["gradientMid"] as! String)
+        let bot = RGB(cfg["gradientBottom"] as! String)
+        let bgGrad = CGGradient(
+            colorsSpace: srgbSpace,
+            colors: [top.cgColor(), mid.cgColor(), bot.cgColor()] as CFArray,
+            locations: [0.0, 0.52, 1.0]
+        )!
+        ctx.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: 1024), end: CGPoint(x: 512, y: 0), options: [])
+
+        let auraAlpha = CGFloat((cfg["auraAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
+        if auraAlpha > 0 {
+            let aura = RGB(cfg["auraColor"] as! String)
+            let auraMid = RGB(cfg["auraMidColor"] as! String)
+            let auraMidAlpha = CGFloat((cfg["auraMidAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
+            let auraCY = CGFloat((cfg["auraCenterY"] as? NSNumber)?.doubleValue ?? 0.48)
+            let auraGrad = CGGradient(
+                colorsSpace: srgbSpace,
+                colors: [aura.cgColor(alpha: auraAlpha), auraMid.cgColor(alpha: auraMidAlpha), bot.cgColor(alpha: 0.0)] as CFArray,
+                locations: [0.0, 0.55, 1.0]
+            )!
+            ctx.drawRadialGradient(
+                auraGrad,
+                startCenter: CGPoint(x: 512, y: f * (1.0 - auraCY)), startRadius: 0,
+                endCenter: CGPoint(x: 512, y: 512), endRadius: 540,
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        }
+    }
+
+    let topRimAlpha = CGFloat((cfg["topRimAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
+    if topRimAlpha > 0 && gradType != "radial" {
+        let topRim = RGB((cfg["topRimColor"] as? String) ?? "#FFFFFF")
+        let rimHeight: CGFloat = 12.0
+        let rimGrad = CGGradient(
+            colorsSpace: srgbSpace,
+            colors: [topRim.cgColor(alpha: topRimAlpha), topRim.cgColor(alpha: 0.0)] as CFArray,
+            locations: [0.0, 1.0]
+        )!
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: 0, y: f - rimHeight, width: f, height: rimHeight))
+        ctx.drawLinearGradient(rimGrad, start: CGPoint(x: 512, y: f), end: CGPoint(x: 512, y: f - rimHeight), options: [])
+        ctx.restoreGState()
     }
 
     let fg = rasterizeVectorOrRaster(sourcePath, size: size)
+    let markScale = CGFloat((cfg["markScaleRatio"] as? NSNumber)?.doubleValue ?? 1.0)
+    let drawSide = f * markScale
+    let drawOffset = (f - drawSide) / 2.0
+    let fgRect = CGRect(x: drawOffset, y: drawOffset, width: drawSide, height: drawSide)
+
     let wideR = CGFloat((cfg["bloomWideRadius"] as? NSNumber)?.doubleValue ?? 0.0)
     let wideA = CGFloat((cfg["bloomWideAlpha"] as? NSNumber)?.doubleValue ?? 0.0)
     if wideR > 0 && wideA > 0 {
@@ -1089,7 +1242,7 @@ func compositeMaster(
         ctx.saveGState()
         ctx.setBlendMode(.screen)
         ctx.setAlpha(wideA)
-        ctx.draw(wideGlow, in: CGRect(x: 0, y: 0, width: f, height: f))
+        ctx.draw(wideGlow, in: fgRect)
         ctx.restoreGState()
     }
 
@@ -1100,11 +1253,11 @@ func compositeMaster(
         ctx.saveGState()
         ctx.setBlendMode(.screen)
         ctx.setAlpha(tightA)
-        ctx.draw(tightGlow, in: CGRect(x: 0, y: 0, width: f, height: f))
+        ctx.draw(tightGlow, in: fgRect)
         ctx.restoreGState()
     }
 
-    ctx.draw(fg, in: CGRect(x: 0, y: 0, width: f, height: f))
+    ctx.draw(fg, in: fgRect)
     return ctx.makeImage()!
 }
 
@@ -1125,7 +1278,14 @@ func resizeOpaque(_ image: CGImage, size: Int) -> CGImage {
     return ctx.makeImage()!
 }
 
-func renderLaunchLogo(_ master: CGImage, size: Int, rimHex: String, rimAlpha: CGFloat) -> CGImage {
+func renderLaunchLogo(
+    _ master: CGImage,
+    size: Int,
+    rimHex: String,
+    rimAlpha: CGFloat,
+    topRimHex: String,
+    topRimAlpha: CGFloat
+) -> CGImage {
     let ctx = makeContext(width: size, height: size, opaque: false)
     let f = CGFloat(size)
     let rect = CGRect(x: 0, y: 0, width: f, height: f)
@@ -1134,9 +1294,18 @@ func renderLaunchLogo(_ master: CGImage, size: Int, rimHex: String, rimAlpha: CG
     ctx.addPath(squircle)
     ctx.clip()
     ctx.draw(master, in: rect)
+    if topRimAlpha > 0 {
+        let rimH = max(2.0, f * 0.016)
+        let topGrad = CGGradient(
+            colorsSpace: srgbSpace,
+            colors: [RGB(topRimHex).cgColor(alpha: topRimAlpha), RGB(topRimHex).cgColor(alpha: 0.0)] as CFArray,
+            locations: [0.0, 1.0]
+        )!
+        ctx.drawLinearGradient(topGrad, start: CGPoint(x: f / 2.0, y: f), end: CGPoint(x: f / 2.0, y: f - rimH), options: [])
+    }
     ctx.restoreGState()
 
-    let inset = max(1.0, f * 0.006)
+    let inset = max(1.0, f * 0.0104)
     let rimRect = rect.insetBy(dx: inset / 2.0, dy: inset / 2.0)
     let rimPath = RoundedRectangle(cornerRadius: rimRect.width * 0.2237, style: .continuous).path(in: rimRect).cgPath
     ctx.saveGState()
@@ -1145,6 +1314,45 @@ func renderLaunchLogo(_ master: CGImage, size: Int, rimHex: String, rimAlpha: CG
     ctx.setLineWidth(inset)
     ctx.strokePath()
     ctx.restoreGState()
+    return ctx.makeImage()!
+}
+
+func renderLaunchObsidianHero(
+    _ master: CGImage,
+    canvasSize: Int,
+    rimHex: String,
+    rimAlpha: CGFloat,
+    topRimHex: String,
+    topRimAlpha: CGFloat
+) -> CGImage {
+    let ctx = makeContext(width: canvasSize, height: canvasSize, opaque: false)
+    let f = CGFloat(canvasSize)
+    let iconSide = round(f * (110.0 / 240.0))
+    let origin = (f - iconSide) / 2.0
+    let iconRect = CGRect(x: origin, y: origin, width: iconSide, height: iconSide)
+    let squircle = RoundedRectangle(cornerRadius: iconSide * 0.2237, style: .continuous).path(in: iconRect).cgPath
+
+    // Soft grounded Obsidian shadow behind the hero squircle
+    ctx.saveGState()
+    ctx.setShadow(
+        offset: CGSize(width: 0, height: -f * 0.028),
+        blur: f * 0.095,
+        color: RGB("#000000").cgColor(alpha: 0.55)
+    )
+    ctx.addPath(squircle)
+    ctx.setFillColor(RGB("#0E0F11").cgColor())
+    ctx.fillPath()
+    ctx.restoreGState()
+
+    let logo = renderLaunchLogo(
+        master,
+        size: Int(iconSide),
+        rimHex: rimHex,
+        rimAlpha: rimAlpha,
+        topRimHex: topRimHex,
+        topRimAlpha: topRimAlpha
+    )
+    ctx.draw(logo, in: iconRect)
     return ctx.makeImage()!
 }
 
@@ -1185,6 +1393,18 @@ let darkImg = compositeMaster(
     isPreRenderedPng: job["darkIsPng"] as! Bool,
     cfg: canvas["dark"] as! [String: Any]
 )
+let watchCfg = (canvas["watch"] as? [String: Any]) ?? (canvas["dark"] as! [String: Any])
+let watchImg = compositeMaster(
+    sourcePath: job["watchSource"] as! String,
+    isPreRenderedPng: job["watchIsPng"] as! Bool,
+    cfg: watchCfg
+)
+let androidCfg = (canvas["androidAdaptive"] as? [String: Any]) ?? (canvas["dark"] as! [String: Any])
+let androidImg = compositeMaster(
+    sourcePath: job["darkSource"] as! String,
+    isPreRenderedPng: job["darkIsPng"] as! Bool,
+    cfg: androidCfg
+)
 let tintedImg = renderTinted(monoSvgPath: job["monoSvg"] as! String)
 
 let iosAppIcon = "\(root)/apps/ios/App/Resources/Assets.xcassets/AppIcon.appiconset"
@@ -1195,25 +1415,46 @@ savePNG(tintedImg, to: "\(iosAppIcon)/AppIcon-Tinted.png", opaque: true)
 let iosPreview = "\(root)/apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset"
 savePNG(resizeOpaque(defaultImg, size: 128), to: "\(iosPreview)/AntigravityAppIconPreview@2x.png", opaque: true)
 savePNG(resizeOpaque(defaultImg, size: 192), to: "\(iosPreview)/AntigravityAppIconPreview@3x.png", opaque: true)
+savePNG(resizeOpaque(darkImg, size: 128), to: "\(iosPreview)/AntigravityAppIconPreview-Dark@2x.png", opaque: true)
+savePNG(resizeOpaque(darkImg, size: 192), to: "\(iosPreview)/AntigravityAppIconPreview-Dark@3x.png", opaque: true)
 
 let launchDir = "\(root)/apps/ios/App/Resources/Assets.xcassets/LaunchLogo.imageset"
-let rimHex = (canvas["launchLogoRimColor"] as? String) ?? "#C6DCFF"
-let rimAlpha = CGFloat((canvas["launchLogoRimAlpha"] as? NSNumber)?.doubleValue ?? 0.22)
-savePNG(renderLaunchLogo(defaultImg, size: 160, rimHex: rimHex, rimAlpha: rimAlpha), to: "\(launchDir)/LaunchLogo@2x.png", opaque: false)
-savePNG(renderLaunchLogo(defaultImg, size: 240, rimHex: rimHex, rimAlpha: rimAlpha), to: "\(launchDir)/LaunchLogo@3x.png", opaque: false)
+let rimHex = (canvas["launchLogoRimColor"] as? String) ?? "#FFFFFF"
+let rimAlpha = CGFloat((canvas["launchLogoRimAlpha"] as? NSNumber)?.doubleValue ?? 0.12)
+let topRimHex = (canvas["launchLogoTopRimColor"] as? String) ?? "#FFFFFF"
+let topRimAlpha = CGFloat((canvas["launchLogoTopRimAlpha"] as? NSNumber)?.doubleValue ?? 0.14)
+savePNG(
+    renderLaunchLogo(darkImg, size: 160, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
+    to: "\(launchDir)/LaunchLogo@2x.png",
+    opaque: false
+)
+savePNG(
+    renderLaunchLogo(darkImg, size: 240, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
+    to: "\(launchDir)/LaunchLogo@3x.png",
+    opaque: false
+)
+
+let launchArtworkDir = "\(root)/apps/ios/App/Resources/LaunchArtwork"
+for (suffix, px) in [("", 240), ("@2x", 480), ("@3x", 720)] {
+    savePNG(
+        renderLaunchObsidianHero(darkImg, canvasSize: px, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
+        to: "\(launchArtworkDir)/LaunchObsidianHero\(suffix).png",
+        opaque: false
+    )
+}
 
 let watchIcon = "\(root)/apps/ios/Watch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-savePNG(defaultImg, to: watchIcon, opaque: true)
+savePNG(watchImg, to: watchIcon, opaque: true)
 
 let androidRes = "\(root)/apps/android/app/src/main/res"
 for (folder, px) in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)] {
-    let resized = resizeOpaque(defaultImg, size: px)
+    let resized = resizeOpaque(androidImg, size: px)
     savePNG(resized, to: "\(androidRes)/\(folder)/ic_launcher.png", opaque: true)
     savePNG(resized, to: "\(androidRes)/\(folder)/ic_launcher_round.png", opaque: true)
 }
-savePNG(resizeOpaque(defaultImg, size: 192), to: "\(androidRes)/drawable-nodpi/ic_brand_badge.png", opaque: true)
-savePNG(resizeOpaque(defaultImg, size: 512), to: "\(root)/docs/store/google-play/ic_play_store_512.png", opaque: true)
-print("[OK] macOS native Swift renderer exported all 20 raster PNG targets")
+savePNG(resizeOpaque(darkImg, size: 192), to: "\(androidRes)/drawable-nodpi/ic_brand_badge.png", opaque: true)
+savePNG(resizeOpaque(androidImg, size: 512), to: "\(root)/docs/store/google-play/ic_play_store_512.png", opaque: true)
+print("[OK] macOS native Swift renderer exported all 25 raster PNG targets")
 """
 
 
@@ -1223,6 +1464,8 @@ def render_rasters_macos(repo_root: Path, brand_dir: Path, spec: dict[str, Any])
     color_svg = brand_dir / sources["colorSvg"]
     dark_png = brand_dir / sources.get("darkPngOverride", "app-icon-dark.png")
     dark_svg = brand_dir / sources.get("darkSvgOverride", "app-icon-dark.svg")
+    watch_png = brand_dir / sources.get("watchPngOverride", "app-icon-watch.png")
+    watch_svg = brand_dir / sources.get("watchSvgOverride", "app-icon-watch.svg")
     mono_svg = brand_dir / sources["monochromeSvg"]
 
     default_is_png = color_png.is_file()
@@ -1233,6 +1476,13 @@ def render_rasters_macos(repo_root: Path, brand_dir: Path, spec: dict[str, Any])
         dark_is_png, dark_source = False, str(dark_svg)
     else:
         dark_is_png, dark_source = default_is_png, default_source
+
+    if watch_png.is_file():
+        watch_is_png, watch_source = True, str(watch_png)
+    elif watch_svg.is_file():
+        watch_is_png, watch_source = False, str(watch_svg)
+    else:
+        watch_is_png, watch_source = dark_is_png, dark_source
 
     with tempfile.TemporaryDirectory(prefix="pocketion-icons-") as tmpdir:
         tmp = Path(tmpdir)
@@ -1248,6 +1498,8 @@ def render_rasters_macos(repo_root: Path, brand_dir: Path, spec: dict[str, Any])
                     "defaultIsPng": default_is_png,
                     "darkSource": dark_source,
                     "darkIsPng": dark_is_png,
+                    "watchSource": watch_source,
+                    "watchIsPng": watch_is_png,
                     "monoSvg": str(mono_svg),
                 }
             ),
@@ -1366,30 +1618,67 @@ def render_rasters_chromium(repo_root: Path, brand_dir: Path, spec: dict[str, An
                 proc.kill()
 
     def build_html(svg_text: str, cfg: dict[str, Any]) -> str:
-        aura_r, aura_g, aura_b = [round(v * 255) for v in hex_to_rgb_floats(cfg["auraColor"])]
-        mid_r, mid_g, mid_b = [round(v * 255) for v in hex_to_rgb_floats(cfg["auraMidColor"])]
-        cy_pct = cfg.get("auraCenterY", 0.476) * 100.0
-        blur_px = cfg.get("bloomTightRadius", 10.0)
+        grad_type = cfg.get("gradientType", "linear")
+        mark_scale = float(cfg.get("markScaleRatio", 1.0))
+        if grad_type == "radial":
+            cx_pct = float(cfg.get("radialCenterX", 0.5)) * 100.0
+            cy_pct = float(cfg.get("radialCenterY", 0.3)) * 100.0
+            rad_pct = float(cfg.get("radialRadius", 0.8)) * 100.0
+            bg_css = f"radial-gradient({rad_pct:.1f}% {rad_pct:.1f}% at {cx_pct:.1f}% {cy_pct:.1f}%, {cfg.get('gradientInner', '#1E1F22')}, {cfg.get('gradientOuter', '#0A0A0B')})"
+        elif cfg.get("backgroundColor"):
+            bg_css = cfg["backgroundColor"]
+        else:
+            aura_a = float(cfg.get("auraAlpha", 0.0))
+            layers: list[str] = []
+            if aura_a > 0:
+                aura_r, aura_g, aura_b = [round(v * 255) for v in hex_to_rgb_floats(cfg["auraColor"])]
+                mid_r, mid_g, mid_b = [round(v * 255) for v in hex_to_rgb_floats(cfg["auraMidColor"])]
+                cy_pct = cfg.get("auraCenterY", 0.476) * 100.0
+                layers.append(
+                    f"radial-gradient(circle at 50% {cy_pct:.1f}%, rgba({aura_r},{aura_g},{aura_b},{aura_a}) 0%, rgba({mid_r},{mid_g},{mid_b},{cfg.get('auraMidAlpha', 0.0)}) 36%, transparent 64%)"
+                )
+            layers.append(f"linear-gradient(180deg, {cfg['gradientTop']} 0%, {cfg['gradientMid']} 52%, {cfg['gradientBottom']} 100%)")
+            bg_css = ", ".join(layers)
+
+        wide_a = float(cfg.get("bloomWideAlpha", 0.0))
+        blur_px = float(cfg.get("bloomTightRadius", 0.0))
+        glow_div = (
+            f'<div class="glow">{svg_text}</div>'
+            if wide_a > 0 and blur_px > 0
+            else ""
+        )
+        top_rim_a = float(cfg.get("topRimAlpha", 0.0))
+        rim_div = (
+            f'<div style="position:absolute;left:0;right:0;top:0;height:12px;background:linear-gradient(180deg, rgba(255,255,255,{top_rim_a}), transparent)"></div>'
+            if top_rim_a > 0 and grad_type != "radial"
+            else ""
+        )
         return f"""<!DOCTYPE html><html><head><meta charset="utf-8"/><style>
 * {{ box-sizing: border-box; margin: 0; padding: 0; }}
 html, body {{
   width: 1024px; height: 1024px; overflow: hidden;
-  background:
-    radial-gradient(circle at 50% {cy_pct:.1f}%, rgba({aura_r},{aura_g},{aura_b},{cfg['auraAlpha']}) 0%, rgba({mid_r},{mid_g},{mid_b},{cfg['auraMidAlpha']}) 36%, transparent 64%),
-    linear-gradient(180deg, {cfg['gradientTop']} 0%, {cfg['gradientMid']} 52%, {cfg['gradientBottom']} 100%);
+  background: {bg_css};
   position: relative;
 }}
-.glow {{ position: absolute; inset: 0; filter: blur({blur_px * 2.2:.1f}px); opacity: {cfg.get('bloomWideAlpha', 0.5)}; mix-blend-mode: screen; }}
-.core {{ position: absolute; inset: 0; }}
+.glow {{ position: absolute; inset: 0; filter: blur({blur_px * 2.2:.1f}px); opacity: {wide_a}; mix-blend-mode: screen; transform: scale({mark_scale}); }}
+.core {{ position: absolute; inset: 0; transform: scale({mark_scale}); }}
 svg {{ width: 1024px; height: 1024px; display: block; }}
-</style></head><body><div class="glow">{svg_text}</div><div class="core">{svg_text}</div></body></html>"""
+</style></head><body>{rim_div}{glow_div}<div class="core">{svg_text}</div></body></html>"""
 
     sources = spec["sources"]
     color_svg = (brand_dir / sources["colorSvg"]).read_text(encoding="utf-8")
+    dark_svg_path = brand_dir / sources.get("darkSvgOverride", "app-icon-dark.svg")
+    dark_svg = dark_svg_path.read_text(encoding="utf-8") if dark_svg_path.is_file() else color_svg
+    watch_svg_path = brand_dir / sources.get("watchSvgOverride", "app-icon-watch.svg")
+    watch_svg = watch_svg_path.read_text(encoding="utf-8") if watch_svg_path.is_file() else dark_svg
     mono_svg = (brand_dir / sources["monochromeSvg"]).read_text(encoding="utf-8")
 
     default_img = capture(build_html(color_svg, spec["canvas"]["default"]))
-    dark_img = capture(build_html(color_svg, spec["canvas"]["dark"]))
+    dark_img = capture(build_html(dark_svg, spec["canvas"]["dark"]))
+    watch_cfg = spec["canvas"].get("watch", spec["canvas"]["dark"])
+    watch_img = capture(build_html(watch_svg, watch_cfg))
+    android_cfg = spec["canvas"].get("androidAdaptive", spec["canvas"]["dark"])
+    android_img = capture(build_html(dark_svg, android_cfg))
     tinted_img = capture(
         f'<!DOCTYPE html><html><body style="margin:0;width:1024px;height:1024px;background:#000">{mono_svg}</body></html>'
     )
@@ -1400,17 +1689,19 @@ svg {{ width: 1024px; height: 1024px; display: block; }}
     default_img.save(appicon_dir / "AppIcon.png", format="PNG", optimize=True)
     dark_img.save(appicon_dir / "AppIcon-Dark.png", format="PNG", optimize=True)
     tinted_img.save(appicon_dir / "AppIcon-Tinted.png", format="PNG", optimize=True)
-    default_img.save(watch_dir / "AppIcon.png", format="PNG", optimize=True)
+    watch_img.save(watch_dir / "AppIcon.png", format="PNG", optimize=True)
     default_img.resize((128, 128), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview@2x.png", format="PNG", optimize=True)
     default_img.resize((192, 192), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview@3x.png", format="PNG", optimize=True)
+    dark_img.resize((128, 128), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@2x.png", format="PNG", optimize=True)
+    dark_img.resize((192, 192), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@3x.png", format="PNG", optimize=True)
 
     android_res = repo_root / "apps" / "android" / "app" / "src" / "main" / "res"
     for folder, size in (("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):
-        r = default_img.resize((size, size), Image.Resampling.LANCZOS)
+        r = android_img.resize((size, size), Image.Resampling.LANCZOS)
         r.save(android_res / folder / "ic_launcher.png", format="PNG", optimize=True)
         r.save(android_res / folder / "ic_launcher_round.png", format="PNG", optimize=True)
-    default_img.resize((192, 192), Image.Resampling.LANCZOS).save(android_res / "drawable-nodpi" / "ic_brand_badge.png", format="PNG", optimize=True)
-    default_img.resize((512, 512), Image.Resampling.LANCZOS).save(repo_root / "docs" / "store" / "google-play" / "ic_play_store_512.png", format="PNG", optimize=True)
+    dark_img.resize((192, 192), Image.Resampling.LANCZOS).save(android_res / "drawable-nodpi" / "ic_brand_badge.png", format="PNG", optimize=True)
+    android_img.resize((512, 512), Image.Resampling.LANCZOS).save(repo_root / "docs" / "store" / "google-play" / "ic_play_store_512.png", format="PNG", optimize=True)
     print("[OK] Headless Chromium backend exported raster PNG targets")
 
 
@@ -1424,8 +1715,13 @@ EXPECTED_RASTER_OUTPUTS = [
     "apps/ios/App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-Tinted.png",
     "apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset/AntigravityAppIconPreview@2x.png",
     "apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset/AntigravityAppIconPreview@3x.png",
+    "apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset/AntigravityAppIconPreview-Dark@2x.png",
+    "apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset/AntigravityAppIconPreview-Dark@3x.png",
     "apps/ios/App/Resources/Assets.xcassets/LaunchLogo.imageset/LaunchLogo@2x.png",
     "apps/ios/App/Resources/Assets.xcassets/LaunchLogo.imageset/LaunchLogo@3x.png",
+    "apps/ios/App/Resources/LaunchArtwork/LaunchObsidianHero.png",
+    "apps/ios/App/Resources/LaunchArtwork/LaunchObsidianHero@2x.png",
+    "apps/ios/App/Resources/LaunchArtwork/LaunchObsidianHero@3x.png",
     "apps/ios/Watch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
     "apps/android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
     "apps/android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
@@ -1445,8 +1741,10 @@ EXPECTED_RASTER_OUTPUTS = [
 def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[str, Any]) -> dict[Path, str]:
     sources = spec["sources"]
     color_svg = brand_dir / sources["colorSvg"]
+    dark_svg = brand_dir / sources.get("darkSvgOverride", "app-icon-dark.svg")
+    android_fg_svg = dark_svg if (spec["canvas"].get("androidAdaptive") and dark_svg.is_file()) else color_svg
     mono_svg = brand_dir / sources["monochromeSvg"]
-    safe_scale = float(spec["canvas"].get("androidAdaptiveSafeScale", 0.7373))
+    safe_scale = float(spec["canvas"].get("androidAdaptiveSafeScale", 0.6771))
     adaptive_box = 102.4 * safe_scale
 
     themes_v31 = repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "values-v31" / "themes.xml"
@@ -1456,7 +1754,7 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
             generate_android_background_xml(spec)
         ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_foreground.xml": (
-            generate_android_foreground_xml(color_svg, mono_svg, spec)
+            generate_android_foreground_xml(android_fg_svg, mono_svg, spec)
         ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_monochrome.xml": (
             generate_android_monochrome_xml(
@@ -1471,7 +1769,7 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
             generate_android_monochrome_xml(
                 mono_svg,
                 viewport_dp=24,
-                safe_box_dp=20.0,
+                safe_box_dp=18.6,
                 min_stroke_dp=1.85,
                 header_comment="Android Status Bar & Live Update Notification Monochrome Brand Icon (24dp)",
             )

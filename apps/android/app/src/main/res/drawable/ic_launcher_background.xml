@@ -1,50 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Auto-generated from assets/brand/icon-spec.json by scripts/render-brand-icons.py. Do not edit manually. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="54"
-                android:endY="108"
-                android:startX="54"
-                android:startY="0"
-                android:type="linear">
-                <item
-                    android:color="#FF151820"
-                    android:offset="0.0" />
-                <item
-                    android:color="#FF0D0F15"
-                    android:offset="0.52" />
-                <item
-                    android:color="#FF07080C"
-                    android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:centerX="54"
-                android:centerY="51.41"
-                android:gradientRadius="56"
-                android:type="radial">
-                <item
-                    android:color="#385B92FF"
-                    android:offset="0.0" />
-                <item
-                    android:color="#17315BE0"
-                    android:offset="0.55" />
-                <item
-                    android:color="#0007080C"
-                    android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
+    <path
+        android:fillColor="#FF131416"
+        android:pathData="M0,0 L108,0 L108,108 L0,108 Z" />
 </vector>
