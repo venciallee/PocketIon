@@ -1,11 +1,10 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.activity.compose.BackHandler
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,340 +18,104 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.RateReview
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
-import dev.antigravity.android.core.ui.components.AntigravityIconBadge
-import dev.antigravity.android.core.ui.components.AntigravityIconTone
+import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
-import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.ContextCandidateCategory
 import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.MentionBrowseCategory
 import dev.antigravity.shared.model.MentionContextEngine
 import dev.antigravity.shared.model.SlashCommandItem
-import dev.antigravity.shared.model.localizedSummaryDescription
-import dev.antigravity.shared.model.localizedTitle
 
 /**
- * UE07B_PERMISSIONS_PRESET (`and-preset.png`): Anchored Material 3 Permissions Preset popup
- * over the composer (`Request Review ✓`, `Auto`, `Turbo` on local projects;
- * `Request Review`, `Turbo` on remote Cloud sessions).
+ * Resolves the 7-slot semantic accent for `/` commands and skills per Board 059:
+ * `/plan` -> Ion Blue, `/btw` -> Violet, `/review` -> Emerald, `/goal` -> Amber,
+ * `/compact` / `/new` -> Neutral, Skills -> Cyan.
  */
-@Composable
-fun PermissionsPresetOverlayScreen(
-    coordinator: AntigravityCoreCoordinator,
-    onDismiss: () -> Unit,
-    onOpenSettings: () -> Unit = {},
-    isRemote: Boolean = false,
-    cascadeId: String? = null,
-    showHomeBackdrop: Boolean = true,
-    actionScope: kotlinx.coroutines.CoroutineScope? = null,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val lang = LocalAppLanguage.current
-    val fallbackScope = rememberCoroutineScope()
-    val effectiveScope = actionScope ?: fallbackScope
-    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
-    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
-    val targetCascadeId = if (showHomeBackdrop) null else cascadeId?.takeIf { it.isNotBlank() }
-    val activeSummary = remember(syncState.summaries, targetCascadeId) {
-        if (targetCascadeId == null) null
-        else syncState.summaries.firstOrNull { it.cascadeId == targetCascadeId }
+private fun slashCommandAccentSlot(command: String, isSkill: Boolean): PocketIonAccentSlot {
+    if (isSkill) return PocketIonAccentSlot.CYAN
+    return when (command.lowercase()) {
+        "/plan", "/model" -> PocketIonAccentSlot.ION_BLUE
+        "/btw", "/swarm", "/teamwork", "/boost", "/plugin" -> PocketIonAccentSlot.VIOLET
+        "/review", "/learn", "/browser" -> PocketIonAccentSlot.EMERALD
+        "/goal", "/schedule", "/automation", "/permissions" -> PocketIonAccentSlot.AMBER
+        "/compact", "/clear", "/new" -> PocketIonAccentSlot.NEUTRAL
+        else -> PocketIonAccentSlot.ION_BLUE
     }
-    val globalPreset = settingsState.permissionPresetFor(isRemote = isRemote)
-    val activePreset = settingsState.effectivePermissionPresetFor(
-        cascadeId = targetCascadeId,
-        isRemote = isRemote,
-        summaryOverride = activeSummary?.permissionPreset,
-    )
+}
 
-    BackHandler(onBack = onDismiss)
-
-    val presets = AgentPermissionPreset.availablePresets(isRemote = isRemote).map { preset ->
-        Triple(
-            preset,
-            preset.localizedTitle(lang),
-            preset.localizedSummaryDescription(lang),
-        )
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(if (showHomeBackdrop) colors.canvasObsidian else Color.Transparent),
-    ) {
-        if (showHomeBackdrop) {
-            AgentsHomeScreen(
-                coordinator = coordinator,
-                onOpenSidebar = {},
-                onOpenConversation = {},
-                highlightPermissionsPill = true,
-                showNeedsApprovalBanner = false,
-                showSearchAction = false,
-                showHostChevron = false,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (colors.isDark) 0.34f else 0.18f))
-                .clickable(onClick = onDismiss),
-        )
-
-        AntigravityMaterialElevatedPopupSurface(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = 140.dp)
-                .width(304.dp)
-                .testTag("permissions-preset-popover"),
-            cornerRadius = 24.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-            ) {
-                Text(
-                    text = if (isRemote) {
-                        tr("Remote Permissions", "远程权限")
-                    } else {
-                        tr("Permissions for this conversation", "当前会话权限")
-                    },
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-
-                presets.forEach { (preset, title, subtitle) ->
-                    val selected = activePreset == preset
-                    val isFromSettings = preset == globalPreset
-                    val presetTone = when (preset) {
-                        AgentPermissionPreset.REQUEST_REVIEW -> AntigravityIconTone.TEAL
-                        AgentPermissionPreset.DEFAULT_POLICY -> AntigravityIconTone.INDIGO
-                        AgentPermissionPreset.AUTO -> AntigravityIconTone.ION_BLUE
-                        AgentPermissionPreset.TURBO -> AntigravityIconTone.AMBER
-                        AgentPermissionPreset.INHERIT_GLOBAL -> AntigravityIconTone.OBSIDIAN
-                    }
-                    val presetTint = presetTone.tintColor(colors)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                when {
-                                    !selected -> Color.Transparent
-                                    preset == AgentPermissionPreset.TURBO -> colors.statusWaiting.copy(alpha = 0.11f)
-                                    else -> colors.surfaceSubtleBox.copy(alpha = 0.85f)
-                                },
-                            )
-                            .clickable {
-                                effectiveScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                                    try {
-                                        coordinator.updateConversationPermissionPreset(
-                                            cascadeId = targetCascadeId,
-                                            preset = preset,
-                                            isRemote = isRemote,
-                                        )
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-                                        throw e
-                                    } catch (_: Throwable) {
-                                        // Rolled back & surfaced via settingsStore
-                                    }
-                                }
-                                onDismiss()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 11.dp)
-                            .testTag("preset-option-${preset.name.lowercase()}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        AntigravityIconBadge(
-                            icon = preset.semanticIcon.toMaterialIcon(),
-                            tone = presetTone,
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    ),
-                                    color = colors.inkReading,
-                                )
-                                if (isFromSettings) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colors.inkSecondary.copy(alpha = 0.14f),
-                                    ) {
-                                        Text(
-                                            text = tr("From settings", "来自设置"),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = colors.inkSecondary,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                                if (preset == AgentPermissionPreset.TURBO) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = colors.statusWaiting.copy(alpha = 0.14f),
-                                    ) {
-                                        Text(
-                                            text = tr("Unrestricted", "高风险"),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = colors.statusWaiting,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
-                                color = if (selected) colors.inkLabel else colors.inkSecondary,
-                            )
-                        }
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = tr("Selected", "已选"),
-                                tint = presetTint,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                }
-
-                if (activePreset == AgentPermissionPreset.TURBO) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(13.dp),
-                        color = colors.statusWaiting.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, colors.statusWaiting.copy(alpha = 0.22f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = colors.statusWaiting,
-                                modifier = Modifier
-                                    .padding(top = 1.dp)
-                                    .size(14.dp),
-                            )
-                            Text(
-                                text = tr(
-                                    "Turbo skips command confirmations for this conversation only.",
-                                    "Turbo 将跳过当前对话的所有命令审批（仅作用于本对话）。",
-                                ),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = colors.statusWaiting,
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    color = colorScheme.outlineVariant,
-                )
-
-                Text(
-                    text = tr("Default for new turns: Settings > Permissions", "新轮次默认策略：设置 > 权限"),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onOpenSettings()
-                        }
-                        .padding(horizontal = 20.dp, vertical = 10.dp)
-                        .testTag("preset-settings-footer"),
-                )
-            }
-        }
+private fun slashOverlayFallbackIcon(command: String, isSkill: Boolean): ImageVector {
+    if (isSkill) return Icons.Rounded.AutoAwesome
+    return when (command.lowercase()) {
+        "/plan" -> Icons.Rounded.Map
+        "/goal" -> Icons.Rounded.Flag
+        "/schedule", "/automation" -> Icons.Rounded.Schedule
+        "/btw" -> Icons.Rounded.ChatBubbleOutline
+        "/review" -> Icons.Rounded.RateReview
+        "/compact" -> Icons.Rounded.Compress
+        else -> Icons.Rounded.Terminal
     }
 }
 
 /**
- * UE08B_SLASH_MENU (`and-slash.png`): Categorized Slash Command autocomplete card (`Actions` + `Skills`)
+ * Board 059 (`059_Android_命令.html`): Categorized Slash Command overlay (`Commands` + `Skills`)
  * docked cleanly above the composer with `/` entered.
  */
 @Composable
@@ -364,7 +127,8 @@ fun SlashMenuOverlayScreen(
     showHomeBackdrop: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val lang = LocalAppLanguage.current
     val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
@@ -377,8 +141,16 @@ fun SlashMenuOverlayScreen(
         coordinator.isSummaryCloudRuntime(chatState.activeCascadeId, activeSummary)
     }
     val liveCommands = if (isRemoteSession || coordinator.isVerificationMode) null else settingsState.liveSlashCommands
+    val activeWorkspaceName = remember(syncState.summaries, chatState.activeCascadeId) {
+        syncState.summaries.firstOrNull { it.cascadeId == chatState.activeCascadeId }
+            ?.workspace
+            ?.trimEnd('/', '\\')
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.takeIf { it.isNotBlank() }
+    }
 
-    // Feature-flag gated preview entry for UE08B visual parity while keeping `/btw` deferred in live mode.
+    // Feature-flag gated preview entry while keeping `/btw` deferred on live Desktop.
     val actionItems = if (coordinator.isVerificationMode) {
         buildList {
             add("/plan" to tr("Explore first, then draft a reviewable plan", "先探索代码，再起草可审核的实施计划"))
@@ -411,6 +183,8 @@ fun SlashMenuOverlayScreen(
         ).filter { it.isSkillSection }.map { it.command to localizedSlashSummary(it, lang) }
     }
 
+    val highlightWash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -440,10 +214,11 @@ fun SlashMenuOverlayScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(start = 14.dp, end = 14.dp, bottom = 196.dp)
+                .padding(start = 12.dp, end = 12.dp, bottom = 196.dp)
                 .fillMaxWidth()
                 .testTag("slash-menu-card"),
-            cornerRadius = 24.dp,
+            cornerRadius = style.radii.lg16,
+            containerColor = colors.surfacePopover,
         ) {
             Column(
                 modifier = Modifier
@@ -457,77 +232,105 @@ fun SlashMenuOverlayScreen(
                                 .verticalScroll(rememberScrollState())
                         },
                     )
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = 8.dp),
             ) {
-                Text(
-                    text = tr("Actions", "操作"),
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
-                    color = colors.accentPeriwinkle,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                )
+                SlashSectionHeader(title = tr("Commands", "命令"))
 
                 actionItems.forEachIndexed { idx, (cmd, desc) ->
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (idx == 0) colors.surfaceActiveTab else Color.Transparent)
+                            .defaultMinSize(minHeight = 56.dp)
+                            .background(if (idx == 0) highlightWash else Color.Transparent)
                             .clickable { onSelectCommand(cmd) }
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                             .testTag("slash-item-${cmd.removePrefix("/")}"),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text(
-                            text = cmd,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkReading,
+                        PocketIonLeadingIconBox(
+                            icon = slashOverlayFallbackIcon(cmd, isSkill = false),
+                            slot = slashCommandAccentSlot(cmd, isSkill = false),
                         )
-                        Text(
-                            text = desc,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                            color = colors.inkSecondary,
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = cmd,
+                                style = style.typography.rowTitle.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = colors.inkReading,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = desc,
+                                style = style.typography.secondary,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    color = colors.subtleDivider,
-                )
+                if (skillItems.isNotEmpty()) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        color = colors.subtleDivider,
+                    )
 
-                Text(
-                    text = tr("Skills", "技能"),
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
-                    color = colors.accentPeriwinkle,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                )
+                    SlashSectionHeader(
+                        title = if (!activeWorkspaceName.isNullOrBlank()) {
+                            tr("Skills · $activeWorkspaceName", "技能 · $activeWorkspaceName")
+                        } else {
+                            tr("Skills", "技能")
+                        },
+                    )
 
-                skillItems.forEach { (cmd, desc) ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectCommand(cmd) }
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
-                            .testTag("slash-skill-${cmd.removePrefix("/")}"),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = cmd,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = desc,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                            color = colors.inkSecondary,
-                        )
+                    skillItems.forEach { (cmd, desc) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .clickable { onSelectCommand(cmd) }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .testTag("slash-skill-${cmd.removePrefix("/")}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            PocketIonLeadingIconBox(
+                                icon = slashOverlayFallbackIcon(cmd, isSkill = true),
+                                slot = PocketIonAccentSlot.CYAN,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = cmd,
+                                    style = style.typography.rowTitle.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = colors.inkReading,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = desc,
+                                    style = style.typography.secondary,
+                                    color = colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -536,9 +339,13 @@ fun SlashMenuOverlayScreen(
 }
 
 /**
- * Floating, categorized `/` Slash Command & Skill autocomplete card shared across
- * Android `AgentsHomeScreen` and `CascadeChatScreen`, aligned with Antigravity 2.0 Web
- * (`antigravity.google.com`) and iOS `SlashCommandAutocompletePopupView`.
+ * Board 059 (`059_Android_命令.html`): Floating, categorized `/` Slash Command & Skill
+ * autocomplete card shared across Android `AgentsHomeScreen` and `CascadeChatScreen`.
+ *
+ * - `r16` `surfacePopover` container with zero noisy top chrome bar
+ * - Lightweight `Commands` and `Skills · <project>` section headers
+ * - `56dp` rows with `40×40dp r12` 7-slot semantic [PocketIonLeadingIconBox], `15sp` mono command,
+ *   and `13sp` secondary subtitle.
  */
 @Composable
 fun SlashCommandAutocompletePopup(
@@ -546,147 +353,98 @@ fun SlashCommandAutocompletePopup(
     onSelectCommand: (SlashCommandItem) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    maxHeight: Dp = 284.dp,
+    maxHeight: Dp = 308.dp,
+    projectName: String? = null,
 ) {
     if (commands.isEmpty()) return
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val lang = LocalAppLanguage.current
     val actionCommands = remember(commands) { commands.filterNot { it.isSkillSection } }
     val skillCommands = remember(commands) { commands.filter { it.isSkillSection } }
     val firstCommandId = actionCommands.firstOrNull()?.id ?: skillCommands.firstOrNull()?.id
+    @Suppress("UNUSED_VARIABLE")
+    val dismissCallback = onDismiss
 
     AntigravityMaterialElevatedPopupSurface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("composer-slash-popup"),
-        cornerRadius = 24.dp,
+        cornerRadius = style.radii.lg16,
+        containerColor = colors.surfacePopover,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Compact header bar with match count and dismiss button
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Terminal,
-                    contentDescription = null,
-                    tint = colors.accentPeriwinkle,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = tr("Commands & Skills", "快捷指令与技能"),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = colors.inkSecondary,
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceElevated,
-                ) {
-                    Text(
-                        text = commands.size.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = colors.inkMuted,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
-                    )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp, max = maxHeight),
+            contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
+            if (actionCommands.isNotEmpty()) {
+                item(key = "slash-section-actions") {
+                    SlashSectionHeader(title = tr("Commands", "命令"))
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(colors.surfaceElevated.copy(alpha = 0.85f))
-                        .clickable(onClick = onDismiss)
-                        .testTag("composer-slash-dismiss"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Dismiss slash commands", "关闭快捷指令列表"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(14.dp),
+                items(
+                    items = actionCommands,
+                    key = { "action-${it.id}" },
+                ) { cmd ->
+                    SlashCommandAutocompleteRow(
+                        cmd = cmd,
+                        isHighlighted = cmd.id == firstCommandId,
+                        lang = lang,
+                        onClick = { onSelectCommand(cmd) },
                     )
                 }
             }
 
-            HorizontalDivider(color = colors.subtleDivider)
-
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp, max = maxHeight),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
+            if (skillCommands.isNotEmpty()) {
                 if (actionCommands.isNotEmpty()) {
-                    item(key = "slash-section-actions") {
-                        Text(
-                            text = tr("Actions", "快捷指令"),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkMuted,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                    items(
-                        items = actionCommands,
-                        key = { "action-${it.id}" },
-                    ) { cmd ->
-                        SlashCommandAutocompleteRow(
-                            cmd = cmd,
-                            isHighlighted = cmd.id == firstCommandId,
-                            lang = lang,
-                            onClick = { onSelectCommand(cmd) },
+                    item(key = "slash-section-divider") {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            color = colors.subtleDivider,
                         )
                     }
                 }
-
-                if (skillCommands.isNotEmpty()) {
-                    if (actionCommands.isNotEmpty()) {
-                        item(key = "slash-section-divider") {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                color = colors.subtleDivider,
-                            )
-                        }
-                    }
-                    item(key = "slash-section-skills") {
-                        Text(
-                            text = tr("Skills", "技能"),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkMuted,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                    items(
-                        items = skillCommands,
-                        key = { "skill-${it.id}" },
-                    ) { cmd ->
-                        SlashCommandAutocompleteRow(
-                            cmd = cmd,
-                            isHighlighted = cmd.id == firstCommandId,
-                            lang = lang,
-                            onClick = { onSelectCommand(cmd) },
-                        )
-                    }
+                item(key = "slash-section-skills") {
+                    SlashSectionHeader(
+                        title = if (!projectName.isNullOrBlank()) {
+                            tr("Skills · $projectName", "技能 · $projectName")
+                        } else {
+                            tr("Skills", "技能")
+                        },
+                    )
+                }
+                items(
+                    items = skillCommands,
+                    key = { "skill-${it.id}" },
+                ) { cmd ->
+                    SlashCommandAutocompleteRow(
+                        cmd = cmd,
+                        isHighlighted = cmd.id == firstCommandId,
+                        lang = lang,
+                        onClick = { onSelectCommand(cmd) },
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SlashSectionHeader(title: String) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Text(
+        text = title,
+        style = style.typography.secondary.copy(
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        ),
+        color = colors.inkSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+    )
 }
 
 @Composable
@@ -696,33 +454,26 @@ private fun SlashCommandAutocompleteRow(
     lang: AppLanguage,
     onClick: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val slot = slashCommandAccentSlot(cmd.command, isSkill = cmd.isSkillSection)
+    val highlightWash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isHighlighted) colors.surfaceActiveTab else Color.Transparent)
+            .defaultMinSize(minHeight = 56.dp)
+            .background(if (isHighlighted) highlightWash else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("composer-slash-item-${cmd.command.removePrefix("/")}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isHighlighted) colors.accentPeriwinkle.copy(alpha = 0.16f) else colors.surfaceElevated),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = cmd.icon.toMaterialIcon(),
-                contentDescription = null,
-                tint = if (isHighlighted) colors.accentPeriwinkle else colors.inkLabel,
-                modifier = Modifier.size(16.dp),
-            )
-        }
+        PocketIonLeadingIconBox(
+            icon = cmd.icon.toMaterialIcon(),
+            slot = slot,
+        )
 
         Column(
             modifier = Modifier.weight(1f),
@@ -734,10 +485,10 @@ private fun SlashCommandAutocompleteRow(
             ) {
                 Text(
                     text = cmd.command,
-                    style = MaterialTheme.typography.bodyMedium.copy(
+                    style = style.typography.rowTitle.copy(
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
                     ),
                     color = colors.inkReading,
                     maxLines = 1,
@@ -747,26 +498,26 @@ private fun SlashCommandAutocompleteRow(
                 if (cmd.requiresPaidPlan) {
                     Surface(
                         shape = CircleShape,
-                        color = colors.accentPeriwinkle.copy(alpha = 0.16f),
+                        color = colors.slotIonBlue.copy(alpha = 0.16f),
                     ) {
                         Text(
                             text = "Pro",
-                            style = MaterialTheme.typography.labelSmall.copy(
+                            style = style.typography.labelSmall.copy(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                             ),
-                            color = colors.accentPeriwinkle,
+                            color = colors.slotIonBlueText,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
                         )
                     }
                 } else if (!cmd.scopeLabel.isNullOrBlank()) {
                     Surface(
                         shape = CircleShape,
-                        color = colors.surfaceElevated,
+                        color = colors.surfaceWell,
                     ) {
                         Text(
                             text = localizedScopeLabel(cmd.scopeLabel.orEmpty(), lang),
-                            style = MaterialTheme.typography.labelSmall.copy(
+                            style = style.typography.labelSmall.copy(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -779,7 +530,7 @@ private fun SlashCommandAutocompleteRow(
 
             Text(
                 text = localizedSlashSummary(cmd, lang),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                style = style.typography.secondary,
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -827,9 +578,14 @@ private fun localizedSlashSummary(cmd: SlashCommandItem, lang: AppLanguage): Str
 }
 
 /**
- * Floating, categorized `@` Mention Context autocomplete card shared across
- * Android `AgentsHomeScreen` and `CascadeChatScreen`, aligned with Antigravity Web
- * and iOS `MentionAutocompletePopupView`.
+ * Board 058 (`058_Android_文件提及.html`): Floating, categorized `@` Mention Context autocomplete
+ * card shared across Android `AgentsHomeScreen` and `CascadeChatScreen`.
+ *
+ * - `r16` `surfacePopover` container with clean header (`Files matching “query”`, optional
+ *   `↑↓ · return` hint ONLY when a hardware keyboard is attached)
+ * - `56dp` rows with `40×40dp r12` MIT [AntigravityFileIcon] (`ANDROID_ROW_BOX`) or 7-slot
+ *   [PocketIonLeadingIconBox], bolded query match highlight, `13sp` directory path subtitle,
+ *   first-row selection wash, and trailing chevron on folders.
  */
 @Composable
 fun MentionAutocompletePopup(
@@ -846,9 +602,14 @@ fun MentionAutocompletePopup(
     isGoogleDriveEnabled: Boolean = false,
     onSelectGoogleDrive: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    maxHeight: Dp = 296.dp,
+    maxHeight: Dp = 308.dp,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val hasHardwareKeyboard = LocalConfiguration.current.keyboard != Configuration.KEYBOARD_NOKEYS
+    @Suppress("UNUSED_VARIABLE")
+    val dismissCallback = onDismiss
+
     val browseCategories = remember(isCloudSession) {
         MentionContextEngine.browseCategories(isCloudSession)
     }
@@ -883,88 +644,68 @@ fun MentionAutocompletePopup(
     val plugins = remember(candidates) {
         candidates.filter { it.category == ContextCandidateCategory.PLUGINS }
     }
+    val firstCandidateId = remember(recentFiles, otherFiles, rules, conversations, plugins) {
+        recentFiles.firstOrNull()?.id
+            ?: otherFiles.firstOrNull()?.id
+            ?: rules.firstOrNull()?.id
+            ?: conversations.firstOrNull()?.id
+            ?: plugins.firstOrNull()?.id
+    }
+
+    val headerLabel = when {
+        query.isNotBlank() && isCloudSession -> tr("Matching “$query”", "匹配 “$query”")
+        query.isNotBlank() -> tr("Files matching “$query”", "匹配 “$query” 的文件")
+        isCloudSession -> tr("Mention (Cloud)", "引用上下文（云端）")
+        else -> tr("Mention context", "引用上下文")
+    }
 
     AntigravityMaterialElevatedPopupSurface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("composer-mention-popup"),
-        cornerRadius = 24.dp,
+        cornerRadius = style.radii.lg16,
+        containerColor = colors.surfacePopover,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Board 058 streamlined header row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AlternateEmail,
-                    contentDescription = null,
-                    tint = colors.accentPeriwinkle,
-                    modifier = Modifier.size(15.dp),
-                )
                 Text(
-                    text = if (isCloudSession) {
-                        tr("Mention (Cloud)", "引用上下文（云端）")
-                    } else {
-                        tr("Mention Context", "引用上下文")
-                    },
-                    style = MaterialTheme.typography.labelMedium.copy(
+                    text = headerLabel,
+                    style = style.typography.secondary.copy(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (isSearchingHostFiles) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
-                        strokeWidth = 1.6.dp,
-                        color = colors.accentPeriwinkle,
-                    )
-                } else {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceElevated,
-                    ) {
-                        Text(
-                            text = candidates.size.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkMuted,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp),
-                        )
-                    }
+                    PocketIonBrandRingSpinner(size = 12.dp)
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(colors.surfaceElevated.copy(alpha = 0.85f))
-                        .clickable(onClick = onDismiss)
-                        .testTag("composer-mention-dismiss"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Dismiss mention menu", "关闭引用菜单"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(14.dp),
+                if (hasHardwareKeyboard) {
+                    Text(
+                        text = "↑↓ · return",
+                        style = style.typography.mono12.copy(fontSize = 11.5.sp),
+                        color = colors.inkMuted,
                     )
                 }
             }
 
-            // Browse category filter pills (always available when bare `@` is typed)
+            // Browse category filter pills (shown when bare `@` is typed)
             if (query.isEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     MentionBrowseFilterChip(
@@ -999,9 +740,9 @@ fun MentionAutocompletePopup(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(colors.statusWaiting.copy(alpha = 0.12f))
+                        .background(colors.slotAmber.copy(alpha = 0.12f))
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                         .testTag(hostBannerTag),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1010,12 +751,12 @@ fun MentionAutocompletePopup(
                     Icon(
                         imageVector = Icons.Rounded.Info,
                         contentDescription = null,
-                        tint = colors.statusWaiting,
+                        tint = colors.slotAmber,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = hostBannerMessage,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        style = style.typography.labelMedium,
                         color = colors.inkReading,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1023,13 +764,11 @@ fun MentionAutocompletePopup(
                 }
             }
 
-            HorizontalDivider(color = colors.subtleDivider)
-
             if (candidates.isEmpty() && !showsGoogleDriveRow) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     Text(
                         text = when {
@@ -1043,45 +782,52 @@ fun MentionAutocompletePopup(
                                 "未找到匹配的文件、规则、对话或插件。",
                             )
                         },
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                        style = style.typography.secondary,
                         color = colors.inkMuted,
                     )
                 }
             } else {
                 val listState = rememberLazyListState()
-                val topCandidateKey = remember(recentFiles, otherFiles, rules, conversations, plugins) {
-                    recentFiles.firstOrNull()?.id
-                        ?: otherFiles.firstOrNull()?.id
-                        ?: rules.firstOrNull()?.id
-                        ?: conversations.firstOrNull()?.id
-                        ?: plugins.firstOrNull()?.id
-                        ?: ""
-                }
+                val topCandidateKey = firstCandidateId.orEmpty()
                 LaunchedEffect(query, activeBrowseFilter, topCandidateKey) {
                     listState.scrollToItem(0)
                 }
+                val showFileSectionHeaders = query.isEmpty() && (recentFiles.isNotEmpty() || rules.isNotEmpty() || conversations.isNotEmpty() || plugins.isNotEmpty())
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = maxHeight),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    contentPadding = PaddingValues(bottom = 6.dp),
                 ) {
                     if (recentFiles.isNotEmpty()) {
-                        item(key = "mention-sec-recent") {
-                            MentionSectionHeader(tr("Recently opened", "最近打开"))
+                        if (showFileSectionHeaders) {
+                            item(key = "mention-sec-recent") {
+                                MentionSectionHeader(tr("Recently opened", "最近打开"))
+                            }
                         }
-                        items(recentFiles, key = { "recent-${it.id}" }) { item ->
-                            MentionCandidateRow(item = item, onClick = { onSelectCandidate(item) })
+                        itemsIndexed(recentFiles, key = { _, it -> "recent-${it.id}" }) { _, item ->
+                            MentionCandidateRow(
+                                item = item,
+                                query = query,
+                                isHighlighted = item.id == firstCandidateId,
+                                onClick = { onSelectCandidate(item) },
+                            )
                         }
                     }
                     if (otherFiles.isNotEmpty()) {
-                        item(key = "mention-sec-files") {
-                            MentionSectionHeader(tr("Files", "文件"))
+                        if (showFileSectionHeaders) {
+                            item(key = "mention-sec-files") {
+                                MentionSectionHeader(tr("Files", "文件"))
+                            }
                         }
-                        items(otherFiles, key = { "file-${it.id}" }) { item ->
-                            MentionCandidateRow(item = item, onClick = { onSelectCandidate(item) })
+                        itemsIndexed(otherFiles, key = { _, it -> "file-${it.id}" }) { _, item ->
+                            MentionCandidateRow(
+                                item = item,
+                                query = query,
+                                isHighlighted = item.id == firstCandidateId,
+                                onClick = { onSelectCandidate(item) },
+                            )
                         }
                     }
                     if (rules.isNotEmpty()) {
@@ -1089,7 +835,12 @@ fun MentionAutocompletePopup(
                             MentionSectionHeader(tr("Rules", "规则"))
                         }
                         items(rules, key = { "rule-${it.id}" }) { item ->
-                            MentionCandidateRow(item = item, onClick = { onSelectCandidate(item) })
+                            MentionCandidateRow(
+                                item = item,
+                                query = query,
+                                isHighlighted = item.id == firstCandidateId,
+                                onClick = { onSelectCandidate(item) },
+                            )
                         }
                     }
                     if (conversations.isNotEmpty()) {
@@ -1097,7 +848,12 @@ fun MentionAutocompletePopup(
                             MentionSectionHeader(tr("Conversations", "对话"))
                         }
                         items(conversations, key = { "conv-${it.id}" }) { item ->
-                            MentionCandidateRow(item = item, onClick = { onSelectCandidate(item) })
+                            MentionCandidateRow(
+                                item = item,
+                                query = query,
+                                isHighlighted = item.id == firstCandidateId,
+                                onClick = { onSelectCandidate(item) },
+                            )
                         }
                     }
                     if (plugins.isNotEmpty()) {
@@ -1105,7 +861,12 @@ fun MentionAutocompletePopup(
                             MentionSectionHeader(tr("Plugins", "插件"))
                         }
                         items(plugins, key = { "plugin-${it.id}" }) { item ->
-                            MentionCandidateRow(item = item, onClick = { onSelectCandidate(item) })
+                            MentionCandidateRow(
+                                item = item,
+                                query = query,
+                                isHighlighted = item.id == firstCandidateId,
+                                onClick = { onSelectCandidate(item) },
+                            )
                         }
                     }
                     if (showsGoogleDriveRow && onSelectGoogleDrive != null) {
@@ -1132,24 +893,25 @@ private fun MentionBrowseFilterChip(
     onClick: () -> Unit,
     testTag: String,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) colors.accentPeriwinkle.copy(alpha = 0.18f) else colors.surfaceElevated,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) colors.accentPeriwinkle.copy(alpha = 0.45f) else colors.cardBorder,
-        ),
+        color = if (selected) colors.slotIonBlue.copy(alpha = 0.16f) else colors.tonalButtonBackground,
+        border = if (selected) {
+            BorderStroke(1.dp, colors.slotIonBlue.copy(alpha = 0.42f))
+        } else {
+            null
+        },
         modifier = Modifier.testTag(testTag),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.5.sp,
+            style = style.typography.labelMedium.copy(
                 fontWeight = FontWeight.SemiBold,
             ),
-            color = if (selected) colors.accentPeriwinkle else colors.inkSecondary,
+            color = if (selected) colors.slotIonBlueText else colors.inkSecondary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
@@ -1157,82 +919,124 @@ private fun MentionBrowseFilterChip(
 
 @Composable
 private fun MentionSectionHeader(title: String) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 10.5.sp,
+        text = title,
+        style = style.typography.secondary.copy(
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.6.sp,
         ),
         color = colors.inkMuted,
-        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
     )
+}
+
+private fun buildHighlightedMatchText(
+    title: String,
+    query: String,
+    highlightColor: Color,
+): AnnotatedString {
+    val trimmedQuery = query.trim()
+    if (trimmedQuery.isEmpty()) return AnnotatedString(title)
+    val matchIdx = title.indexOf(trimmedQuery, ignoreCase = true)
+    if (matchIdx < 0) return AnnotatedString(title)
+    return buildAnnotatedString {
+        append(title)
+        addStyle(
+            style = SpanStyle(
+                fontWeight = FontWeight.Bold,
+                color = highlightColor,
+            ),
+            start = matchIdx,
+            end = (matchIdx + trimmedQuery.length).coerceAtMost(title.length),
+        )
+    }
 }
 
 @Composable
 private fun MentionCandidateRow(
     item: ContextCandidateItem,
+    query: String,
+    isHighlighted: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
-    val icon = when {
-        item.isRecent -> Icons.Rounded.History
-        item.category == ContextCandidateCategory.FOLDER -> Icons.Rounded.Folder
-        item.category == ContextCandidateCategory.FILES -> Icons.Rounded.Description
-        item.category == ContextCandidateCategory.RULES -> Icons.Rounded.Gavel
-        item.category == ContextCandidateCategory.PLUGINS -> Icons.Rounded.Extension
-        else -> Icons.Rounded.ChatBubbleOutline
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val isFolder = item.category == ContextCandidateCategory.FOLDER
+    val isFileOrFolder = item.category == ContextCandidateCategory.FILES || isFolder
+    val isMono = isFileOrFolder || item.category == ContextCandidateCategory.RULES
+    val highlightWash = colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
+    val highlightedTitle = remember(item.title, query, colors.inkReading) {
+        buildHighlightedMatchText(item.title, query, colors.inkReading)
     }
-    val isMono = item.category == ContextCandidateCategory.FILES ||
-        item.category == ContextCandidateCategory.FOLDER ||
-        item.category == ContextCandidateCategory.RULES
+    val resolvedSubtitle = item.subtitle.ifBlank {
+        if (isFolder) tr("folder", "文件夹") else ""
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 56.dp)
+            .background(if (isHighlighted) highlightWash else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("mention-row-${item.id}"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (!item.isRecent && (item.category == ContextCandidateCategory.FILES || item.category == ContextCandidateCategory.FOLDER)) {
+        if (isFileOrFolder) {
             AntigravityFileIcon(
                 path = item.subtitle.ifBlank { item.title },
-                isDirectory = item.category == ContextCandidateCategory.FOLDER,
+                isDirectory = isFolder,
                 size = 20.dp,
+                container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
             )
         } else {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.accentPeriwinkle,
-                modifier = Modifier.size(16.dp),
+            val (icon, slot) = when (item.category) {
+                ContextCandidateCategory.RULES -> Icons.Rounded.Gavel to PocketIonAccentSlot.AMBER
+                ContextCandidateCategory.PLUGINS -> Icons.Rounded.Extension to PocketIonAccentSlot.VIOLET
+                else -> Icons.Rounded.ChatBubbleOutline to PocketIonAccentSlot.ION_BLUE
+            }
+            PocketIonLeadingIconBox(
+                icon = icon,
+                slot = slot,
             )
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                text = highlightedTitle,
+                style = style.typography.rowTitle.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
                     fontFamily = if (isMono) FontFamily.Monospace else FontFamily.Default,
                 ),
                 color = colors.inkReading,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.subtitle.isNotBlank()) {
+            if (resolvedSubtitle.isNotBlank()) {
                 Text(
-                    text = item.subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    text = resolvedSubtitle,
+                    style = style.typography.secondary,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+
+        if (isFolder) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.inkMuted,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -1242,29 +1046,31 @@ private fun MentionGoogleDriveRow(
     isEnabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 56.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("mention-row-google-drive"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.CloudQueue,
-            contentDescription = null,
-            tint = if (isEnabled) colors.accentPeriwinkle else colors.inkMuted,
-            modifier = Modifier.size(16.dp),
+        PocketIonLeadingIconBox(
+            icon = Icons.Rounded.CloudQueue,
+            slot = if (isEnabled) PocketIonAccentSlot.ION_BLUE else PocketIonAccentSlot.NEUTRAL,
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
                 text = tr("Google Drive", "Google Drive"),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                style = style.typography.rowTitle.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
                 ),
                 color = if (isEnabled) colors.inkReading else colors.inkSecondary,
                 maxLines = 1,
@@ -1279,7 +1085,7 @@ private fun MentionGoogleDriveRow(
                         "在自定义中安装并启用 Google Drive 插件后即可使用 @drive:",
                     )
                 },
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                style = style.typography.secondary,
                 color = colors.inkMuted,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1288,13 +1094,9 @@ private fun MentionGoogleDriveRow(
         if (!isEnabled) {
             Text(
                 text = tr("Set up", "去配置"),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = colors.accentPeriwinkle,
+                style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.slotIonBlueText,
             )
         }
     }
 }
-

@@ -2,8 +2,8 @@ package dev.antigravity.android.ui.chat
 
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -12,28 +12,38 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,11 +62,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.LocalReducedMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.VoiceWaveformNormalizer
+import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -253,21 +270,23 @@ fun ComposerMorphingToolbar(
     isVoiceRecording: Boolean = false,
     waveformFeed: VoiceWaveformFeed? = null,
 ) {
-    val colors = LocalAntigravityColors.current
-    val designProfile = LocalAntigravityDesignProfile.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val designProfile = style.profile
+    val reducedMotion = style.reducedMotion
 
-    val morphSpring = remember(designProfile.usesExpressiveMotion) {
-        if (designProfile.usesExpressiveMotion) {
-            spring<Float>(dampingRatio = 0.84f, stiffness = 360f)
+    val morphSpring = remember(designProfile, reducedMotion, isVoiceActive) {
+        if (isVoiceActive) {
+            AntigravityMotion.Voice.startMorphSpring(designProfile, reducedMotion)
         } else {
-            spring(dampingRatio = 0.90f, stiffness = 380f)
+            AntigravityMotion.Voice.stopMorphSpring(reducedMotion)
         }
     }
-    val waveSpring = remember(designProfile.usesExpressiveMotion) {
-        if (designProfile.usesExpressiveMotion) {
-            spring<Float>(dampingRatio = 0.84f, stiffness = 280f)
+    val waveSpring = remember(designProfile, reducedMotion, isVoiceActive) {
+        if (isVoiceActive) {
+            AntigravityMotion.Voice.startMorphSpring(designProfile, reducedMotion)
         } else {
-            spring(dampingRatio = 0.90f, stiffness = 300f)
+            AntigravityMotion.Voice.stopMorphSpring(reducedMotion)
         }
     }
 
@@ -744,9 +763,302 @@ fun VoiceRecordingToolbar(
 }
 
 /**
- * Pure Compose VSync-driven `Canvas` rendering a continuously scrolling 60/120fps dot-bar acoustic
- * waveform with right-to-left staggered dot unfurl (`revealProgress: 0f -> 1f`) and smooth vertical
- * bar collapse + gather back toward the mic anchor (`revealProgress: 1f -> 0f`).
+ * Board 060 & Board 159 Android Material 3 Expressive 2-row inline voice composer:
+ * - Full-width `r28` `surfacePopover` card with `2dp` `slotIonBlue` active listening border
+ * - Row 1: live transcript (`confirmed` in `inkReading`, `tentative` in `inkSecondary`) + blinking caret
+ * - Row 2: `48dp` borderless `×` Cancel + `36dp` `slotIonBlue` `VoiceWaveformStrip` + isolated
+ *   leaf elapsed timer (`0:07` mono) + single `48×48dp r16` monochrome Stop button (`14×14dp r4`
+ *   inner square). Tapping Stop ALWAYS returns to editable typing state and NEVER auto-sends.
+ */
+@Composable
+fun VoiceComposerInputCard(
+    preDictationPrefix: String,
+    confirmedTranscript: String,
+    tentativeTranscript: String,
+    fallbackDraftText: String,
+    startedElapsedMs: Long?,
+    samples: List<Float>,
+    feed: VoiceWaveformFeed?,
+    isStarting: Boolean,
+    isRecording: Boolean,
+    isFinishingForSend: Boolean,
+    onCancel: () -> Unit,
+    onStopToEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val reducedMotion = style.reducedMotion
+
+    val cancelCd = tr("Cancel voice input", "取消语音输入")
+    val stopCd = tr("Stop dictation and edit", "停止收音并编辑")
+    val waveformCd = when {
+        isStarting -> tr("Starting microphone", "正在启动麦克风")
+        isFinishingForSend -> tr("Finalizing speech", "正在收尾语音")
+        else -> tr("Listening to voice input", "正在聆听语音输入")
+    }
+
+    val stopInteraction = remember { MutableInteractionSource() }
+    val stopPressed by stopInteraction.collectIsPressedAsState()
+    val stopRadius by animateDpAsState(
+        targetValue = if (stopPressed) {
+            AntigravityMotion.Composer.AndroidActionPressedRadius
+        } else {
+            AntigravityMotion.Composer.AndroidActionIdleRadius
+        },
+        animationSpec = AntigravityMotion.Composer.shapeMorphSpec(reducedMotion),
+        label = "voice-stop-corner-morph",
+    )
+
+    val settledText = remember(preDictationPrefix, confirmedTranscript, tentativeTranscript, fallbackDraftText) {
+        when {
+            confirmedTranscript.isNotEmpty() || tentativeTranscript.isNotEmpty() -> {
+                if (preDictationPrefix.isNotBlank() && confirmedTranscript.isNotEmpty()) {
+                    mergeDictatedTranscript(preDictationPrefix, confirmedTranscript)
+                } else if (preDictationPrefix.isNotBlank()) {
+                    preDictationPrefix
+                } else {
+                    confirmedTranscript
+                }
+            }
+            fallbackDraftText.isNotEmpty() -> fallbackDraftText
+            else -> ""
+        }
+    }
+    val hasSpokenText = settledText.isNotEmpty() || tentativeTranscript.isNotEmpty()
+    val needsLeadingSpaceBeforeTentative = settledText.isNotEmpty() &&
+        tentativeTranscript.isNotEmpty() &&
+        !settledText.last().isWhitespace() &&
+        !tentativeTranscript.first().isWhitespace()
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("composer-voice-recording-bar"),
+        shape = RoundedCornerShape(style.radii.xxl28),
+        color = colors.surfacePopover,
+        border = BorderStroke(2.dp, colors.slotIonBlue),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = spacing.s12, bottom = spacing.s8, start = spacing.s8, end = spacing.s8),
+            verticalArrangement = Arrangement.spacedBy(spacing.s10),
+        ) {
+            // Row 1: Live transcript (confirmed inkReading + tentative inkSecondary + caret)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 28.dp)
+                    .padding(horizontal = spacing.s10),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hasSpokenText) {
+                    val annotated = buildAnnotatedString {
+                        if (settledText.isNotEmpty()) {
+                            withStyle(SpanStyle(color = colors.inkReading)) {
+                                append(settledText)
+                            }
+                        }
+                        if (tentativeTranscript.isNotEmpty()) {
+                            if (needsLeadingSpaceBeforeTentative) append(" ")
+                            withStyle(SpanStyle(color = colors.inkSecondary)) {
+                                append(tentativeTranscript)
+                            }
+                        }
+                    }
+                    Text(
+                        text = annotated,
+                        style = style.typography.bodyLarge,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("composer-voice-transcript"),
+                    )
+                    VoiceTranscriptCaret(
+                        color = colors.slotIonBlue,
+                        modifier = Modifier.padding(start = 2.dp),
+                    )
+                } else {
+                    Text(
+                        text = if (isStarting) {
+                            tr("Starting microphone…", "正在启动麦克风…")
+                        } else {
+                            tr("Listening…", "正在聆听…")
+                        },
+                        style = style.typography.bodyLarge,
+                        color = colors.inkSecondary,
+                        modifier = Modifier.testTag("composer-voice-placeholder"),
+                    )
+                }
+            }
+
+            // Row 2: Borderless 48dp Cancel × + 36dp Ion Blue Waveform + Mono Timer + 48×48 r16 Stop-to-Edit
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(style.metrics.minTouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(style.metrics.minTouchTarget)
+                        .clip(CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = cancelCd,
+                            onClick = onCancel,
+                        )
+                        .semantics { contentDescription = cancelCd }
+                        .testTag("composer-btn-voice-cancel"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = cancelCd,
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.composer),
+                    )
+                }
+
+                VoiceWaveformStrip(
+                    samples = samples,
+                    feed = feed,
+                    isStarting = isStarting,
+                    isRecording = isRecording,
+                    isFlushing = isFinishingForSend,
+                    revealProgress = 1f,
+                    barColor = colors.slotIonBlue,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .semantics { contentDescription = waveformCd }
+                        .testTag("composer-voice-waveform"),
+                )
+
+                VoiceElapsedTimerText(
+                    startedElapsedMs = startedElapsedMs,
+                    isActive = isRecording || isStarting,
+                    modifier = Modifier.padding(horizontal = spacing.s6),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(style.metrics.minTouchTarget)
+                        .clip(RoundedCornerShape(stopRadius))
+                        .background(colors.monochromeCtaBackground)
+                        .clickable(
+                            enabled = !isFinishingForSend,
+                            interactionSource = stopInteraction,
+                            indication = null,
+                            role = Role.Button,
+                            onClickLabel = stopCd,
+                            onClick = onStopToEdit,
+                        )
+                        .semantics { contentDescription = stopCd }
+                        .testTag("composer-btn-voice-stop"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isFinishingForSend) {
+                        PocketIonBrandRingSpinner(
+                            size = style.iconSizes.inline,
+                            tint = colors.monochromeCtaForeground,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(RoundedCornerShape(style.radii.xs4))
+                                .background(colors.monochromeCtaForeground),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Isolated leaf blinking caret (`2×18dp`, `slotIonBlue`) for live voice transcript (Board 060).
+ */
+@Composable
+private fun VoiceTranscriptCaret(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    var visible by remember { mutableIntStateOf(1) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            visible = 1
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(500L)
+            visible = if (visible == 1) 0 else 1
+        }
+    }
+    Box(
+        modifier = modifier
+            .width(2.dp)
+            .height(18.dp)
+            .clip(RoundedCornerShape(1.dp))
+            .graphicsLayer { alpha = if (visible == 1) 1f else 0.15f }
+            .background(color),
+    )
+}
+
+/**
+ * Isolated leaf mono elapsed timer (`0:07`, `tnum`) for live voice recording (Board 060).
+ * Ticks strictly inside this leaf so parent chat/composer never recomposes.
+ */
+@Composable
+private fun VoiceElapsedTimerText(
+    startedElapsedMs: Long?,
+    isActive: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    var elapsedSec by remember(startedElapsedMs) {
+        val initial = if (startedElapsedMs != null) {
+            ((SystemClock.elapsedRealtime() - startedElapsedMs).coerceAtLeast(0L) / 1000L).toInt()
+        } else {
+            0
+        }
+        mutableIntStateOf(initial)
+    }
+
+    LaunchedEffect(startedElapsedMs, isActive) {
+        if (!isActive || startedElapsedMs == null) return@LaunchedEffect
+        while (true) {
+            val nowSec = ((SystemClock.elapsedRealtime() - startedElapsedMs).coerceAtLeast(0L) / 1000L).toInt()
+            if (nowSec != elapsedSec) {
+                elapsedSec = nowSec
+            }
+            delay(250L)
+        }
+    }
+
+    val mins = elapsedSec / 60
+    val secs = elapsedSec % 60
+    val formatted = "$mins:${secs.toString().padStart(2, '0')}"
+    Text(
+        text = formatted,
+        style = style.typography.mono.copy(fontFeatureSettings = "tnum"),
+        color = colors.inkSecondary,
+        modifier = modifier.testTag("composer-voice-timer"),
+    )
+}
+
+/**
+ * Pure Compose VSync-driven `Canvas` rendering a continuously scrolling 60/120fps acoustic
+ * waveform (`3dp` bars, `3dp` gap, trailing 7 older bars faded to `0.45`, Board 060 & Board 159)
+ * with right-to-left staggered unfurl (`revealProgress: 0f -> 1f`), smooth vertical bar collapse,
+ * and a calm single level-meter fallback when `LocalReducedMotion` is enabled.
  *
  * Frame timing is read exclusively inside `Canvas`'s draw scope so live animation skips Composition
  * and Layout completely.
@@ -760,9 +1072,10 @@ fun VoiceWaveformStrip(
     modifier: Modifier = Modifier,
     isRecording: Boolean = false,
     feed: VoiceWaveformFeed? = null,
+    barColor: Color = LocalPocketIonStyle.current.colors.slotIonBlue,
 ) {
-    val colors = LocalAntigravityColors.current
-    val baseColor = colors.inkReading
+    val reducedMotion = LocalReducedMotion.current
+    val baseColor = barColor
     val clampedReveal = revealProgress.coerceIn(0f, 1f)
     val shouldAnimate = clampedReveal > 0.005f && (
         isStarting ||
@@ -806,8 +1119,30 @@ fun VoiceWaveformStrip(
         val drawTick = frameTickNanos
         if (clampedReveal <= 0.005f || size.width <= 8f || size.height <= 4f) return@Canvas
 
-        val barWidthPx = 2.4.dp.toPx()
-        val minSpacingPx = 3.0.dp.toPx()
+        // Board 159 Reduce Motion fallback: single calm horizontal level-meter bar
+        if (reducedMotion) {
+            val level = (feed?.currentLiveLevel() ?: samples.lastOrNull() ?: if (isRecording) 0.35f else 0.12f)
+                .coerceIn(0.08f, 1f)
+            val trackHeight = 6.dp.toPx()
+            val trackY = (size.height - trackHeight) * 0.5f
+            val corner = CornerRadius(trackHeight * 0.5f, trackHeight * 0.5f)
+            drawRoundRect(
+                color = baseColor.copy(alpha = 0.22f * clampedReveal),
+                topLeft = Offset(0f, trackY),
+                size = Size(size.width, trackHeight),
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = baseColor.copy(alpha = 0.90f * clampedReveal),
+                topLeft = Offset(0f, trackY),
+                size = Size(size.width * level, trackHeight),
+                cornerRadius = corner,
+            )
+            return@Canvas
+        }
+
+        val barWidthPx = AntigravityMotion.Voice.WaveformBarWidth.toPx()
+        val minSpacingPx = AntigravityMotion.Voice.WaveformBarGap.toPx()
         val slotWidthPx = barWidthPx + minSpacingPx
         val maxFitCount = max(8, ((size.width + minSpacingPx) / slotWidthPx).toInt())
         val sourceCount = feed?.capacity ?: samples.size
@@ -823,11 +1158,12 @@ fun VoiceWaveformStrip(
         val totalWidthPx = barCount * barWidthPx + max(0, barCount - 1) * actualGapPx
         val startX = (size.width - totalWidthPx) * 0.5f
         val midY = size.height * 0.5f
-        val minDotHeightPx = 2.4.dp.toPx()
-        val maxBarHeightPx = max(minDotHeightPx + 2f, min(22.dp.toPx(), size.height - 4.dp.toPx()))
+        val minDotHeightPx = 3.dp.toPx()
+        val maxBarHeightPx = max(minDotHeightPx + 2f, min(28.dp.toPx(), size.height - 4.dp.toPx()))
         val cornerRadius = CornerRadius(barWidthPx * 0.5f, barWidthPx * 0.5f)
         val sourceStart = max(0, sourceCount - barCount)
         val driftMaxPx = 8.dp.toPx()
+        val trailingFadeBars = AntigravityMotion.Voice.WAVEFORM_TRAILING_FADE_BARS
 
         val scrollFraction = feed?.currentScrollFraction(isRecording = isRecording) ?: 0f
         val startingBlend = feed?.currentStartingBlend() ?: if (isStarting) 1f else 0f
@@ -871,7 +1207,7 @@ fun VoiceWaveformStrip(
                 val baseAmplitude = if (startingBlend > 0.001f) {
                     val normPos = clampedLogical / max(1, barCount - 1).toFloat()
                     val wave = 0.5f + 0.5f * sin(shimmerPhase - normPos * 5.2f)
-                    val shimmerAmp = 0.05f + 0.14f * wave
+                    val shimmerAmp = 0.08f + 0.18f * wave
                     shimmerAmp * startingBlend + liveAmplitude * (1f - startingBlend)
                 } else {
                     liveAmplitude
@@ -894,12 +1230,21 @@ fun VoiceWaveformStrip(
 
                 val y = midY - barHeightPx * 0.5f
 
-                val intensityAlpha = when {
-                    isFlushing -> 0.24f
-                    shapedAmplitude > 0.12f -> 0.48f + shapedAmplitude * 0.52f
-                    else -> 0.28f
+                // Board 060/159: trailing 7 older bars on the left gently faded to 0.45
+                val trailingMultiplier = if (slot < trailingFadeBars) {
+                    val t = slot.toFloat() / max(1, trailingFadeBars).toFloat()
+                    0.45f + 0.55f * t
+                } else {
+                    1f
                 }
-                val finalAlpha = (intensityAlpha * (0.30f + 0.70f * edgeFade) * localReveal).coerceIn(0f, 1f)
+
+                val intensityAlpha = when {
+                    isFlushing -> 0.28f
+                    shapedAmplitude > 0.12f -> 0.62f + shapedAmplitude * 0.38f
+                    else -> 0.45f
+                }
+                val finalAlpha = (intensityAlpha * trailingMultiplier * (0.35f + 0.65f * edgeFade) * localReveal)
+                    .coerceIn(0f, 1f)
 
                 drawRoundRect(
                     color = baseColor.copy(alpha = finalAlpha),

@@ -1,13 +1,11 @@
 package dev.antigravity.android.ui.review
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,34 +34,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowOutward
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,37 +65,50 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
-import dev.antigravity.android.core.ui.components.AntigravityChip
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
+import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
+import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.MarkdownContentView
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
-import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.components.PocketIonBannerTone
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonFilterPill
+import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.EsddVerificationFixtures
+import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
 import dev.antigravity.shared.model.DiffLine
@@ -113,21 +120,17 @@ import dev.antigravity.shared.protocol.HostCapability
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * UE12_TURN_DIFF_REVIEW: Minimalist Changed Files & Unified Diff view aligned with
- * Antigravity Web/Browser ("Make Things Simple and Safe").
- *
- * Surfaces only real-protocol capabilities:
- * - Compact top bar (`Changed files` + conversation title + `N files +A -D` pill that opens the
- *   Go-to-file list when there is more than one file).
- * - Every changed file in one continuous scroll, each under a sticky file header with `↗` (open the
- *   single-file sheet) and, live-only, overflow `Revert file` with confirmation when the host
- *   supports `TURN_DIFF`.
- * - Unified syntax-highlighted code diff with word-level emphasis.
- * - On-demand inline line comment composer (collapsed by default; tap any line to ask the agent
- *   directly via `SendUserCascadeMessage`).
+ * Boards 114 & 117 (`v2-and-diff-review.png` & `v2-and-diff-revert.png`) Conversation Changes screen:
+ * - Material 3 Top App Bar (`←`, `"Conversation changes"` + conversation subtitle, Go-to-file list icon, More `⋮`)
+ * - Summary metadata line (`N files · +A −D · since your first message`) + 4dp proportional Emerald/Coral bar
+ * - Collapsible `r16` file cards emitted as flat `LazyColumn` items (40×40 r12 MIT file icon, filename + dir,
+ *   `+A −D`, `⋯` actions, rotating chevron) with `#0B0C0E` diff well and 2dp left accent stripes
+ * - On-demand tap-any-line inline comment composer (`SendUserCascadeMessage`)
+ * - Board 117 Revert File modal dialog gated strictly on `HostCapability.GIT_VCS` with truthful copy.
  */
 @Composable
 fun TurnDiffReviewScreen(
@@ -136,8 +139,11 @@ fun TurnDiffReviewScreen(
     sendScope: CoroutineScope? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val lang = LocalAppLanguage.current
+    val context = LocalContext.current
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
     val syncState by coordinator.syncState.collectAsStateWithLifecycle()
@@ -150,24 +156,24 @@ fun TurnDiffReviewScreen(
     val activeSummary = remember(syncState.summaries, activeCascadeId) {
         syncState.summaries.firstOrNull {
             it.cascadeId == activeCascadeId ||
-                dev.antigravity.shared.model.AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
+                AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, activeCascadeId)
         }
     }
     val headerSubtitle = if (isVerify) {
-        "Add rate limiter to /transfers"
+        "Add rate limiter"
     } else {
         activeSummary?.title?.trim()?.takeIf { it.isNotEmpty() } ?: tr("Conversation changes", "当前对话变更")
     }
 
-    var hostSupportsTurnDiff by remember { mutableStateOf(false) }
-    // `false` until the first load pass ends, so the first frame shows a skeleton, not "No changed files".
+    // Revert File (`GitDiscard` / `GitDiscardFile`) requires `HostCapability.GIT_VCS` (not `TURN_DIFF`).
+    var hostSupportsGitVcs by remember { mutableStateOf(false) }
     var hasFinishedInitialLoad by remember(activeCascadeId) { mutableStateOf(false) }
 
     val loadDiffs: suspend () -> Unit = {
         try {
             coordinator.reviewStore.hydrateFromStepsIfEmpty(chatState.activeSteps)
             val client = coordinator.connectionStore.activeClient()
-            hostSupportsTurnDiff = client?.capabilityProfile()?.supportState(HostCapability.TURN_DIFF) ==
+            hostSupportsGitVcs = client?.capabilityProfile()?.supportState(HostCapability.GIT_VCS) ==
                 CapabilitySupportState.SUPPORTED
             coordinator.reviewStore.refreshTurnDiff(
                 client = client,
@@ -204,13 +210,26 @@ fun TurnDiffReviewScreen(
     }
     val totalAdditions = remember(diffs) { diffs.sumOf { it.additions.coerceAtLeast(0) } }
     val totalDeletions = remember(diffs) { diffs.sumOf { it.deletions.coerceAtLeast(0) } }
-    val canRevertLiveFiles = !isVerify && hostSupportsTurnDiff
+    val canRevertLiveFiles = !isVerify && hostSupportsGitVcs
 
-    val listItems = remember(diffs, reviewState.isLoadingTurnDiff, isVerify) {
-        buildDiffListItems(diffs, isLoadingLines = reviewState.isLoadingTurnDiff, isVerify = isVerify)
+    // Expand the targeted/first file by default (matches Board 114 & keeps diff-line-29 immediately visible).
+    var expandedFileIndices by remember(activeCascadeId) {
+        val initial = reviewState.selectedDiffFileIndex.coerceAtLeast(0)
+        mutableStateOf(setOf(initial))
+    }
+
+    val listItems = remember(diffs, expandedFileIndices, reviewState.isLoadingTurnDiff, isVerify) {
+        buildDiffListItems(
+            diffs = diffs,
+            expandedFileIndices = expandedFileIndices,
+            isLoadingLines = reviewState.isLoadingTurnDiff,
+            isVerify = isVerify,
+        )
     }
     val headerItemIndices = remember(listItems) {
-        listItems.withIndex().filter { it.value is DiffListItem.FileHeader }.map { it.index }
+        listItems.withIndex().filter { it.value is DiffListItem.FileHeader }.associate {
+            (it.value as DiffListItem.FileHeader).fileIndex to it.index
+        }
     }
     val listState = rememberLazyListState()
 
@@ -219,14 +238,18 @@ fun TurnDiffReviewScreen(
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
     var revertTarget by remember { mutableStateOf<FilePatchDiff?>(null) }
     var showGoToFile by remember { mutableStateOf(false) }
+    var showTopOverflow by remember { mutableStateOf(false) }
     var openedFilePath by remember { mutableStateOf<String?>(null) }
     var didInitialScroll by remember(activeCascadeId) { mutableStateOf(false) }
 
-    // Opened from another screen on a specific file (`selectDiffFileByPath`): start at that file's header.
     LaunchedEffect(headerItemIndices.isNotEmpty()) {
         if (!didInitialScroll && headerItemIndices.isNotEmpty()) {
             didInitialScroll = true
-            val target = headerItemIndices.getOrNull(reviewState.selectedDiffFileIndex)
+            val initialIdx = reviewState.selectedDiffFileIndex.coerceIn(0, (diffs.size - 1).coerceAtLeast(0))
+            if (initialIdx !in expandedFileIndices) {
+                expandedFileIndices = expandedFileIndices + initialIdx
+            }
+            val target = headerItemIndices[initialIdx]
             if (target != null && target > 0) {
                 listState.scrollToItem(target)
             }
@@ -236,9 +259,17 @@ fun TurnDiffReviewScreen(
     val goToFile: (Int) -> Unit = { fileIndex ->
         showGoToFile = false
         coordinator.reviewStore.selectDiffFile(fileIndex)
-        headerItemIndices.getOrNull(fileIndex)?.let { target ->
+        expandedFileIndices = expandedFileIndices + fileIndex
+        headerItemIndices[fileIndex]?.let { target ->
             scope.launch { listState.animateScrollToItem(target) }
         }
+    }
+
+    val copyFilePath: (String) -> Unit = { path ->
+        val clean = FilePatchDiff.cleanDisplayFilePath(path)
+        val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        mgr?.setPrimaryClip(ClipData.newPlainText(clean, clean))
+        feedbackBanner = lang.t("Copied $clean", "已复制 $clean")
     }
 
     val sendLineComment: (String, Int) -> Unit = { displayPath, targetLine ->
@@ -284,64 +315,6 @@ fun TurnDiffReviewScreen(
         }
     }
 
-    revertTarget?.let { target ->
-        val cleanPath = FilePatchDiff.cleanDisplayFilePath(target.filePath)
-        AlertDialog(
-            onDismissRequest = { revertTarget = null },
-            containerColor = colors.surfaceCard,
-            titleContentColor = colors.inkReading,
-            textContentColor = colors.inkSecondary,
-            title = {
-                Text(
-                    text = tr("Revert file changes?", "还原此文件的更改？"),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                )
-            },
-            text = {
-                Text(
-                    text = tr(
-                        "This discards uncommitted edits in $cleanPath on the connected host.",
-                        "此操作将丢弃远程主机上 $cleanPath 的未提交更改。",
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        revertTarget = null
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            try {
-                                val client = coordinator.connectionStore.activeClient()
-                                coordinator.reviewStore.discardFile(
-                                    client = client,
-                                    cascadeId = activeCascadeId,
-                                    filePath = target.filePath,
-                                )
-                                feedbackBanner = lang.t("Reverted $cleanPath", "已还原 $cleanPath")
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (t: Throwable) {
-                                feedbackBanner = t.message ?: lang.t("Failed to revert file", "还原文件失败")
-                            }
-                        }
-                    },
-                ) {
-                    Text(
-                        text = tr("Revert file", "还原文件"),
-                        color = colors.statusError,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { revertTarget = null }) {
-                    Text(tr("Cancel", "取消"), color = colors.inkSecondary)
-                }
-            },
-        )
-    }
-
     BackHandler(enabled = openedFilePath != null) { openedFilePath = null }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -351,54 +324,98 @@ fun TurnDiffReviewScreen(
                 .background(colors.canvasObsidian),
             containerColor = colors.canvasObsidian,
             topBar = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AntigravityBackButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("btn-back-diff-review"),
-                    )
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = tr("Changed files", "变更文件"),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = colors.inkReading,
-                            maxLines = 1,
+                PocketIonTopAppBar(
+                    title = tr("Conversation changes", "本次会话改动"),
+                    modifier = Modifier.statusBarsPadding(),
+                    navigationIcon = {
+                        AntigravityBackButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("btn-back-diff-review"),
                         )
+                    },
+                    subtitleContent = {
                         Text(
                             text = headerSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = style.typography.secondary,
                             color = colors.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    }
-
-                    if (diffs.isNotEmpty()) {
-                        DiffSummaryPill(
-                            fileCount = diffs.size,
-                            additions = totalAdditions,
-                            deletions = totalDeletions,
-                            onGoToFile = if (diffs.size > 1) {
-                                { showGoToFile = true }
-                            } else {
-                                null
-                            },
-                        )
-                    }
-                }
+                    },
+                    actions = {
+                        if (diffs.isNotEmpty()) {
+                            PocketIonTopBarIconButton(
+                                icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                contentDescription = tr("Go to file", "跳转到文件"),
+                                onClick = {
+                                    if (diffs.size > 1) {
+                                        showGoToFile = true
+                                    } else {
+                                        scope.launch { listState.animateScrollToItem(0) }
+                                    }
+                                },
+                                modifier = Modifier.testTag("diff-summary-pill"),
+                            )
+                        }
+                        Box {
+                            PocketIonTopBarIconButton(
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = tr("More", "更多"),
+                                onClick = { showTopOverflow = true },
+                                modifier = Modifier.testTag("btn-diff-more"),
+                            )
+                            DropdownMenu(
+                                expanded = showTopOverflow,
+                                onDismissRequest = { showTopOverflow = false },
+                                containerColor = colors.surfacePopover,
+                            ) {
+                                if (diffs.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = tr("Expand all files", "展开全部文件"),
+                                                style = style.typography.bodyMedium,
+                                                color = colors.inkReading,
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopOverflow = false
+                                            expandedFileIndices = diffs.indices.toSet()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = tr("Collapse all files", "折叠全部文件"),
+                                                style = style.typography.bodyMedium,
+                                                color = colors.inkReading,
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopOverflow = false
+                                            expandedFileIndices = emptySet()
+                                        },
+                                    )
+                                }
+                                if (!isVerify && activeCascadeId.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = tr("Refresh changes", "刷新变更"),
+                                                style = style.typography.bodyMedium,
+                                                color = colors.inkReading,
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopOverflow = false
+                                            retryLoad()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
             },
         ) { innerPadding ->
             Column(
@@ -409,83 +426,132 @@ fun TurnDiffReviewScreen(
                     .imePadding(),
             ) {
                 if (diffs.isNotEmpty()) {
+                    DiffSummaryProportionalHeader(
+                        fileCount = diffs.size,
+                        additions = totalAdditions,
+                        deletions = totalDeletions,
+                    )
+
                     if (isLoadingDiffs) {
                         DiffSyncStrip()
                     } else if (loadFailure != null) {
                         DiffRefreshFailedBanner(failure = loadFailure, onRetry = retryLoad)
                     }
 
-                    // Every changed file in one continuous scroll, each under a sticky header.
+                    // Flat LazyColumn emitting collapsible r16 cards so large diffs stay 120fps.
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .testTag("diff-file-list"),
+                        contentPadding = PaddingValues(top = spacing.s4, bottom = spacing.s16),
                     ) {
                         listItems.forEach { listItem ->
                             when (listItem) {
-                                is DiffListItem.FileHeader -> stickyHeader(key = listItem.key, contentType = "header") { _ ->
-                                    DiffFileHeader(
+                                is DiffListItem.FileHeader -> item(
+                                    key = listItem.key,
+                                    contentType = "header",
+                                ) {
+                                    DiffCollapsibleFileHeader(
                                         diff = listItem.diff,
                                         index = listItem.fileIndex,
+                                        isExpanded = listItem.isExpanded,
                                         canRevert = canRevertLiveFiles,
+                                        onToggleExpand = {
+                                            expandedFileIndices = if (listItem.isExpanded) {
+                                                expandedFileIndices - listItem.fileIndex
+                                            } else {
+                                                expandedFileIndices + listItem.fileIndex
+                                            }
+                                        },
                                         onOpenFile = { openedFilePath = listItem.diff.filePath },
+                                        onCopyPath = { copyFilePath(listItem.diff.filePath) },
                                         onRevert = { revertTarget = listItem.diff },
                                     )
                                 }
 
-                                is DiffListItem.HunkGap -> item(key = listItem.key, contentType = "gap") {
-                                    DiffHunkGapRow(header = listItem.header, hiddenLineCount = listItem.hiddenLineCount)
+                                is DiffListItem.HunkGap -> item(
+                                    key = listItem.key,
+                                    contentType = "gap",
+                                ) {
+                                    Box(modifier = Modifier.padding(horizontal = spacing.s12)) {
+                                        DiffHunkGapRow(
+                                            header = listItem.header,
+                                            hiddenLineCount = listItem.hiddenLineCount,
+                                        )
+                                    }
                                 }
 
-                                is DiffListItem.LinesLoading -> item(key = listItem.key, contentType = "loading") {
-                                    Column {
+                                is DiffListItem.LinesLoading -> item(
+                                    key = listItem.key,
+                                    contentType = "loading",
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = spacing.s12)
+                                            .background(colors.surfaceCodeBlock)
+                                            .padding(vertical = spacing.s10),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s8),
+                                    ) {
                                         Row(
                                             modifier = Modifier
-                                                .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 6.dp)
+                                                .padding(horizontal = spacing.s14)
                                                 .testTag("diff-file-lines-loading"),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                         ) {
-                                            CircularProgressIndicator(
-                                                color = colors.inkMuted,
-                                                strokeWidth = 1.5.dp,
-                                                modifier = Modifier.size(11.dp),
-                                            )
+                                            PocketIonBrandRingSpinner(size = style.iconSizes.inline)
                                             Text(
                                                 text = tr("Fetching line changes…", "正在获取逐行变更…"),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                                color = colors.inkMuted,
+                                                style = style.typography.bodySmall,
+                                                color = colors.inkSecondary,
                                             )
                                         }
                                         DiffSkeletonRows(rowCount = 4, seed = 2)
                                     }
                                 }
 
-                                is DiffListItem.LinesMissing -> item(key = listItem.key, contentType = "missing") {
-                                    Text(
-                                        text = tr(
-                                            "Patch lines were not returned by this host for this file.",
-                                            "当前主机未返回此文件的逐行变更内容。",
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.inkSecondary,
+                                is DiffListItem.LinesMissing -> item(
+                                    key = listItem.key,
+                                    contentType = "missing",
+                                ) {
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                                    )
+                                            .padding(horizontal = spacing.s12)
+                                            .background(colors.surfaceCodeBlock)
+                                            .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                                    ) {
+                                        Text(
+                                            text = tr(
+                                                "Patch lines were not returned by this host for this file.",
+                                                "当前主机未返回此文件的逐行变更内容。",
+                                            ),
+                                            style = style.typography.secondary,
+                                            color = colors.inkSecondary,
+                                        )
+                                    }
                                 }
 
-                                is DiffListItem.Code -> item(key = listItem.key, contentType = "code") {
+                                is DiffListItem.Code -> item(
+                                    key = listItem.key,
+                                    contentType = "code",
+                                ) {
                                     val line = listItem.line
                                     val displayPath = FilePatchDiff.cleanDisplayFilePath(listItem.diff.filePath)
                                     val lineNum = line.displayLineNumber
                                     val isSelectedLine = selectedLine?.let {
                                         it.filePath == listItem.diff.filePath && it.lineIndex == listItem.lineIndex
                                     } == true
-                                    Column {
-                                        DiffCodeLineRow(
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = spacing.s12)
+                                            .background(colors.surfaceCodeBlock),
+                                    ) {
+                                        UnifiedDiffCodeRow(
                                             line = line,
                                             isSelected = isSelectedLine,
                                             onClick = {
@@ -515,17 +581,12 @@ fun TurnDiffReviewScreen(
 
                                         AnimatedVisibility(
                                             visible = isSelectedLine && lineNum != null,
-                                            enter = fadeIn() + expandVertically(
-                                                animationSpec = spring(
-                                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                                    stiffness = Spring.StiffnessMedium,
-                                                ),
+                                            enter = AntigravityMotion.Disclosure.expandEnterTransition(
+                                                profile = style.profile,
+                                                reducedMotion = style.reducedMotion,
                                             ),
-                                            exit = fadeOut() + shrinkVertically(
-                                                animationSpec = spring(
-                                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                                    stiffness = Spring.StiffnessMedium,
-                                                ),
+                                            exit = AntigravityMotion.Disclosure.collapseExitTransition(
+                                                reducedMotion = style.reducedMotion,
                                             ),
                                         ) {
                                             val targetLine = lineNum ?: 0
@@ -535,40 +596,55 @@ fun TurnDiffReviewScreen(
                                                 onDraftChange = { lineCommentDraft = it },
                                                 onDismiss = { selectedLine = null },
                                                 onSendToAgent = { sendLineComment(displayPath, targetLine) },
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),
                                             )
                                         }
                                     }
+                                }
+
+                                is DiffListItem.CardBottomCap -> item(
+                                    key = listItem.key,
+                                    contentType = "cap",
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = spacing.s12)
+                                            .height(spacing.s6)
+                                            .clip(
+                                                RoundedCornerShape(
+                                                    bottomStart = style.radii.lg16,
+                                                    bottomEnd = style.radii.lg16,
+                                                ),
+                                            )
+                                            .background(colors.surfaceCodeBlock),
+                                    )
+                                }
+
+                                is DiffListItem.CardSpacer -> item(
+                                    key = listItem.key,
+                                    contentType = "spacer",
+                                ) {
+                                    Spacer(modifier = Modifier.height(spacing.s8))
                                 }
                             }
                         }
 
                         feedbackBanner?.let { banner ->
                             item(key = "feedback-banner", contentType = "banner") {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = colors.statusDone.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, colors.statusDone.copy(alpha = 0.35f)),
-                                ) {
-                                    Text(
-                                        text = banner,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.statusDone,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    )
-                                }
+                                PocketIonStatusBanner(
+                                    title = banner,
+                                    tone = PocketIonBannerTone.INFO,
+                                    modifier = Modifier.padding(horizontal = spacing.s12, vertical = spacing.s8),
+                                )
                             }
                         }
 
-                        // Subtle Footer Hint (zero heavy buttons)
                         item(key = "tap-line-hint", contentType = "hint") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                                    .padding(horizontal = spacing.s16, vertical = spacing.s16)
                                     .testTag("diff-tap-line-hint"),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
@@ -577,15 +653,15 @@ fun TurnDiffReviewScreen(
                                     imageVector = Icons.Rounded.ChatBubbleOutline,
                                     contentDescription = null,
                                     tint = colors.inkMuted,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(style.iconSizes.inline),
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(spacing.s6))
                                 Text(
                                     text = tr(
                                         "Tap any line to comment and send to agent",
                                         "轻点任意代码行即可评论并发送给智能体",
                                     ),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                    style = style.typography.bodySmall,
                                     color = colors.inkMuted,
                                 )
                             }
@@ -606,34 +682,7 @@ fun TurnDiffReviewScreen(
                         modifier = Modifier.weight(1f),
                     )
                 } else {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .testTag("diff-empty-state"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 32.dp),
-                        ) {
-                            Text(
-                                text = tr("No changed files yet", "暂无变更文件"),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.inkReading,
-                            )
-                            Text(
-                                text = tr(
-                                    "Files edited during this conversation will appear here.",
-                                    "当前对话中修改过的文件会显示在这里。",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
+                    DiffEmptyStateView(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -654,20 +703,88 @@ fun TurnDiffReviewScreen(
                 onOpenFullReview = null,
             )
         }
+
+        // Board 117 Revert File Confirmation Dialog (PocketIonModalDialog with honest GitDiscard copy)
+        revertTarget?.let { target ->
+            val cleanPath = FilePatchDiff.cleanDisplayFilePath(target.filePath)
+            val fileName = cleanPath.substringAfterLast('/').ifBlank { cleanPath }
+            PocketIonModalDialog(
+                title = tr("Revert file changes?", "还原文件更改？"),
+                onDismiss = { revertTarget = null },
+                dialogTestTag = "dialog-revert-file",
+                icon = Icons.Rounded.Refresh,
+                iconSlot = PocketIonAccentSlot.CORAL,
+                actions = {
+                    PocketIonTextActionButton(
+                        text = tr("Cancel", "取消"),
+                        onClick = { revertTarget = null },
+                        tint = colors.inkReading,
+                        modifier = Modifier.testTag("btn-revert-cancel"),
+                    )
+                    PocketIonDestructiveButton(
+                        text = tr("Revert", "还原"),
+                        onClick = {
+                            revertTarget = null
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                try {
+                                    val client = coordinator.connectionStore.activeClient()
+                                    coordinator.reviewStore.discardFile(
+                                        client = client,
+                                        cascadeId = activeCascadeId,
+                                        filePath = target.filePath,
+                                    )
+                                    feedbackBanner = lang.t("Reverted $cleanPath", "已还原 $cleanPath")
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (t: Throwable) {
+                                    feedbackBanner = t.message ?: lang.t("Failed to revert file", "还原文件失败")
+                                }
+                            }
+                        },
+                        size = PocketIonButtonSize.SMALL_40,
+                        textOnly = true,
+                        modifier = Modifier.testTag("btn-revert-confirm"),
+                    )
+                },
+                body = {
+                    Text(
+                        text = buildAnnotatedString {
+                            if (lang.isChinese) {
+                                append("此操作将丢弃远程主机上 ")
+                                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
+                                    append(fileName)
+                                }
+                                append(" 的未提交更改。")
+                            } else {
+                                append("Discards uncommitted edits in ")
+                                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.inkReading)) {
+                                    append(fileName)
+                                }
+                                append(" on the connected host.")
+                            }
+                        },
+                        style = style.typography.bodyMedium,
+                        color = colors.inkBody,
+                    )
+                },
+            )
+        }
     }
 }
 
-/** The tapped row. Keyed by row position, because a deleted and an added line can share a line number. */
 private data class SelectedDiffLine(
     val filePath: String,
     val lineIndex: Int,
 )
 
-/** One item of the continuous list: a sticky file header, or a row under it. */
 private sealed interface DiffListItem {
     val key: String
 
-    data class FileHeader(val fileIndex: Int, val diff: FilePatchDiff) : DiffListItem {
+    data class FileHeader(
+        val fileIndex: Int,
+        val diff: FilePatchDiff,
+        val isExpanded: Boolean,
+    ) : DiffListItem {
         override val key: String get() = "file-$fileIndex"
     }
 
@@ -680,7 +797,12 @@ private sealed interface DiffListItem {
         override val key: String get() = "gap-$fileIndex-$position"
     }
 
-    data class Code(val fileIndex: Int, val lineIndex: Int, val diff: FilePatchDiff, val line: DiffLine) : DiffListItem {
+    data class Code(
+        val fileIndex: Int,
+        val lineIndex: Int,
+        val diff: FilePatchDiff,
+        val line: DiffLine,
+    ) : DiffListItem {
         override val key: String get() = "line-$fileIndex-$lineIndex"
     }
 
@@ -691,183 +813,246 @@ private sealed interface DiffListItem {
     data class LinesMissing(val fileIndex: Int) : DiffListItem {
         override val key: String get() = "missing-$fileIndex"
     }
+
+    data class CardBottomCap(val fileIndex: Int) : DiffListItem {
+        override val key: String get() = "cap-$fileIndex"
+    }
+
+    data class CardSpacer(val fileIndex: Int) : DiffListItem {
+        override val key: String get() = "spacer-$fileIndex"
+    }
 }
 
 private fun buildDiffListItems(
     diffs: List<FilePatchDiff>,
+    expandedFileIndices: Set<Int>,
     isLoadingLines: Boolean,
     isVerify: Boolean,
 ): List<DiffListItem> = buildList {
     diffs.forEachIndexed { fileIndex, diff ->
-        add(DiffListItem.FileHeader(fileIndex, diff))
-        val hasInlineHunk = diff.lines.firstOrNull()?.kind == DiffLine.Kind.HUNK_HEADER
-        if (!hasInlineHunk && diff.hunkHeader.isNotBlank()) {
-            add(
-                DiffListItem.HunkGap(
-                    fileIndex = fileIndex,
-                    position = "lead",
-                    header = diff.hunkHeader,
-                    hiddenLineCount = FilePatchDiff.hiddenLineCountBeforeHunk(diff.hunkHeader, previousHeader = null),
-                ),
-            )
-        }
-        val hasCodeLines = diff.lines.any { it.kind != DiffLine.Kind.HUNK_HEADER }
-        when {
-            !hasCodeLines && !isVerify && isLoadingLines -> add(DiffListItem.LinesLoading(fileIndex))
-            !hasCodeLines && !isVerify -> add(DiffListItem.LinesMissing(fileIndex))
-            else -> {
-                val hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(diff.lines)
-                diff.lines.forEachIndexed { lineIndex, line ->
-                    if (line.kind == DiffLine.Kind.HUNK_HEADER) {
-                        add(DiffListItem.HunkGap(fileIndex, "$lineIndex", line.text, hiddenLineCounts[line.id]))
-                    } else {
-                        add(DiffListItem.Code(fileIndex, lineIndex, diff, line))
+        val isExpanded = fileIndex in expandedFileIndices
+        add(DiffListItem.FileHeader(fileIndex, diff, isExpanded))
+        if (isExpanded) {
+            val hasInlineHunk = diff.lines.firstOrNull()?.kind == DiffLine.Kind.HUNK_HEADER
+            if (!hasInlineHunk && diff.hunkHeader.isNotBlank()) {
+                add(
+                    DiffListItem.HunkGap(
+                        fileIndex = fileIndex,
+                        position = "lead",
+                        header = diff.hunkHeader,
+                        hiddenLineCount = FilePatchDiff.hiddenLineCountBeforeHunk(diff.hunkHeader, previousHeader = null),
+                    ),
+                )
+            }
+            val hasCodeLines = diff.lines.any { it.kind != DiffLine.Kind.HUNK_HEADER }
+            when {
+                !hasCodeLines && !isVerify && isLoadingLines -> add(DiffListItem.LinesLoading(fileIndex))
+                !hasCodeLines && !isVerify -> add(DiffListItem.LinesMissing(fileIndex))
+                else -> {
+                    val hiddenLineCounts = FilePatchDiff.hiddenLineCountsByHunkLineId(diff.lines)
+                    diff.lines.forEachIndexed { lineIndex, line ->
+                        if (line.kind == DiffLine.Kind.HUNK_HEADER) {
+                            add(DiffListItem.HunkGap(fileIndex, "$lineIndex", line.text, hiddenLineCounts[line.id]))
+                        } else {
+                            add(DiffListItem.Code(fileIndex, lineIndex, diff, line))
+                        }
                     }
+                }
+            }
+            add(DiffListItem.CardBottomCap(fileIndex))
+        }
+        if (fileIndex < diffs.lastIndex) {
+            add(DiffListItem.CardSpacer(fileIndex))
+        }
+    }
+}
+
+/** Board 114 summary text + 4dp proportional Emerald/Coral split bar. */
+@Composable
+private fun DiffSummaryProportionalHeader(
+    fileCount: Int,
+    additions: Int,
+    deletions: Int,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val fileLabel = if (fileCount == 1) tr("1 file", "1 个文件") else tr("$fileCount files", "$fileCount 个文件")
+    val scopeLabel = tr("since your first message", "自首条消息起")
+    val barDescription = tr("$additions added, $deletions removed", "新增 $additions 行，删除 $deletions 行")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = spacing.s12, vertical = spacing.s6),
+        verticalArrangement = Arrangement.spacedBy(spacing.s10),
+    ) {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = colors.inkSecondary)) {
+                    append("$fileLabel · ")
+                }
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffAdditionText)) {
+                    append("+$additions")
+                }
+                append(" ")
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.diffDeletionText)) {
+                    append("−$deletions")
+                }
+                withStyle(SpanStyle(color = colors.inkSecondary)) {
+                    append(" · $scopeLabel")
+                }
+            },
+            style = style.typography.secondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        if (additions > 0 || deletions > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(spacing.s4)
+                    .clip(RoundedCornerShape(spacing.s2))
+                    .semantics { contentDescription = barDescription },
+                horizontalArrangement = Arrangement.spacedBy(spacing.s2),
+            ) {
+                if (additions > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(additions.toFloat())
+                            .height(spacing.s4)
+                            .background(colors.slotEmerald),
+                    )
+                }
+                if (deletions > 0) {
+                    Box(
+                        modifier = Modifier
+                            .weight(deletions.toFloat())
+                            .height(spacing.s4)
+                            .background(colors.slotCoral),
+                    )
                 }
             }
         }
     }
 }
 
-/** `N files +A -D`. With more than one file it opens the Go-to-file list. */
+/**
+ * Board 114 collapsible file card header (`r16 surfaceElevated`, `40×40dp r12` MIT file icon,
+ * filename/directory, `+A −D`, `⋯` actions, and Board 157 rotating collapse/expand chevron).
+ */
 @Composable
-private fun DiffSummaryPill(
-    fileCount: Int,
-    additions: Int,
-    deletions: Int,
-    onGoToFile: (() -> Unit)?,
-) {
-    val colors = LocalAntigravityColors.current
-    val numberStyle = MaterialTheme.typography.labelMedium.copy(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold,
-    )
-    val content: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text(
-                text = if (fileCount == 1) tr("1 file", "1 个文件") else tr("$fileCount files", "$fileCount 个文件"),
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                color = colors.inkSecondary,
-                maxLines = 1,
-            )
-            Text(text = "+$additions", style = numberStyle, color = colors.statusDone, maxLines = 1)
-            Text(text = "-$deletions", style = numberStyle, color = colors.statusError, maxLines = 1)
-            if (onGoToFile != null) {
-                Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = colors.inkMuted,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-    }
-    if (onGoToFile != null) {
-        Surface(
-            onClick = onGoToFile,
-            modifier = Modifier.testTag("diff-summary-pill"),
-            shape = RoundedCornerShape(100.dp),
-            color = colors.surfacePill,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            content = content,
-        )
-    } else {
-        Surface(
-            modifier = Modifier.testTag("diff-summary-pill"),
-            shape = RoundedCornerShape(100.dp),
-            color = colors.surfacePill,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            content = content,
-        )
-    }
-}
-
-/** Sticky header above each file: path, `+A -D`, `↗` (open the single-file sheet) and live-only revert. */
-@Composable
-private fun DiffFileHeader(
+private fun DiffCollapsibleFileHeader(
     diff: FilePatchDiff,
     index: Int,
+    isExpanded: Boolean,
     canRevert: Boolean,
+    onToggleExpand: () -> Unit,
     onOpenFile: () -> Unit,
+    onCopyPath: () -> Unit,
     onRevert: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val displayPath = FilePatchDiff.cleanDisplayFilePath(diff.filePath)
     val fileName = displayPath.substringAfterLast('/').ifBlank { displayPath }
-    val directory = displayPath.substringBeforeLast('/', missingDelimiterValue = "").let { if (it.isEmpty()) "" else "$it/" }
+    val directory = displayPath.substringBeforeLast('/', missingDelimiterValue = "").let {
+        if (it.isEmpty()) "" else "$it/"
+    }
     var showMenu by remember { mutableStateOf(false) }
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
+        label = "diffFileChevron",
+    )
+
+    val cardShape = if (isExpanded) {
+        RoundedCornerShape(topStart = style.radii.lg16, topEnd = style.radii.lg16)
+    } else {
+        RoundedCornerShape(style.radii.lg16)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            // Opaque so code scrolling under the pinned header does not show through.
-            .background(colors.canvasObsidian)
-            .background(colors.surfaceCodeBlock)
+            .padding(horizontal = spacing.s12)
+            .clip(cardShape)
+            .background(colors.surfaceElevated)
             .testTag("diff-file-header-$index"),
     ) {
-        HorizontalDivider(color = colors.subtleDivider)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = AntigravityDesignTokens.MinTouchTarget)
-                .padding(start = 14.dp, end = 2.dp),
+                .defaultMinSize(minHeight = spacing.s48 + spacing.s16)
+                .clickable(onClick = onToggleExpand)
+                .padding(start = spacing.s12, end = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
         ) {
-            AntigravityFileIcon(path = displayPath, size = 16.dp)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = colors.inkMuted)) { append(directory) }
-                    withStyle(SpanStyle(color = colors.inkReading, fontWeight = FontWeight.SemiBold)) { append(fileName) }
-                },
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.5.sp,
-                ),
-                maxLines = 1,
-                // Keep the file name visible; long directories lose their start.
-                overflow = TextOverflow.StartEllipsis,
+            AntigravityFileIcon(
+                path = displayPath,
+                container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
+            )
+
+            Column(
                 modifier = Modifier.weight(1f),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "+${diff.additions}",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.statusDone,
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "-${diff.deletions}",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.statusError,
-                maxLines = 1,
-            )
-            IconButton(
-                onClick = onOpenFile,
-                modifier = Modifier.testTag("btn-open-file-$index"),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowOutward,
-                    contentDescription = tr("Open $fileName", "打开 $fileName"),
-                    tint = colors.inkSecondary,
-                    modifier = Modifier.size(18.dp),
+                Text(
+                    text = fileName,
+                    style = style.typography.mono14.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (directory.isNotEmpty()) {
+                    Text(
+                        text = directory,
+                        style = style.typography.monoCompact,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.StartEllipsis,
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "+${diff.additions}",
+                    style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
+                    color = colors.diffAdditionText,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "−${diff.deletions}",
+                    style = style.typography.mono12.copy(fontWeight = FontWeight.Medium),
+                    color = colors.diffDeletionText,
+                    maxLines = 1,
                 )
             }
+
             if (canRevert) {
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
-                        modifier = Modifier.testTag("btn-file-menu-$index"),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = style.metrics.minTouchTarget,
+                                minHeight = style.metrics.minTouchTarget,
+                            )
+                            .testTag("btn-file-menu-$index"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.MoreVert,
+                            imageVector = Icons.Rounded.MoreHoriz,
                             contentDescription = tr("More actions for $fileName", "$fileName 的更多操作"),
                             tint = colors.inkSecondary,
+                            modifier = Modifier.size(style.iconSizes.row),
                         )
                     }
                     DropdownMenu(
@@ -878,9 +1063,36 @@ private fun DiffFileHeader(
                         DropdownMenuItem(
                             text = {
                                 Text(
+                                    text = tr("Open file", "打开文件"),
+                                    style = style.typography.bodyMedium,
+                                    color = colors.inkReading,
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onOpenFile()
+                            },
+                            modifier = Modifier.testTag("btn-open-file-$index"),
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = tr("Copy path", "复制路径"),
+                                    style = style.typography.bodyMedium,
+                                    color = colors.inkReading,
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onCopyPath()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
                                     text = tr("Revert file", "还原此文件"),
-                                    color = colors.statusError,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.destructiveForeground,
                                 )
                             },
                             onClick = {
@@ -890,184 +1102,112 @@ private fun DiffFileHeader(
                         )
                     }
                 }
+            } else {
+                IconButton(
+                    onClick = onOpenFile,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = style.metrics.minTouchTarget,
+                            minHeight = style.metrics.minTouchTarget,
+                        )
+                        .testTag("btn-open-file-$index"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = tr("Open $fileName", "打开 $fileName"),
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.row),
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier.size(spacing.s32),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (isExpanded) {
+                        tr("Collapse $fileName", "折叠 $fileName")
+                    } else {
+                        tr("Expand $fileName", "展开 $fileName")
+                    },
+                    tint = colors.inkSecondary,
+                    modifier = Modifier
+                        .size(style.iconSizes.row)
+                        .graphicsLayer { rotationZ = chevronRotation },
+                )
             }
         }
-        HorizontalDivider(color = colors.subtleDivider)
+
+        if (isExpanded) {
+            HorizontalDivider(
+                thickness = style.metrics.dividerThickness,
+                color = colors.cardBorder,
+            )
+        }
     }
 }
 
-/** Go-to-file list opened from the summary pill. */
+/** Go-to-file modal sheet opened from the top-bar list icon (`PocketIonModalSheet` + segmented rows). */
 @Composable
 private fun GoToFileSheet(
     diffs: List<FilePatchDiff>,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
-    AntigravityMaterialSheetContainer(
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+
+    PocketIonModalSheet(
+        title = tr("Go to file", "跳转到文件"),
+        subtitle = if (diffs.size == 1) tr("1 file", "1 个文件") else tr("${diffs.size} files", "${diffs.size} 个文件"),
         onDismiss = onDismiss,
         sheetModifier = Modifier.testTag("diff-file-switcher"),
-        containerColor = colors.surfaceCard,
     ) {
-        Text(
-            text = tr("Go to file", "跳转到文件"),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = colors.inkReading,
-            modifier = Modifier
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 8.dp)
-                .semantics { heading() },
-        )
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 520.dp),
-            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
+            contentPadding = PaddingValues(bottom = spacing.s8),
         ) {
             itemsIndexed(diffs, key = { index, diff -> "$index:${diff.filePath}" }) { index, diff ->
                 val displayPath = FilePatchDiff.cleanDisplayFilePath(diff.filePath)
                 val fileName = displayPath.substringAfterLast('/').ifBlank { displayPath }
-                val directory = displayPath.substringBeforeLast('/', missingDelimiterValue = "")
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelect(index) }
-                        .defaultMinSize(minHeight = 52.dp)
-                        .padding(horizontal = 20.dp, vertical = 6.dp)
-                        .testTag("diff-file-row-$index"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    AntigravityFileIcon(path = displayPath, size = 18.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = fileName,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.inkReading,
-                            maxLines = 1,
-                            overflow = TextOverflow.MiddleEllipsis,
+                val directory = displayPath.substringBeforeLast('/', missingDelimiterValue = "").let {
+                    if (it.isEmpty()) null else "$it/"
+                }
+                PocketIonListRow(
+                    title = fileName,
+                    subtitle = directory,
+                    rhythm = PocketIonRowRhythm.ANDROID_M3,
+                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, diffs.size),
+                    onClick = { onSelect(index) },
+                    modifier = Modifier.testTag("diff-file-row-$index"),
+                    leadingContent = {
+                        AntigravityFileIcon(
+                            path = displayPath,
+                            container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
                         )
-                        if (directory.isNotEmpty()) {
+                    },
+                    trailingContent = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(spacing.s4)) {
                             Text(
-                                text = "$directory/",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                ),
-                                color = colors.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.StartEllipsis,
+                                text = "+${diff.additions}",
+                                style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.diffAdditionText,
+                            )
+                            Text(
+                                text = "−${diff.deletions}",
+                                style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.diffDeletionText,
                             )
                         }
-                    }
-                    Text(
-                        text = "+${diff.additions}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.statusDone,
-                    )
-                    Text(
-                        text = "-${diff.deletions}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.statusError,
-                    )
-                }
+                    },
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun DiffCodeLineRow(
-    line: DiffLine,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalAntigravityColors.current
-    val rowBg = when {
-        isSelected -> colors.surfaceSelectionTint
-        line.kind == DiffLine.Kind.ADDITION -> colors.surfaceDiffAdd
-        line.kind == DiffLine.Kind.DELETION -> colors.surfaceDiffRemove
-        else -> Color.Transparent
-    }
-    val prefixSymbol = when (line.kind) {
-        DiffLine.Kind.ADDITION -> "+"
-        DiffLine.Kind.DELETION -> "-"
-        else -> " "
-    }
-    val prefixColor = when (line.kind) {
-        DiffLine.Kind.ADDITION -> colors.statusDone
-        DiffLine.Kind.DELETION -> colors.statusError
-        else -> Color.Transparent
-    }
-    val lineNumColor = when {
-        isSelected -> colors.accentPeriwinkle
-        line.kind == DiffLine.Kind.ADDITION -> colors.statusDone
-        line.kind == DiffLine.Kind.DELETION -> colors.statusError
-        else -> colors.inkMuted
-    }
-
-    val highlightedCode = remember(line.text, line.wordHighlightRange, line.kind, colors) {
-        buildSyntaxHighlightedDiffLine(line, colors)
-    }
-
-    val selectionBarColor = colors.accentPeriwinkle
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = if (isSelected) 34.dp else 26.dp)
-            .background(rowBg)
-            .drawBehind {
-                if (isSelected) {
-                    drawRect(color = selectionBarColor, size = Size(3.dp.toPx(), size.height))
-                }
-            }
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp, end = 12.dp, top = if (isSelected) 6.dp else 4.dp, bottom = if (isSelected) 6.dp else 4.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Text(
-                text = line.displayLineNumber?.toString().orEmpty(),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    lineHeight = 18.sp,
-                ),
-                color = lineNumColor,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(24.dp),
-            )
-            Text(
-                text = prefixSymbol,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                ),
-                color = prefixColor,
-                modifier = Modifier.width(10.dp),
-            )
-            // Long lines wrap instead of being cut off with an ellipsis.
-            Text(
-                text = highlightedCode,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                ),
-                color = colors.inkReading,
-                modifier = Modifier.weight(1f),
-            )
         }
     }
 }
@@ -1081,182 +1221,120 @@ private fun InlineLineCommentComposerCard(
     onSendToAgent: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val canSend = draftText.isNotBlank()
-    AntigravitySurfaceCard(
+
+    Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("line-comment-composer"),
-        containerColor = colors.surfaceCard,
-        borderColor = colors.accentPeriwinkle.copy(alpha = if (colors.isDark) 0.45f else 0.55f),
-        cornerRadius = 16.dp,
-        contentPadding = PaddingValues(13.dp),
+        shape = RoundedCornerShape(style.radii.lg16),
+        color = colors.surfaceElevated,
+        border = BorderStroke(
+            style.metrics.dividerThickness,
+            colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.45f else 0.55f),
+        ),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.s14),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
         ) {
-            Text(
-                text = tr("Line $lineNumber", "第 $lineNumber 行"),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = colors.accentPeriwinkle,
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("btn-close-line-comment"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = tr("Close", "关闭"),
-                    tint = colors.inkMuted,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Box(modifier = Modifier.fillMaxWidth()) {
-            if (draftText.isEmpty()) {
-                Text(
-                    text = tr("Ask agent about this line…", "针对此行向智能体提问或提出建议…"),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                    ),
-                    color = colors.inkMuted,
-                )
-            }
-            BasicTextField(
-                value = draftText,
-                onValueChange = onDraftChange,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = colors.inkReading,
-                ),
-                cursorBrush = SolidColor(colors.accentPeriwinkle),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("line-comment-input"),
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = onSendToAgent,
-                enabled = canSend,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 40.dp)
-                    .testTag("btn-send-to-agent"),
-                shape = RoundedCornerShape(100.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accentPeriwinkle,
-                    contentColor = colors.inkOnPrimaryCta,
-                    disabledContainerColor = colors.surfacePill,
-                    disabledContentColor = colors.inkMuted,
-                ),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
+                    text = tr("Line $lineNumber", "第 $lineNumber 行"),
+                    style = style.typography.mono12.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.slotIonBlueText,
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(spacing.s28)
+                        .testTag("btn-close-line-comment"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = tr("Close", "关闭"),
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.badge),
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (draftText.isEmpty()) {
+                    Text(
+                        text = tr("Ask agent about this line…", "针对此行向智能体提问或提出建议…"),
+                        style = style.typography.bodyMedium,
+                        color = colors.inkMuted,
+                    )
+                }
+                BasicTextField(
+                    value = draftText,
+                    onValueChange = onDraftChange,
+                    textStyle = style.typography.bodyMedium.copy(color = colors.inkReading),
+                    cursorBrush = SolidColor(colors.slotIonBlue),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("line-comment-input"),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PocketIonPrimaryButton(
                     text = tr("Send to agent", "发送给智能体"),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Icon(
-                    imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
+                    onClick = onSendToAgent,
+                    size = PocketIonButtonSize.SMALL_40,
+                    enabled = canSend,
+                    leadingIcon = Icons.Rounded.ArrowUpward,
+                    modifier = Modifier.testTag("btn-send-to-agent"),
                 )
             }
-        }
-    }
-}
-
-private fun buildSyntaxHighlightedDiffLine(
-    line: DiffLine,
-    colors: AntigravityExtendedColors,
-): AnnotatedString = buildAnnotatedString {
-    val text = line.text
-    val highlight = line.wordHighlightRange
-    val highlightStart = if (!highlight.isNullOrEmpty()) text.indexOf(highlight) else -1
-    val keywords = setOf("type", "struct", "const", "func", "defer", "return", "if", "else", "for", "var", "let", "val", "fun")
-    val types = setOf("float64", "string", "bool", "int", "Time", "Mutex", "Limiter", "Router", "String", "Int", "Bool")
-
-    var i = 0
-    while (i < text.length) {
-        if (highlight != null && highlightStart >= 0 && i == highlightStart) {
-            val bg = when (line.kind) {
-                DiffLine.Kind.DELETION -> colors.statusError.copy(alpha = if (colors.isDark) 0.34f else 0.22f)
-                DiffLine.Kind.ADDITION -> colors.statusDone.copy(alpha = if (colors.isDark) 0.32f else 0.22f)
-                else -> colors.surfaceSelectionTint
-            }
-            withStyle(SpanStyle(background = bg, color = colors.inkReading, fontWeight = FontWeight.Medium)) {
-                append(highlight)
-            }
-            i += highlight.length
-            continue
-        }
-        val ch = text[i]
-        if (ch == '"') {
-            var j = i + 1
-            while (j < text.length && text[j] != '"') j++
-            if (j < text.length) j++
-            withStyle(SpanStyle(color = colors.syntaxString)) { append(text.substring(i, j)) }
-            i = j
-            continue
-        }
-        if (ch.isLetter() || ch == '_') {
-            var j = i
-            while (j < text.length && (text[j].isLetterOrDigit() || text[j] == '_')) j++
-            val token = text.substring(i, j)
-            val tint = when {
-                token in keywords -> colors.syntaxKeyword
-                token in types -> colors.syntaxType
-                else -> colors.inkReading
-            }
-            withStyle(SpanStyle(color = tint)) { append(token) }
-            i = j
-        } else if (ch.isDigit()) {
-            withStyle(SpanStyle(color = colors.syntaxNumber)) { append(ch) }
-            i++
-        } else {
-            append(ch)
-            i++
         }
     }
 }
 
 /**
- * Rich multi-format artifact viewer sheet supporting Markdown, PDF, Jupyter `.ipynb` notebooks,
- * Images/Videos, Generative UI HTML, and forward-compatible unknown artifacts.
+ * Board 112 (`v2-and-artifact-viewer.png`) Multi-Format Artifact Viewer:
+ * - Material 3 Top App Bar (`×` Close, title + conversation subtitle, More `⋮` — no duplicate Share icon)
+ * - Clean full-bleed Markdown / PDF / Jupyter `.ipynb` / Image / Video / HTML / Unknown rendering
+ * - Docked `surfaceElevated` bottom action bar with Copy & Share (omitting unbacked `Versions` button).
  */
 @Composable
 fun RichArtifactViewerSheet(
     artifact: ArtifactSnapshot,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    conversationTitle: String? = null,
 ) {
-    val colors = LocalAntigravityColors.current
-    val embedResolver = dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val lang = LocalAppLanguage.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val embedResolver = LocalEmbedResourceResolver.current
+
     var showRawNotebook by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var didCopy by remember(artifact.artifactPath) { mutableStateOf(false) }
     var resolvedResource by remember(artifact.artifactPath) {
         mutableStateOf<dev.antigravity.shared.model.ResolvedEmbedResource?>(null)
     }
     var isLoadingResource by remember(artifact.artifactPath) { mutableStateOf(false) }
 
-    androidx.compose.runtime.LaunchedEffect(artifact.artifactPath, embedResolver) {
+    LaunchedEffect(artifact.artifactPath, embedResolver) {
         val needsRemote = artifact.content.isBlank() ||
             artifact.kind == ArtifactKind.IMAGE_ASSET ||
             artifact.kind == ArtifactKind.VIDEO_ASSET ||
@@ -1265,108 +1343,212 @@ fun RichArtifactViewerSheet(
         isLoadingResource = true
         try {
             resolvedResource = embedResolver(artifact.artifactPath)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Unavailable state rendered inline.
         } finally {
             isLoadingResource = false
         }
     }
 
-    Surface(
+    val cleanPath = remember(artifact.artifactPath) {
+        FilePatchDiff.cleanDisplayFilePath(artifact.artifactPath)
+    }
+    val effectiveTextPayload = remember(artifact.content, resolvedResource?.textContent, artifact.summary, cleanPath) {
+        artifact.content.ifBlank {
+            resolvedResource?.textContent.orEmpty()
+        }.ifBlank { artifact.summary.ifBlank { cleanPath } }
+    }
+    val metaCaption = remember(artifact.version, artifact.updatedAtEpochMs, lang) {
+        val rel = formatRelativeArtifactTime(artifact.updatedAtEpochMs, lang.isChinese)
+        buildList {
+            add("v${artifact.version}")
+            if (rel.isNotBlank()) add(rel)
+        }.joinToString(" · ")
+    }
+
+    fun copyPayload(text: String) {
+        val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        mgr?.setPrimaryClip(ClipData.newPlainText(artifact.title, text))
+        didCopy = true
+        scope.launch {
+            delay(1500L)
+            didCopy = false
+        }
+    }
+
+    Scaffold(
         modifier = modifier
             .fillMaxSize()
+            .background(colors.canvasObsidian)
             .testTag("sheet-rich-artifact-viewer"),
-        color = colors.canvasObsidian,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
+        containerColor = colors.canvasObsidian,
+        topBar = {
+            PocketIonTopAppBar(
+                title = artifact.title,
+                modifier = Modifier.statusBarsPadding(),
+                navigationIcon = {
+                    PocketIonTopBarIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = tr("Close", "关闭"),
+                        onClick = onDismiss,
+                        iconSize = style.iconSizes.androidBar,
+                        modifier = Modifier.testTag("btn-artifact-viewer-close"),
+                    )
+                },
+                subtitleContent = {
+                    val subtitle = conversationTitle?.takeIf { it.isNotBlank() } ?: cleanPath
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = style.typography.secondary,
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    Box {
+                        PocketIonTopBarIconButton(
+                            icon = Icons.Rounded.MoreVert,
+                            contentDescription = tr("More", "更多"),
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("btn-artifact-viewer-more"),
+                        )
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            containerColor = colors.surfacePopover,
+                        ) {
+                            if (cleanPath.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Copy path", "复制路径"),
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkReading,
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        copyPayload(cleanPath)
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = tr("Copy content", "复制内容"),
+                                        style = style.typography.bodyMedium,
+                                        color = colors.inkReading,
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    copyPayload(effectiveTextPayload)
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        },
+        bottomBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .background(colors.surfaceElevated)
+                    .navigationBarsPadding()
+                    .heightIn(min = spacing.s48 + spacing.s16)
+                    .padding(horizontal = spacing.s8, vertical = spacing.s6),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 6.dp),
-                ) {
-                    Text(
-                        text = artifact.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = artifact.artifactPath,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.inkMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(tr("Done", "完成"), color = colors.accentPeriwinkle)
-                }
+                PocketIonTopBarIconButton(
+                    icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = tr("Copy", "复制"),
+                    onClick = { copyPayload(effectiveTextPayload) },
+                    tint = if (didCopy) colors.slotEmeraldText else colors.inkReading,
+                    modifier = Modifier.testTag("btn-artifact-viewer-copy"),
+                )
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.Share,
+                    contentDescription = tr("Share", "分享"),
+                    onClick = {
+                        shareArtifactPlainText(
+                            context = context,
+                            subject = artifact.title,
+                            body = effectiveTextPayload,
+                        )
+                    },
+                    modifier = Modifier.testTag("btn-artifact-viewer-share"),
+                )
             }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = spacing.s20, vertical = spacing.s12),
+            verticalArrangement = Arrangement.spacedBy(spacing.s12),
+        ) {
+            Text(
+                text = metaCaption,
+                style = style.typography.secondary,
+                color = colors.inkSecondary,
+            )
 
-            HorizontalDivider(color = colors.subtleDivider)
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                when (artifact.kind) {
-                    ArtifactKind.JUPYTER_NOTEBOOK -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AntigravityChip(
-                                label = tr("Preview", "预览"),
-                                selected = !showRawNotebook,
-                                onClick = { showRawNotebook = false },
-                            )
-                            AntigravityChip(
-                                label = tr("Raw JSON", "原始 JSON"),
-                                selected = showRawNotebook,
-                                onClick = { showRawNotebook = true },
+            when (artifact.kind) {
+                ArtifactKind.JUPYTER_NOTEBOOK -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                        PocketIonFilterPill(
+                            label = tr("Preview", "预览"),
+                            selected = !showRawNotebook,
+                            onClick = { showRawNotebook = false },
+                        )
+                        PocketIonFilterPill(
+                            label = tr("Raw JSON", "原始 JSON"),
+                            selected = showRawNotebook,
+                            onClick = { showRawNotebook = true },
+                        )
+                    }
+                    if (showRawNotebook) {
+                        Surface(
+                            shape = RoundedCornerShape(style.radii.md12),
+                            color = colors.surfaceCodeBlock,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = artifact.content,
+                                style = style.typography.mono12,
+                                color = colors.inkBody,
+                                modifier = Modifier.padding(spacing.s12),
                             )
                         }
-                        if (showRawNotebook) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.surfaceCodeBlock,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = artifact.content,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.inkLabel,
-                                    modifier = Modifier.padding(12.dp),
-                                )
-                            }
-                        } else {
-                            val doc = remember(artifact.content) {
-                                JupyterNotebookDocument.parse(artifact.content)
-                            }
-                            if (doc != null) {
-                                Text(
-                                    text = tr(
-                                        "Kernel: ${doc.kernelName} · ${doc.cells.size} cells",
-                                        "内核：${doc.kernelName} · ${doc.cells.size} 个单元格",
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.accentPeriwinkle,
-                                )
-                                doc.cells.forEachIndexed { idx, cell ->
-                                    AntigravitySurfaceCard(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        contentPadding = PaddingValues(12.dp),
+                    } else {
+                        val doc = remember(artifact.content) {
+                            JupyterNotebookDocument.parse(artifact.content)
+                        }
+                        if (doc != null) {
+                            Text(
+                                text = tr(
+                                    "Kernel: ${doc.kernelName} · ${doc.cells.size} cells",
+                                    "内核：${doc.kernelName} · ${doc.cells.size} 个单元格",
+                                ),
+                                style = style.typography.eyebrow,
+                                color = colors.slotCyanText,
+                            )
+                            doc.cells.forEachIndexed { idx, cell ->
+                                PocketIonGroupedCard(
+                                    containerColor = colors.surfaceElevated,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(spacing.s12),
+                                        verticalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
                                         Text(
                                             text = if (cell.cellType == JupyterCellKind.CODE) {
@@ -1374,16 +1556,15 @@ fun RichArtifactViewerSheet(
                                             } else {
                                                 "Markdown #${idx + 1}"
                                             },
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = style.typography.monoCompact,
                                             color = colors.inkMuted,
                                         )
-                                        Spacer(modifier = Modifier.height(6.dp))
                                         Text(
                                             text = cell.source,
                                             style = if (cell.cellType == JupyterCellKind.CODE) {
-                                                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                                style.typography.mono
                                             } else {
-                                                MaterialTheme.typography.bodyMedium
+                                                style.typography.bodyMedium
                                             },
                                             color = colors.inkReading,
                                         )
@@ -1391,293 +1572,246 @@ fun RichArtifactViewerSheet(
                                             val outputText = out.errorValue?.let { "${out.errorName ?: "Error"}: $it" }
                                                 ?: out.text
                                             if (!outputText.isNullOrBlank()) {
-                                                Spacer(modifier = Modifier.height(6.dp))
                                                 Text(
                                                     text = outputText,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (out.errorValue != null) colors.statusError else colors.statusDone,
+                                                    style = style.typography.mono12,
+                                                    color = if (out.errorValue != null) {
+                                                        colors.slotCoralText
+                                                    } else {
+                                                        colors.slotEmeraldText
+                                                    },
                                                 )
                                             }
                                         }
                                     }
                                 }
-                            } else {
-                                Text(
-                                    text = artifact.content,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = colors.inkLabel,
-                                )
                             }
+                        } else {
+                            Text(
+                                text = artifact.content,
+                                style = style.typography.mono,
+                                color = colors.inkBody,
+                            )
                         }
                     }
+                }
 
-                    ArtifactKind.PDF_DOCUMENT -> {
-                        val pdfBytes = resolvedResource?.binaryData ?: remember(artifact.content) {
-                            runCatching {
-                                if (artifact.content.isNotBlank()) android.util.Base64.decode(artifact.content, android.util.Base64.DEFAULT) else null
-                            }.getOrNull()
-                        }
-                        if (pdfBytes != null && pdfBytes.isNotEmpty()) {
-                            dev.antigravity.android.core.ui.components.SandboxedPdfPreviewView(
-                                pdfBytes = pdfBytes,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        } else if (isLoadingResource) {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accentPeriwinkle,
-                            )
-                        } else {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(16.dp),
+                ArtifactKind.PDF_DOCUMENT -> {
+                    val pdfBytes = resolvedResource?.binaryData ?: remember(artifact.content) {
+                        runCatching {
+                            if (artifact.content.isNotBlank()) {
+                                android.util.Base64.decode(artifact.content, android.util.Base64.DEFAULT)
+                            } else {
+                                null
+                            }
+                        }.getOrNull()
+                    }
+                    if (pdfBytes != null && pdfBytes.isNotEmpty()) {
+                        dev.antigravity.android.core.ui.components.SandboxedPdfPreviewView(
+                            pdfBytes = pdfBytes,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else if (isLoadingResource) {
+                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
+                    } else {
+                        PocketIonGroupedCard(containerColor = colors.surfaceElevated) {
+                            Row(
+                                modifier = Modifier.padding(spacing.s16),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PictureAsPdf,
-                                        contentDescription = tr("PDF Document", "PDF 文档"),
-                                        tint = colors.statusError,
-                                        modifier = Modifier.size(24.dp),
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = tr("PDF Document", "PDF 文档"),
+                                    tint = colors.slotCoral,
+                                    modifier = Modifier.size(style.iconSizes.androidBar),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
+                                    Text(
+                                        text = artifact.title,
+                                        style = style.typography.titleMedium,
+                                        color = colors.inkReading,
                                     )
-                                    Column {
-                                        Text(
-                                            text = artifact.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = colors.inkReading,
-                                        )
-                                        Text(
-                                            text = artifact.summary.ifBlank { tr("PDF Document Preview", "PDF 文档预览") },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.inkSecondary,
-                                        )
-                                    }
+                                    Text(
+                                        text = artifact.summary.ifBlank { tr("PDF Document Preview", "PDF 文档预览") },
+                                        style = style.typography.secondary,
+                                        color = colors.inkSecondary,
+                                    )
                                 }
                             }
                         }
                     }
+                }
 
-                    ArtifactKind.IMAGE_ASSET -> {
-                        val imageBitmap = remember(resolvedResource?.binaryData, artifact.content) {
-                            resolvedResource?.binaryData?.let { bytes ->
-                                dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBytesSync(
-                                    cacheKey = "art-img:${artifact.artifactPath}:${bytes.size}",
-                                    bytes = bytes,
-                                    isThumbnail = false,
-                                )
-                            } ?: dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBase64Sync(
-                                cacheKey = "art-img-b64:${artifact.artifactPath}:${artifact.content.length}",
-                                base64Data = artifact.content.takeIf { it.isNotBlank() },
+                ArtifactKind.IMAGE_ASSET -> {
+                    val imageBitmap = remember(resolvedResource?.binaryData, artifact.content) {
+                        resolvedResource?.binaryData?.let { bytes ->
+                            dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBytesSync(
+                                cacheKey = "art-img:${artifact.artifactPath}:${bytes.size}",
+                                bytes = bytes,
                                 isThumbnail = false,
                             )
-                        }
-                        if (imageBitmap != null) {
-                            androidx.compose.foundation.Image(
-                                bitmap = imageBitmap,
-                                contentDescription = artifact.title,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(360.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(colors.surfaceCodeBlock),
-                            )
-                        } else if (isLoadingResource) {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accentPeriwinkle,
-                            )
-                        } else {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(16.dp),
+                        } ?: dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.decodeBase64Sync(
+                            cacheKey = "art-img-b64:${artifact.artifactPath}:${artifact.content.length}",
+                            base64Data = artifact.content.takeIf { it.isNotBlank() },
+                            isThumbnail = false,
+                        )
+                    }
+                    if (imageBitmap != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = imageBitmap,
+                            contentDescription = artifact.title,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(360.dp)
+                                .clip(RoundedCornerShape(style.radii.lg16))
+                                .background(colors.surfaceCodeBlock),
+                        )
+                    } else if (isLoadingResource) {
+                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
+                    } else {
+                        PocketIonGroupedCard(containerColor = colors.surfaceElevated) {
+                            Row(
+                                modifier = Modifier.padding(spacing.s16),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Image,
-                                        contentDescription = tr("Image Asset", "图片资源"),
-                                        tint = colors.accentPeriwinkle,
-                                        modifier = Modifier.size(24.dp),
+                                Icon(
+                                    imageVector = Icons.Rounded.Image,
+                                    contentDescription = tr("Image Asset", "图片资源"),
+                                    tint = colors.slotIonBlue,
+                                    modifier = Modifier.size(style.iconSizes.androidBar),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
+                                    Text(
+                                        text = artifact.title,
+                                        style = style.typography.titleMedium,
+                                        color = colors.inkReading,
                                     )
-                                    Column {
-                                        Text(
-                                            text = artifact.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = colors.inkReading,
-                                        )
-                                        Text(
-                                            text = artifact.summary.ifBlank { artifact.artifactPath },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.inkSecondary,
-                                        )
-                                    }
+                                    Text(
+                                        text = artifact.summary.ifBlank { cleanPath },
+                                        style = style.typography.secondary,
+                                        color = colors.inkSecondary,
+                                    )
                                 }
                             }
                         }
                     }
+                }
 
-                    ArtifactKind.VIDEO_ASSET -> {
-                        val videoBytes = resolvedResource?.binaryData
-                        val remoteUrl = artifact.content.takeIf {
-                            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
-                        }
-                        if ((videoBytes != null && videoBytes.isNotEmpty()) || remoteUrl != null) {
-                            dev.antigravity.android.core.ui.components.SandboxedVideoPreviewPlayer(
-                                binaryData = videoBytes,
-                                remoteUrl = remoteUrl,
-                                fileNameHint = artifact.title.ifBlank { artifact.artifactPath },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(320.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
-                            )
-                        } else if (isLoadingResource) {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accentPeriwinkle,
-                            )
-                        } else {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(16.dp),
-                            ) {
-                                Text(
-                                    text = tr("Video preview unavailable: ${artifact.title}", "暂无法预览视频：${artifact.title}"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary,
-                                )
-                            }
-                        }
+                ArtifactKind.VIDEO_ASSET -> {
+                    val videoBytes = resolvedResource?.binaryData
+                    val remoteUrl = artifact.content.takeIf {
+                        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
                     }
-
-                    ArtifactKind.GENERATIVE_UI_HTML, ArtifactKind.URL_BOOKMARK -> {
-                        val effectiveContent = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
-                        val isRemoteUrl = effectiveContent.trim().startsWith("http://", ignoreCase = true) ||
-                            effectiveContent.trim().startsWith("https://", ignoreCase = true)
-                        val isDark = androidx.compose.foundation.isSystemInDarkTheme()
-                        if (effectiveContent.isBlank() && isLoadingResource) {
-                            androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accentPeriwinkle,
-                            )
-                        } else if (effectiveContent.isNotBlank()) {
-                            dev.antigravity.android.core.ui.components.SandboxedHtmlWidgetWebView(
-                                htmlContent = if (isRemoteUrl) null else dev.antigravity.android.core.ui.components.AndroidEmbedHtmlWrapper.wrapHtml(effectiveContent, isDark),
-                                remoteUrl = if (isRemoteUrl) effectiveContent.trim() else null,
-                                isDarkMode = isDark,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(480.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
-                            )
-                        } else {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(14.dp),
-                            ) {
-                                Text(
-                                    text = tr("Interactive HTML preview unavailable.", "暂无法预览交互式 HTML。"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary,
-                                )
-                            }
-                        }
+                    if ((videoBytes != null && videoBytes.isNotEmpty()) || remoteUrl != null) {
+                        dev.antigravity.android.core.ui.components.SandboxedVideoPreviewPlayer(
+                            binaryData = videoBytes,
+                            remoteUrl = remoteUrl,
+                            fileNameHint = artifact.title.ifBlank { artifact.artifactPath },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(320.dp)
+                                .clip(RoundedCornerShape(style.radii.lg16)),
+                        )
+                    } else if (isLoadingResource) {
+                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
+                    } else {
+                        PocketIonStatusBanner(
+                            title = tr("Video preview unavailable: ${artifact.title}", "暂无法预览视频：${artifact.title}"),
+                            tone = PocketIonBannerTone.INFO,
+                        )
                     }
+                }
 
-                    ArtifactKind.UNKNOWN -> {
-                        AntigravitySurfaceCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(14.dp),
+                ArtifactKind.GENERATIVE_UI_HTML, ArtifactKind.URL_BOOKMARK -> {
+                    val effectiveContent = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
+                    val isRemoteUrl = effectiveContent.trim().startsWith("http://", ignoreCase = true) ||
+                        effectiveContent.trim().startsWith("https://", ignoreCase = true)
+                    val isDark = colors.isDark
+                    if (effectiveContent.isBlank() && isLoadingResource) {
+                        PocketIonBrandRingSpinner(size = style.metrics.progressRingHeroSize)
+                    } else if (effectiveContent.isNotBlank()) {
+                        dev.antigravity.android.core.ui.components.SandboxedHtmlWidgetWebView(
+                            htmlContent = if (isRemoteUrl) {
+                                null
+                            } else {
+                                dev.antigravity.android.core.ui.components.AndroidEmbedHtmlWrapper.wrapHtml(effectiveContent, isDark)
+                            },
+                            remoteUrl = if (isRemoteUrl) effectiveContent.trim() else null,
+                            isDarkMode = isDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(480.dp)
+                                .clip(RoundedCornerShape(style.radii.lg16)),
+                        )
+                    } else {
+                        PocketIonStatusBanner(
+                            title = tr("Interactive HTML preview unavailable.", "暂无法预览交互式 HTML。"),
+                            tone = PocketIonBannerTone.INFO,
+                        )
+                    }
+                }
+
+                ArtifactKind.UNKNOWN -> {
+                    PocketIonGroupedCard(containerColor = colors.surfaceElevated) {
+                        Column(
+                            modifier = Modifier.padding(spacing.s14),
+                            verticalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Code,
                                     contentDescription = tr("Forward-compatible artifact", "前向兼容产物"),
-                                    tint = colors.accentPeriwinkle,
-                                    modifier = Modifier.size(20.dp),
+                                    tint = colors.slotIonBlue,
+                                    modifier = Modifier.size(style.iconSizes.toolbar),
                                 )
                                 Text(
-                                    text = tr("Artifact Preview (${artifact.rawKindName ?: "Raw"})", "产物预览（${artifact.rawKindName ?: "原始"}）"),
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = tr(
+                                        "Artifact Preview (${artifact.rawKindName ?: "Raw"})",
+                                        "产物预览（${artifact.rawKindName ?: "原始"}）",
+                                    ),
+                                    style = style.typography.titleMedium,
                                     color = colors.inkReading,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = artifact.content.ifBlank { artifact.summary },
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = colors.inkLabel,
+                                style = style.typography.mono,
+                                color = colors.inkBody,
                             )
                         }
                     }
+                }
 
-                    ArtifactKind.IMPLEMENTATION_PLAN,
-                    ArtifactKind.WALKTHROUGH,
-                    ArtifactKind.TASK_LIST,
-                    -> {
-                        val effectiveMarkdown = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
-                        val metaLine = buildList {
-                            add("v${artifact.version}")
-                            if (artifact.summary.isNotBlank()) add(artifact.summary)
-                        }.joinToString(" · ")
+                ArtifactKind.IMPLEMENTATION_PLAN,
+                ArtifactKind.WALKTHROUGH,
+                ArtifactKind.TASK_LIST,
+                -> {
+                    val effectiveMarkdown = artifact.content.ifBlank { resolvedResource?.textContent.orEmpty() }
+                    if (effectiveMarkdown.isBlank() && isLoadingResource) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Description,
-                                contentDescription = null,
-                                tint = colors.accentPeriwinkle,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            PocketIonBrandRingSpinner(size = style.metrics.progressRingInlineSize)
                             Text(
-                                text = metaLine,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = tr("Loading artifact…", "正在加载产物内容…"),
+                                style = style.typography.bodyMedium,
                                 color = colors.inkSecondary,
                             )
                         }
-                        if (effectiveMarkdown.isBlank() && isLoadingResource) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.accentPeriwinkle,
-                                )
-                                Text(
-                                    text = tr("Loading artifact…", "正在加载产物内容…"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary,
-                                )
-                            }
-                        } else if (effectiveMarkdown.isBlank()) {
-                            AntigravitySurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentPadding = PaddingValues(14.dp),
-                            ) {
-                                Text(
-                                    text = tr("Content unavailable.", "暂无法加载内容。"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.inkSecondary,
-                                )
-                            }
-                        } else {
-                            MarkdownContentView(markdown = effectiveMarkdown)
-                        }
+                    } else if (effectiveMarkdown.isBlank()) {
+                        PocketIonStatusBanner(
+                            title = tr("Content unavailable.", "暂无法加载内容。"),
+                            tone = PocketIonBannerTone.INFO,
+                        )
+                    } else {
+                        MarkdownContentView(markdown = effectiveMarkdown)
                     }
                 }
             }

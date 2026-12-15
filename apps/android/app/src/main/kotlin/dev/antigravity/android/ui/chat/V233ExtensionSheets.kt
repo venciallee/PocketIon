@@ -10,7 +10,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,22 +44,14 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,28 +84,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.AntigravityChip
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
-import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
 import dev.antigravity.android.core.ui.components.DiffCounterBadge
-import dev.antigravity.android.core.ui.components.SectionHeaderLabel
-import dev.antigravity.android.core.ui.components.StatusDot
 import dev.antigravity.android.core.ui.components.rememberIsScrollStateContentOccludedBelow
-import dev.antigravity.android.core.ui.components.statusColorFor
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.android.ui.review.RichArtifactViewerSheet
 import dev.antigravity.android.ui.review.SingleFileDiffSheet
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ArtifactSnapshot
-import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.FilePatchDiff
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private enum class ArtifactsFilterTab(val tag: String) {
@@ -149,9 +135,18 @@ fun ConversationOverviewSheet(
     val uriHandler = LocalUriHandler.current
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
     val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
-    val chatState by coordinator.chatState.collectAsStateWithLifecycle()
+    val rawActiveCascadeId by remember(coordinator) {
+        coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId },
+    )
+    val activeSteps by remember(coordinator) {
+        coordinator.chatState.map { it.activeSteps }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) { coordinator.chatState.value.activeSteps },
+    )
     val overview = orchState.overview
-    val activeCascadeId = chatState.activeCascadeId.ifBlank {
+    val activeCascadeId = rawActiveCascadeId.ifBlank {
         if (coordinator.isVerificationMode) "cas-rate-limiter" else ""
     }
 
@@ -159,11 +154,11 @@ fun ConversationOverviewSheet(
     var selectedTab by remember(activeCascadeId) { mutableStateOf(ArtifactsFilterTab.ALL) }
     var drilldownTarget by remember(activeCascadeId) { mutableStateOf<ArtifactsDrilldownTarget?>(null) }
 
-    val diffs = remember(reviewState.diffs, chatState.activeSteps, coordinator.isVerificationMode) {
+    val diffs = remember(reviewState.diffs, activeSteps, coordinator.isVerificationMode) {
         if (reviewState.diffs.isNotEmpty() || coordinator.isVerificationMode) {
             reviewState.diffs
         } else {
-            FilePatchDiff.synthesizeFromSteps(chatState.activeSteps)
+            FilePatchDiff.synthesizeFromSteps(activeSteps)
         }
     }
     val changedFilePaths = remember(diffs, overview.modifiedFiles) {
@@ -887,7 +882,7 @@ private fun artifactCapsuleTint(
     ArtifactKind.URL_BOOKMARK -> colors.statusWaiting
     ArtifactKind.IMAGE_ASSET,
     ArtifactKind.VIDEO_ASSET,
-    -> if (colors.isDark) Color(0xFFA371F7) else Color(0xFF8250DF)
+    -> colors.slotVioletText
 }
 
 /**
@@ -901,10 +896,14 @@ fun SideQuestionSheet(
 ) {
     val colors = LocalAntigravityColors.current
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
-    val chatState by coordinator.chatState.collectAsStateWithLifecycle()
+    val rawActiveCascadeId by remember(coordinator) {
+        coordinator.chatState.map { it.activeCascadeId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId },
+    )
     val scope = rememberCoroutineScope()
 
-    val activeCascadeId = chatState.activeCascadeId.ifBlank { "cas-rate-limiter" }
+    val activeCascadeId = rawActiveCascadeId.ifBlank { "cas-rate-limiter" }
     LaunchedEffect(activeCascadeId) {
         coordinator.orchestrationStore.openSideQuestion(activeCascadeId)
     }

@@ -3,41 +3,39 @@ package dev.antigravity.android.ui.review
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,19 +44,35 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import dev.antigravity.android.core.ui.components.AntigravityChip
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
+import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.antigravityTactilePress
+import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.domain.DiffLoadFailure
@@ -75,9 +89,12 @@ private enum class SingleFileDisplayMode {
 }
 
 /**
- * Lightweight single-file Diff & Content preview sheet opened when tapping a modified or viewed
- * file inside chat steps or Conversation Overview. Keeps chrome minimal (single top bar + compact
- * path strip + full code body) with optional one-tap escalation to multi-file TurnDiffReviewScreen.
+ * Board 115 (`v2-and-file-diff.png`) Single-File Diff & Full Content modal bottom sheet:
+ * - Material 3 partial-height bottom sheet (`r28` top corners, drag handle, `surfaceSheetContainer`)
+ * - Compact header (`40×40dp r12` MIT file icon + filename + `directory/ · +A −D` + Copy + `Done`)
+ * - Monochrome inverted `Diff` / `File` mode pills (`30dp` height)
+ * - Edge-to-edge `LazyColumn` code well (`surfaceCodeBlock`) with 2dp left accent stripes
+ * - Optional one-tap footer escalation to `TurnDiffReviewScreen`.
  */
 @Composable
 fun SingleFileDiffSheet(
@@ -89,7 +106,9 @@ fun SingleFileDiffSheet(
     onOpenFullReview: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val chatState by coordinator.chatState.collectAsStateWithLifecycle()
@@ -126,6 +145,15 @@ fun SingleFileDiffSheet(
             displayPath.substringAfterLast('/').ifBlank { displayPath }
         } else {
             fallbackTitle
+        }
+    }
+    val directoryPrefix = remember(displayPath, hasValidFilePath) {
+        if (!hasValidFilePath) {
+            ""
+        } else {
+            displayPath.substringBeforeLast('/', missingDelimiterValue = "").let {
+                if (it.isEmpty()) "" else "$it/"
+            }
         }
     }
     val matchedCodeAction = remember(matchedStep, chatState.activeSteps, effectiveFilePath, hasValidFilePath) {
@@ -204,7 +232,6 @@ fun SingleFileDiffSheet(
 
     var displayMode by remember(filePath) { mutableStateOf(SingleFileDisplayMode.DIFF) }
     var isLoadingRemote by remember(filePath) { mutableStateOf(false) }
-    // `false` until the first load pass ends, so the first frame shows a skeleton, not an empty state.
     var hasFinishedInitialLoad by remember(filePath) { mutableStateOf(false) }
     var loadFailure by remember(filePath) { mutableStateOf<DiffLoadFailure?>(null) }
     var didCopy by remember(filePath) { mutableStateOf(false) }
@@ -253,7 +280,6 @@ fun SingleFileDiffSheet(
                     )
                 }
                 if (latestResolvedDiffLines.isEmpty() && latestResolvedTextContent == null) {
-                    // A failed request is reported as such, not as "the host did not include line changes".
                     loadFailure = coordinator.reviewStore.state.value.turnDiffLoadFailure
                 }
             }
@@ -299,171 +325,173 @@ fun SingleFileDiffSheet(
         }
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag("sheet-single-file-diff"),
-        color = colors.canvasObsidian,
+    AntigravityMaterialSheetContainer(
+        onDismiss = onDismiss,
+        modifier = modifier.testTag("sheet-single-file-diff"),
+        sheetModifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.94f),
+        showDragHandle = true,
+        containerColor = colors.surfaceSheetContainer,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // Single compact top bar
+            // Board 115 Header Row: 40×40 r12 MIT icon + filename & dir/counts + Copy + Done
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = spacing.s14, vertical = spacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s10),
             ) {
-                if (copyablePayload.isNotEmpty()) {
-                    IconButton(
-                        onClick = { copyToClipboard(copyablePayload) },
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = AntigravityDesignTokens.MinTouchTarget,
-                                minHeight = AntigravityDesignTokens.MinTouchTarget,
-                            )
-                            .testTag("btn-single-file-copy"),
-                    ) {
-                        Icon(
-                            imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = tr("Copy", "复制"),
-                            tint = if (didCopy) colors.statusDone else colors.inkSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(AntigravityDesignTokens.MinTouchTarget))
-                }
-
-                Text(
-                    text = fileName,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("single-file-diff-title"),
+                AntigravityFileIcon(
+                    path = displayPath,
+                    container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
                 )
 
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = AntigravityDesignTokens.MinTouchTarget,
-                            minHeight = AntigravityDesignTokens.MinTouchTarget,
-                        )
-                        .testTag("btn-single-file-done"),
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
                 ) {
                     Text(
-                        text = tr("Done", "完成"),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.accentPeriwinkle,
+                        text = fileName,
+                        style = style.typography.mono14.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.inkReading,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("single-file-diff-title"),
+                    )
+                    if (directoryPrefix.isNotEmpty() || additionsCount > 0 || deletionsCount > 0 || matchedViewFile != null) {
+                        Text(
+                            text = buildAnnotatedString {
+                                if (directoryPrefix.isNotEmpty()) {
+                                    withStyle(SpanStyle(color = colors.inkSecondary)) {
+                                        append(directoryPrefix)
+                                    }
+                                }
+                                if (additionsCount > 0 || deletionsCount > 0) {
+                                    if (directoryPrefix.isNotEmpty()) {
+                                        withStyle(SpanStyle(color = colors.inkSecondary)) {
+                                            append(" · ")
+                                        }
+                                    }
+                                    if (additionsCount > 0) {
+                                        withStyle(SpanStyle(color = colors.diffAdditionText)) {
+                                            append("+$additionsCount")
+                                        }
+                                    }
+                                    if (additionsCount > 0 && deletionsCount > 0) {
+                                        append(" ")
+                                    }
+                                    if (deletionsCount > 0) {
+                                        withStyle(SpanStyle(color = colors.diffDeletionText)) {
+                                            append("−$deletionsCount")
+                                        }
+                                    }
+                                } else if (matchedViewFile != null) {
+                                    if (directoryPrefix.isNotEmpty()) {
+                                        withStyle(SpanStyle(color = colors.inkSecondary)) {
+                                            append(" · ")
+                                        }
+                                    }
+                                    withStyle(SpanStyle(color = colors.inkSecondary)) {
+                                        append("L${matchedViewFile.startLine}–${matchedViewFile.endLine}")
+                                    }
+                                }
+                            },
+                            style = style.typography.mono12,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                }
+
+                if (copyablePayload.isNotEmpty()) {
+                    PocketIonTopBarIconButton(
+                        icon = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = tr("Copy", "复制"),
+                        onClick = { copyToClipboard(copyablePayload) },
+                        tint = if (didCopy) colors.slotEmeraldText else colors.inkSecondary,
+                        iconSize = style.iconSizes.row,
+                        modifier = Modifier.testTag("btn-single-file-copy"),
                     )
                 }
+
+                PocketIonTextActionButton(
+                    text = tr("Done", "完成"),
+                    onClick = onDismiss,
+                    size = PocketIonButtonSize.SMALL_40,
+                    tint = colors.inkReading,
+                    modifier = Modifier.testTag("btn-single-file-done"),
+                )
             }
 
-            // Compact path + +/- + optional mode strip
-            if (hasValidFilePath || additionsCount > 0 || deletionsCount > 0 || canToggleDiffAndContent) {
+            // Board 115 Mode Pills (`Diff` | `File`)
+            if (canToggleDiffAndContent) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.surfaceObsidian)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .padding(horizontal = spacing.s14, vertical = spacing.s8),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                AntigravityFileIcon(
-                    path = displayPath,
-                    size = 18.dp,
-                )
-                Text(
-                    text = displayPath,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                    ),
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-
-                if (additionsCount > 0 || deletionsCount > 0) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (additionsCount > 0) {
-                            Text(
-                                text = "+$additionsCount",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = colors.statusDone,
-                            )
-                        }
-                        if (deletionsCount > 0) {
-                            Text(
-                                text = "-$deletionsCount",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = colors.statusError,
-                            )
-                        }
-                    }
-                } else if (matchedViewFile != null) {
-                    Text(
-                        text = "L${matchedViewFile.startLine}–${matchedViewFile.endLine}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = colors.inkSecondary,
+                    SingleFileModePill(
+                        label = tr("Diff", "变更"),
+                        selected = effectiveMode == SingleFileDisplayMode.DIFF,
+                        onClick = { displayMode = SingleFileDisplayMode.DIFF },
+                    )
+                    SingleFileModePill(
+                        label = tr("File", "全文"),
+                        selected = effectiveMode == SingleFileDisplayMode.CONTENT,
+                        onClick = { displayMode = SingleFileDisplayMode.CONTENT },
                     )
                 }
-
-                if (canToggleDiffAndContent) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        AntigravityChip(
-                            label = tr("Diff", "变更"),
-                            selected = effectiveMode == SingleFileDisplayMode.DIFF,
-                            onClick = { displayMode = SingleFileDisplayMode.DIFF },
-                        )
-                        AntigravityChip(
-                            label = tr("File", "全文"),
-                            selected = effectiveMode == SingleFileDisplayMode.CONTENT,
-                            onClick = { displayMode = SingleFileDisplayMode.CONTENT },
-                        )
-                    }
-                }
-                }
-
-                HorizontalDivider(color = colors.subtleDivider)
+            } else {
+                Spacer(modifier = Modifier.height(spacing.s8))
             }
 
-            // Main scrollable code / diff body
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = style.metrics.dividerThickness,
+                color = colors.cardBorder,
+            )
+
+            // Edge-to-edge LazyColumn code / diff well (eliminates eager Column jank on large files)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(colors.surfaceCodeBlock),
+            ) {
                 when {
                     effectiveMode == SingleFileDisplayMode.DIFF && resolvedDiffLines.isNotEmpty() -> {
                         val hiddenLineCounts = remember(resolvedDiffLines) {
                             FilePatchDiff.hiddenLineCountsByHunkLineId(resolvedDiffLines)
                         }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 6.dp),
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = spacing.s6),
                         ) {
-                            resolvedDiffLines.forEach { line ->
-                                SingleFileDiffLineRow(line = line, hiddenLineCount = hiddenLineCounts[line.id])
+                            items(
+                                items = resolvedDiffLines,
+                                key = { line -> line.id },
+                                contentType = { line -> line.kind },
+                            ) { line ->
+                                if (line.kind == DiffLine.Kind.HUNK_HEADER) {
+                                    DiffHunkGapRow(
+                                        header = line.text,
+                                        hiddenLineCount = hiddenLineCounts[line.id],
+                                    )
+                                } else {
+                                    UnifiedDiffCodeRow(
+                                        line = line,
+                                        isSelected = false,
+                                        onClick = null,
+                                    )
+                                }
                             }
                         }
                     }
@@ -473,13 +501,14 @@ fun SingleFileDiffSheet(
                             resolvedTextContent.replace("\r\n", "\n").split('\n')
                         }
                         val startLine = (matchedViewFile?.startLine ?: 1).coerceAtLeast(1)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 6.dp),
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = spacing.s6),
                         ) {
-                            contentLines.forEachIndexed { idx, lineText ->
+                            itemsIndexed(
+                                items = contentLines,
+                                key = { idx, _ -> idx },
+                            ) { idx, lineText ->
                                 SingleFilePlainCodeRow(
                                     lineNumber = startLine + idx,
                                     text = lineText,
@@ -491,9 +520,10 @@ fun SingleFileDiffSheet(
                     isLoading -> {
                         DiffLoadingSkeleton(
                             label = tr("Loading file changes…", "正在加载文件变更…"),
-                            rowCount = 16,
+                            rowCount = 3,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .background(colors.surfaceSheetContainer)
                                 .testTag("single-file-loading-skeleton"),
                         )
                     }
@@ -507,6 +537,7 @@ fun SingleFileDiffSheet(
                                 null
                             },
                             onRetry = { scope.launch { loadIfNeeded(true) } },
+                            modifier = Modifier.background(colors.surfaceSheetContainer),
                         )
                     }
 
@@ -514,78 +545,62 @@ fun SingleFileDiffSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 28.dp),
+                                .background(colors.surfaceSheetContainer)
+                                .padding(horizontal = spacing.s28),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             AntigravityFileIcon(
                                 path = displayPath,
-                                size = 34.dp,
+                                container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(spacing.s10))
                             Text(
                                 text = fileName,
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                ),
+                                style = style.typography.mono14.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.inkReading,
                             )
                             val desc = matchedCodeAction?.takeIf { it.hasMeaningfulDescription }?.description.orEmpty()
                             if (desc.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(spacing.s6))
                                 Text(
                                     text = desc,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = style.typography.secondary,
                                     color = colors.inkSecondary,
                                     textAlign = TextAlign.Center,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(spacing.s8))
                             Text(
                                 text = tr(
                                     "Line-by-line patch content was not included by this host for this step.",
                                     "当前主机未返回此步骤的逐行变更内容。",
                                 ),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = style.typography.secondary,
                                 color = colors.inkMuted,
                                 textAlign = TextAlign.Center,
                             )
                             if (hasValidFilePath) {
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Surface(
+                                Spacer(modifier = Modifier.height(spacing.s14))
+                                PocketIonSecondaryButton(
+                                    text = if (didCopy) {
+                                        tr("Copied path", "已复制路径")
+                                    } else {
+                                        tr("Copy file path", "复制文件路径")
+                                    },
                                     onClick = { copyToClipboard(displayPath) },
-                                    shape = RoundedCornerShape(100.dp),
-                                    color = colors.surfacePill,
-                                ) {
-                                    Text(
-                                        text = if (didCopy) {
-                                            tr("Copied path", "已复制路径")
-                                        } else {
-                                            tr("Copy file path", "复制文件路径")
-                                        },
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkReading,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    )
-                                }
+                                    size = PocketIonButtonSize.SMALL_40,
+                                )
                             } else if (effectiveDiffs.isNotEmpty() && onOpenFullReview != null) {
-                                Spacer(modifier = Modifier.height(14.dp))
-                                Surface(
+                                Spacer(modifier = Modifier.height(spacing.s14))
+                                PocketIonSecondaryButton(
+                                    text = tr("Review changed files", "查看变更文件"),
                                     onClick = {
                                         onDismiss()
                                         onOpenFullReview()
                                     },
-                                    shape = RoundedCornerShape(100.dp),
-                                    color = colors.surfacePill,
-                                ) {
-                                    Text(
-                                        text = tr("Review changed files", "查看变更文件"),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkReading,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    )
-                                }
+                                    size = PocketIonButtonSize.SMALL_40,
+                                )
                             }
                         }
                     }
@@ -593,18 +608,22 @@ fun SingleFileDiffSheet(
             }
 
             if (effectiveDiffs.size > 1 && onOpenFullReview != null) {
-                HorizontalDivider(color = colors.subtleDivider)
+                HorizontalDivider(
+                    thickness = style.metrics.dividerThickness,
+                    color = colors.cardBorder,
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.surfaceCard)
+                        .background(colors.surfaceElevated)
                         .clickable {
                             coordinator.reviewStore.hydrateFromStepsIfEmpty(chatState.activeSteps)
                             coordinator.reviewStore.selectDiffFileByPath(displayPath)
                             onDismiss()
                             onOpenFullReview()
                         }
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .defaultMinSize(minHeight = style.metrics.minTouchTarget)
+                        .padding(horizontal = spacing.s16, vertical = spacing.s12)
                         .testTag("btn-single-file-open-full-review"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -614,14 +633,14 @@ fun SingleFileDiffSheet(
                             "Review all ${effectiveDiffs.size} changed files",
                             "审查全部 ${effectiveDiffs.size} 个变更文件",
                         ),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        style = style.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.inkReading,
                     )
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = null,
-                        tint = colors.inkMuted,
-                        modifier = Modifier.size(18.dp),
+                        tint = colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.row),
                     )
                 }
             }
@@ -630,64 +649,146 @@ fun SingleFileDiffSheet(
 }
 
 @Composable
-private fun SingleFileDiffLineRow(line: DiffLine, hiddenLineCount: Int?) {
-    val colors = LocalAntigravityColors.current
-    if (line.kind == DiffLine.Kind.HUNK_HEADER) {
-        DiffHunkGapRow(header = line.text, hiddenLineCount = hiddenLineCount)
-        return
-    }
+private fun SingleFileModePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val interactionSource = remember { MutableInteractionSource() }
 
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) colors.monochromeCtaBackground else Color.Transparent,
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
+        label = "singleFileModePillBg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (selected) colors.monochromeCtaForeground else colors.inkSecondary,
+        animationSpec = AntigravityMotion.Springs.fastEffects(reducedMotion = style.reducedMotion),
+        label = "singleFileModePillFg",
+    )
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(style.radii.attachmentChip),
+        color = bgColor,
+        modifier = Modifier
+            .antigravityTactilePress(interactionSource = interactionSource)
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .height(style.metrics.attachmentChipHeight)
+                .padding(horizontal = spacing.s14),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = style.typography.eyebrow,
+                color = fgColor,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/**
+ * Shared Board 114 / 115 unified diff code row:
+ * - 2dp left inset accent stripe (`slotEmerald` addition / `slotCoral` deletion / `slotIonBlue` selected)
+ * - Subtle 9% / 10% row tint wash
+ * - `36dp` right-aligned line-number gutter + `14dp` sign (`+` / `−`) + syntax-highlighted monospace code.
+ */
+@Composable
+internal fun UnifiedDiffCodeRow(
+    line: DiffLine,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val isAdd = line.kind == DiffLine.Kind.ADDITION
     val isDel = line.kind == DiffLine.Kind.DELETION
+
     val rowBg = when {
-        isAdd -> colors.surfaceDiffAdd
-        isDel -> colors.surfaceDiffRemove
+        isSelected -> colors.surfaceSelectionTint
+        isAdd -> colors.slotEmerald.copy(alpha = if (colors.isDark) 0.09f else 0.11f)
+        isDel -> colors.slotCoral.copy(alpha = if (colors.isDark) 0.10f else 0.11f)
         else -> Color.Transparent
     }
-    val numColor = when {
-        isAdd -> colors.statusDone
-        isDel -> colors.statusError
+    val stripeColor = when {
+        isSelected -> colors.slotIonBlue
+        isAdd -> colors.slotEmerald
+        isDel -> colors.slotCoral
+        else -> Color.Transparent
+    }
+    val signSymbol = when {
+        isAdd -> "+"
+        isDel -> "−"
+        else -> " "
+    }
+    val signColor = when {
+        isAdd -> colors.diffAdditionText
+        isDel -> colors.diffDeletionText
+        else -> Color.Transparent
+    }
+    val lineNumColor = when {
+        isSelected -> colors.slotIonBlueText
         else -> colors.inkMuted
     }
+
+    val highlightedCode = remember(line.text, line.wordHighlightRange, line.kind, colors) {
+        buildSyntaxHighlightedDiffLine(line, colors)
+    }
+
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = if (isSelected) spacing.s32 else spacing.s24)
+            .background(colors.surfaceCodeBlock)
             .background(rowBg)
-            .padding(start = 10.dp, end = 14.dp, top = 2.5.dp, bottom = 2.5.dp),
+            .drawBehind {
+                if (stripeColor.alpha > 0f) {
+                    val stripeWidth = if (isSelected) 3.dp.toPx() else 2.dp.toPx()
+                    drawRect(color = stripeColor, size = Size(stripeWidth, size.height))
+                }
+            }
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(
+                start = spacing.s4,
+                end = spacing.s12,
+                top = if (isSelected) spacing.s6 else spacing.s2,
+                bottom = if (isSelected) spacing.s6 else spacing.s2,
+            ),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             text = line.displayLineNumber?.toString().orEmpty(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.5.sp,
-                lineHeight = 17.sp,
-            ),
-            color = numColor,
+            style = style.typography.monoCompact,
+            color = lineNumColor,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(34.dp),
+            modifier = Modifier
+                .width(36.dp)
+                .padding(end = spacing.s10),
         )
         Text(
-            text = if (isAdd) "+" else if (isDel) "-" else " ",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            ),
-            color = if (isAdd) colors.statusDone else if (isDel) colors.statusError else Color.Transparent,
-            modifier = Modifier.width(10.dp),
+            text = signSymbol,
+            style = style.typography.mono.copy(fontWeight = FontWeight.SemiBold),
+            color = signColor,
+            modifier = Modifier.width(14.dp),
         )
-        // Long lines wrap instead of scrolling sideways, matching the multi-file review.
         Text(
-            text = line.text.ifEmpty { " " },
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            ),
-            color = colors.inkReading,
+            text = highlightedCode,
+            style = style.typography.mono,
+            color = colors.inkBody,
             modifier = Modifier.weight(1f),
         )
     }
@@ -698,34 +799,85 @@ private fun SingleFilePlainCodeRow(
     lineNumber: Int,
     text: String,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+            .defaultMinSize(minHeight = spacing.s24)
+            .padding(start = spacing.s4, end = spacing.s12, top = spacing.s2, bottom = spacing.s2),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = lineNumber.toString(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.5.sp,
-                lineHeight = 17.sp,
-            ),
+            style = style.typography.monoCompact,
             color = colors.inkMuted,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(36.dp),
+            modifier = Modifier
+                .width(36.dp)
+                .padding(end = spacing.s10),
         )
+        Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = text.ifEmpty { " " },
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            ),
-            color = colors.inkReading,
+            style = style.typography.mono,
+            color = colors.inkBody,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+internal fun buildSyntaxHighlightedDiffLine(
+    line: DiffLine,
+    colors: AntigravityExtendedColors,
+): AnnotatedString = buildAnnotatedString {
+    val text = line.text
+    val highlight = line.wordHighlightRange
+    val highlightStart = if (!highlight.isNullOrEmpty()) text.indexOf(highlight) else -1
+    val keywords = setOf("type", "struct", "const", "func", "defer", "return", "if", "else", "for", "var", "let", "val", "fun")
+    val types = setOf("float64", "string", "bool", "int", "Time", "Mutex", "Limiter", "Router", "String", "Int", "Bool")
+
+    var i = 0
+    while (i < text.length) {
+        if (highlight != null && highlightStart >= 0 && i == highlightStart) {
+            val bg = when (line.kind) {
+                DiffLine.Kind.DELETION -> colors.slotCoral.copy(alpha = if (colors.isDark) 0.34f else 0.22f)
+                DiffLine.Kind.ADDITION -> colors.slotEmerald.copy(alpha = if (colors.isDark) 0.32f else 0.22f)
+                else -> colors.surfaceSelectionTint
+            }
+            withStyle(SpanStyle(background = bg, color = colors.inkReading, fontWeight = FontWeight.Medium)) {
+                append(highlight)
+            }
+            i += highlight.length
+            continue
+        }
+        val ch = text[i]
+        if (ch == '"') {
+            var j = i + 1
+            while (j < text.length && text[j] != '"') j++
+            if (j < text.length) j++
+            withStyle(SpanStyle(color = colors.syntaxString)) { append(text.substring(i, j)) }
+            i = j
+            continue
+        }
+        if (ch.isLetter() || ch == '_') {
+            var j = i
+            while (j < text.length && (text[j].isLetterOrDigit() || text[j] == '_')) j++
+            val token = text.substring(i, j)
+            val tint = when {
+                token in keywords -> colors.syntaxKeyword
+                token in types -> colors.syntaxType
+                else -> colors.inkBody
+            }
+            withStyle(SpanStyle(color = tint)) { append(token) }
+            i = j
+        } else if (ch.isDigit()) {
+            withStyle(SpanStyle(color = colors.syntaxNumber)) { append(ch) }
+            i++
+        } else {
+            append(ch)
+            i++
+        }
     }
 }

@@ -2,22 +2,17 @@ package dev.antigravity.android.ui.chat
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,30 +30,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeviceHub
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,30 +61,48 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetGroupCard
-import dev.antigravity.android.core.ui.components.statusColorFor
-import dev.antigravity.android.core.ui.theme.AndroidDesignLanguage
-import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
-import dev.antigravity.android.core.ui.theme.LocalAntigravityDesignProfile
+import dev.antigravity.android.core.ui.components.PocketIonBrandMark
+import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
+import dev.antigravity.android.core.ui.components.PocketIonFilterPill
+import dev.antigravity.android.core.ui.components.PocketIonGroupedCard
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonRowRhythm
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonSheetHeader
+import dev.antigravity.android.core.ui.components.PocketIonStateCard
+import dev.antigravity.android.core.ui.components.PocketIonStatusPill
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
+import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.ActivityTaskKind
 import dev.antigravity.shared.model.AppLanguage
+import dev.antigravity.shared.model.ArtifactKind
 import dev.antigravity.shared.model.ConversationActivitySnapshot
 import dev.antigravity.shared.model.ConversationActivityTab
 import dev.antigravity.shared.model.ConversationActivityTask
@@ -119,8 +125,8 @@ private sealed interface ActivitySheetRoute {
 }
 
 /**
- * Compact Material 3 tonal capsule rendered in the chat top bar next to `MoreVert` (`⋮`)
- * whenever the active conversation has background tasks or an active `/swarm`.
+ * Compact Material 3 tonal capsule rendered in the chat top bar whenever the active conversation
+ * has background tasks or an active `/swarm`.
  */
 @Composable
 fun ChatHeaderActivityCapsuleButton(
@@ -129,86 +135,75 @@ fun ChatHeaderActivityCapsuleButton(
     modifier: Modifier = Modifier,
 ) {
     if (!snapshot.hasAnyActivity) return
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val designProfile = LocalAntigravityDesignProfile.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val hasWaiting = snapshot.waitingCount > 0
     val isRunning = snapshot.activeCount > 0
 
     val ringColor = when {
         hasWaiting -> colors.statusWaiting
-        isRunning -> colors.accentPeriwinkle
+        isRunning -> colors.slotIonBlue
         else -> colors.inkSecondary
     }
     val containerColor = when {
-        hasWaiting -> colors.statusWaiting.copy(alpha = if (colors.isDark) 0.18f else 0.14f)
-        designProfile.designLanguage == AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> colors.surfaceElevated
-        isRunning -> colorScheme.secondaryContainer
-        else -> colorScheme.surfaceContainerHigh
+        hasWaiting -> colors.slotAmber.copy(alpha = if (colors.isDark) 0.16f else 0.14f)
+        isRunning -> colors.surfacePopover
+        else -> colors.surfaceWell
     }
     val contentColor = when {
-        hasWaiting -> colors.statusWaiting
-        designProfile.designLanguage == AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK -> colors.inkReading
-        isRunning -> colorScheme.onSecondaryContainer
-        else -> colorScheme.onSurface
-    }
-    val border = if (designProfile.designLanguage == AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK) {
-        BorderStroke(1.dp, colors.cardBorder)
-    } else {
-        null
+        hasWaiting -> colors.slotAmberText
+        else -> colors.inkReading
     }
 
     Box(
-        modifier = modifier
-            .defaultMinSize(
-                minWidth = AntigravityDesignTokens.MinTouchTarget,
-                minHeight = AntigravityDesignTokens.MinTouchTarget,
-            ),
+        modifier = modifier.defaultMinSize(
+            minWidth = style.metrics.minTouchTarget,
+            minHeight = style.metrics.minTouchTarget,
+        ),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             onClick = onClick,
             shape = CircleShape,
             color = containerColor,
-            border = border,
+            border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+            shadowElevation = 0.dp,
             modifier = Modifier
-                .defaultMinSize(minHeight = 34.dp)
+                .defaultMinSize(minHeight = style.metrics.toolbarPillHeight)
                 .testTag("btn-chat-activity"),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = spacing.s8, vertical = spacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s6),
             ) {
                 Box(
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(style.iconSizes.composer),
                     contentAlignment = Alignment.Center,
                 ) {
                     val trackColor = contentColor.copy(alpha = 0.2f)
                     val sweep = (snapshot.completionFraction.toFloat().coerceIn(0.08f, 1f)) * 360f
-                    Canvas(modifier = Modifier.size(22.dp)) {
+                    Canvas(modifier = Modifier.size(style.iconSizes.composer)) {
                         drawArc(
                             color = trackColor,
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = false,
-                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                            style = Stroke(width = style.iconSizes.strokeWidth.toPx(), cap = StrokeCap.Round),
                         )
                         drawArc(
                             color = ringColor,
                             startAngle = -90f,
                             sweepAngle = sweep,
                             useCenter = false,
-                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                            style = Stroke(width = style.iconSizes.strokeWidth.toPx(), cap = StrokeCap.Round),
                         )
                     }
                     val countLabel = if (snapshot.badgeCount > 99) "99+" else snapshot.badgeCount.toString()
                     Text(
                         text = countLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = if (snapshot.badgeCount > 99) 8.sp else 10.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
+                        style = style.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = contentColor,
                         maxLines = 1,
                     )
@@ -216,9 +211,9 @@ fun ChatHeaderActivityCapsuleButton(
                 if (hasWaiting) {
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(spacing.s6)
                             .clip(CircleShape)
-                            .background(colors.statusWaiting),
+                            .background(colors.slotAmber),
                     )
                 }
             }
@@ -227,9 +222,11 @@ fun ChatHeaderActivityCapsuleButton(
 }
 
 /**
- * Unified Android Material 3 Expressive / Material You partial-to-expanded Activity Sheet combining
- * Background Tasks (Shell / Subagent / Workflow) and `/swarm` Multi-Agent Collaboration with
- * in-sheet push navigation and Predictive Back support.
+ * PocketIon v2 Android Activity Bottom Sheet (`101_Android_活动_Tasks.html` &
+ * `102_Android_活动_Swarm.html` / `v2-and-activity.png` & `v2-and-activity-swarm.png`):
+ * - Unified Tasks (`Needs you` / `Running` / `Finished today`) & Swarm (Orchestrator tree + worker
+ *   cards + `Shared notes`) strictly backed by live `ConversationActivitySnapshot` & `SwarmBoardPayload`
+ * - In-sheet push navigation to Task Detail, Worker Detail, and Discussion Board with Predictive Back.
  */
 @Composable
 fun ConversationActivitySheet(
@@ -240,9 +237,10 @@ fun ConversationActivitySheet(
     rootTestTag: String = "sheet-activity-center",
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val designProfile = LocalAntigravityDesignProfile.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val reducedMotion = style.reducedMotion
     val language = LocalAppLanguage.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -256,6 +254,29 @@ fun ConversationActivitySheet(
     }.collectAsStateWithLifecycle(initialValue = remember(coordinator) { coordinator.chatState.value.activeCascadeId })
 
     val orchState by coordinator.orchestrationStore.state.collectAsStateWithLifecycle()
+    val syncState by coordinator.syncState.collectAsStateWithLifecycle()
+    val connectionState by coordinator.connectionState.collectAsStateWithLifecycle()
+    val reviewState by coordinator.reviewStore.state.collectAsStateWithLifecycle()
+
+    val activeSummary = remember(syncState.summaries, activeCascadeId) {
+        syncState.summaries.firstOrNull { it.cascadeId == activeCascadeId }
+    }
+    val runtimeBadgeLabel = remember(activeSummary, connectionState.activeHost, language) {
+        when {
+            activeSummary?.isCloud == true -> language.t("Cloud", "云端")
+            else -> connectionState.activeHost?.hostname?.trim()?.takeIf { it.isNotEmpty() }
+                ?.substringBefore('.')
+                ?: language.t("Local", "本地")
+        }
+    }
+    val conversationTitle = activeSummary?.title?.trim()?.takeIf { it.isNotEmpty() }
+        ?: orchState.swarmBoard?.title?.trim().orEmpty()
+    val repoName = activeSummary?.projectSlug?.trim().orEmpty()
+    val activeGitBranch = activeSummary?.branchName?.trim()?.takeIf { it.isNotEmpty() }
+    val planArtifactTitle = remember(reviewState.artifacts, orchState.overview.artifacts) {
+        val candidates = reviewState.artifacts.ifEmpty { orchState.overview.artifacts }
+        candidates.firstOrNull { it.kind == ArtifactKind.IMPLEMENTATION_PLAN }?.title?.takeIf { it.isNotBlank() }
+    }
 
     var hostSupportsBackgroundControl by remember { mutableStateOf(coordinator.isVerificationMode) }
     LaunchedEffect(activeCascadeId, coordinator.isVerificationMode) {
@@ -284,10 +305,7 @@ fun ConversationActivitySheet(
             if (!initialTaskId.isNullOrBlank()) ActivitySheetRoute.TaskDetail(initialTaskId) else ActivitySheetRoute.Root,
         )
     }
-    var isExpandedHeight by remember { mutableStateOf(false) }
-    var isFinishedExpanded by remember {
-        mutableStateOf(snapshot.activeTasks.isEmpty() || snapshot.finishedTasks.size <= 4)
-    }
+    var isFinishedExpanded by remember { mutableStateOf(true) }
     var copiedKey by remember { mutableStateOf<String?>(null) }
 
     val effectiveTab = when {
@@ -296,7 +314,7 @@ fun ConversationActivitySheet(
         else -> ConversationActivityTab.TASKS
     }
 
-    // Predictive Back: pop detail route back to list before dismissing the sheet.
+    // Predictive Back: pop detail route back to root before dismissing the sheet.
     BackHandler(enabled = true) {
         if (route != ActivitySheetRoute.Root) {
             route = ActivitySheetRoute.Root
@@ -305,38 +323,45 @@ fun ConversationActivitySheet(
         }
     }
 
-    val sheetHeightFraction = if (isExpandedHeight) 0.92f else 0.62f
+    val density = LocalDensity.current
+    val slideOffsetPx = with(density) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         modifier = modifier.testTag(rootTestTag),
-        sheetModifier = Modifier.fillMaxHeight(sheetHeightFraction),
+        sheetModifier = Modifier.fillMaxHeight(0.86f),
         enableBackHandler = false,
         showDragHandle = true,
+        containerColor = colors.surfaceSheetContainer,
+        shadowElevation = 0.dp,
     ) {
         AnimatedContent(
             targetState = route,
             transitionSpec = {
                 val isPush = targetState != ActivitySheetRoute.Root && initialState == ActivitySheetRoute.Root
-                if (isPush) {
-                    (slideInHorizontally { it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 6 } + fadeOut())
-                } else {
-                    (slideInHorizontally { -it / 6 } + fadeIn()) togetherWith (slideOutHorizontally { it / 4 } + fadeOut())
-                }
+                AntigravityMotion.Navigation.sharedAxisXTransition(
+                    forward = isPush,
+                    slideOffsetPx = slideOffsetPx,
+                    reducedMotion = reducedMotion,
+                )
             },
             label = "activity-sheet-nav",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = spacing.s12),
         ) { currentRoute ->
             when (currentRoute) {
                 ActivitySheetRoute.Root -> {
                     ActivityRootContent(
                         snapshot = snapshot,
                         effectiveTab = effectiveTab,
-                        isExpandedHeight = isExpandedHeight,
                         isFinishedExpanded = isFinishedExpanded,
+                        runtimeBadgeLabel = runtimeBadgeLabel,
+                        conversationTitle = conversationTitle,
+                        repoName = repoName,
+                        activeGitBranch = activeGitBranch,
+                        planArtifactTitle = planArtifactTitle,
                         language = language,
-                        isLegacyM2 = designProfile.designLanguage == AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK,
-                        onToggleExpand = { isExpandedHeight = !isExpandedHeight },
                         onDismiss = onDismiss,
                         onSelectTab = { selectedTab = it },
                         onToggleFinished = { isFinishedExpanded = !isFinishedExpanded },
@@ -352,9 +377,7 @@ fun ConversationActivitySheet(
                         task = task,
                         language = language,
                         copiedKey = copiedKey,
-                        isLegacyM2 = designProfile.designLanguage == AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK,
                         onBack = { route = ActivitySheetRoute.Root },
-                        onToggleExpand = { isExpandedHeight = !isExpandedHeight },
                         onCopy = { key, text ->
                             clipboard.setText(AnnotatedString(text))
                             copiedKey = key
@@ -386,8 +409,6 @@ fun ConversationActivitySheet(
                     ActivityWorkerDetailContent(
                         board = board,
                         member = member,
-                        language = language,
-                        isLegacyM2 = designProfile.designLanguage == AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK,
                         onBack = { route = ActivitySheetRoute.Root },
                         onMentionInChat = { memberName ->
                             val existing = coordinator.chatState.value.draftInputText
@@ -408,8 +429,6 @@ fun ConversationActivitySheet(
                     ActivityDiscussionBoardContent(
                         board = snapshot.swarmBoard,
                         memberFilter = orchState.swarmMemberFilter,
-                        language = language,
-                        isLegacyM2 = designProfile.designLanguage == AndroidDesignLanguage.ANDROID_10_LEGACY_FALLBACK,
                         onBack = { route = ActivitySheetRoute.Root },
                         onSelectMemberFilter = { coordinator.orchestrationStore.setSwarmMemberFilter(it) },
                     )
@@ -423,11 +442,13 @@ fun ConversationActivitySheet(
 private fun ActivityRootContent(
     snapshot: ConversationActivitySnapshot,
     effectiveTab: ConversationActivityTab,
-    isExpandedHeight: Boolean,
     isFinishedExpanded: Boolean,
+    runtimeBadgeLabel: String,
+    conversationTitle: String,
+    repoName: String,
+    activeGitBranch: String?,
+    planArtifactTitle: String?,
     language: AppLanguage,
-    isLegacyM2: Boolean,
-    onToggleExpand: () -> Unit,
     onDismiss: () -> Unit,
     onSelectTab: (ConversationActivityTab) -> Unit,
     onToggleFinished: () -> Unit,
@@ -435,123 +456,54 @@ private fun ActivityRootContent(
     onOpenWorker: (String) -> Unit,
     onOpenBoard: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val haptics = LocalHapticFeedback.current
+
     val title = when {
-        snapshot.showsTabSwitcher -> tr("Activity", "协作与任务")
-        effectiveTab == ConversationActivityTab.SWARM -> snapshot.swarmBoard?.title ?: tr("Agent Swarm", "多代理协作")
-        else -> tr("Background tasks", "后台任务")
+        snapshot.showsTabSwitcher -> tr("Activity", "活动")
+        effectiveTab == ConversationActivityTab.SWARM -> tr("Activity", "多代理协作")
+        else -> tr("Activity", "后台任务")
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // M3 idiomatic left-aligned sheet header with expand + close 48dp IconButtons
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = colors.inkReading,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onToggleExpand,
-                    modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
-                        .testTag("btn-activity-expand"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = if (isExpandedHeight) tr("Compact sheet", "收起高度") else tr("Expand sheet", "展开弹窗"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
-                        .testTag("btn-activity-close"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Close", "关闭"),
-                        tint = colors.inkReading,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(spacing.s14),
+    ) {
+        PocketIonSheetHeader(
+            title = title,
+            showCloseButton = true,
+            onClose = onDismiss,
+            closeTestTag = "btn-activity-close",
+        )
 
-        // M3 Tonal Segmented Pill — shown ONLY when Swarm + Background Tasks coexist
+        // M3 Outlined Segmented Tab Bar (`Tasks N` | `Swarm M`) — shown when Tasks + Swarm coexist
         if (snapshot.showsTabSwitcher) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = CircleShape,
-                color = if (isLegacyM2) colors.surfaceElevated else colorScheme.surfaceContainerHigh,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf(
-                        ConversationActivityTab.TASKS to tr("Tasks (${snapshot.tasks.size})", "后台任务 (${snapshot.tasks.size})"),
-                        ConversationActivityTab.SWARM to "Swarm (${snapshot.swarmMemberCount})",
-                    ).forEach { (tab, label) ->
-                        val selected = effectiveTab == tab
-                        val activeBg = if (isLegacyM2) colors.accentPeriwinkle else colorScheme.secondaryContainer
-                        val activeFg = if (isLegacyM2) colors.inkOnPrimaryCta else colorScheme.onSecondaryContainer
-                        Surface(
-                            onClick = { onSelectTab(tab) },
-                            shape = CircleShape,
-                            color = if (selected) activeBg else Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 36.dp)
-                                .testTag(if (tab == ConversationActivityTab.TASKS) "tab-activity-tasks" else "tab-activity-swarm"),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = activeFg,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                }
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    ),
-                                    color = if (selected) activeFg else colors.inkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            OutlinedSegmentedRadioRow(
+                items = listOf(
+                    OutlinedSegmentOption(
+                        label = tr("Tasks ${snapshot.tasks.size}", "任务 ${snapshot.tasks.size}"),
+                        accessibilityLabel = tr("Tasks ${snapshot.tasks.size}", "任务 ${snapshot.tasks.size}"),
+                        selected = effectiveTab == ConversationActivityTab.TASKS,
+                        testTag = "tab-activity-tasks",
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(ConversationActivityTab.TASKS)
+                        },
+                    ),
+                    OutlinedSegmentOption(
+                        label = "Swarm ${snapshot.swarmMemberCount}",
+                        accessibilityLabel = "Swarm ${snapshot.swarmMemberCount}",
+                        selected = effectiveTab == ConversationActivityTab.SWARM,
+                        testTag = "tab-activity-swarm",
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(ConversationActivityTab.SWARM)
+                        },
+                    ),
+                ),
+            )
         }
 
         if (!snapshot.hasAnyActivity) {
@@ -559,122 +511,137 @@ private fun ActivityRootContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 28.dp)
                     .testTag("activity-empty-state"),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(colors.accentPeriwinkle.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            tint = colors.accentPeriwinkle,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Text(
-                        text = tr("No background tasks yet", "暂无后台任务"),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.inkReading,
-                    )
-                    Text(
-                        text = tr(
-                            "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
-                            "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。",
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.inkSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                PocketIonStateCard(
+                    title = tr("No background tasks yet", "暂无后台任务"),
+                    subtitle = tr(
+                        "Shell commands, subagents, workflows, and active Swarm workers in this conversation will appear here.",
+                        "当前对话运行的终端命令、子代理、工作流与多代理协作状态会显示在这里。",
+                    ),
+                    icon = Icons.Rounded.Terminal,
+                    iconSlot = PocketIonAccentSlot.ION_BLUE,
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(bottom = spacing.s24),
+                verticalArrangement = Arrangement.spacedBy(spacing.s14),
             ) {
                 if (effectiveTab == ConversationActivityTab.SWARM) {
                     val board = snapshot.swarmBoard
                     if (board != null) {
-                        if (board.members.isNotEmpty()) {
-                            item(key = "swarm-workers-header") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = tr("Specialists ${board.members.size}", "协作团队成员 ${board.members.size}"),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.inkSecondary,
-                                    )
-                                    if (board.posts.isNotEmpty()) {
-                                        TextButton(
-                                            onClick = onOpenBoard,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.testTag("btn-swarm-open-board"),
-                                        ) {
-                                            Text(
-                                                text = tr("Board (${board.posts.size})", "讨论板 (${board.posts.size})"),
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = colors.accentPeriwinkle,
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.ChevronRight,
-                                                contentDescription = null,
-                                                tint = colors.accentPeriwinkle,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            item(key = "swarm-workers-card") {
-                                ActivityGroupCard(isLegacyM2 = isLegacyM2) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        board.members.forEachIndexed { idx, member ->
-                                            SwarmWorkerListRow(
-                                                member = member,
-                                                onClick = { onOpenWorker(member.name) },
-                                            )
-                                            if (idx < board.members.lastIndex) {
-                                                HorizontalDivider(
-                                                    modifier = Modifier.padding(start = 54.dp),
-                                                    color = colors.subtleDivider,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                        val contextSubtitle = listOf(conversationTitle, repoName)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · ")
+                        if (contextSubtitle.isNotBlank()) {
+                            item(key = "swarm-context-subtitle") {
+                                Text(
+                                    text = contextSubtitle,
+                                    style = style.typography.secondary,
+                                    color = colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = spacing.s4),
+                                )
                             }
                         }
 
-                        if (board.posts.isNotEmpty()) {
-                            item(key = "swarm-recent-posts-header") {
-                                Text(
-                                    text = tr("Recent discussion (${board.posts.size})", "最新讨论 (${board.posts.size})"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = 2.dp),
+                        // Orchestrator parent card + tree branch connectors + horizontal worker cards (`102`)
+                        if (board.members.isNotEmpty()) {
+                            item(key = "swarm-tree-hierarchy") {
+                                SwarmHierarchyTreeSection(
+                                    board = board,
+                                    waitingCount = snapshot.waitingSwarmMemberCount,
+                                    onOpenWorker = onOpenWorker,
                                 )
                             }
-                            items(board.posts.take(3), key = { "preview-${it.id}" }) { post ->
-                                SwarmPostCard(post = post, isLegacyM2 = isLegacyM2)
+                        }
+
+                        // "Shared notes" segmented stack (`102` / `v2-and-activity-swarm.png`)
+                        val sharedNoteRows = buildList {
+                            if (planArtifactTitle != null) {
+                                add(
+                                    SharedNoteRowSpec(
+                                        key = "plan",
+                                        icon = Icons.Rounded.Description,
+                                        slot = PocketIonAccentSlot.VIOLET,
+                                        title = planArtifactTitle,
+                                        subtitle = tr(
+                                            "${board.members.size} agents in swarm",
+                                            "${board.members.size} 位协作代理",
+                                        ),
+                                        testTag = if (board.posts.isEmpty()) "btn-swarm-open-board" else "swarm-note-plan",
+                                        onClick = onOpenBoard,
+                                    ),
+                                )
+                            }
+                            if (board.posts.isNotEmpty()) {
+                                add(
+                                    SharedNoteRowSpec(
+                                        key = "board",
+                                        icon = Icons.Rounded.Description,
+                                        slot = PocketIonAccentSlot.VIOLET,
+                                        title = tr("Shared board", "共享讨论板"),
+                                        subtitle = tr(
+                                            "${board.posts.size} posts · ${board.members.size} agents",
+                                            "${board.posts.size} 条讨论 · ${board.members.size} 位成员",
+                                        ),
+                                        testTag = "btn-swarm-open-board",
+                                        onClick = onOpenBoard,
+                                    ),
+                                )
+                            }
+                            if (!activeGitBranch.isNullOrBlank()) {
+                                add(
+                                    SharedNoteRowSpec(
+                                        key = "branch",
+                                        icon = Icons.Rounded.AccountTree,
+                                        slot = PocketIonAccentSlot.NEUTRAL,
+                                        title = activeGitBranch,
+                                        subtitle = repoName.ifBlank { tr("Active branch", "当前分支") },
+                                        testTag = "swarm-note-branch",
+                                        onClick = onOpenBoard,
+                                    ),
+                                )
+                            }
+                        }
+
+                        if (sharedNoteRows.isNotEmpty()) {
+                            item(key = "swarm-shared-notes") {
+                                Column(verticalArrangement = Arrangement.spacedBy(spacing.s10)) {
+                                    Text(
+                                        text = tr("Shared notes", "共享记录"),
+                                        style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = spacing.s16),
+                                    )
+                                    PocketIonSegmentedGroup {
+                                        sharedNoteRows.forEachIndexed { idx, row ->
+                                            val position = PocketIonSegmentedPosition.forIndex(idx, sharedNoteRows.size)
+                                            PocketIonListRow(
+                                                title = row.title,
+                                                subtitle = row.subtitle,
+                                                rhythm = PocketIonRowRhythm.ANDROID_M3,
+                                                segmentPosition = position,
+                                                containerColor = colors.surfacePopover,
+                                                showChevron = true,
+                                                onClick = row.onClick,
+                                                leadingContent = {
+                                                    PocketIonLeadingIconBox(
+                                                        icon = row.icon,
+                                                        slot = row.slot,
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag(row.testTag),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -685,38 +652,47 @@ private fun ActivityRootContent(
 
                     if (waiting.isNotEmpty()) {
                         item(key = "tasks-waiting") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.s10)) {
                                 Text(
-                                    text = tr("Needs attention ${waiting.size}", "等待审批 ${waiting.size}"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.statusWaiting,
-                                    modifier = Modifier.padding(horizontal = 2.dp),
+                                    text = tr("Needs you", "需要你处理"),
+                                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = spacing.s16),
                                 )
-                                ActivityTasksGroupCard(
-                                    tasks = waiting,
-                                    language = language,
-                                    isLegacyM2 = isLegacyM2,
-                                    onOpenTask = onOpenTask,
-                                )
+                                PocketIonSegmentedGroup {
+                                    waiting.forEachIndexed { index, task ->
+                                        ActivityWaitingTaskRow(
+                                            task = task,
+                                            language = language,
+                                            position = PocketIonSegmentedPosition.forIndex(index, waiting.size),
+                                            onOpenTask = { onOpenTask(task.id) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
                     if (running.isNotEmpty()) {
                         item(key = "tasks-running") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(spacing.s10)) {
                                 Text(
-                                    text = tr("Running ${running.size}", "运行中 ${running.size}"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    text = tr("Running", "运行中"),
+                                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.inkSecondary,
-                                    modifier = Modifier.padding(horizontal = 2.dp),
+                                    modifier = Modifier.padding(horizontal = spacing.s16),
                                 )
-                                ActivityTasksGroupCard(
-                                    tasks = running,
-                                    language = language,
-                                    isLegacyM2 = isLegacyM2,
-                                    onOpenTask = onOpenTask,
-                                )
+                                PocketIonSegmentedGroup {
+                                    running.forEachIndexed { index, task ->
+                                        ActivityRunningTaskRow(
+                                            task = task,
+                                            runtimeBadgeLabel = runtimeBadgeLabel,
+                                            language = language,
+                                            position = PocketIonSegmentedPosition.forIndex(index, running.size),
+                                            onOpenTask = { onOpenTask(task.id) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -725,33 +701,37 @@ private fun ActivityRootContent(
                         item(key = "tasks-finished-header") {
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onToggleFinished)
-                                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                                    .clip(RoundedCornerShape(style.radii.sm8))
+                                    .clickable(role = Role.Button, onClick = onToggleFinished)
+                                    .padding(horizontal = spacing.s16, vertical = spacing.s4),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s4),
                             ) {
                                 Text(
-                                    text = tr("Finished ${finished.size}", "已完成 ${finished.size}"),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    text = tr("Finished today", "今日已完成"),
+                                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.inkSecondary,
                                 )
                                 Icon(
                                     imageVector = if (isFinishedExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
                                     contentDescription = null,
                                     tint = colors.inkSecondary,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(style.iconSizes.badge),
                                 )
                             }
                         }
                         if (isFinishedExpanded) {
                             item(key = "tasks-finished-card") {
-                                ActivityTasksGroupCard(
-                                    tasks = finished,
-                                    language = language,
-                                    isLegacyM2 = isLegacyM2,
-                                    onOpenTask = onOpenTask,
-                                )
+                                PocketIonSegmentedGroup {
+                                    finished.forEachIndexed { index, task ->
+                                        ActivityFinishedTaskRow(
+                                            task = task,
+                                            language = language,
+                                            position = PocketIonSegmentedPosition.forIndex(index, finished.size),
+                                            onOpenTask = { onOpenTask(task.id) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -761,224 +741,369 @@ private fun ActivityRootContent(
     }
 }
 
-@Composable
-private fun ActivityGroupCard(
-    isLegacyM2: Boolean,
-    content: @Composable () -> Unit,
-) {
-    val colors = LocalAntigravityColors.current
-    if (isLegacyM2) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.surfaceCard,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            content = content,
-        )
-    } else {
-        AntigravityMaterialSheetGroupCard(
-            cornerRadius = 20.dp,
-            content = content,
-        )
-    }
-}
+private data class SharedNoteRowSpec(
+    val key: String,
+    val icon: ImageVector,
+    val slot: PocketIonAccentSlot,
+    val title: String,
+    val subtitle: String,
+    val testTag: String,
+    val onClick: () -> Unit,
+)
 
 @Composable
-private fun ActivityTasksGroupCard(
-    tasks: List<ConversationActivityTask>,
+private fun ActivityWaitingTaskRow(
+    task: ConversationActivityTask,
     language: AppLanguage,
-    isLegacyM2: Boolean,
-    onOpenTask: (String) -> Unit,
+    position: PocketIonSegmentedPosition,
+    onOpenTask: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
-    ActivityGroupCard(isLegacyM2 = isLegacyM2) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            tasks.forEachIndexed { idx, task ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenTask(task.id) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                        .testTag("activity-task-row-${task.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TaskCircleIconBadge(task = task)
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Text(
-                            text = task.title,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.inkReading,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = task.subtitleLine(language),
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                            color = if (task.isWaiting) colors.statusWaiting else colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = colors.inkMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                if (idx < tasks.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 54.dp),
-                        color = colors.subtleDivider,
-                    )
-                }
-            }
-        }
-    }
-}
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val shape = pocketIonSegmentedShape(position)
+    val subtitle = task.waitingApprovalTitle?.trim()?.takeIf { it.isNotEmpty() }
+        ?: task.subtitleLine(language)
 
-/**
- * Crisp 28dp circular semantic icon badge (`CircleShape`) matching iOS 28×28pt circle badges.
- */
-@Composable
-private fun TaskCircleIconBadge(task: ConversationActivityTask) {
-    val colors = LocalAntigravityColors.current
-    val icon: ImageVector = when {
-        task.isWaiting -> Icons.Rounded.ErrorOutline
-        task.kind == ActivityTaskKind.SHELL -> Icons.Rounded.Terminal
-        task.kind == ActivityTaskKind.SUBAGENT -> Icons.Rounded.Hub
-        task.kind == ActivityTaskKind.WORKFLOW -> Icons.Rounded.DeviceHub
-        else -> Icons.Rounded.Bolt
-    }
-    val tint = when {
-        task.isWaiting -> colors.statusWaiting
-        task.isRunning -> colors.accentPeriwinkle
-        task.status == CortexStepStatus.ERROR -> colors.statusError
-        else -> colors.inkSecondary
-    }
-    val bgAlpha = if (task.isWaiting || task.isRunning || task.status == CortexStepStatus.ERROR) 0.14f else 0.10f
-
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(tint.copy(alpha = bgAlpha)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(15.dp),
-        )
-    }
-}
-
-@Composable
-private fun SwarmWorkerListRow(
-    member: SwarmMemberItem,
-    onClick: () -> Unit,
-) {
-    val colors = LocalAntigravityColors.current
-    val tint = colors.statusColorFor(member.status)
-    val isWaiting = member.status == CortexStepStatus.WAITING || member.status == CortexStepStatus.BLOCKED
-    val statusText = when (member.status) {
-        CortexStepStatus.DONE -> tr("Done", "已完成")
-        CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> tr("Waiting", "待审批")
-        CortexStepStatus.ERROR -> tr("Error", "出错")
-        CortexStepStatus.CANCELLED -> tr("Stopped", "已停止")
-        else -> tr("Working", "运行中")
-    }
-    val subtitle = member.currentTask?.trim()?.takeIf { it.isNotEmpty() }
-        ?.let { "$statusText · $it" }
-        ?: statusText
-
-    Row(
+    Surface(
+        onClick = onOpenTask,
+        shape = shape,
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+        shadowElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag("swarm-member-${member.name}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
+            .testTag("activity-task-row-${task.id}"),
     ) {
-        Box(
-            modifier = Modifier.size(28.dp),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s16, vertical = spacing.s12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.s16),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (isWaiting) Icons.Rounded.ErrorOutline else Icons.Rounded.DeviceHub,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(15.dp),
+            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                PocketIonBrandMark(
+                    size = style.iconSizes.composer,
+                    tint = colors.brandRingStroke,
+                    status = PocketIonBrandMarkStatus.NEEDS_YOU,
+                    dotKnockoutColor = colors.androidIconBoxNeutral,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(tint),
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.s2),
             ) {
                 Text(
-                    text = "@${member.name}",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                    ),
+                    text = task.title,
+                    style = style.typography.titleMedium,
                     color = colors.inkReading,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (member.role.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = style.typography.bodyMedium,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                onClick = onOpenTask,
+                shape = CircleShape,
+                color = colors.monochromeCtaBackground,
+                shadowElevation = 0.dp,
+                modifier = Modifier.height(spacing.s32 + spacing.s2),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = spacing.s14),
+                ) {
                     Text(
-                        text = "· ${member.role}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        text = tr("Review", "审批"),
+                        style = style.typography.eyebrow,
+                        color = colors.monochromeCtaForeground,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityRunningTaskRow(
+    task: ConversationActivityTask,
+    runtimeBadgeLabel: String,
+    language: AppLanguage,
+    position: PocketIonSegmentedPosition,
+    onOpenTask: () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    PocketIonListRow(
+        title = task.title,
+        subtitle = task.subtitleLine(language),
+        trailingValue = runtimeBadgeLabel,
+        rhythm = PocketIonRowRhythm.ANDROID_M3,
+        segmentPosition = position,
+        containerColor = colors.surfacePopover,
+        onClick = onOpenTask,
+        leadingContent = {
+            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                PocketIonBrandMark(
+                    size = style.iconSizes.composer,
+                    tint = colors.brandRingStroke,
+                    status = PocketIonBrandMarkStatus.NONE,
+                    dotKnockoutColor = colors.androidIconBoxNeutral,
+                )
+            }
+        },
+        modifier = Modifier.testTag("activity-task-row-${task.id}"),
+    )
+}
+
+@Composable
+private fun ActivityFinishedTaskRow(
+    task: ConversationActivityTask,
+    language: AppLanguage,
+    position: PocketIonSegmentedPosition,
+    onOpenTask: () -> Unit,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    val isFailed = task.status == CortexStepStatus.ERROR
+    PocketIonListRow(
+        title = task.title,
+        subtitle = task.subtitleLine(language),
+        rhythm = PocketIonRowRhythm.ANDROID_M3,
+        segmentPosition = position,
+        containerColor = colors.surfacePopover,
+        showChevron = true,
+        onClick = onOpenTask,
+        leadingContent = {
+            PocketIonLeadingIconBox(
+                icon = if (isFailed) Icons.Rounded.Close else Icons.Rounded.Check,
+                slot = if (isFailed) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.EMERALD,
+            )
+        },
+        modifier = Modifier.testTag("activity-task-row-${task.id}"),
+    )
+}
+
+@Composable
+private fun SwarmHierarchyTreeSection(
+    board: SwarmBoardPayload,
+    waitingCount: Int,
+    onOpenWorker: (String) -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
+    val doneCount = remember(board.members) {
+        board.members.count { it.status == CortexStepStatus.DONE }
+    }
+    val totalCount = board.members.size
+    val orchestratorSummary = if (board.title.isNotBlank()) {
+        tr("${board.title} · $doneCount of $totalCount done", "${board.title} · 已完成 $doneCount/$totalCount")
+    } else {
+        tr("Split into $totalCount tasks · $doneCount of $totalCount done", "拆分为 $totalCount 项任务 · 已完成 $doneCount/$totalCount")
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Parent Orchestrator Card (`102` / `v2-and-activity-swarm.png`)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(radii.segmentedRow),
+            color = colors.surfacePopover,
+            border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+            shadowElevation = 0.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(spacing.s14),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s12),
+            ) {
+                PocketIonLeadingIconBox(
+                    icon = Icons.Rounded.AutoAwesome,
+                    slot = PocketIonAccentSlot.ION_BLUE,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                ) {
+                    Text(
+                        text = tr("Orchestrator", "编排器"),
+                        style = style.typography.bodyEmphasis,
+                        color = colors.inkReading,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = orchestratorSummary,
+                        style = style.typography.secondary,
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                PocketIonBrandMark(
+                    size = style.iconSizes.androidBar + spacing.s2,
+                    tint = colors.brandRingStroke,
+                    status = when {
+                        waitingCount > 0 -> PocketIonBrandMarkStatus.NEEDS_YOU
+                        doneCount == totalCount && totalCount > 0 -> PocketIonBrandMarkStatus.DONE
+                        else -> PocketIonBrandMarkStatus.NONE
+                    },
+                    dotKnockoutColor = colors.surfacePopover,
+                )
+            }
+        }
+
+        // Tree branch connectors (`16dp` vertical hairlines connecting parent to worker cards)
+        val connectorCount = board.members.size.coerceIn(1, 3)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(spacing.s16),
+            horizontalArrangement = Arrangement.SpaceAround,
+        ) {
+            repeat(connectorCount) {
+                Box(
+                    modifier = Modifier
+                        .width(style.metrics.dividerThickness)
+                        .fillMaxHeight()
+                        .background(colors.cardBorder),
+                )
+            }
+        }
+
+        // Horizontal Worker Cards Row (`gap = 8dp`; equal-width up to 3, scrollable when >3)
+        if (board.members.size <= 3) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                board.members.forEach { member ->
+                    SwarmWorkerMiniCard(
+                        member = member,
+                        onClick = { onOpenWorker(member.name) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                board.members.forEach { member ->
+                    SwarmWorkerMiniCard(
+                        member = member,
+                        onClick = { onOpenWorker(member.name) },
+                        modifier = Modifier.width(132.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwarmWorkerMiniCard(
+    member: SwarmMemberItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(style.radii.segmentedRow)
+
+    val markStatus = when (member.status) {
+        CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> PocketIonBrandMarkStatus.NEEDS_YOU
+        CortexStepStatus.ERROR -> PocketIonBrandMarkStatus.FAILED
+        else -> PocketIonBrandMarkStatus.NONE
+    }
+    val statusLabel = when (member.status) {
+        CortexStepStatus.DONE -> tr("Done", "已完成")
+        CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> tr("Needs you", "待审批")
+        CortexStepStatus.ERROR -> tr("Failed", "出错")
+        CortexStepStatus.CANCELLED -> tr("Stopped", "已停止")
+        else -> tr("Working", "运行中")
+    }
+    val statusColor = when (member.status) {
+        CortexStepStatus.DONE -> colors.slotEmeraldText
+        CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> colors.slotAmberText
+        CortexStepStatus.ERROR -> colors.slotCoralText
+        CortexStepStatus.CANCELLED -> colors.inkMuted
+        else -> colors.slotIonBlueText
+    }
+    val summaryText = member.currentTask?.trim()?.takeIf { it.isNotEmpty() }
+        ?: member.role.trim().ifEmpty { statusLabel }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = shape,
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .antigravityTactilePress(
+                interactionSource = interactionSource,
+                pressedScale = AntigravityMotion.ModelSwitch.PRESS_SCALE,
+            )
+            .testTag("swarm-member-${member.name}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.s12),
+            verticalArrangement = Arrangement.spacedBy(spacing.s8),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+            ) {
+                PocketIonBrandMark(
+                    size = style.iconSizes.composer,
+                    tint = colors.brandRingStroke,
+                    status = markStatus,
+                    dotKnockoutColor = colors.surfacePopover,
+                )
+                Text(
+                    text = member.name,
+                    style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
             }
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                color = if (isWaiting) colors.statusWaiting else colors.inkSecondary,
+                text = summaryText,
+                style = style.typography.secondary,
+                color = colors.inkSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = statusLabel,
+                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = statusColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = colors.inkMuted,
-            modifier = Modifier.size(18.dp),
-        )
     }
 }
 
@@ -987,22 +1112,24 @@ private fun ActivityTaskDetailContent(
     task: ConversationActivityTask?,
     language: AppLanguage,
     copiedKey: String?,
-    isLegacyM2: Boolean,
     onBack: () -> Unit,
-    onToggleExpand: () -> Unit,
     onCopy: (key: String, text: String) -> Unit,
     onStop: (ConversationActivityTask) -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .testTag("sheet-activity-task-detail"),
+        verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
+                .defaultMinSize(minHeight = style.metrics.minTouchTarget),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -1010,47 +1137,22 @@ private fun ActivityTaskDetailContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
             ) {
-                IconButton(
+                PocketIonTopBarIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = tr("Back", "返回"),
                     onClick = onBack,
-                    modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
-                        .testTag("btn-activity-back"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = tr("Back", "返回"),
-                        tint = colors.inkReading,
-                    )
-                }
+                    modifier = Modifier.testTag("btn-activity-back"),
+                )
                 Text(
                     text = task?.detailNavigationTitle(language) ?: tr("Details", "详情"),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
+                    style = style.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (task != null) {
-                    TaskStatusBadge(task = task)
-                }
-                IconButton(
-                    onClick = onToggleExpand,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = tr("Toggle sheet size", "切换高度"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
+            if (task != null) {
+                TaskStatusBadge(task = task)
             }
         }
 
@@ -1063,7 +1165,7 @@ private fun ActivityTaskDetailContent(
             ) {
                 Text(
                     text = tr("This task is no longer available.", "该任务已不存在。"),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                 )
             }
@@ -1072,22 +1174,19 @@ private fun ActivityTaskDetailContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(bottom = spacing.s24),
+                verticalArrangement = Arrangement.spacedBy(spacing.s14),
             ) {
                 item(key = "task-title") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
                         Text(
                             text = task.title,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
+                            style = style.typography.headline,
                             color = colors.inkReading,
                         )
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                         ) {
                             task.cwd?.takeIf { it.isNotBlank() }?.let { cwd ->
                                 DetailMetadataChip(icon = Icons.Rounded.Folder, text = cwd, monospace = true)
@@ -1107,26 +1206,24 @@ private fun ActivityTaskDetailContent(
                     item(key = "task-waiting-note") {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            color = colors.statusWaiting.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(style.radii.segmentedRow),
+                            color = colors.slotAmber.copy(alpha = if (colors.isDark) 0.14f else 0.12f),
+                            shadowElevation = 0.dp,
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(spacing.s12),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ErrorOutline,
                                     contentDescription = null,
-                                    tint = colors.statusWaiting,
-                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.slotAmberText,
+                                    modifier = Modifier.size(style.iconSizes.badge),
                                 )
                                 Text(
                                     text = waitingTitle,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 13.sp,
-                                    ),
+                                    style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
                                     color = colors.inkReading,
                                 )
                             }
@@ -1143,7 +1240,6 @@ private fun ActivityTaskDetailContent(
                             rawText = commandText,
                             isHighlightedShell = task.kind == ActivityTaskKind.SHELL || task.kind == ActivityTaskKind.BACKGROUND,
                             copiedKey = copiedKey,
-                            isLegacyM2 = isLegacyM2,
                             onCopy = onCopy,
                         )
                     }
@@ -1161,7 +1257,6 @@ private fun ActivityTaskDetailContent(
                         rawText = task.outputText ?: outputFallback,
                         isHighlightedShell = false,
                         copiedKey = copiedKey,
-                        isLegacyM2 = isLegacyM2,
                         isPlaceholder = task.outputText == null,
                         onCopy = onCopy,
                     )
@@ -1169,29 +1264,15 @@ private fun ActivityTaskDetailContent(
 
                 if (task.canStop) {
                     item(key = "task-stop-cta") {
-                        Button(
+                        PocketIonDestructiveButton(
+                            text = tr("Stop Task", "停止任务"),
                             onClick = { onStop(task) },
+                            leadingIcon = Icons.Rounded.Stop,
+                            size = PocketIonButtonSize.REGULAR_48,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
                                 .testTag("btn-activity-stop-task"),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.statusError.copy(alpha = 0.14f),
-                                contentColor = colors.statusError,
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Stop,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = tr("Stop Task", "停止任务"),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -1203,21 +1284,23 @@ private fun ActivityTaskDetailContent(
 private fun ActivityWorkerDetailContent(
     board: SwarmBoardPayload?,
     member: SwarmMemberItem?,
-    language: AppLanguage,
-    isLegacyM2: Boolean,
     onBack: () -> Unit,
     onMentionInChat: (String) -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .testTag("sheet-swarm-worker-detail"),
+        verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                .defaultMinSize(minHeight = style.metrics.minTouchTarget),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -1225,23 +1308,16 @@ private fun ActivityWorkerDetailContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
             ) {
-                IconButton(
+                PocketIonTopBarIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = tr("Back", "返回"),
                     onClick = onBack,
-                    modifier = Modifier
-                        .size(AntigravityDesignTokens.MinTouchTarget)
-                        .testTag("btn-activity-back"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = tr("Back", "返回"),
-                        tint = colors.inkReading,
-                    )
-                }
+                    modifier = Modifier.testTag("btn-activity-back"),
+                )
                 Text(
                     text = member?.let { "@${it.name}" } ?: tr("Specialist", "成员详情"),
-                    style = MaterialTheme.typography.titleMedium.copy(
+                    style = style.typography.titleMedium.copy(
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                     color = colors.inkReading,
@@ -1250,24 +1326,21 @@ private fun ActivityWorkerDetailContent(
                 )
             }
             if (member != null) {
-                val tint = colors.statusColorFor(member.status)
+                val statusSlot = when (member.status) {
+                    CortexStepStatus.DONE -> PocketIonAccentSlot.EMERALD
+                    CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> PocketIonAccentSlot.AMBER
+                    CortexStepStatus.ERROR -> PocketIonAccentSlot.CORAL
+                    CortexStepStatus.CANCELLED -> PocketIonAccentSlot.NEUTRAL
+                    else -> PocketIonAccentSlot.ION_BLUE
+                }
                 val statusLabel = when (member.status) {
                     CortexStepStatus.DONE -> tr("Done", "已完成")
-                    CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> tr("Waiting", "待审批")
+                    CortexStepStatus.WAITING, CortexStepStatus.BLOCKED -> tr("Needs you", "待审批")
                     CortexStepStatus.ERROR -> tr("Error", "出错")
+                    CortexStepStatus.CANCELLED -> tr("Stopped", "已停止")
                     else -> tr("Working", "运行中")
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = tint.copy(alpha = 0.14f),
-                ) {
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = tint,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
+                PocketIonStatusPill(text = statusLabel, slot = statusSlot)
             }
         }
 
@@ -1280,7 +1353,7 @@ private fun ActivityWorkerDetailContent(
             ) {
                 Text(
                     text = tr("Specialist not found.", "未找到该协作团队成员。"),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = style.typography.bodyMedium,
                     color = colors.inkSecondary,
                 )
             }
@@ -1296,33 +1369,38 @@ private fun ActivityWorkerDetailContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(bottom = spacing.s24),
+                verticalArrangement = Arrangement.spacedBy(spacing.s14),
             ) {
                 if (member.role.isNotBlank()) {
                     item(key = "worker-role") {
                         Text(
                             text = member.role,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            style = style.typography.headline,
                             color = colors.inkReading,
+                            modifier = Modifier.padding(horizontal = spacing.s4),
                         )
                     }
                 }
 
                 member.currentTask?.trim()?.takeIf { it.isNotEmpty() }?.let { taskText ->
                     item(key = "worker-assignment") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(spacing.s6)) {
                             Text(
                                 text = tr("Assignment", "当前分配"),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                style = style.typography.eyebrow,
                                 color = colors.inkSecondary,
+                                modifier = Modifier.padding(horizontal = spacing.s4),
                             )
-                            ActivityGroupCard(isLegacyM2 = isLegacyM2) {
+                            PocketIonGroupedCard(
+                                containerColor = colors.surfacePopover,
+                                borderColor = if (colors.isDark) Color.Transparent else colors.cardBorder,
+                            ) {
                                 Text(
                                     text = taskText,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = style.typography.bodyMedium,
                                     color = colors.inkReading,
-                                    modifier = Modifier.padding(14.dp),
+                                    modifier = Modifier.padding(spacing.s14),
                                 )
                             }
                         }
@@ -1332,55 +1410,45 @@ private fun ActivityWorkerDetailContent(
                 item(key = "worker-posts-header") {
                     Text(
                         text = tr("Board Posts (${relatedPosts.size})", "相关讨论 (${relatedPosts.size})"),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        style = style.typography.eyebrow,
                         color = colors.inkSecondary,
+                        modifier = Modifier.padding(horizontal = spacing.s4),
                     )
                 }
 
                 if (relatedPosts.isEmpty()) {
                     item(key = "worker-posts-empty") {
-                        ActivityGroupCard(isLegacyM2 = isLegacyM2) {
+                        PocketIonGroupedCard(
+                            containerColor = colors.surfacePopover,
+                            borderColor = if (colors.isDark) Color.Transparent else colors.cardBorder,
+                        ) {
                             Text(
                                 text = tr(
                                     "No board posts mentioning @${member.name} yet.",
                                     "暂无涉及 @${member.name} 的讨论记录。",
                                 ),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = style.typography.bodyMedium,
                                 color = colors.inkSecondary,
-                                modifier = Modifier.padding(14.dp),
+                                modifier = Modifier.padding(spacing.s14),
                             )
                         }
                     }
                 } else {
                     items(relatedPosts, key = { "worker-post-${it.id}" }) { post ->
-                        SwarmPostCard(post = post, isLegacyM2 = isLegacyM2)
+                        SwarmPostCard(post = post)
                     }
                 }
 
                 item(key = "worker-mention-cta") {
-                    Button(
+                    PocketIonPrimaryButton(
+                        text = tr("Message @${member.name} in Chat", "在主对话中 @${member.name}"),
                         onClick = { onMentionInChat(member.name) },
+                        leadingIcon = Icons.Rounded.AlternateEmail,
+                        size = PocketIonButtonSize.REGULAR_48,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("btn-swarm-mention-${member.name}"),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentPeriwinkle,
-                            contentColor = colors.inkOnPrimaryCta,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AlternateEmail,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tr("Message @${member.name} in Chat", "在主对话中 @${member.name}"),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -1391,12 +1459,12 @@ private fun ActivityWorkerDetailContent(
 private fun ActivityDiscussionBoardContent(
     board: SwarmBoardPayload?,
     memberFilter: String?,
-    language: AppLanguage,
-    isLegacyM2: Boolean,
     onBack: () -> Unit,
     onSelectMemberFilter: (String?) -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val filteredPosts = remember(board?.posts, memberFilter) {
         (board?.posts ?: emptyList()).filter { post ->
             memberFilter == null ||
@@ -1409,31 +1477,23 @@ private fun ActivityDiscussionBoardContent(
         modifier = Modifier
             .fillMaxSize()
             .testTag("sheet-swarm-discussion-board"),
+        verticalArrangement = Arrangement.spacedBy(spacing.s10),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 6.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                .defaultMinSize(minHeight = style.metrics.minTouchTarget),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(
+            PocketIonTopBarIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = tr("Back", "返回"),
                 onClick = onBack,
-                modifier = Modifier
-                    .size(AntigravityDesignTokens.MinTouchTarget)
-                    .testTag("btn-activity-back"),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = tr("Back", "返回"),
-                    tint = colors.inkReading,
-                )
-            }
+                modifier = Modifier.testTag("btn-activity-back"),
+            )
             Text(
                 text = tr("Discussion Board", "共享讨论板"),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
+                style = style.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.inkReading,
             )
         }
@@ -1442,8 +1502,8 @@ private fun ActivityDiscussionBoardContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = spacing.s24),
+            verticalArrangement = Arrangement.spacedBy(spacing.s12),
         ) {
             if (board != null && board.members.isNotEmpty()) {
                 item(key = "board-filter-strip") {
@@ -1451,20 +1511,18 @@ private fun ActivityDiscussionBoardContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                     ) {
-                        BoardFilterCapsule(
+                        PocketIonFilterPill(
                             label = tr("All", "全部"),
                             selected = memberFilter == null,
-                            dotColor = null,
                             onClick = { onSelectMemberFilter(null) },
                         )
                         board.members.forEach { member ->
                             val isSelected = memberFilter == member.name
-                            BoardFilterCapsule(
+                            PocketIonFilterPill(
                                 label = "@${member.name}",
                                 selected = isSelected,
-                                dotColor = colors.statusColorFor(member.status),
                                 onClick = { onSelectMemberFilter(if (isSelected) null else member.name) },
                             )
                         }
@@ -1480,13 +1538,14 @@ private fun ActivityDiscussionBoardContent(
                         } else {
                             tr("No board posts yet.", "暂无讨论记录。")
                         },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = style.typography.bodyMedium,
                         color = colors.inkSecondary,
+                        modifier = Modifier.padding(horizontal = spacing.s4),
                     )
                 }
             } else {
                 itemsIndexed(filteredPosts, key = { idx, p -> "board-post-$idx-${p.id}" }) { _, post ->
-                    SwarmPostCard(post = post, isLegacyM2 = isLegacyM2)
+                    SwarmPostCard(post = post)
                 }
             }
         }
@@ -1496,14 +1555,20 @@ private fun ActivityDiscussionBoardContent(
 @Composable
 private fun SwarmPostCard(
     post: SwarmBoardPost,
-    isLegacyM2: Boolean,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val mentions = remember(post.body) { ConversationActivitySnapshot.extractMentions(post.body) }
-    ActivityGroupCard(isLegacyM2 = isLegacyM2) {
+
+    PocketIonGroupedCard(
+        containerColor = colors.surfacePopover,
+        borderColor = if (colors.isDark) Color.Transparent else colors.cardBorder,
+        cornerRadius = style.radii.segmentedRow,
+    ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(spacing.s14),
+            verticalArrangement = Arrangement.spacedBy(spacing.s6),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1511,22 +1576,19 @@ private fun SwarmPostCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
                         text = "@${post.author}",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = colors.accentPeriwinkle,
+                        style = style.typography.monoEmphasis,
+                        color = colors.slotIonBlueText,
                     )
                     if (mentions.isNotEmpty()) {
                         Text(
                             text = "→ " + mentions.joinToString(" ") { "@$it" },
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            style = style.typography.mono12,
                             color = colors.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1536,57 +1598,15 @@ private fun SwarmPostCard(
                 if (post.timestampLabel.isNotBlank()) {
                     Text(
                         text = post.timestampLabel,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = style.typography.labelMedium,
                         color = colors.inkMuted,
                     )
                 }
             }
             Text(
                 text = post.body,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                color = colors.inkReading,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BoardFilterCapsule(
-    label: String,
-    selected: Boolean,
-    dotColor: Color?,
-    onClick: () -> Unit,
-) {
-    val colors = LocalAntigravityColors.current
-    val colorScheme = MaterialTheme.colorScheme
-    val bg = if (selected) colors.accentPeriwinkle else colorScheme.surfaceContainerHigh
-    val fg = if (selected) colors.inkOnPrimaryCta else colors.inkReading
-
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = bg,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (dotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) colors.inkOnPrimaryCta else dotColor),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = if (dotColor != null) FontFamily.Monospace else FontFamily.Default,
-                ),
-                color = fg,
+                style = style.typography.bodyMedium,
+                color = colors.inkBody,
             )
         }
     }
@@ -1594,36 +1614,22 @@ private fun BoardFilterCapsule(
 
 @Composable
 private fun TaskStatusBadge(task: ConversationActivityTask) {
-    val colors = LocalAntigravityColors.current
-    val tint = when {
-        task.isWaiting -> colors.statusWaiting
-        task.isRunning -> colors.accentPeriwinkle
-        task.status == CortexStepStatus.ERROR -> colors.statusError
-        else -> colors.statusDone
+    val slot = when {
+        task.isWaiting -> PocketIonAccentSlot.AMBER
+        task.isRunning -> PocketIonAccentSlot.ION_BLUE
+        task.status == CortexStepStatus.ERROR -> PocketIonAccentSlot.CORAL
+        else -> PocketIonAccentSlot.EMERALD
     }
     val exitCode = task.exitCode
     val label = when {
-        task.isWaiting -> tr("Waiting", "待审批")
+        task.isWaiting -> tr("Needs you", "待审批")
         task.isRunning -> task.durationLabel ?: tr("Running", "运行中")
         exitCode != null -> "exit $exitCode"
         task.status == CortexStepStatus.ERROR -> tr("Failed", "失败")
         task.status == CortexStepStatus.CANCELLED -> tr("Stopped", "已停止")
         else -> tr("Done", "已完成")
     }
-    Surface(
-        shape = CircleShape,
-        color = tint.copy(alpha = 0.14f),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = tint,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-        )
-    }
+    PocketIonStatusPill(text = label, slot = slot)
 }
 
 @Composable
@@ -1632,29 +1638,30 @@ private fun DetailMetadataChip(
     text: String,
     monospace: Boolean,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = colors.surfaceWell,
+        shadowElevation = 0.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = spacing.s10, vertical = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.s4),
         ) {
             if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = colors.inkSecondary,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(style.iconSizes.inline),
                 )
             }
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
-                ),
+                style = if (monospace) style.typography.mono12 else style.typography.labelMedium,
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1670,73 +1677,82 @@ private fun CodeSectionCard(
     rawText: String,
     isHighlightedShell: Boolean,
     copiedKey: String?,
-    isLegacyM2: Boolean,
     isPlaceholder: Boolean = false,
     onCopy: (key: String, text: String) -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
     val isCopied = copiedKey == copyKey
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(spacing.s6)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(horizontal = spacing.s4),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                style = style.typography.eyebrow,
                 color = colors.inkSecondary,
             )
             if (!isPlaceholder) {
                 IconButton(
                     onClick = { onCopy(copyKey, rawText) },
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(style.metrics.minTouchTarget)
                         .testTag("btn-copy-$copyKey"),
                 ) {
                     Icon(
                         imageVector = if (isCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = tr("Copy $title", "复制$title"),
-                        tint = if (isCopied) colors.statusDone else colors.inkSecondary,
-                        modifier = Modifier.size(17.dp),
+                        tint = if (isCopied) colors.slotEmeraldText else colors.inkSecondary,
+                        modifier = Modifier.size(style.iconSizes.row),
                     )
                 }
             }
         }
 
-        ActivityGroupCard(isLegacyM2 = isLegacyM2) {
+        PocketIonGroupedCard(
+            containerColor = colors.surfaceCodeBlock,
+            borderColor = colors.cardBorder,
+            cornerRadius = style.radii.codeBlock,
+        ) {
             SelectionContainer {
                 if (isHighlightedShell) {
-                    val highlighted = remember(rawText, colors.isDark) {
-                        highlightShellCommand(rawText, isDark = colors.isDark)
+                    val highlighted = remember(
+                        rawText,
+                        colors.syntaxFunction,
+                        colors.syntaxString,
+                        colors.syntaxKeyword,
+                        colors.syntaxProperty,
+                    ) {
+                        highlightShellCommand(
+                            command = rawText,
+                            cmdColor = colors.syntaxFunction,
+                            strColor = colors.syntaxString,
+                            kwColor = colors.syntaxKeyword,
+                            flagColor = colors.syntaxProperty,
+                        )
                     }
                     Text(
                         text = highlighted,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.5.sp,
-                            lineHeight = 19.sp,
-                        ),
+                        style = style.typography.mono,
                         color = colors.inkReading,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(spacing.s14),
                     )
                 } else {
                     Text(
                         text = rawText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.5.sp,
-                            lineHeight = 19.sp,
-                        ),
+                        style = style.typography.mono,
                         color = if (isPlaceholder) colors.inkMuted else colors.inkReading,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .padding(spacing.s14),
                     )
                 }
             }
@@ -1749,12 +1765,13 @@ private val SHELL_KW_REGEX = Regex("""\b(for|in|do|done|if|then|else|fi|export|l
 private val SHELL_FLAG_REGEX = Regex("""(?<=\s)(--?[A-Za-z0-9_-]+)""")
 private val SHELL_STR_REGEX = Regex(""""(?:\\.|[^"\\])*"|'[^']*'""")
 
-private fun highlightShellCommand(command: String, isDark: Boolean): AnnotatedString {
-    val cmdColor = if (isDark) Color(0xFFF5AD57) else Color(0xFFB85C14)
-    val strColor = if (isDark) Color(0xFF73D68F) else Color(0xFF1F803D)
-    val kwColor = if (isDark) Color(0xFFC294FA) else Color(0xFF7538C7)
-    val flagColor = if (isDark) Color(0xFF85BDFA) else Color(0xFF266BC2)
-
+private fun highlightShellCommand(
+    command: String,
+    cmdColor: Color,
+    strColor: Color,
+    kwColor: Color,
+    flagColor: Color,
+): AnnotatedString {
     return buildAnnotatedString {
         append(command)
         val specs = listOf(

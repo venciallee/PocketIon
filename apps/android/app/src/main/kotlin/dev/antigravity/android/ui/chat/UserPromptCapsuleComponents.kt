@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
@@ -49,8 +52,11 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.antigravity.android.core.ui.components.AntigravityFileIcon
+import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.shared.model.ParsedUserPrompt
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.PromptCapsuleKind
@@ -69,44 +75,26 @@ internal fun resolvePromptCapsuleColors(
     colors: AntigravityExtendedColors,
 ): PromptCapsuleVisualColors {
     return if (kind.isSlashStyle) {
-        if (colors.isDark) {
-            PromptCapsuleVisualColors(
-                fill = Color(0xFF8DB8FF).copy(alpha = 0.16f),
-                border = Color(0xFF8DB8FF).copy(alpha = 0.34f),
-                foreground = Color(0xFF9EC3FF),
-                iconTint = Color(0xFF8DB8FF),
-            )
-        } else {
-            PromptCapsuleVisualColors(
-                fill = Color(0xFF2F66E8).copy(alpha = 0.11f),
-                border = Color(0xFF2F66E8).copy(alpha = 0.25f),
-                foreground = Color(0xFF1E52CC),
-                iconTint = Color(0xFF2F66E8),
-            )
-        }
+        PromptCapsuleVisualColors(
+            fill = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.16f else 0.11f),
+            border = colors.slotIonBlue.copy(alpha = if (colors.isDark) 0.34f else 0.25f),
+            foreground = colors.slotIonBlueText,
+            iconTint = colors.slotIonBlue,
+        )
     } else {
         val iconTint = when (kind) {
             PromptCapsuleKind.CONVERSATION,
             PromptCapsuleKind.RULE,
             PromptCapsuleKind.PLUGIN,
-            -> colors.accentPeriwinkle
+            -> colors.slotIonBlue
             else -> colors.inkSecondary
         }
-        if (colors.isDark) {
-            PromptCapsuleVisualColors(
-                fill = Color.White.copy(alpha = 0.085f),
-                border = Color.White.copy(alpha = 0.13f),
-                foreground = Color(0xFFE6E9F0),
-                iconTint = iconTint,
-            )
-        } else {
-            PromptCapsuleVisualColors(
-                fill = Color.White.copy(alpha = 0.88f),
-                border = Color.Black.copy(alpha = 0.09f),
-                foreground = Color(0xFF1E222D),
-                iconTint = iconTint,
-            )
-        }
+        PromptCapsuleVisualColors(
+            fill = if (colors.isDark) colors.tonalButtonBackground else colors.surfaceWell,
+            border = colors.cardBorder,
+            foreground = colors.inkReading,
+            iconTint = iconTint,
+        )
     }
 }
 
@@ -133,39 +121,60 @@ internal fun PromptCapsuleChip(
     onRemove: (() -> Unit)? = null,
     removeContentDescription: String? = null,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val palette = resolvePromptCapsuleColors(capsule.kind, colors)
+    val isComposerChip = onRemove != null
+    val isFileOrFolder = !isBinaryAttachment &&
+        (capsule.kind == PromptCapsuleKind.FILE || capsule.kind == PromptCapsuleKind.FOLDER)
     val leadingIcon = if (isBinaryAttachment) Icons.Rounded.AttachFile else promptCapsuleIcon(capsule.kind)
-    val iconTint = if (isBinaryAttachment) colors.accentPeriwinkle else palette.iconTint
+    val iconTint = if (isBinaryAttachment) colors.slotIonBlue else palette.iconTint
+    val isMonoLabel = isFileOrFolder || capsule.kind.isSlashStyle
+
+    // Board 057: Composer attachment chips are 32dp r8 tonal chips with MIT file icon + 13sp mono + 16dp ×
+    val chipShape = if (isComposerChip) RoundedCornerShape(style.radii.chip) else CircleShape
+    val chipBorder = if (isComposerChip && !capsule.kind.isSlashStyle) {
+        null
+    } else {
+        BorderStroke(0.9.dp, palette.border)
+    }
 
     Surface(
-        shape = CircleShape,
+        shape = chipShape,
         color = palette.fill,
-        border = BorderStroke(0.9.dp, palette.border),
-        modifier = modifier,
+        border = chipBorder,
+        modifier = if (isComposerChip) modifier.height(32.dp) else modifier,
     ) {
         Row(
             modifier = Modifier.padding(
-                start = if (leadingIcon != null) 8.dp else 10.dp,
-                end = if (onRemove != null) 8.dp else 10.dp,
-                top = if (onRemove != null) 5.dp else 4.dp,
-                bottom = if (onRemove != null) 5.dp else 4.dp,
+                start = if (isFileOrFolder || leadingIcon != null) 8.dp else 10.dp,
+                end = if (isComposerChip) 8.dp else 10.dp,
+                top = if (isComposerChip) 0.dp else 4.dp,
+                bottom = if (isComposerChip) 0.dp else 4.dp,
             ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isComposerChip) 6.dp else 5.dp),
         ) {
-            if (leadingIcon != null) {
+            if (isFileOrFolder) {
+                AntigravityFileIcon(
+                    path = capsule.label,
+                    isDirectory = capsule.kind == PromptCapsuleKind.FOLDER,
+                    size = if (isComposerChip) 14.dp else 13.dp,
+                    container = AntigravityFileIconContainer.BARE,
+                )
+            } else if (leadingIcon != null) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(12.5.dp),
+                    modifier = Modifier.size(if (isComposerChip) 14.dp else 12.5.dp),
                 )
             }
             Text(
                 text = capsule.label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = if (onRemove != null) 12.5.sp else 12.sp,
+                    fontFamily = if (isMonoLabel) FontFamily.Monospace else FontFamily.Default,
+                    fontSize = if (isComposerChip) 13.sp else 12.sp,
                     fontWeight = if (capsule.kind.isSlashStyle) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = palette.foreground,
@@ -177,12 +186,12 @@ internal fun PromptCapsuleChip(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = removeContentDescription ?: "Remove ${capsule.label}",
                     tint = if (capsule.kind.isSlashStyle) {
-                        palette.foreground.copy(alpha = 0.75f)
+                        palette.foreground.copy(alpha = 0.78f)
                     } else {
-                        colors.inkMuted
+                        colors.inkSecondary
                     },
                     modifier = Modifier
-                        .size(13.dp)
+                        .size(16.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onRemove),
                 )
@@ -334,27 +343,56 @@ internal fun UserPromptInlineText(
 }
 
 /**
- * Lightweight 1:1 [VisualTransformation] that accent-styles leading `/command` tokens in the
- * composer `BasicTextField` without modifying character indices or interfering with CJK IME input.
+ * Lightweight 1:1 [VisualTransformation] that accent-styles leading `/command` tokens (Board 059)
+ * and inline `@mention` tokens (Board 058) in the composer `BasicTextField` without modifying
+ * character indices or interfering with CJK IME input.
  */
 internal class SlashCommandHighlightVisualTransformation(
     private val accentColor: Color,
     private val chipBgColor: Color,
+    private val highlightMentions: Boolean = true,
 ) : VisualTransformation {
     override fun filter(text: androidx.compose.ui.text.AnnotatedString): TransformedText {
         val raw = text.text
-        val ranges = UserPromptCapsuleParser.leadingSlashCommandRanges(raw)
-        if (ranges.isEmpty()) {
+        val slashRanges = UserPromptCapsuleParser.leadingSlashCommandRanges(raw)
+        val bareLeadingSlash = slashRanges.isEmpty() && raw.startsWith("/")
+        val mentionRanges = if (highlightMentions && raw.contains('@')) {
+            findInlineMentionRanges(raw)
+        } else {
+            emptyList()
+        }
+        if (slashRanges.isEmpty() && !bareLeadingSlash && mentionRanges.isEmpty()) {
             return TransformedText(text, OffsetMapping.Identity)
         }
         val styled = buildAnnotatedString {
             append(raw)
-            for (range in ranges) {
+            if (bareLeadingSlash) {
+                addStyle(
+                    style = SpanStyle(
+                        color = accentColor,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    start = 0,
+                    end = 1,
+                )
+            }
+            for (range in slashRanges) {
                 addStyle(
                     style = SpanStyle(
                         color = accentColor,
                         fontWeight = FontWeight.SemiBold,
                         background = chipBgColor,
+                    ),
+                    start = range.first,
+                    end = range.last + 1,
+                )
+            }
+            for (range in mentionRanges) {
+                addStyle(
+                    style = SpanStyle(
+                        color = accentColor,
+                        fontWeight = FontWeight.Medium,
+                        background = accentColor.copy(alpha = 0.14f),
                     ),
                     start = range.first,
                     end = range.last + 1,
@@ -367,8 +405,27 @@ internal class SlashCommandHighlightVisualTransformation(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is SlashCommandHighlightVisualTransformation) return false
-        return accentColor == other.accentColor && chipBgColor == other.chipBgColor
+        return accentColor == other.accentColor &&
+            chipBgColor == other.chipBgColor &&
+            highlightMentions == other.highlightMentions
     }
 
-    override fun hashCode(): Int = 31 * accentColor.hashCode() + chipBgColor.hashCode()
+    override fun hashCode(): Int {
+        var result = accentColor.hashCode()
+        result = 31 * result + chipBgColor.hashCode()
+        result = 31 * result + highlightMentions.hashCode()
+        return result
+    }
+
+    companion object {
+        private val INLINE_MENTION_REGEX = Regex("(?<=^|\\s)@[A-Za-z0-9_./:-]*")
+
+        private fun findInlineMentionRanges(raw: String): List<IntRange> {
+            val matches = ArrayList<IntRange>()
+            for (match in INLINE_MENTION_REGEX.findAll(raw)) {
+                matches.add(match.range)
+            }
+            return matches
+        }
+    }
 }

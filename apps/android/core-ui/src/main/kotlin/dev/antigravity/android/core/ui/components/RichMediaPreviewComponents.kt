@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.text.format.Formatter
@@ -20,6 +21,7 @@ import android.webkit.WebViewClient
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +43,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -48,23 +52,32 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,14 +86,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -94,8 +113,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
-import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.markdown.AntigravityMarkdownParser
 import dev.antigravity.shared.markdown.MarkdownDesktopOnlyLinkKind
@@ -104,13 +124,14 @@ import dev.antigravity.shared.model.EmbedFileCategory
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.SemanticIcon
+import java.io.File
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 
 /**
  * Injects adaptive Light/Dark Antigravity theme CSS variables and responsive viewport meta
@@ -120,18 +141,18 @@ object AndroidEmbedHtmlWrapper {
     private const val BRIDGE_MARKER = "data-agy-theme-bridge"
 
     private fun themeBridgeInjection(isDarkMode: Boolean): String {
-        val background = if (isDarkMode) "#090A0D" else "#F4F5F8"
-        val card = if (isDarkMode) "#141519" else "#FFFFFF"
-        val popover = if (isDarkMode) "#1D1F26" else "#FFFFFF"
-        val foreground = if (isDarkMode) "#F5F6F8" else "#111318"
-        val primary = if (isDarkMode) "#8EB4FF" else "#2F66E8"
-        val primaryForeground = if (isDarkMode) "#0A0E17" else "#FFFFFF"
-        val secondary = if (isDarkMode) "#1D1F26" else "#E6E9F2"
-        val secondaryForeground = if (isDarkMode) "#DCE6FF" else "#1E46A8"
-        val muted = if (isDarkMode) "#1D1F26" else "#EEF0F6"
-        val mutedForeground = if (isDarkMode) "#8A909E" else "#5B6170"
-        val destructive = if (isDarkMode) "#F07167" else "#CF372E"
-        val border = if (isDarkMode) "rgba(255,255,255,0.10)" else "rgba(0,0,0,0.10)"
+        val background = if (isDarkMode) "#08090A" else "#F4F5F8"
+        val card = if (isDarkMode) "#1B1C1E" else "#FFFFFF"
+        val popover = if (isDarkMode) "#222326" else "#FFFFFF"
+        val foreground = if (isDarkMode) "#F0F1F4" else "#111318"
+        val primary = if (isDarkMode) "#6EA4FF" else "#2F66E8"
+        val primaryForeground = if (isDarkMode) "#08090A" else "#FFFFFF"
+        val secondary = if (isDarkMode) "#1D1E20" else "#E6E9F2"
+        val secondaryForeground = if (isDarkMode) "#E0E2E8" else "#1E46A8"
+        val muted = if (isDarkMode) "#1D1E20" else "#EEF0F6"
+        val mutedForeground = if (isDarkMode) "#969CA8" else "#5B6170"
+        val destructive = if (isDarkMode) "#F87171" else "#CF372E"
+        val border = if (isDarkMode) "rgba(255,255,255,0.08)" else "rgba(0,0,0,0.08)"
         val input = if (isDarkMode) "rgba(255,255,255,0.12)" else "rgba(0,0,0,0.12)"
         val colorSchemeCss = if (isDarkMode) "dark" else "light"
 
@@ -215,11 +236,12 @@ fun SandboxedHtmlWidgetWebView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val style = LocalPocketIonStyle.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val signature = remember(htmlContent, remoteUrl, isDarkMode) {
         "$isDarkMode|${htmlContent.orEmpty().hashCode()}|${remoteUrl.orEmpty()}"
     }
-    val surfaceBgColor = if (isDarkMode) 0xFF090A0D.toInt() else 0xFFF4F5F8.toInt()
+    val surfaceBgColor = style.colors.canvasObsidian.toArgb()
     var lastLoadedSignature by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) {
@@ -357,11 +379,7 @@ fun SandboxedVideoPreviewPlayer(
             modifier = modifier.background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(24.dp),
-                strokeWidth = 2.dp,
-                color = LocalAntigravityColors.current.accentPeriwinkle,
-            )
+            PocketIonBrandRingSpinner(size = 24.dp)
         }
     } else {
         AndroidView(
@@ -389,6 +407,339 @@ fun SandboxedVideoPreviewPlayer(
 }
 
 /**
+ * Compact audio player card with deterministic 24-bar waveform and native Android [MediaPlayer]
+ * playback (Board 086).
+ */
+@Composable
+private fun SandboxedAudioPreviewRow(
+    binaryData: ByteArray?,
+    remoteUrl: String?,
+    fileNameHint: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    var tempFile by remember { mutableStateOf<File?>(null) }
+    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var isReady by remember { mutableStateOf(false) }
+    var durationMs by remember { mutableIntStateOf(0) }
+    var positionMs by remember { mutableIntStateOf(0) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val bars = remember(fileNameHint, binaryData?.size) {
+        val seed = (fileNameHint.hashCode() xor (binaryData?.size ?: 0)).let { if (it == 0) 37 else it }
+        List(24) { idx ->
+            val v = abs((seed * (idx + 5) * 31) % 100)
+            0.22f + (v / 100f) * 0.78f
+        }
+    }
+
+    LaunchedEffect(binaryData, remoteUrl, fileNameHint) {
+        isReady = false
+        isPlaying = false
+        errorMessage = null
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+        runCatching { tempFile?.delete() }
+        tempFile = null
+
+        val prepared = withContext(Dispatchers.IO) {
+            try {
+                val mp = MediaPlayer()
+                if (!remoteUrl.isNullOrBlank()) {
+                    mp.setDataSource(context, Uri.parse(remoteUrl))
+                } else {
+                    val bytes = binaryData ?: return@withContext null
+                    val ext = fileNameHint.substringAfterLast('.', "m4a").lowercase()
+                    val safeExt = if (ext in setOf("mp3", "wav", "m4a", "aac", "ogg", "flac")) ext else "m4a"
+                    val f = File(context.cacheDir, "agy-audio-${UUID.randomUUID()}.$safeExt").apply {
+                        writeBytes(bytes)
+                    }
+                    tempFile = f
+                    mp.setDataSource(f.absolutePath)
+                }
+                mp.prepare()
+                mp
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (prepared != null) {
+            prepared.setOnCompletionListener {
+                isPlaying = false
+                positionMs = 0
+            }
+            mediaPlayer = prepared
+            durationMs = prepared.duration.coerceAtLeast(0)
+            isReady = true
+        } else {
+            errorMessage = tr("Unable to decode audio", "无法解码音频")
+        }
+    }
+
+    LaunchedEffect(isPlaying, mediaPlayer) {
+        while (isPlaying) {
+            val mp = mediaPlayer ?: break
+            positionMs = runCatching { mp.currentPosition }.getOrDefault(positionMs)
+            delay(120L)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { mediaPlayer?.stop() }
+            runCatching { mediaPlayer?.release() }
+            mediaPlayer = null
+            runCatching { tempFile?.delete() }
+            tempFile = null
+        }
+    }
+
+    val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val activeBarColor = PocketIonAccentSlot.ION_BLUE.fillColor(colors)
+    val inactiveBarColor = colors.inkMuted.copy(alpha = 0.35f)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = colors.monochromeCtaBackground,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clickable(
+                        enabled = isReady,
+                        role = Role.Button,
+                    ) {
+                        val mp = mediaPlayer ?: return@clickable
+                        if (isPlaying) {
+                            runCatching { mp.pause() }
+                            isPlaying = false
+                        } else {
+                            runCatching { mp.start() }
+                            isPlaying = true
+                        }
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) tr("Pause audio", "暂停音频") else tr("Play audio", "播放音频"),
+                        tint = colors.monochromeCtaForeground,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(28.dp),
+            ) {
+                val barCount = bars.size
+                val gap = 3.dp.toPx()
+                val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2.dp.toPx())
+                val activeCutoff = (progress * barCount).toInt()
+                bars.forEachIndexed { index, amp ->
+                    val h = (size.height * amp).coerceAtLeast(4.dp.toPx())
+                    val x = index * (barWidth + gap)
+                    val y = (size.height - h) / 2f
+                    drawRoundRect(
+                        color = if (index <= activeCutoff && (isPlaying || positionMs > 0)) activeBarColor else inactiveBarColor,
+                        topLeft = Offset(x, y),
+                        size = Size(barWidth, h),
+                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+                    )
+                }
+            }
+
+            Text(
+                text = if (durationMs > 0) {
+                    "${formatAudioDuration(positionMs)} / ${formatAudioDuration(durationMs)}"
+                } else {
+                    "0:00"
+                },
+                style = style.typography.mono.copy(
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.inkSecondary,
+            )
+        }
+        errorMessage?.let { err ->
+            Text(
+                text = err,
+                style = style.typography.bodySmall,
+                color = colors.statusError,
+            )
+        }
+    }
+}
+
+private fun formatAudioDuration(ms: Int): String {
+    val totalSeconds = (ms / 1000).coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
+}
+
+/**
+ * Compact horizontal 4-page PDF thumbnail strip for inline chat cards (Board 086).
+ */
+@Composable
+private fun PdfInlineThumbnailStrip(
+    pdfBytes: ByteArray,
+    onOpenFullScreen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    var thumbnails by remember(pdfBytes) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
+    var totalPages by remember(pdfBytes) { mutableIntStateOf(0) }
+    var isRendering by remember(pdfBytes) { mutableStateOf(true) }
+    val sizeLabel = remember(pdfBytes.size) {
+        Formatter.formatShortFileSize(context, pdfBytes.size.toLong())
+    }
+
+    LaunchedEffect(pdfBytes) {
+        isRendering = true
+        val (thumbs, count) = withContext(Dispatchers.IO) {
+            var tempFile: File? = null
+            var pfd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
+            try {
+                tempFile = File(context.cacheDir, "agy-pdf-strip-${UUID.randomUUID()}.pdf").apply {
+                    writeBytes(pdfBytes)
+                }
+                pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                renderer = PdfRenderer(pfd)
+                val count = renderer.pageCount
+                val limit = count.coerceAtMost(4)
+                val out = ArrayList<ImageBitmap>(limit)
+                for (i in 0 until limit) {
+                    renderer.openPage(i).use { page ->
+                        val targetW = 156
+                        val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                        val targetH = (targetW * aspect).toInt().coerceIn(120, 220)
+                        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        out.add(bmp.asImageBitmap())
+                    }
+                }
+                out to count
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList<ImageBitmap>() to 0
+            } finally {
+                runCatching { renderer?.close() }
+                runCatching { pfd?.close() }
+                runCatching { tempFile?.delete() }
+            }
+        }
+        thumbnails = thumbs
+        totalPages = count
+        isRendering = false
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenFullScreen)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (isRendering) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PocketIonBrandRingSpinner(size = 18.dp)
+                Text(
+                    text = tr("Rendering PDF preview…", "正在渲染 PDF 预览…"),
+                    style = style.typography.secondary,
+                    color = colors.inkSecondary,
+                )
+            }
+        } else if (thumbnails.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                thumbnails.forEachIndexed { idx, bitmap ->
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier.size(width = 52.dp, height = 60.dp),
+                    ) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = tr("Page ${idx + 1}", "第 ${idx + 1} 页"),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                if (totalPages > thumbnails.size) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = colors.surfaceWell,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier.size(width = 52.dp, height = 60.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "+${totalPages - thumbnails.size}",
+                                style = style.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = colors.inkSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (totalPages > 0) {
+                    tr("$totalPages pages · $sizeLabel", "$totalPages 页 · $sizeLabel")
+                } else {
+                    sizeLabel
+                },
+                style = style.typography.bodySmall,
+                color = colors.inkSecondary,
+            )
+            Text(
+                text = tr("Tap to read", "点击阅读"),
+                style = style.typography.labelMedium,
+                color = PocketIonAccentSlot.ION_BLUE.textColor(colors),
+            )
+        }
+    }
+}
+
+/**
  * Native Android `PdfRenderer` page viewer for binary PDF bytes.
  */
 @Composable
@@ -397,7 +748,8 @@ fun SandboxedPdfPreviewView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     var renderedPages by remember(pdfBytes) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
     var isRendering by remember(pdfBytes) { mutableStateOf(true) }
     var totalPages by remember(pdfBytes) { mutableIntStateOf(0) }
@@ -429,6 +781,8 @@ fun SandboxedPdfPreviewView(
                     }
                 }
                 out to pageCount
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 emptyList<ImageBitmap>() to 0
             } finally {
@@ -448,11 +802,7 @@ fun SandboxedPdfPreviewView(
                 modifier = modifier.fillMaxWidth().height(200.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(24.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.accentPeriwinkle,
-                )
+                PocketIonBrandRingSpinner(size = 24.dp)
             }
         }
         renderedPages.isEmpty() -> {
@@ -462,7 +812,7 @@ fun SandboxedPdfPreviewView(
             ) {
                 Text(
                     text = tr("Unable to render PDF document.", "无法渲染 PDF 文档。"),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = style.typography.secondary,
                     color = colors.inkSecondary,
                 )
             }
@@ -478,7 +828,7 @@ fun SandboxedPdfPreviewView(
                             "Showing first ${renderedPages.size} of $totalPages pages",
                             "显示前 ${renderedPages.size} / $totalPages 页",
                         ),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = style.typography.bodySmall,
                         color = colors.inkMuted,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     )
@@ -512,7 +862,8 @@ fun DocumentOpenWithCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val scope = rememberCoroutineScope()
     var errorText by remember(documentBytes) { mutableStateOf<String?>(null) }
     val chooserTitle = tr("Open with", "打开方式")
@@ -528,30 +879,31 @@ fun DocumentOpenWithCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(
-                imageVector = SemanticIcon.EMBED_DOCUMENT.toMaterialIcon(),
-                contentDescription = null,
-                tint = colors.accentPeriwinkle,
-                modifier = Modifier.size(22.dp),
+            AntigravityFileIcon(
+                path = fileName,
+                size = 20.dp,
+                container = AntigravityFileIconContainer.ANDROID_ROW_BOX,
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = fileName,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = style.typography.titleSmall,
                     color = colors.inkReading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = sizeLabel,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = style.typography.bodySmall,
                     color = colors.inkSecondary,
                 )
             }
             Surface(
                 shape = CircleShape,
-                color = colors.accentPeriwinkle.copy(alpha = 0.14f),
+                color = colors.surfaceWell,
+                border = BorderStroke(1.dp, colors.cardBorder),
                 modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
                     .testTag("button-open-document-with")
                     .clickable {
                         scope.launch {
@@ -578,18 +930,22 @@ fun DocumentOpenWithCard(
                         }
                     },
             ) {
-                Text(
-                    text = tr("Open with…", "用其他应用打开…"),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.accentPeriwinkle,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                )
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tr("Open with…", "用其他应用打开…"),
+                        style = style.typography.labelMedium,
+                        color = colors.inkReading,
+                    )
+                }
             }
         }
         errorText?.let { message ->
             Text(
                 text = message,
-                style = MaterialTheme.typography.bodySmall,
+                style = style.typography.bodySmall,
                 color = colors.inkSecondary,
             )
         }
@@ -604,7 +960,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 /**
  * Interactive `<agent-embed>` & host-artifact preview card supporting HTML/SVG widgets,
- * images, videos, PDFs, Markdown, and source-code inspection.
+ * images, videos, audio, PDFs, Markdown, and source-code inspection (Boards 082, 086).
  */
 @Composable
 fun MarkdownAgentEmbedCard(
@@ -617,8 +973,10 @@ fun MarkdownAgentEmbedCard(
     initialResolved: ResolvedEmbedResource? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val resolver = LocalEmbedResourceResolver.current
     val moreLoader = LocalEmbedResourceMoreLoader.current
     val isDark = isSystemInDarkTheme()
@@ -650,6 +1008,7 @@ fun MarkdownAgentEmbedCard(
     var showSourceCode by remember(src) { mutableStateOf(false) }
     var showFullScreen by remember(src) { mutableStateOf(false) }
     var showImageLightbox by remember(src) { mutableStateOf(false) }
+    var playVideoInline by remember(src) { mutableStateOf(expandedHeightMode) }
 
     LaunchedEffect(src, isStreamingIncomplete, reloadNonce) {
         if (isStreamingIncomplete || src.isBlank()) return@LaunchedEffect
@@ -711,35 +1070,58 @@ fun MarkdownAgentEmbedCard(
     }
 
     val fillsDialogHeight = expandedHeightMode && ResolvedEmbedResource.fileCategory(src) == EmbedFileCategory.TEXT
+    val badgeShortLabel = when (kind) {
+        MarkdownEmbedKind.HTML_WIDGET -> "HTML"
+        MarkdownEmbedKind.SVG -> "SVG"
+        MarkdownEmbedKind.PDF -> "PDF"
+        MarkdownEmbedKind.VIDEO -> tr("Video", "视频")
+        MarkdownEmbedKind.AUDIO -> tr("Audio", "音频")
+        MarkdownEmbedKind.WEB_URL -> tr("Web", "网页")
+        else -> kind.displayBadge
+    }
+    val useFileIcon = kind == MarkdownEmbedKind.GENERIC || kind == MarkdownEmbedKind.DOCUMENT || kind == MarkdownEmbedKind.MARKDOWN
+    val headerAccentSlot = when (kind) {
+        MarkdownEmbedKind.HTML_WIDGET, MarkdownEmbedKind.SVG, MarkdownEmbedKind.PDF -> PocketIonAccentSlot.CORAL
+        MarkdownEmbedKind.AUDIO -> PocketIonAccentSlot.VIOLET
+        MarkdownEmbedKind.VIDEO, MarkdownEmbedKind.WEB_URL -> PocketIonAccentSlot.ION_BLUE
+        else -> PocketIonAccentSlot.NEUTRAL
+    }
 
     Surface(
         modifier = if (fillsDialogHeight) modifier.fillMaxSize() else modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceCard,
-        border = BorderStroke(1.dp, colors.accentPeriwinkle.copy(alpha = 0.24f)),
+        shape = RoundedCornerShape(style.radii.card),
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, colors.cardBorder),
+        shadowElevation = 0.dp,
     ) {
         Column(modifier = if (fillsDialogHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
-            // Card Header
+            // Board 082 / 086: 46dp header with semantic icon, title · badge, and Open Preview pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceSubtleBox)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .defaultMinSize(minHeight = 46.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.accentPeriwinkle.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                ) {
+                if (useFileIcon) {
+                    AntigravityFileIcon(
+                        path = src.ifBlank { displayTitle },
+                        size = 18.dp,
+                        container = AntigravityFileIconContainer.BARE,
+                    )
+                } else {
+                    val iconVector = when (kind) {
+                        MarkdownEmbedKind.PDF -> Icons.Rounded.PictureAsPdf
+                        MarkdownEmbedKind.VIDEO -> Icons.Rounded.Videocam
+                        MarkdownEmbedKind.AUDIO -> Icons.Rounded.GraphicEq
+                        else -> kind.semanticIcon.toMaterialIcon()
+                    }
                     Icon(
-                        imageVector = kind.semanticIcon.toMaterialIcon(),
-                        contentDescription = kind.displayBadge,
-                        tint = colors.accentPeriwinkle,
-                        modifier = Modifier.size(16.dp),
+                        imageVector = iconVector,
+                        contentDescription = badgeShortLabel,
+                        tint = headerAccentSlot.fillColor(colors),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
@@ -756,113 +1138,155 @@ fun MarkdownAgentEmbedCard(
                             },
                         ),
                 ) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row {
-                        val subtitleStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
                         Text(
-                            text = if (didCopyPath) tr("Path Copied", "已复制路径") else kind.displayBadge,
-                            style = subtitleStyle,
-                            color = if (didCopyPath) colors.statusDone else colors.inkSecondary,
+                            text = displayTitle,
+                            style = style.typography.titleSmall.copy(fontSize = 14.sp),
+                            color = colors.inkReading,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            text = "· $badgeShortLabel",
+                            style = style.typography.bodySmall,
+                            color = colors.inkSecondary,
                             maxLines = 1,
                             softWrap = false,
                         )
-                        if (displayPath.isNotEmpty() && !didCopyPath) {
+                    }
+                    if (didCopyPath || displayPath.isNotEmpty()) {
+                        Text(
+                            text = if (didCopyPath) tr("Path copied", "已复制路径") else displayPath,
+                            style = style.typography.mono.copy(fontSize = 11.sp),
+                            color = if (didCopyPath) colors.statusDone else colors.inkMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.MiddleEllipsis,
+                            modifier = Modifier.testTag("embed-display-path"),
+                        )
+                    }
+                }
+
+                if (res != null && !res.textContent.isNullOrEmpty() && (res.isHtml || res.isSvg) && expandedHeightMode) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.surfaceWell,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 30.dp)
+                            .clickable(role = Role.Button) { showSourceCode = !showSourceCode },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showSourceCode) Icons.Rounded.Visibility else Icons.Rounded.Code,
+                                contentDescription = tr("Toggle source", "切换源码"),
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(14.dp),
+                            )
                             Text(
-                                text = " · $displayPath",
-                                style = subtitleStyle,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.MiddleEllipsis,
-                                modifier = Modifier.testTag("embed-display-path"),
+                                text = if (showSourceCode) tr("Preview", "预览") else tr("Code", "代码"),
+                                style = style.typography.labelMedium,
+                                color = colors.inkReading,
                             )
                         }
                     }
                 }
 
-                if (res != null && !res.textContent.isNullOrEmpty() && (res.isHtml || res.isSvg)) {
-                    IconButton(
-                        onClick = { showSourceCode = !showSourceCode },
-                        modifier = Modifier.size(30.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (showSourceCode) Icons.Rounded.Visibility else Icons.Rounded.Code,
-                            contentDescription = tr("Toggle source", "切换源码"),
-                            tint = colors.inkLabel,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
                 if (allowFullScreenButton && canExpand) {
-                    IconButton(
-                        onClick = {
-                            if (res?.isImage == true && res.binaryData != null) {
-                                showImageLightbox = true
-                            } else {
-                                showFullScreen = true
-                            }
-                        },
-                        modifier = Modifier.size(30.dp),
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.surfaceWell,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 30.dp)
+                            .clickable(role = Role.Button) {
+                                if (res?.isImage == true && res.binaryData != null) {
+                                    showImageLightbox = true
+                                } else {
+                                    showFullScreen = true
+                                }
+                            },
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInFull,
-                            contentDescription = tr("Expand preview", "全屏预览"),
-                            tint = colors.accentPeriwinkle,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInFull,
+                                contentDescription = tr("Open Preview", "全屏预览"),
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = tr("Open Preview", "全屏预览"),
+                                style = style.typography.labelMedium,
+                                color = colors.inkReading,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
 
-            HorizontalDivider(color = colors.subtleDivider)
+            HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
 
             // Body
             when {
                 isStreamingIncomplete -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    // Board 082: 190dp surfaceObsidian streaming container with 22dp ring spinner
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .background(colors.surfaceObsidian),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.accentPeriwinkle,
-                        )
-                        Text(
-                            text = tr("Streaming interactive embed…", "正在流式接收交互式组件…"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PocketIonBrandRingSpinner(size = 22.dp)
+                            Text(
+                                text = tr("Streaming interactive embed…", "正在流式接收交互式组件…"),
+                                style = style.typography.secondary,
+                                color = colors.inkSecondary,
+                            )
+                        }
                     }
                 }
 
                 isLoading -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .background(colors.surfaceObsidian),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.accentPeriwinkle,
-                        )
-                        Text(
-                            text = tr(
-                                "Loading ${shortName.ifEmpty { "artifact" }}…",
-                                "正在加载 ${shortName.ifEmpty { "产物" }}…",
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PocketIonBrandRingSpinner(size = 20.dp)
+                            Text(
+                                text = tr(
+                                    "Loading ${shortName.ifEmpty { "artifact" }}…",
+                                    "正在加载 ${shortName.ifEmpty { "产物" }}…",
+                                ),
+                                style = style.typography.secondary,
+                                color = colors.inkSecondary,
+                            )
+                        }
                     }
                 }
 
@@ -903,29 +1327,63 @@ fun MarkdownAgentEmbedCard(
                             AndroidEmbedHtmlWrapper.wrapHtml(res.textContent!!, isDark)
                         }
                     }
-                    SandboxedHtmlWidgetWebView(
-                        htmlContent = docHtml,
-                        remoteUrl = null,
-                        isDarkMode = isDark,
-                        allowInternalScroll = expandedHeightMode,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(if (expandedHeightMode) 560.dp else 320.dp)
-                            .background(colors.canvasObsidian),
-                    )
+                            .height(if (expandedHeightMode) 560.dp else 190.dp)
+                            .background(colors.surfaceObsidian),
+                    ) {
+                        SandboxedHtmlWidgetWebView(
+                            htmlContent = docHtml,
+                            remoteUrl = null,
+                            isDarkMode = isDark,
+                            allowInternalScroll = expandedHeightMode,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (!expandedHeightMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, colors.surfaceObsidian),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
                 }
 
                 res != null && res.source == EmbedResourceSource.DIRECT_NETWORK && !res.isVideo && !res.isAudio -> {
-                    SandboxedHtmlWidgetWebView(
-                        htmlContent = null,
-                        remoteUrl = res.uri,
-                        isDarkMode = isDark,
-                        allowInternalScroll = expandedHeightMode,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(if (expandedHeightMode) 560.dp else 320.dp)
-                            .background(colors.canvasObsidian),
-                    )
+                            .height(if (expandedHeightMode) 560.dp else 190.dp)
+                            .background(colors.surfaceObsidian),
+                    ) {
+                        SandboxedHtmlWidgetWebView(
+                            htmlContent = null,
+                            remoteUrl = res.uri,
+                            isDarkMode = isDark,
+                            allowInternalScroll = expandedHeightMode,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (!expandedHeightMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, colors.surfaceObsidian),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
                 }
 
                 res != null && res.isImage && res.binaryData != null -> {
@@ -943,7 +1401,7 @@ fun MarkdownAgentEmbedCard(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = if (expandedHeightMode) 520.dp else 340.dp)
+                                .heightIn(max = if (expandedHeightMode) 520.dp else 260.dp)
                                 .background(colors.surfaceCodeBlock)
                                 .clickable { showImageLightbox = true },
                         )
@@ -953,53 +1411,112 @@ fun MarkdownAgentEmbedCard(
                             reason = tr("Could not decode image data.", "无法解码图片数据。"),
                             canRetry = resolver != null,
                             onRetry = { reloadNonce += 1 },
-                            onCopyPath = {
-                                clipboard.setText(AnnotatedString(ResolvedEmbedResource.normalizePath(src)))
-                            },
+                            onCopyPath = copyFullPath,
                         )
                     }
                 }
 
                 res != null && res.isVideo && (res.binaryData != null || res.source == EmbedResourceSource.DIRECT_NETWORK) -> {
-                    SandboxedVideoPreviewPlayer(
-                        binaryData = res.binaryData,
-                        remoteUrl = if (res.source == EmbedResourceSource.DIRECT_NETWORK) res.uri else null,
-                        fileNameHint = shortName.ifEmpty { "video.mp4" },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (expandedHeightMode) 420.dp else 240.dp),
-                    )
+                    if (playVideoInline || expandedHeightMode) {
+                        SandboxedVideoPreviewPlayer(
+                            binaryData = res.binaryData,
+                            remoteUrl = if (res.source == EmbedResourceSource.DIRECT_NETWORK) res.uri else null,
+                            fileNameHint = shortName.ifEmpty { "video.mp4" },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (expandedHeightMode) 420.dp else 200.dp),
+                        )
+                    } else {
+                        // Board 086: 120dp r12 video poster with 46dp centered play button
+                        val sizeHint = remember(res.binaryData?.size) {
+                            res.binaryData?.size?.let { Formatter.formatShortFileSize(context, it.toLong()) }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp)
+                                .height(120.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.surfaceCodeBlock)
+                                .clickable(role = Role.Button) { playVideoInline = true },
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.monochromeCtaBackground.copy(alpha = 0.92f),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(46.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = tr("Play video", "播放视频"),
+                                        tint = colors.monochromeCtaForeground,
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = shortName.ifEmpty { displayTitle },
+                                    style = style.typography.bodySmall,
+                                    color = colors.inkReading,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (!sizeHint.isNullOrBlank()) {
+                                    Text(
+                                        text = sizeHint,
+                                        style = style.typography.mono.copy(fontSize = 11.sp),
+                                        color = colors.inkSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 res != null && res.isAudio && (res.binaryData != null || res.source == EmbedResourceSource.DIRECT_NETWORK) -> {
-                    SandboxedVideoPreviewPlayer(
+                    SandboxedAudioPreviewRow(
                         binaryData = res.binaryData,
                         remoteUrl = if (res.source == EmbedResourceSource.DIRECT_NETWORK) res.uri else null,
                         fileNameHint = shortName.ifEmpty { "audio.m4a" },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
                     )
                 }
 
                 res != null && res.isPdf && res.binaryData != null -> {
-                    SandboxedPdfPreviewView(
-                        pdfBytes = res.binaryData!!,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                    )
+                    if (expandedHeightMode) {
+                        SandboxedPdfPreviewView(
+                            pdfBytes = res.binaryData!!,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                        )
+                    } else {
+                        PdfInlineThumbnailStrip(
+                            pdfBytes = res.binaryData!!,
+                            onOpenFullScreen = { showFullScreen = true },
+                        )
+                    }
                 }
 
                 res != null && !res.textContent.isNullOrEmpty() && res.isMermaid -> {
-                    MarkdownContentView(
-                        markdown = "```mermaid\n${res.textContent}\n```",
-                        modifier = Modifier.padding(12.dp),
+                    MermaidDiagramCard(
+                        source = res.textContent!!,
+                        modifier = Modifier.padding(10.dp),
                     )
                 }
 
                 res != null && !res.textContent.isNullOrEmpty() && kind == MarkdownEmbedKind.MARKDOWN -> {
-                    MarkdownContentView(
+                    PocketIonMarkdownContentView(
                         markdown = res.textContent!!,
                         modifier = Modifier.padding(12.dp),
                     )
@@ -1011,7 +1528,7 @@ fun MarkdownAgentEmbedCard(
                         text = rawText,
                         hasMoreRemoteBytes = res.hasMoreRemoteBytes,
                         loadedByteCount = res.nextByteOffset ?: rawText.encodeToByteArray().size.toLong(),
-                        initialLineLimit = if (expandedHeightMode) 300 else 180,
+                        initialLineLimit = if (expandedHeightMode) 300 else 140,
                         fillsAvailableHeight = fillsDialogHeight,
                         onLoadMoreRemote = if (moreLoader != null && res.hasMoreRemoteBytes) {
                             {
@@ -1029,7 +1546,7 @@ fun MarkdownAgentEmbedCard(
                         modifier = if (fillsDialogHeight) {
                             Modifier.fillMaxWidth().weight(1f)
                         } else {
-                            Modifier.fillMaxWidth().heightIn(max = if (expandedHeightMode) 640.dp else 320.dp)
+                            Modifier.fillMaxWidth().heightIn(max = if (expandedHeightMode) 640.dp else 260.dp)
                         },
                     )
                 }
@@ -1042,7 +1559,6 @@ fun MarkdownAgentEmbedCard(
                     )
                 }
 
-                // Fetched successfully, but no in-app renderer for this format: say so instead of a misleading retry.
                 res?.binaryData?.isNotEmpty() == true -> {
                     EmbedUnavailableFooter(
                         src = src,
@@ -1052,9 +1568,7 @@ fun MarkdownAgentEmbedCard(
                         ),
                         canRetry = false,
                         onRetry = {},
-                        onCopyPath = {
-                            clipboard.setText(AnnotatedString(ResolvedEmbedResource.normalizePath(src)))
-                        },
+                        onCopyPath = copyFullPath,
                     )
                 }
 
@@ -1070,9 +1584,7 @@ fun MarkdownAgentEmbedCard(
                         },
                         canRetry = resolver != null && !isDesktopOnlyPanel,
                         onRetry = { reloadNonce += 1 },
-                        onCopyPath = {
-                            clipboard.setText(AnnotatedString(ResolvedEmbedResource.normalizePath(src)))
-                        },
+                        onCopyPath = copyFullPath,
                     )
                 }
             }
@@ -1088,7 +1600,8 @@ private fun EmbedUnavailableFooter(
     onRetry: () -> Unit,
     onCopyPath: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val isLocalPath = src.lowercase().startsWith("file://") || src.trim().startsWith("/")
     Column(
         modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -1103,14 +1616,15 @@ private fun EmbedUnavailableFooter(
             } else {
                 tr("Interactive embed preview unavailable.", "暂无法预览交互式嵌入内容。")
             },
-            style = MaterialTheme.typography.bodySmall,
+            style = style.typography.secondary,
             color = colors.inkSecondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (canRetry) {
                 Surface(
                     shape = CircleShape,
-                    color = colors.accentPeriwinkle.copy(alpha = 0.14f),
+                    color = colors.surfaceWell,
+                    border = BorderStroke(1.dp, colors.cardBorder),
                     modifier = Modifier.clickable(onClick = onRetry),
                 ) {
                     Row(
@@ -1121,20 +1635,21 @@ private fun EmbedUnavailableFooter(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = tr("Retry", "重试"),
-                            tint = colors.accentPeriwinkle,
+                            tint = colors.inkReading,
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = tr("Retry", "重试"),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.accentPeriwinkle,
+                            style = style.typography.labelMedium,
+                            color = colors.inkReading,
                         )
                     }
                 }
             }
             Surface(
                 shape = CircleShape,
-                color = colors.surfaceElevated,
+                color = colors.surfaceWell,
+                border = BorderStroke(1.dp, colors.cardBorder),
                 modifier = Modifier.clickable(onClick = onCopyPath),
             ) {
                 Row(
@@ -1145,13 +1660,13 @@ private fun EmbedUnavailableFooter(
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = tr("Copy Path", "复制路径"),
-                        tint = colors.inkLabel,
+                        tint = colors.inkSecondary,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = tr("Copy Path", "复制路径"),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.inkLabel,
+                        style = style.typography.labelMedium,
+                        color = colors.inkReading,
                     )
                 }
             }
@@ -1194,7 +1709,8 @@ private fun ProgressiveCodePreviewBox(
     onLoadMoreRemote: (suspend () -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val horizontalScrollState = rememberScrollState()
@@ -1241,14 +1757,10 @@ private fun ProgressiveCodePreviewBox(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(15.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.accentPeriwinkle,
-                )
+                PocketIonBrandRingSpinner(size = 16.dp)
                 Text(
                     text = tr("Preparing code preview…", "正在准备代码预览…"),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = style.typography.secondary,
                     color = colors.inkSecondary,
                 )
             }
@@ -1271,11 +1783,10 @@ private fun ProgressiveCodePreviewBox(
                     ) { _, block ->
                         Text(
                             text = block,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
+                            style = style.typography.mono.copy(
                                 fontSize = if (fillsAvailableHeight) 12.sp else 11.5.sp,
                             ),
-                            color = colors.inkLabel,
+                            color = colors.inkReading,
                             softWrap = false,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1287,11 +1798,11 @@ private fun ProgressiveCodePreviewBox(
         }
 
         if (shouldShowFooter) {
-            HorizontalDivider(color = colors.subtleDivider)
+            HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceSubtleBox)
+                    .background(colors.surfaceObsidian)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -1312,7 +1823,7 @@ private fun ProgressiveCodePreviewBox(
                                 "已显示 $displayedLineCount / $totalLines 行",
                             )
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        style = style.typography.mono.copy(fontSize = 11.sp),
                         color = colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1322,30 +1833,32 @@ private fun ProgressiveCodePreviewBox(
                     if (hasMoreLocalLines) {
                         Surface(
                             shape = CircleShape,
-                            color = colors.accentPeriwinkle.copy(alpha = 0.14f),
+                            color = colors.surfaceWell,
+                            border = BorderStroke(1.dp, colors.cardBorder),
                             modifier = Modifier
                                 .testTag("button-code-load-more")
                                 .clickable { visibleLineLimit += CODE_PREVIEW_PAGE_STEP_LINES },
                         ) {
                             Text(
                                 text = tr("Load more", "加载更多"),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.accentPeriwinkle,
+                                style = style.typography.labelMedium,
+                                color = colors.inkReading,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                         if (totalLines - displayedLineCount > CODE_PREVIEW_PAGE_STEP_LINES) {
                             Surface(
                                 shape = CircleShape,
-                                color = colors.surfaceElevated,
+                                color = colors.surfaceWell,
+                                border = BorderStroke(1.dp, colors.cardBorder),
                                 modifier = Modifier
                                     .testTag("button-code-show-all")
                                     .clickable { visibleLineLimit = totalLines },
                             ) {
                                 Text(
                                     text = tr("Show all", "显示全部"),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                    color = colors.inkLabel,
+                                    style = style.typography.labelMedium,
+                                    color = colors.inkSecondary,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                 )
                             }
@@ -1353,7 +1866,8 @@ private fun ProgressiveCodePreviewBox(
                     } else if (hasMoreRemoteBytes && onLoadMoreRemote != null) {
                         Surface(
                             shape = CircleShape,
-                            color = colors.accentPeriwinkle.copy(alpha = 0.14f),
+                            color = colors.surfaceWell,
+                            border = BorderStroke(1.dp, colors.cardBorder),
                             modifier = Modifier
                                 .testTag("button-code-load-more-remote")
                                 .clickable(enabled = !isLoadingRemoteMore) {
@@ -1382,11 +1896,7 @@ private fun ProgressiveCodePreviewBox(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 if (isLoadingRemoteMore) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(11.dp),
-                                        strokeWidth = 1.6.dp,
-                                        color = colors.accentPeriwinkle,
-                                    )
+                                    PocketIonBrandRingSpinner(size = 11.dp)
                                 }
                                 Text(
                                     text = if (isLoadingRemoteMore) {
@@ -1394,8 +1904,8 @@ private fun ProgressiveCodePreviewBox(
                                     } else {
                                         tr("Load more (+2 MB)", "加载更多 (+2 MB)")
                                     },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.accentPeriwinkle,
+                                    style = style.typography.labelMedium,
+                                    color = colors.inkReading,
                                 )
                             }
                         }
@@ -1407,7 +1917,7 @@ private fun ProgressiveCodePreviewBox(
                             "Failed to load next chunk. Tap Load more to retry.",
                             "加载下一分块失败，请点击“加载更多”重试。",
                         ),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = style.typography.bodySmall,
                         color = colors.statusError,
                     )
                 }
@@ -1417,7 +1927,8 @@ private fun ProgressiveCodePreviewBox(
 }
 
 /**
- * Full-screen Material 3 artifact preview dialog (parity with iOS `RemoteArtifactPreviewSheet`).
+ * Full-screen Material 3 artifact preview dialog (Board 083 — full-bleed HTML/SVG canvas with
+ * 64dp `surfaceCodeBlock` top bar, Share sheet, and More menu).
  */
 @Composable
 fun RemoteArtifactPreviewDialog(
@@ -1426,13 +1937,52 @@ fun RemoteArtifactPreviewDialog(
     initialResolved: ResolvedEmbedResource? = null,
     onDismiss: () -> Unit,
 ) {
-    val colors = LocalAntigravityColors.current
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val resolver = LocalEmbedResourceResolver.current
+    val moreLoader = LocalEmbedResourceMoreLoader.current
+    val scope = rememberCoroutineScope()
+    val isDark = isSystemInDarkTheme()
+
     val title = remember(uri, explicitTitle) {
         AntigravityMarkdownParser.humanReadableEmbedTitle(uri, explicitTitle)
+    }
+    val shortName = remember(uri) {
+        ResolvedEmbedResource.normalizePath(uri).trimEnd('/').substringAfterLast('/').ifBlank { "preview.html" }
     }
     val kind = remember(uri) { MarkdownEmbedKind.detect(uri) }
     val isFullHeightTextFile = remember(uri) {
         ResolvedEmbedResource.fileCategory(uri) == EmbedFileCategory.TEXT
+    }
+
+    var resolved by remember(uri, initialResolved) { mutableStateOf(initialResolved) }
+    var reloadNonce by remember(uri) { mutableIntStateOf(0) }
+    var showSourceCode by remember(uri) { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uri, reloadNonce) {
+        if (reloadNonce == 0 && resolved != null) return@LaunchedEffect
+        if (resolver != null && uri.isNotBlank()) {
+            resolved = runCatching { resolver(uri) }.getOrNull() ?: resolved
+        }
+    }
+
+    val res = resolved
+    val isDirectHtmlOrWeb = res != null && (
+        ((res.isHtml || res.isSvg) && !res.textContent.isNullOrEmpty()) ||
+            (res.source == EmbedResourceSource.DIRECT_NETWORK && !res.isVideo && !res.isAudio)
+        )
+    val canShareArtifact = res != null && (!res.textContent.isNullOrEmpty() || res.binaryData?.isNotEmpty() == true)
+    val shareChooserTitle = tr("Share artifact", "分享产物")
+
+    val subtitleText = when {
+        res?.isHtml == true || res?.isSvg == true || kind == MarkdownEmbedKind.HTML_WIDGET ->
+            tr("Sandboxed preview · no network", "沙盒预览 · 无网络访问")
+        res?.isPdf == true || kind == MarkdownEmbedKind.PDF ->
+            tr("PDF document", "PDF 文档")
+        else -> kind.displayBadge
     }
 
     Dialog(
@@ -1447,66 +1997,238 @@ fun RemoteArtifactPreviewDialog(
                 .fillMaxSize()
                 .testTag("dialog-remote-artifact-preview"),
             color = colors.canvasObsidian,
+            shadowElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                Row(
+                // Board 083: 64dp surfaceCodeBlock top bar (× | Title + subtitle | Share | More)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .background(colors.surfaceCodeBlock)
+                        .statusBarsPadding(),
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onDismiss) {
-                        Text(tr("Done", "完成"), color = colors.accentPeriwinkle)
-                    }
-                }
-                HorizontalDivider(color = colors.subtleDivider)
-                if (isFullHeightTextFile) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(14.dp),
+                            .height(64.dp)
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        MarkdownAgentEmbedCard(
-                            src = uri,
-                            explicitTitle = explicitTitle,
-                            kind = kind,
-                            isStreamingIncomplete = false,
-                            allowFullScreenButton = false,
-                            expandedHeightMode = true,
-                            initialResolved = initialResolved,
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = tr("Close", "关闭"),
+                                tint = colors.inkReading,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = style.typography.titleMedium.copy(fontSize = 16.sp),
+                                color = colors.inkReading,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = style.typography.bodySmall,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (canShareArtifact) {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        runCatching {
+                                            val bytes = res?.binaryData ?: res?.textContent?.encodeToByteArray() ?: return@launch
+                                            val file = withContext(Dispatchers.IO) {
+                                                ArtifactPreviewFileProvider.writeShareableFile(context, shortName, bytes)
+                                            }
+                                            val shareUri = FileProvider.getUriForFile(
+                                                context,
+                                                ArtifactPreviewFileProvider.authority(context),
+                                                file,
+                                            )
+                                            val shareIntent = Intent(Intent.ACTION_SEND)
+                                                .setType(res?.mimeType ?: "application/octet-stream")
+                                                .putExtra(Intent.EXTRA_STREAM, shareUri)
+                                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            val chooser = Intent.createChooser(shareIntent, shareChooserTitle)
+                                            val activity = context.findActivity()
+                                            if (activity == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            (activity ?: context).startActivity(chooser)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = tr("Share", "分享"),
+                                    tint = colors.inkReading,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        Box {
+                            IconButton(
+                                onClick = { showOverflowMenu = true },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = tr("More options", "更多选项"),
+                                    tint = colors.inkReading,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                                containerColor = colors.surfacePopover,
+                            ) {
+                                if (res != null && !res.textContent.isNullOrEmpty() && (res.isHtml || res.isSvg)) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (showSourceCode) {
+                                                    tr("Rendered preview", "渲染预览")
+                                                } else {
+                                                    tr("View source", "查看源码")
+                                                },
+                                                color = colors.inkReading,
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showSourceCode = !showSourceCode
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(tr("Copy path", "复制路径"), color = colors.inkReading) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        clipboard.setText(AnnotatedString(ResolvedEmbedResource.normalizePath(uri)))
+                                    },
+                                )
+                                if (resolver != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(tr("Reload", "重新加载"), color = colors.inkReading) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            reloadNonce += 1
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
+                }
+
+                // Board 083: Full-bleed HTML/SVG WebView directly without double-wrapping card
+                when {
+                    isDirectHtmlOrWeb && !showSourceCode -> {
+                        val docHtml = remember(res?.textContent, res?.isSvg, isDark) {
+                            val raw = res?.textContent
+                            if (raw.isNullOrEmpty()) {
+                                null
+                            } else if (res?.isSvg == true) {
+                                AndroidEmbedHtmlWrapper.wrapSvg(raw, isDark)
+                            } else {
+                                AndroidEmbedHtmlWrapper.wrapHtml(raw, isDark)
+                            }
+                        }
+                        SandboxedHtmlWidgetWebView(
+                            htmlContent = docHtml,
+                            remoteUrl = if (docHtml == null) res?.uri else null,
+                            isDarkMode = isDark,
+                            allowInternalScroll = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .background(colors.canvasObsidian),
                         )
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp),
-                    ) {
-                        MarkdownAgentEmbedCard(
-                            src = uri,
-                            explicitTitle = explicitTitle,
-                            kind = kind,
-                            isStreamingIncomplete = false,
-                            allowFullScreenButton = false,
-                            expandedHeightMode = true,
-                            initialResolved = initialResolved,
+
+                    showSourceCode && res?.textContent != null -> {
+                        val rawSource = res.textContent.orEmpty()
+                        ProgressiveCodePreviewBox(
+                            text = rawSource,
+                            hasMoreRemoteBytes = res.hasMoreRemoteBytes,
+                            loadedByteCount = res.nextByteOffset ?: rawSource.encodeToByteArray().size.toLong(),
+                            initialLineLimit = 300,
+                            fillsAvailableHeight = true,
+                            onLoadMoreRemote = if (moreLoader != null && res.hasMoreRemoteBytes) {
+                                {
+                                    val updated = moreLoader(res)
+                                    if (updated != null) {
+                                        resolved = updated
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
                         )
+                    }
+
+                    isFullHeightTextFile -> {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                        ) {
+                            MarkdownAgentEmbedCard(
+                                src = uri,
+                                explicitTitle = explicitTitle,
+                                kind = kind,
+                                isStreamingIncomplete = false,
+                                allowFullScreenButton = false,
+                                expandedHeightMode = true,
+                                initialResolved = res,
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        ) {
+                            MarkdownAgentEmbedCard(
+                                src = uri,
+                                explicitTitle = explicitTitle,
+                                kind = kind,
+                                isStreamingIncomplete = false,
+                                allowFullScreenButton = false,
+                                expandedHeightMode = true,
+                                initialResolved = res,
+                            )
+                        }
                     }
                 }
             }

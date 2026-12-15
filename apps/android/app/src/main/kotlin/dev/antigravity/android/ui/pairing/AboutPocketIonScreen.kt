@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,43 +14,38 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,7 +61,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -75,24 +68,35 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.R
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityBrandIconBadge
-import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
+import dev.antigravity.android.core.ui.components.AntigravityThinSpinner
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
+import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
+import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
+import dev.antigravity.android.core.ui.components.PocketIonStatusPill
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopAppBar
+import dev.antigravity.android.core.ui.components.pocketIonSegmentedShape
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AppDistributionChannel
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppUpdateCheckResult
 import dev.antigravity.shared.model.AppUpdateStatus
 import dev.antigravity.shared.model.PocketIonAppMetadata
@@ -140,11 +144,12 @@ private fun openPlayStoreListing(context: Context, openWebFallback: (String) -> 
  */
 @Composable
 fun PocketIonWordmark(
-    fontSize: TextUnit = 22.sp,
+    fontSize: TextUnit = LocalPocketIonStyle.current.typography.titleLarge.fontSize,
     fontWeight: FontWeight = FontWeight.Bold,
-    color: Color = MaterialTheme.antigravityColors.inkReading,
+    color: Color = LocalPocketIonStyle.current.colors.inkReading,
     modifier: Modifier = Modifier,
 ) {
+    val style = LocalPocketIonStyle.current
     val stemWidthDp = (fontSize.value * 0.46f).coerceAtLeast(6.8f).dp
     val stemHeightDp = (fontSize.value * 0.72f).coerceAtLeast(10.5f).dp
     Row(
@@ -155,7 +160,7 @@ fun PocketIonWordmark(
     ) {
         Text(
             text = "Pocket",
-            style = MaterialTheme.typography.titleLarge.copy(
+            style = style.typography.titleLarge.copy(
                 fontSize = fontSize,
                 fontWeight = fontWeight,
             ),
@@ -191,7 +196,7 @@ fun PocketIonWordmark(
         }
         Text(
             text = "on",
-            style = MaterialTheme.typography.titleLarge.copy(
+            style = style.typography.titleLarge.copy(
                 fontSize = fontSize,
                 fontWeight = fontWeight,
             ),
@@ -204,21 +209,28 @@ private enum class AboutActiveSheet {
     NONE,
     UPDATE_AVAILABLE,
     RATE_FALLBACK,
+    ACKNOWLEDGEMENTS,
 }
 
 /**
- * WeChat-inspired "About PocketIon" screen (`关于 PocketIon`):
- * centered brand hero + Rate PocketIon / Features & What's New / Check for Updates
- * + bottom-aligned Privacy Policy, GitHub, and independent third-party disclaimer footer.
+ * PocketIon v2 Android "About" screen (Board `140_Android_关于.html`):
+ * - Standard 64dp TopAppBar (`About` / `关于`)
+ * - Centered 72×72 r16 brand icon tile, PocketIon wordmark, and dynamic Android OS version line
+ * - Android 16 M3 Expressive segmented cards (`2dp` gap, `20/4dp` corners, `40×40dp r12` neutral icon boxes)
+ *   for Acknowledgements (MIT Material Icon Theme), Privacy policy, Source on GitHub, Send feedback,
+ *   plus channel-aware Check for Updates, Features & What's New, and Rate PocketIon
+ * - App Store 5.2.2 trademark & independence compliance footer (`card-about-copyright`).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutPocketIonScreen(
     coordinator: AntigravityCoreCoordinator,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val clipboardManager = LocalClipboardManager.current
@@ -234,6 +246,13 @@ fun AboutPocketIonScreen(
     var activeSheet by remember { mutableStateOf(AboutActiveSheet.NONE) }
     var sheetUpdateResult by remember { mutableStateOf<AppUpdateCheckResult?>(null) }
 
+    val androidRelease = remember {
+        Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "${Build.VERSION.SDK_INT}"
+    }
+    val versionSummaryLine = tr(
+        "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android $androidRelease",
+        "版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Android $androidRelease",
+    )
     val versionCopiedMessage = tr(
         "Copied PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
         "已复制：PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -266,28 +285,26 @@ fun AboutPocketIonScreen(
                 .fillMaxSize()
                 .testTag("screen-about-pocketion"),
             containerColor = colors.canvasObsidian,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                TopAppBar(
-                    title = {},
+                PocketIonTopAppBar(
+                    title = tr("About", "关于"),
                     navigationIcon = {
                         AntigravityBackButton(
                             onClick = onBack,
                             modifier = Modifier.testTag("btn-about-back"),
                         )
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = colors.canvasObsidian,
-                        scrolledContainerColor = colors.surfaceObsidian,
-                        navigationIconContentColor = colors.inkReading,
-                    ),
+                    modifier = Modifier.statusBarsPadding(),
                 )
             },
         ) { innerPadding ->
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .navigationBarsPadding(),
             ) {
                 val minViewportHeight = maxHeight
                 Column(
@@ -299,315 +316,333 @@ fun AboutPocketIonScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = minViewportHeight)
-                            .padding(horizontal = 20.dp)
-                            .padding(top = 12.dp, bottom = 24.dp),
+                            .padding(horizontal = spacing.s12)
+                            .padding(top = spacing.s8, bottom = spacing.s24),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(spacing.s14),
                         ) {
-                // 1. Centered Brand Hero
-                Spacer(modifier = Modifier.height(10.dp))
-                AntigravityBrandIconBadge(
-                    iconResId = R.drawable.ic_brand_badge,
-                    size = 76.dp,
-                    cornerRadius = 18.dp,
-                    surfaceColor = colors.surfaceCard,
-                    borderColor = colors.cardBorder,
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                PocketIonWordmark(
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.inkReading,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        fontFamily = FontFamily.Monospace,
-                    ),
-                    color = colors.inkSecondary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            clipboardManager.setText(
-                                AnnotatedString("PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"),
-                            )
-                            scope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                snackbarHostState.showSnackbar(versionCopiedMessage)
-                            }
-                        }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .testTag("btn-about-copy-version"),
-                )
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                // 2. Grouped Action List (Rate / Features / Check for Updates)
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.surfaceCard,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        AboutActionRow(
-                            title = tr("Rate PocketIon", "去评分"),
-                            testTag = "row-about-rate",
-                            onClick = {
-                                if (distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY) {
-                                    openPlayStoreListing(context) { url ->
-                                        runCatching { uriHandler.openUri(url) }
-                                    }
-                                } else {
-                                    activeSheet = AboutActiveSheet.RATE_FALLBACK
-                                }
-                            },
-                            trailing = {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = null,
-                                    tint = colors.inkMuted,
-                                    modifier = Modifier.size(20.dp),
+                            // 1. Centered Brand Hero (Board 140: 72×72 r16 icon tile + 22sp bold wordmark + version)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = spacing.s8, bottom = spacing.s6),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(spacing.s10),
+                            ) {
+                                AntigravityBrandIconBadge(
+                                    iconResId = R.drawable.ic_brand_badge,
+                                    size = spacing.s48 + spacing.s24,
+                                    cornerRadius = radii.lg16,
+                                    surfaceColor = colors.surfaceCard,
+                                    borderColor = colors.cardBorder,
                                 )
-                            },
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            color = colors.subtleDivider,
-                        )
-
-                        AboutActionRow(
-                            title = tr("Features & What's New", "功能介绍"),
-                            testTag = "row-about-features",
-                            onClick = { showFeaturesSubpage = true },
-                            trailing = {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = null,
-                                    tint = colors.inkMuted,
-                                    modifier = Modifier.size(20.dp),
+                                PocketIonWordmark(
+                                    fontSize = style.typography.titleLarge.fontSize,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.inkReading,
                                 )
-                            },
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            color = colors.subtleDivider,
-                        )
-
-                        AboutActionRow(
-                            title = tr("Check for Updates", "版本更新"),
-                            testTag = "row-about-check-update",
-                            onClick = {
-                                val cached = latestUpdate
-                                if (cached?.isUpdateAvailable == true && !isCheckingUpdate) {
-                                    sheetUpdateResult = cached
-                                    activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
-                                } else if (!isCheckingUpdate) {
-                                    didPerformManualCheck = true
-                                    isCheckingUpdate = true
-                                    scope.launch {
-                                        try {
-                                            val result = coordinator.checkForAppUpdate(
-                                                currentVersion = BuildConfig.VERSION_NAME,
-                                                channel = distributionChannel,
-                                                forceRefresh = true,
+                                Text(
+                                    text = versionSummaryLine,
+                                    style = style.typography.bodyMedium,
+                                    color = colors.inkSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(radii.sm8))
+                                        .clickable {
+                                            clipboardManager.setText(
+                                                AnnotatedString("PocketIon v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"),
                                             )
-                                            when (result.status) {
-                                                AppUpdateStatus.UPDATE_AVAILABLE -> {
-                                                    sheetUpdateResult = result
-                                                    activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
-                                                }
-                                                AppUpdateStatus.UP_TO_DATE -> {
-                                                    val msg = if (lang == dev.antigravity.shared.model.AppLanguage.ZH_HANS) {
-                                                        "当前已是最新版本 v${result.currentVersion}"
-                                                    } else {
-                                                        "PocketIon v${result.currentVersion} is up to date"
+                                            scope.launch {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                snackbarHostState.showSnackbar(versionCopiedMessage)
+                                            }
+                                        }
+                                        .padding(horizontal = spacing.s10, vertical = spacing.s4)
+                                        .testTag("btn-about-copy-version"),
+                                )
+                            }
+
+                            // 2. Legal, Open-Source Acknowledgements & Links (Board 140 1:1 segmented group)
+                            PocketIonSegmentedGroup {
+                                PocketIonListRow(
+                                    title = tr("Acknowledgements", "开源致谢"),
+                                    subtitle = tr(
+                                        "Open-source licenses (Material Icon Theme · MIT, …)",
+                                        "开源许可（Material Icon Theme · MIT 等）",
+                                    ),
+                                    segmentPosition = PocketIonSegmentedPosition.TOP,
+                                    showChevron = true,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.Description,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                    onClick = { activeSheet = AboutActiveSheet.ACKNOWLEDGEMENTS },
+                                    modifier = Modifier.testTag("row-about-acknowledgements"),
+                                )
+                                PocketIonListRow(
+                                    title = tr("Privacy policy", "隐私政策"),
+                                    segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                    showChevron = true,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.Lock,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                    onClick = {
+                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.PRIVACY_POLICY_URL) }
+                                    },
+                                    modifier = Modifier.testTag("btn-privacy-policy"),
+                                )
+                                PocketIonListRow(
+                                    title = tr("Source on GitHub", "GitHub 开源仓库"),
+                                    subtitle = "${PocketIonAppMetadata.GITHUB_OWNER}/${PocketIonAppMetadata.GITHUB_REPO}",
+                                    segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                    showChevron = true,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.Code,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                    onClick = {
+                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
+                                    },
+                                    modifier = Modifier.testTag("btn-github-repo"),
+                                )
+                                PocketIonListRow(
+                                    title = tr("Send feedback", "问题反馈"),
+                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                    showChevron = true,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.Notifications,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                    onClick = {
+                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.FEEDBACK_URL) }
+                                    },
+                                    modifier = Modifier.testTag("btn-about-feedback"),
+                                )
+                            }
+
+                            // 3. App Updates, Features & Rating (preserves channel-aware update flow & E2E tags)
+                            PocketIonSegmentedGroup {
+                                PocketIonListRow(
+                                    title = tr("Check for Updates", "版本更新"),
+                                    segmentPosition = PocketIonSegmentedPosition.TOP,
+                                    showChevron = !isCheckingUpdate,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.Refresh,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                    onClick = {
+                                        val cached = latestUpdate
+                                        if (cached?.isUpdateAvailable == true && !isCheckingUpdate) {
+                                            sheetUpdateResult = cached
+                                            activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
+                                        } else if (!isCheckingUpdate) {
+                                            didPerformManualCheck = true
+                                            isCheckingUpdate = true
+                                            scope.launch {
+                                                try {
+                                                    val result = coordinator.checkForAppUpdate(
+                                                        currentVersion = BuildConfig.VERSION_NAME,
+                                                        channel = distributionChannel,
+                                                        forceRefresh = true,
+                                                    )
+                                                    when (result.status) {
+                                                        AppUpdateStatus.UPDATE_AVAILABLE -> {
+                                                            sheetUpdateResult = result
+                                                            activeSheet = AboutActiveSheet.UPDATE_AVAILABLE
+                                                        }
+                                                        AppUpdateStatus.UP_TO_DATE -> {
+                                                            val msg = if (lang == AppLanguage.ZH_HANS) {
+                                                                "当前已是最新版本 v${result.currentVersion}"
+                                                            } else {
+                                                                "PocketIon v${result.currentVersion} is up to date"
+                                                            }
+                                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                                            snackbarHostState.showSnackbar(msg)
+                                                        }
+                                                        AppUpdateStatus.FAILED -> {
+                                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                                            snackbarHostState.showSnackbar(checkFailedMessage)
+                                                        }
                                                     }
-                                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                                    snackbarHostState.showSnackbar(msg)
-                                                }
-                                                AppUpdateStatus.FAILED -> {
+                                                } catch (c: CancellationException) {
+                                                    throw c
+                                                } catch (_: Throwable) {
                                                     snackbarHostState.currentSnackbarData?.dismiss()
                                                     snackbarHostState.showSnackbar(checkFailedMessage)
+                                                } finally {
+                                                    isCheckingUpdate = false
                                                 }
                                             }
-                                        } catch (c: CancellationException) {
-                                            throw c
-                                        } catch (_: Throwable) {
-                                            snackbarHostState.currentSnackbarData?.dismiss()
-                                            snackbarHostState.showSnackbar(checkFailedMessage)
-                                        } finally {
-                                            isCheckingUpdate = false
                                         }
-                                    }
-                                }
-                            },
-                            trailing = {
-                                when {
-                                    isCheckingUpdate -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(15.dp),
-                                                strokeWidth = 2.dp,
-                                                color = colors.accentPeriwinkle,
-                                            )
-                                            Text(
-                                                text = tr("Checking…", "检查中…"),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                                color = colors.inkSecondary,
-                                            )
-                                        }
-                                    }
-                                    latestUpdate?.isUpdateAvailable == true -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(999.dp),
-                                                color = colors.accentPeriwinkle.copy(alpha = 0.14f),
-                                            ) {
+                                    },
+                                    trailingContent = {
+                                        when {
+                                            isCheckingUpdate -> {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                                                ) {
+                                                    AntigravityThinSpinner(
+                                                        size = style.metrics.progressRingInlineSize,
+                                                        strokeWidth = style.metrics.progressRingStrokeWidth,
+                                                        tint = colors.slotIonBlue,
+                                                    )
+                                                    Text(
+                                                        text = tr("Checking…", "检查中…"),
+                                                        style = style.typography.secondary,
+                                                        color = colors.inkSecondary,
+                                                    )
+                                                }
+                                            }
+                                            latestUpdate?.isUpdateAvailable == true -> {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                                                ) {
+                                                    PocketIonStatusPill(
+                                                        text = tr(
+                                                            "v${latestUpdate?.latestVersion.orEmpty()}",
+                                                            "新版本 v${latestUpdate?.latestVersion.orEmpty()}",
+                                                        ),
+                                                        slot = PocketIonAccentSlot.ION_BLUE,
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(spacing.s6)
+                                                            .clip(CircleShape)
+                                                            .background(colors.slotIonBlue),
+                                                    )
+                                                }
+                                            }
+                                            didPerformManualCheck && latestUpdate?.status == AppUpdateStatus.UP_TO_DATE -> {
                                                 Text(
-                                                    text = tr(
-                                                        "v${latestUpdate?.latestVersion.orEmpty()}",
-                                                        "新版本 v${latestUpdate?.latestVersion.orEmpty()}",
-                                                    ),
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                    ),
-                                                    color = colors.accentPeriwinkle,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    text = tr("Up to date", "已是最新版本"),
+                                                    style = style.typography.secondary,
+                                                    color = colors.inkSecondary,
                                                 )
                                             }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.accentPeriwinkle),
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.ChevronRight,
-                                                contentDescription = null,
-                                                tint = colors.inkMuted,
-                                                modifier = Modifier.size(20.dp),
-                                            )
                                         }
-                                    }
-                                    didPerformManualCheck && latestUpdate?.status == AppUpdateStatus.UP_TO_DATE -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = tr("Up to date", "已是最新版本"),
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                                color = colors.inkSecondary,
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.ChevronRight,
-                                                contentDescription = null,
-                                                tint = colors.inkMuted,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                    }
-                                    else -> {
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            tint = colors.inkMuted,
-                                            modifier = Modifier.size(20.dp),
+                                    },
+                                    modifier = Modifier.testTag("row-about-check-update"),
+                                )
+                                PocketIonListRow(
+                                    title = tr("Features & What's New", "功能介绍"),
+                                    segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                    showChevron = true,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.AutoAwesome,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
                                         )
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
+                                    },
+                                    onClick = { showFeaturesSubpage = true },
+                                    modifier = Modifier.testTag("row-about-features"),
+                                )
+                                PocketIonListRow(
+                                    title = tr("Rate PocketIon", "去评分"),
+                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                                    showChevron = true,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = Icons.Rounded.Star,
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                    onClick = {
+                                        if (distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY) {
+                                            openPlayStoreListing(context) { url ->
+                                                runCatching { uriHandler.openUri(url) }
+                                            }
+                                        } else {
+                                            activeSheet = AboutActiveSheet.RATE_FALLBACK
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("row-about-rate"),
+                                )
+                            }
                         }
 
-                        Spacer(modifier = Modifier.height(32.dp))
+                        Spacer(modifier = Modifier.height(spacing.s24))
 
-                        // 3. Bottom Compliance & Legal Footer
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("card-about-copyright"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = tr("Privacy Policy", "隐私政策"),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.accentPeriwinkle,
+                        // 4. App Store 5.2.2 Trademark Compliance & Legal Footer (NON-NEGOTIABLE)
+                        Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
-                                    runCatching { uriHandler.openUri(PocketIonAppMetadata.PRIVACY_POLICY_URL) }
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                .testTag("btn-privacy-policy"),
-                        )
-                        Text(
-                            text = "|",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.subtleDivider,
-                        )
-                        Text(
-                            text = tr("Open Source (MIT)", "GitHub 开源仓库"),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = colors.accentPeriwinkle,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
-                                    runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                .testTag("btn-github-repo"),
-                        )
+                                .fillMaxWidth()
+                                .padding(horizontal = spacing.s8)
+                                .testTag("card-about-copyright"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(spacing.s6),
+                        ) {
+                            Text(
+                                text = tr(
+                                    "PocketIon is an independent, unofficial third-party companion client and is not affiliated with, endorsed by, or sponsored by Google LLC. \"Google\" and \"Antigravity\" are trademarks of Google LLC.",
+                                    "PocketIon 为独立第三方 Antigravity 伴侣客户端，与 Google LLC 无隶属、背书或赞助关系。“Google” 与 “Antigravity” 为 Google LLC 的商标。",
+                                ),
+                                style = style.typography.secondary,
+                                color = colors.inkSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = PocketIonAppMetadata.COPYRIGHT_NOTICE,
+                                style = style.typography.bodySmall,
+                                color = colors.inkMuted,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
-
-                    Text(
-                        text = tr(
-                            "PocketIon is an independent, unofficial third-party companion client and is not affiliated with, endorsed by, or sponsored by Google LLC. \"Google\" and \"Antigravity\" are trademarks of Google LLC.",
-                            "PocketIon 为独立第三方 Antigravity 伴侣客户端，与 Google LLC 无隶属、背书或赞助关系。“Google” 与 “Antigravity” 为 Google LLC 的商标。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
-                        color = colors.inkMuted,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    )
-
-                    Text(
-                        text = PocketIonAppMetadata.COPYRIGHT_NOTICE,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = colors.inkMuted.copy(alpha = 0.85f),
-                        textAlign = TextAlign.Center,
-                    )
                 }
-                    }
+            }
+        }
+
+        // Bottom Sheet: Open-Source Acknowledgements (MIT Material Icon Theme, Jetpack Compose, Kotlin)
+        if (activeSheet == AboutActiveSheet.ACKNOWLEDGEMENTS) {
+            PocketIonModalSheet(
+                title = tr("Acknowledgements", "开源致谢"),
+                subtitle = tr("Open-source projects powering PocketIon", "驱动 PocketIon 的开源项目"),
+                onDismiss = { activeSheet = AboutActiveSheet.NONE },
+                closeTestTag = "btn-close-acknowledgements",
+            ) {
+                PocketIonSegmentedGroup {
+                    PocketIonListRow(
+                        title = "Material Icon Theme",
+                        subtitle = tr("MIT License · File-type icon vectors", "MIT 许可证 · 文件类型矢量图标"),
+                        segmentPosition = PocketIonSegmentedPosition.TOP,
+                        containerColor = colors.surfacePopover,
+                    )
+                    PocketIonListRow(
+                        title = "Kotlin Multiplatform & Coroutines",
+                        subtitle = tr("Apache License 2.0 · JetBrains", "Apache 2.0 许可证 · JetBrains"),
+                        segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                        containerColor = colors.surfacePopover,
+                    )
+                    PocketIonListRow(
+                        title = "Jetpack Compose & Material 3",
+                        subtitle = tr("Apache License 2.0 · Android Open Source Project", "Apache 2.0 许可证 · Android 开源项目"),
+                        segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                        containerColor = colors.surfacePopover,
+                    )
+                    PocketIonListRow(
+                        title = "Ktor & kotlinx.serialization",
+                        subtitle = tr("Apache License 2.0 · JetBrains", "Apache 2.0 许可证 · JetBrains"),
+                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                        containerColor = colors.surfacePopover,
+                    )
                 }
             }
         }
@@ -616,273 +651,129 @@ fun AboutPocketIonScreen(
         if (activeSheet == AboutActiveSheet.UPDATE_AVAILABLE) {
             val result = sheetUpdateResult ?: latestUpdate
             if (result != null) {
-                AntigravityMaterialSheetContainer(
+                val datePart = result.releaseDate?.let { " · $it" }.orEmpty()
+                val isPlayChannel = distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY
+                val targetUrl = result.downloadUrl
+                    ?: result.releasePageUrl
+                    ?: PocketIonAppMetadata.GITHUB_RELEASES_URL
+
+                PocketIonModalSheet(
+                    title = tr(
+                        "Update Available · v${result.latestVersion.orEmpty()}",
+                        "发现新版本 v${result.latestVersion.orEmpty()}",
+                    ),
+                    subtitle = tr(
+                        "Current v${result.currentVersion}$datePart",
+                        "当前版本 v${result.currentVersion}$datePart",
+                    ),
                     onDismiss = { activeSheet = AboutActiveSheet.NONE },
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .padding(top = 6.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    if (result.releaseHighlights.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(radii.lg16),
+                            color = colors.surfacePopover,
                         ) {
-                            AntigravityBrandIconBadge(
-                                iconResId = R.drawable.ic_brand_badge,
-                                size = 48.dp,
-                                cornerRadius = 12.dp,
-                                surfaceColor = colors.surfaceCard,
-                                borderColor = colors.cardBorder,
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier.padding(spacing.s14),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s6),
+                            ) {
                                 Text(
-                                    text = tr(
-                                        "Update Available · v${result.latestVersion.orEmpty()}",
-                                        "发现新版本 v${result.latestVersion.orEmpty()}",
-                                    ),
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 17.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    color = colors.inkReading,
-                                )
-                                val datePart = result.releaseDate?.let { " · $it" }.orEmpty()
-                                Text(
-                                    text = tr(
-                                        "Current v${result.currentVersion}$datePart",
-                                        "当前版本 v${result.currentVersion}$datePart",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                    text = tr("Release highlights", "本次更新内容"),
+                                    style = style.typography.eyebrow,
                                     color = colors.inkSecondary,
                                 )
-                            }
-                        }
-
-                        if (result.releaseHighlights.isNotEmpty()) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(14.dp),
-                                color = colors.surfaceElevated,
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = tr("RELEASE HIGHLIGHTS", "本次更新内容"),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = colors.inkMuted,
-                                    )
-                                    result.releaseHighlights.forEach { bullet ->
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(
-                                                text = "•",
-                                                color = colors.accentPeriwinkle,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                            Text(
-                                                text = bullet,
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontSize = 13.5.sp,
-                                                    lineHeight = 19.sp,
-                                                ),
-                                                color = colors.inkReading,
-                                            )
-                                        }
+                                result.releaseHighlights.forEach { bullet ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                                        Text(
+                                            text = "•",
+                                            style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.slotIonBlueText,
+                                        )
+                                        Text(
+                                            text = bullet,
+                                            style = style.typography.bodyMedium,
+                                            color = colors.inkBody,
+                                        )
                                     }
                                 }
                             }
-                        }
-
-                        val isPlayChannel = distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY
-                        val targetUrl = result.downloadUrl
-                            ?: result.releasePageUrl
-                            ?: PocketIonAppMetadata.GITHUB_RELEASES_URL
-
-                        Button(
-                            onClick = {
-                                activeSheet = AboutActiveSheet.NONE
-                                if (isPlayChannel) {
-                                    openPlayStoreListing(context) { url ->
-                                        runCatching { uriHandler.openUri(url) }
-                                    }
-                                } else {
-                                    runCatching { uriHandler.openUri(targetUrl) }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("btn-about-open-update"),
-                            shape = RoundedCornerShape(100.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accentCobaltCta,
-                                contentColor = Color.White,
-                            ),
-                        ) {
-                            Text(
-                                text = if (isPlayChannel) {
-                                    tr("Update on Google Play", "前往 Google Play 更新")
-                                } else if (targetUrl.endsWith(".apk", ignoreCase = true)) {
-                                    tr("Download Signed APK", "下载新版签名 APK")
-                                } else {
-                                    tr("Open Release on GitHub", "前往 GitHub 查看新版")
-                                },
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                            )
-                        }
-
-                        TextButton(
-                            onClick = { activeSheet = AboutActiveSheet.NONE },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn-about-dismiss-update"),
-                        ) {
-                            Text(
-                                text = tr("Later", "暂不更新"),
-                                color = colors.inkSecondary,
-                            )
                         }
                     }
+
+                    PocketIonPrimaryButton(
+                        text = if (isPlayChannel) {
+                            tr("Update on Google Play", "前往 Google Play 更新")
+                        } else if (targetUrl.endsWith(".apk", ignoreCase = true)) {
+                            tr("Download Signed APK", "下载新版签名 APK")
+                        } else {
+                            tr("Open Release on GitHub", "前往 GitHub 查看新版")
+                        },
+                        onClick = {
+                            activeSheet = AboutActiveSheet.NONE
+                            if (isPlayChannel) {
+                                openPlayStoreListing(context) { url ->
+                                    runCatching { uriHandler.openUri(url) }
+                                }
+                            } else {
+                                runCatching { uriHandler.openUri(targetUrl) }
+                            }
+                        },
+                        size = PocketIonButtonSize.REGULAR_48,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn-about-open-update"),
+                    )
+
+                    PocketIonTextActionButton(
+                        text = tr("Later", "暂不更新"),
+                        onClick = { activeSheet = AboutActiveSheet.NONE },
+                        tint = colors.inkSecondary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn-about-dismiss-update"),
+                    )
                 }
             }
         }
 
         // Bottom Sheet: Rate Fallback for Sideload APK builds
         if (activeSheet == AboutActiveSheet.RATE_FALLBACK) {
-            AntigravityMaterialSheetContainer(
+            PocketIonModalSheet(
+                title = tr("Enjoying PocketIon?", "喜欢 PocketIon 吗？"),
+                subtitle = tr(
+                    "Installed outside Google Play. Star PocketIon on GitHub or open the Play listing.",
+                    "当前安装包来自开源渠道（非 Google Play）。欢迎前往 GitHub 点亮 Star，或打开 Google Play 页面。",
+                ),
                 onDismiss = { activeSheet = AboutActiveSheet.NONE },
             ) {
-                Column(
+                PocketIonPrimaryButton(
+                    text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
+                    leadingIcon = Icons.Rounded.Star,
+                    onClick = {
+                        activeSheet = AboutActiveSheet.NONE
+                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
+                    },
+                    size = PocketIonButtonSize.REGULAR_48,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .padding(top = 8.dp, bottom = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    AntigravityBrandIconBadge(
-                        iconResId = R.drawable.ic_brand_badge,
-                        size = 52.dp,
-                        cornerRadius = 13.dp,
-                        surfaceColor = colors.surfaceCard,
-                        borderColor = colors.cardBorder,
-                    )
-                    Text(
-                        text = tr("Enjoying PocketIon?", "喜欢 PocketIon 吗？"),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = colors.inkReading,
-                    )
-                    Text(
-                        text = tr(
-                            "This build was installed outside Google Play. You can support PocketIon with a Star on GitHub or open the Google Play listing.",
-                            "当前安装包来自开源渠道（非 Google Play）。欢迎前往 GitHub 点亮 Star 支持项目，或直接打开 Google Play 商店页面。",
-                        ),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, lineHeight = 19.sp),
-                        color = colors.inkSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Button(
-                        onClick = {
-                            activeSheet = AboutActiveSheet.NONE
-                            runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("btn-about-rate-github"),
-                        shape = RoundedCornerShape(100.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentCobaltCta,
-                            contentColor = Color.White,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            activeSheet = AboutActiveSheet.NONE
-                            openPlayStoreListing(context) { url ->
-                                runCatching { uriHandler.openUri(url) }
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .testTag("btn-about-rate-play"),
-                        shape = RoundedCornerShape(100.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = colors.accentPeriwinkle.copy(alpha = 0.14f),
-                            contentColor = colors.accentPeriwinkle,
-                        ),
-                    ) {
-                        Text(
-                            text = tr("Open Google Play Listing", "打开 Google Play 商店"),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        )
-                    }
-                }
+                        .testTag("btn-about-rate-github"),
+                )
+                PocketIonSecondaryButton(
+                    text = tr("Open Google Play Listing", "打开 Google Play 商店"),
+                    onClick = {
+                        activeSheet = AboutActiveSheet.NONE
+                        openPlayStoreListing(context) { url ->
+                            runCatching { uriHandler.openUri(url) }
+                        }
+                    },
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn-about-rate-play"),
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun AboutActionRow(
-    title: String,
-    testTag: String,
-    onClick: () -> Unit,
-    trailing: @Composable () -> Unit,
-) {
-    val colors = MaterialTheme.antigravityColors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 54.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = colors.inkReading,
-            modifier = Modifier.weight(1f),
-        )
-        trailing()
     }
 }
 
@@ -890,47 +781,36 @@ private fun AboutActionRow(
  * Hybrid "Features & What's New" (`功能介绍`) subpage:
  * offline bundled current release highlights + core capabilities overview + full GitHub Releases link.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutFeaturesScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
     val lang = LocalAppLanguage.current
     val uriHandler = LocalUriHandler.current
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     BackHandler(onBack = onBack)
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
             .testTag("screen-about-features"),
         containerColor = colors.canvasObsidian,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = tr("Features & What's New", "功能介绍"),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
+            PocketIonTopAppBar(
+                title = tr("Features & What's New", "功能介绍"),
                 navigationIcon = {
                     AntigravityBackButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("btn-features-back"),
                     )
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = colors.canvasObsidian,
-                    scrolledContainerColor = colors.surfaceObsidian,
-                    navigationIconContentColor = colors.inkReading,
-                    titleContentColor = colors.inkReading,
-                ),
-                scrollBehavior = scrollBehavior,
+                modifier = Modifier.statusBarsPadding(),
             )
         },
     ) { innerPadding ->
@@ -938,22 +818,22 @@ fun AboutFeaturesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = spacing.s12)
+                .padding(top = spacing.s8, bottom = spacing.s28),
+            verticalArrangement = Arrangement.spacedBy(spacing.s16),
         ) {
             // 1. Current Release Highlights
             PocketIonFeatureCatalog.latestReleases.forEach { release ->
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.surfaceCard,
-                    border = BorderStroke(1.dp, colors.cardBorder),
+                    shape = RoundedCornerShape(radii.card),
+                    color = colors.surfaceElevated,
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(spacing.s16),
+                        verticalArrangement = Arrangement.spacedBy(spacing.s10),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -962,38 +842,29 @@ fun AboutFeaturesScreen(
                         ) {
                             Text(
                                 text = release.localizedTitle(lang),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
+                                style = style.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.inkReading,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = release.date,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 12.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                ),
+                                style = style.typography.mono12,
                                 color = colors.inkMuted,
                             )
                         }
                         release.localizedHighlights(lang).forEach { bullet ->
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 Text(
                                     text = "•",
-                                    color = colors.accentPeriwinkle,
-                                    fontWeight = FontWeight.Bold,
+                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.slotIonBlueText,
                                 )
                                 Text(
                                     text = bullet,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
-                                    ),
+                                    style = style.typography.bodyMedium,
                                     color = colors.inkSecondary,
                                 )
                             }
@@ -1004,106 +875,64 @@ fun AboutFeaturesScreen(
 
             // 2. Core Capabilities Overview
             Text(
-                text = tr("KEY CAPABILITIES", "核心能力"),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.8.sp,
-                ),
-                color = colors.inkMuted,
-                modifier = Modifier.padding(top = 4.dp, start = 2.dp),
+                text = tr("Key capabilities", "核心能力"),
+                style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.inkSecondary,
+                modifier = Modifier.padding(horizontal = spacing.s16),
             )
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surfaceCard,
-                border = BorderStroke(1.dp, colors.cardBorder),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    PocketIonFeatureCatalog.coreCapabilities.forEachIndexed { index, item ->
+            PocketIonSegmentedGroup {
+                val capabilities = PocketIonFeatureCatalog.coreCapabilities
+                capabilities.forEachIndexed { index, item ->
+                    val pos = PocketIonSegmentedPosition.forIndex(index, capabilities.size)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = pocketIonSegmentedShape(pos),
+                        color = colors.surfaceElevated,
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(horizontal = spacing.s16, vertical = spacing.s14),
+                            horizontalArrangement = Arrangement.spacedBy(spacing.s16),
                             verticalAlignment = Alignment.Top,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.accentPeriwinkle.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = featureIconForKey(item.iconKey),
-                                    contentDescription = null,
-                                    tint = colors.accentPeriwinkle,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            PocketIonLeadingIconBox(
+                                icon = featureIconForKey(item.iconKey),
+                                slot = featureSlotForKey(item.iconKey),
+                            )
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalArrangement = Arrangement.spacedBy(spacing.s2),
                             ) {
                                 Text(
                                     text = item.localizedTitle(lang),
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
+                                    style = style.typography.rowTitle.copy(fontWeight = FontWeight.Medium),
                                     color = colors.inkReading,
                                 )
                                 Text(
                                     text = item.localizedDescription(lang),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 19.sp,
-                                    ),
+                                    style = style.typography.rowSubtitle,
                                     color = colors.inkSecondary,
                                 )
                             }
-                        }
-                        if (index < PocketIonFeatureCatalog.coreCapabilities.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 62.dp),
-                                color = colors.subtleDivider,
-                            )
                         }
                     }
                 }
             }
 
             // 3. Full Release Notes Link
-            FilledTonalButton(
+            PocketIonSecondaryButton(
+                text = tr("View Full Release Notes on GitHub", "在 GitHub 查看完整更新日志"),
+                leadingIcon = Icons.Rounded.OpenInNew,
                 onClick = {
                     runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_RELEASES_URL) }
                 },
+                size = PocketIonButtonSize.REGULAR_48,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
                     .testTag("btn-features-github-releases"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = colors.accentPeriwinkle.copy(alpha = 0.13f),
-                    contentColor = colors.accentPeriwinkle,
-                ),
-            ) {
-                Text(
-                    text = tr("View Full Release Notes on GitHub", "在 GitHub 查看完整更新日志"),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+            )
         }
     }
 }
@@ -1115,4 +944,13 @@ private fun featureIconForKey(key: String): ImageVector = when (key) {
     "diff" -> Icons.Rounded.Code
     "automations" -> Icons.Rounded.Schedule
     else -> Icons.Rounded.Star
+}
+
+private fun featureSlotForKey(key: String): PocketIonAccentSlot = when (key) {
+    "pairing" -> PocketIonAccentSlot.EMERALD
+    "chat" -> PocketIonAccentSlot.ION_BLUE
+    "live_activity" -> PocketIonAccentSlot.CORAL
+    "diff" -> PocketIonAccentSlot.CYAN
+    "automations" -> PocketIonAccentSlot.VIOLET
+    else -> PocketIonAccentSlot.AMBER
 }
