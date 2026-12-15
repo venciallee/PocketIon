@@ -1442,7 +1442,7 @@ fun CascadeChatScreen(
                                     )
                                 }
 
-                                if (branchForPopover.isNotBlank()) {
+                                if (!isHeaderOfflineTappable && branchForPopover.isNotBlank()) {
                                     Text(
                                         text = displayHeaderProject,
                                         style = style.typography.secondary.copy(fontSize = 13.sp),
@@ -5795,47 +5795,45 @@ private fun ChatComposerCard(
 
                         Spacer(modifier = Modifier.weight(1f))
 
-                        if (!hasContent) {
-                            Box {
-                                Box(
-                                    modifier = Modifier
-                                        .size(style.metrics.minTouchTarget)
-                                        .clip(CircleShape)
-                                        .combinedClickable(
-                                            role = Role.Button,
-                                            onClickLabel = tr("Dictate message", "语音听写"),
-                                            onClick = {
-                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                onOpenVoice()
-                                            },
-                                            onLongClick = { chatVoiceMenuExpanded = true },
-                                        )
-                                        .testTag("composer-btn-voice"),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Mic,
-                                        contentDescription = tr("Dictate message", "语音听写"),
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.composer),
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(style.metrics.minTouchTarget)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        role = Role.Button,
+                                        onClickLabel = tr("Dictate message", "语音听写"),
+                                        onClick = {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                            onOpenVoice()
+                                        },
+                                        onLongClick = { chatVoiceMenuExpanded = true },
                                     )
-                                }
-                                VoiceLanguageDropdownMenu(
-                                    expanded = chatVoiceMenuExpanded,
-                                    selectedLanguage = voiceController.preferredLanguage,
-                                    onDismiss = { chatVoiceMenuExpanded = false },
-                                    onSelect = { chosen ->
-                                        chatVoiceMenuExpanded = false
-                                        voiceController.selectLanguage(
-                                            language = chosen,
-                                            appLanguage = appLanguage,
-                                            existingDraft = draftText,
-                                            contextTextHint = voiceContextHint,
-                                            onDraftUpdated = onDraftChange,
-                                        )
-                                    },
+                                    .testTag("composer-btn-voice"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = tr("Dictate message", "语音听写"),
+                                    tint = colors.inkSecondary,
+                                    modifier = Modifier.size(style.iconSizes.composer),
                                 )
                             }
+                            VoiceLanguageDropdownMenu(
+                                expanded = chatVoiceMenuExpanded,
+                                selectedLanguage = voiceController.preferredLanguage,
+                                onDismiss = { chatVoiceMenuExpanded = false },
+                                onSelect = { chosen ->
+                                    chatVoiceMenuExpanded = false
+                                    voiceController.selectLanguage(
+                                        language = chosen,
+                                        appLanguage = appLanguage,
+                                        existingDraft = draftText,
+                                        contextTextHint = voiceContextHint,
+                                        onDraftUpdated = onDraftChange,
+                                    )
+                                },
+                            )
                         }
                     }
                 }

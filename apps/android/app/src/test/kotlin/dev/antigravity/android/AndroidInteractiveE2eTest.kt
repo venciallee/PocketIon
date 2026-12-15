@@ -4540,7 +4540,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-text-input").performTextInput("followup")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-btn-send").assertIsDisplayed()
-        coordinator.chatStore.setDraftInputText("")
+        composeRule.onNodeWithTag("composer-text-input").performTextReplacement("")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
 

@@ -3415,7 +3415,7 @@ private fun ErrorDetailDisclosureSection(
                 ) {
                     if (!errorIdLabel.isNullOrBlank()) {
                         Text(
-                            text = errorIdLabel,
+                            text = tr("Error ID: $errorIdLabel", "错误 ID：$errorIdLabel"),
                             style = style.typography.mono.copy(fontSize = 11.5.sp),
                             color = colors.inkMuted,
                         )
