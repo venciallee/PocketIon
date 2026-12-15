@@ -17,48 +17,34 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -69,11 +55,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -81,13 +72,25 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.antigravity.android.core.platform.AndroidHeadlessCookieRenewer
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
-import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
+import dev.antigravity.android.core.ui.components.PocketIonBannerTone
+import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonButtonSize
+import dev.antigravity.android.core.ui.components.PocketIonModalDialog
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
+import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
+import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
+import dev.antigravity.android.core.ui.components.PocketIonTopBarIconButton
+import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
-import dev.antigravity.android.core.ui.theme.antigravityColors
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.SapisidHashGenerator
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Result captured from an authenticated Google Cloud Relay WebView session on Android.
@@ -121,9 +124,15 @@ fun CloudRelaySignInScreen(
     targetRelayUrl: String = SapisidHashGenerator.DEFAULT_ORIGIN,
     onAuthenticated: (CloudRelayCapturedSession) -> Unit,
     onCancel: () -> Unit,
+    hostName: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
+    val metrics = style.metrics
+    val lightBrowserColors = remember { AntigravityDesignTokens.extendedColors(darkTheme = false) }
     val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -328,107 +337,70 @@ fun CloudRelaySignInScreen(
             cancelPendingAutoRetry()
             cancelLoadStallWatchdog()
             stateHolder.cancelPendingTimers(mainHandler)
+            stateHolder.shutdown()
             webViewRef?.stopLoading()
             webViewRef?.destroy()
             webViewRef = null
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.canvasObsidian)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+    val activeStep = when {
+        !transientStatusHint.isNullOrBlank() || stateHolder.hasCompleted -> 3
+        hasCommittedPage -> 2
+        else -> 1
+    }
+    val resolvedHostLabel = hostName?.trim()?.takeIf { it.isNotEmpty() }
+    val stepCaption = if (lang.isChinese) {
+        buildAnnotatedString {
+            append("第 $activeStep/3 步 · 通过 Cloud Relay ")
+            append(if (resolvedHostLabel != null) "重新连接 " else "连接 ")
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkBody)) {
+                append(resolvedHostLabel ?: "电脑主机")
+            }
+        }
+    } else {
+        buildAnnotatedString {
+            append("Step $activeStep of 3 · ")
+            append(if (resolvedHostLabel != null) "Reconnect " else "Connect ")
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.inkBody)) {
+                append(resolvedHostLabel ?: "your computer")
+            }
+            append(" through Cloud Relay")
+        }
+    }
+    val progressDescription = tr("Step $activeStep of 3", "第 $activeStep 步，共 3 步")
+
+    val dismissSignIn = {
+        cancelPendingAutoRetry()
+        cancelLoadStallWatchdog()
+        stateHolder.cancelPendingTimers(mainHandler)
+        onCancel()
+    }
+
+    // Board 017: Tall M3 Modal Sheet shell with trailing borderless MoreVert + Close actions
+    PocketIonModalSheet(
+        title = tr("Sign in with Google", "使用 Google 登录"),
+        onDismiss = dismissSignIn,
+        modifier = modifier,
+        sheetModifier = Modifier
+            .fillMaxHeight(0.95f)
             .testTag("cloud-relay-signin-screen"),
-    ) {
-        // Minimal Browser-Sheet Top Bar: Circular Close · Title + Verified Host · Overflow Menu
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.surfaceCard)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Surface(
-                onClick = {
-                    cancelPendingAutoRetry()
-                    cancelLoadStallWatchdog()
-                    stateHolder.cancelPendingTimers(mainHandler)
-                    onCancel()
-                },
-                shape = CircleShape,
-                color = colors.surfaceElevated,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier
-                    .size(38.dp)
-                    .testTag("btn-relay-signin-cancel"),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("Cancel sign in", "取消登录"),
-                        tint = colors.inkReading,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = tr("Sign in with Google", "登录 Google"),
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = colors.statusDone,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = displayHost,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
+        showCloseButton = true,
+        closeTestTag = "btn-relay-signin-cancel",
+        contentPadding = PaddingValues(
+            start = spacing.s12,
+            end = spacing.s12,
+            bottom = spacing.s16,
+        ),
+        headerTrailingContent = {
             Box {
-                Surface(
+                PocketIonTopBarIconButton(
+                    icon = Icons.Rounded.MoreVert,
+                    contentDescription = tr("More options", "更多选项"),
                     onClick = { overflowMenuExpanded = true },
-                    shape = CircleShape,
-                    color = colors.surfaceElevated,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("btn-relay-signin-menu"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = tr("More options", "更多选项"),
-                            tint = colors.inkReading,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
+                    iconSize = style.iconSizes.composer,
+                    modifier = Modifier.testTag("btn-relay-signin-menu"),
+                )
 
                 DropdownMenu(
                     expanded = overflowMenuExpanded,
@@ -442,7 +414,7 @@ fun CloudRelaySignInScreen(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = null,
                                 tint = colors.inkLabel,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(style.iconSizes.row),
                             )
                         },
                         onClick = {
@@ -457,8 +429,8 @@ fun CloudRelaySignInScreen(
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = colors.accentPeriwinkle,
-                                modifier = Modifier.size(18.dp),
+                                tint = colors.slotIonBlueText,
+                                modifier = Modifier.size(style.iconSizes.row),
                             )
                         },
                         onClick = {
@@ -468,28 +440,28 @@ fun CloudRelaySignInScreen(
                                 .getOrNull()
                                 ?.takeIf { it.isNotBlank() }
                                 ?: targetHost
-                            val captured = stateHolder.attemptManualCapture(
+                            stateHolder.attemptManualCapture(
                                 liveHost = liveHost,
                                 webView = webViewRef,
                                 handler = mainHandler,
+                                onNotReady = {
+                                    transientStatusHint = lang.t(
+                                        "Complete Google Sign-In first.",
+                                        "请先完成 Google 登录。",
+                                    )
+                                },
                             )
-                            if (!captured) {
-                                transientStatusHint = lang.t(
-                                    "Complete Google Sign-In first.",
-                                    "请先完成 Google 登录。",
-                                )
-                            }
                         },
                         modifier = Modifier.testTag("btn-relay-use-session"),
                     )
                     DropdownMenuItem(
-                        text = { Text(tr("Reset Cookies", "重置 Cookie"), color = colors.statusError) },
+                        text = { Text(tr("Reset Cookies", "重置 Cookie"), color = colors.destructiveForeground) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = null,
-                                tint = colors.statusError,
-                                modifier = Modifier.size(18.dp),
+                                tint = colors.destructiveForeground,
+                                modifier = Modifier.size(style.iconSizes.row),
                             )
                         },
                         onClick = {
@@ -514,221 +486,264 @@ fun CloudRelaySignInScreen(
                     )
                 }
             }
-        }
-
-        if (isLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth(),
-                color = colors.accentPeriwinkle,
-                trackColor = colors.surfaceElevated,
-            )
-        } else {
-            HorizontalDivider(color = colors.subtleDivider)
-        }
-
-        // Navigation error banner with Retry CTA
-        if (!loadErrorText.isNullOrBlank()) {
-            AntigravitySurfaceCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                containerColor = colors.surfaceAmberTint,
-                borderColor = colors.statusWaiting.copy(alpha = 0.4f),
-                contentPadding = PaddingValues(10.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Warning,
-                        contentDescription = null,
-                        tint = colors.statusWaiting,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = loadErrorText.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.inkReading,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = {
-                            triggerReload(resetAutoRetryBudget = true)
-                        },
-                    ) {
-                        Text(tr("Retry", "重试"), color = colors.statusWaiting)
-                    }
-                }
+        },
+    ) {
+        // Board 017: Dynamic 3-step segmented progress bar (1 -> 2 -> 3)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = progressDescription },
+            horizontalArrangement = Arrangement.spacedBy(metrics.progressSegmentGap),
+        ) {
+            for (stepIndex in 1..3) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(metrics.progressSegmentHeight)
+                        .clip(RoundedCornerShape(radii.full))
+                        .background(
+                            if (stepIndex <= activeStep) colors.slotIonBlue else colors.ringTrack,
+                        ),
+                )
             }
         }
 
-        // Embedded Android WebView
-        Box(
+        // Board 017: Dynamic step caption
+        Text(
+            text = stepCaption,
+            style = style.typography.secondary,
+            color = colors.inkSecondary,
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        webViewRef = this
-                        val cookieManager = CookieManager.getInstance()
-                        cookieManager.setAcceptCookie(true)
-                        cookieManager.setAcceptThirdPartyCookies(this, true)
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s4),
+        )
 
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            // Strip `; wv)` token so Google Accounts never blocks embedded login
-                            // with `403 disallowed_useragent`.
-                            userAgentString = sanitizeGoogleOAuthUserAgent(userAgentString)
-                            dev.antigravity.shared.protocol.PlatformRelayUserAgentRegistry.overrideUserAgent =
-                                userAgentString
-                        }
-
-                        addJavascriptInterface(
-                            object {
-                                @JavascriptInterface
-                                fun postSignal(kind: String?, apiKey: String?, authUser: String?) {
-                                    mainHandler.post {
-                                        val activeUrl = url?.takeIf { it.isNotBlank() } ?: currentUrl
-                                        stateHolder.updateLatestUrl(activeUrl)
-                                        stateHolder.onJsSignal(
-                                            kind = kind.orEmpty(),
-                                            apiKey = apiKey.orEmpty(),
-                                            authUser = authUser.orEmpty(),
-                                            liveHost = runCatching { Uri.parse(activeUrl).host }
-                                                .getOrNull()
-                                                ?.takeIf { it.isNotBlank() }
-                                                ?: targetHost,
-                                            webView = this@apply,
-                                            handler = mainHandler,
-                                        )
-                                    }
-                                }
-                            },
-                            ANDROID_JS_BRIDGE_NAME,
-                        )
-
-                        webChromeClient = WebChromeClient()
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                super.onPageStarted(view, url, favicon)
-                                cancelPendingAutoRetry()
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    stateHolder.updateLatestUrl(url)
-                                }
-                                isLoading = true
-                                loadErrorMeta = null
-                                val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
-                                    .getOrNull()
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?: targetHost
-                                Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageStarted host=$liveHost")
-                                scheduleLoadStallWatchdog(liveHost)
-                                if (isRelayHostUrl(url)) {
-                                    view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
-                                    stateHolder.scheduleLoadingSafetyCapture(
-                                        liveHost = liveHost,
-                                        webView = view,
-                                        handler = mainHandler,
-                                    )
-                                } else {
-                                    stateHolder.cancelPendingTimers(mainHandler)
-                                }
-                            }
-
-                            override fun onPageCommitVisible(view: WebView?, url: String?) {
-                                super.onPageCommitVisible(view, url)
-                                cancelLoadStallWatchdog()
-                                runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
-                                if (loadErrorMeta == null) {
-                                    hasCommittedPage = true
-                                    cancelPendingAutoRetry()
-                                }
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                cancelPendingAutoRetry()
-                                cancelLoadStallWatchdog()
-                                runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
-                                if (loadErrorMeta == null) {
-                                    hasCommittedPage = true
-                                    autoRetryGate.resetAfterManualActionOrSuccess()
-                                }
-                                if (!url.isNullOrBlank()) {
-                                    currentUrl = url
-                                    stateHolder.updateLatestUrl(url)
-                                }
-                                isLoading = false
-                                val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
-                                    .getOrNull()
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?: targetHost
-                                Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageFinished host=$liveHost")
-                                if (isRelayHostUrl(url) && loadErrorMeta == null) {
-                                    view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
-                                    stateHolder.onRelayPageFinished(
-                                        liveHost = liveHost,
-                                        webView = view,
-                                        handler = mainHandler,
-                                    )
-                                }
-                            }
-
-                            override fun onReceivedError(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                error: WebResourceError?,
-                            ) {
-                                super.onReceivedError(view, request, error)
-                                if (request?.isForMainFrame == true) {
-                                    cancelLoadStallWatchdog()
-                                    stateHolder.cancelPendingTimers(mainHandler)
-                                    isLoading = false
-                                    transientStatusHint = null
-                                    loadErrorMeta = WebViewLoadErrorMeta(
-                                        errorCode = error?.errorCode,
-                                        rawDescription = error?.description?.toString(),
-                                    )
-                                    Log.w(
-                                        CLOUD_RELAY_SIGNIN_LOG_TAG,
-                                        "WebView onReceivedError code=${error?.errorCode} desc=${error?.description}",
-                                    )
-                                }
-                            }
-                        }
-
-                        scheduleLoadStallWatchdog(targetHost)
-                        loadUrl(normalizedUrl)
-                    }
+        // Navigation error banner with Retry CTA
+        if (!loadErrorText.isNullOrBlank()) {
+            PocketIonStatusBanner(
+                title = loadErrorText.orEmpty(),
+                tone = PocketIonBannerTone.WARNING,
+                actionText = tr("Retry", "重试"),
+                onActionClick = {
+                    triggerReload(resetAutoRetryBudget = true)
                 },
             )
         }
 
+        // Board 017: Rounded r16 WebView Card with integrated 36dp verified host bar
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(radii.lg16))
+                .background(lightBrowserColors.surfaceCard),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(metrics.toolbarPillHeight)
+                    .background(lightBrowserColors.surfaceBubble),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = spacing.s12),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = lightBrowserColors.slotEmerald,
+                        modifier = Modifier.size(style.iconSizes.inline - 1.dp),
+                    )
+                    Text(
+                        text = displayHost,
+                        style = style.typography.mono12,
+                        color = lightBrowserColors.inkBody,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(spacing.s2),
+                        color = colors.slotIonBlue,
+                        trackColor = lightBrowserColors.ringTrack,
+                    )
+                }
+            }
+
+            // Embedded Android WebView
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            webViewRef = this
+                            val cookieManager = CookieManager.getInstance()
+                            cookieManager.setAcceptCookie(true)
+                            cookieManager.setAcceptThirdPartyCookies(this, true)
+
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                // Strip `; wv)` token so Google Accounts never blocks embedded login
+                                // with `403 disallowed_useragent`.
+                                userAgentString = sanitizeGoogleOAuthUserAgent(userAgentString)
+                                dev.antigravity.shared.protocol.PlatformRelayUserAgentRegistry.overrideUserAgent =
+                                    userAgentString
+                            }
+
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun postSignal(kind: String?, apiKey: String?, authUser: String?) {
+                                        mainHandler.post {
+                                            val activeUrl = url?.takeIf { it.isNotBlank() } ?: currentUrl
+                                            stateHolder.updateLatestUrl(activeUrl)
+                                            stateHolder.onJsSignal(
+                                                kind = kind.orEmpty(),
+                                                apiKey = apiKey.orEmpty(),
+                                                authUser = authUser.orEmpty(),
+                                                liveHost = runCatching { Uri.parse(activeUrl).host }
+                                                    .getOrNull()
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?: targetHost,
+                                                webView = this@apply,
+                                                handler = mainHandler,
+                                            )
+                                        }
+                                    }
+                                },
+                                ANDROID_JS_BRIDGE_NAME,
+                            )
+
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    cancelPendingAutoRetry()
+                                    if (!url.isNullOrBlank()) {
+                                        currentUrl = url
+                                        stateHolder.updateLatestUrl(url)
+                                    }
+                                    isLoading = true
+                                    loadErrorMeta = null
+                                    val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
+                                        .getOrNull()
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: targetHost
+                                    Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageStarted host=$liveHost")
+                                    scheduleLoadStallWatchdog(liveHost)
+                                    if (isRelayHostUrl(url)) {
+                                        view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
+                                        stateHolder.scheduleLoadingSafetyCapture(
+                                            liveHost = liveHost,
+                                            webView = view,
+                                            handler = mainHandler,
+                                        )
+                                    } else {
+                                        stateHolder.cancelPendingTimers(mainHandler)
+                                    }
+                                }
+
+                                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                    super.onPageCommitVisible(view, url)
+                                    cancelLoadStallWatchdog()
+                                    runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
+                                    if (loadErrorMeta == null) {
+                                        hasCommittedPage = true
+                                        cancelPendingAutoRetry()
+                                    }
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    cancelPendingAutoRetry()
+                                    cancelLoadStallWatchdog()
+                                    runCatching { view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT }
+                                    if (loadErrorMeta == null) {
+                                        hasCommittedPage = true
+                                        autoRetryGate.resetAfterManualActionOrSuccess()
+                                    }
+                                    if (!url.isNullOrBlank()) {
+                                        currentUrl = url
+                                        stateHolder.updateLatestUrl(url)
+                                    }
+                                    isLoading = false
+                                    val liveHost = runCatching { Uri.parse(url.orEmpty()).host }
+                                        .getOrNull()
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: targetHost
+                                    Log.i(CLOUD_RELAY_SIGNIN_LOG_TAG, "WebView onPageFinished host=$liveHost")
+                                    if (isRelayHostUrl(url) && loadErrorMeta == null) {
+                                        view?.evaluateJavascript(ANDROID_API_KEY_CAPTURE_JS, null)
+                                        stateHolder.onRelayPageFinished(
+                                            liveHost = liveHost,
+                                            webView = view,
+                                            handler = mainHandler,
+                                        )
+                                    }
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?,
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        cancelLoadStallWatchdog()
+                                        stateHolder.cancelPendingTimers(mainHandler)
+                                        isLoading = false
+                                        transientStatusHint = null
+                                        loadErrorMeta = WebViewLoadErrorMeta(
+                                            errorCode = error?.errorCode,
+                                            rawDescription = error?.description?.toString(),
+                                        )
+                                        Log.w(
+                                            CLOUD_RELAY_SIGNIN_LOG_TAG,
+                                            "WebView onReceivedError code=${error?.errorCode} desc=${error?.description}",
+                                        )
+                                    }
+                                }
+                            }
+
+                            scheduleLoadStallWatchdog(targetHost)
+                            loadUrl(normalizedUrl)
+                        }
+                    },
+                )
+            }
+        }
+
         // Transient status strip only when actively loading/capturing without an active load failure
         if (shouldShowCloudRelayTransientStatus(isLoading, loadErrorText, transientStatusHint)) {
-            HorizontalDivider(color = colors.subtleDivider)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceCard)
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                    .clip(RoundedCornerShape(radii.md12))
+                    .background(colors.surfaceElevated)
+                    .padding(horizontal = spacing.s12, vertical = spacing.s8),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s8),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    strokeWidth = 1.8.dp,
-                    color = colors.accentPeriwinkle,
+                PocketIonBrandRingSpinner(
+                    size = metrics.progressRingInlineSize,
+                    strokeWidth = metrics.progressRingStrokeWidth,
                 )
                 Text(
                     text = transientStatusHint.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = style.typography.secondary,
                     color = colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -750,125 +765,77 @@ fun RemoteControlLinkDialog(
     onSubmitLink: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.antigravityColors
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     val context = LocalContext.current
     var linkText by rememberSaveable { mutableStateOf(initialValue) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f))
-            .clickable(onClick = onDismiss)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = false, onClick = {})
-                .testTag("dialog-remote-control-link"),
-            shape = RoundedCornerShape(24.dp),
-            color = colors.surfaceCard,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            tonalElevation = 6.dp,
-        ) {
-            Column(
+    PocketIonModalDialog(
+        title = tr("Pair via Remote Control Link", "通过远程控制链接配对"),
+        onDismiss = onDismiss,
+        dialogTestTag = "dialog-remote-control-link",
+        icon = Icons.Rounded.QrCodeScanner,
+        iconSlot = PocketIonAccentSlot.ION_BLUE,
+        actions = {
+            PocketIonTextActionButton(
+                text = tr("Cancel", "取消"),
+                onClick = onDismiss,
+                tint = colors.inkSecondary,
+            )
+            PocketIonPrimaryButton(
+                text = tr("Continue", "继续"),
+                onClick = { onSubmitLink(linkText.trim()) },
+                enabled = linkText.trim().isNotEmpty(),
+                size = PocketIonButtonSize.SMALL_40,
+                modifier = Modifier.testTag("btn-submit-remote-link"),
+            )
+        },
+        body = {
+            Text(
+                text = tr(
+                    "Paste the link from Antigravity Desktop → Remote Control (or scan its QR code with your Android Camera app to open PocketIon directly).",
+                    "粘贴来自 Antigravity Desktop → 远程控制 的链接（或使用系统相机扫描二维码直接打开 PocketIon）。",
+                ),
+                style = style.typography.bodyMedium,
+                color = colors.inkSecondary,
+            )
+
+            OutlinedTextField(
+                value = linkText,
+                onValueChange = { linkText = it },
+                label = { Text(tr("Remote Control URL or Pairing URI", "远程控制 URL 或配对链接")) },
+                placeholder = { Text("https://antigravity.google.com/r/...") },
+                singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = null,
-                        tint = colors.accentPeriwinkle,
-                    )
-                    Text(
-                        text = tr("Pair via Remote Control Link", "通过远程控制链接配对"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.inkReading,
-                    )
-                }
+                    .testTag("input-remote-control-link"),
+                textStyle = style.typography.mono.copy(color = colors.inkReading),
+                shape = RoundedCornerShape(style.radii.md12),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceInput,
+                    unfocusedContainerColor = colors.surfaceInput,
+                    focusedBorderColor = colors.slotIonBlue,
+                    unfocusedBorderColor = colors.cardBorder,
+                    focusedTextColor = colors.inkReading,
+                    unfocusedTextColor = colors.inkReading,
+                ),
+            )
 
-                Text(
-                    text = tr(
-                        "Paste the link from Antigravity Desktop → Remote Control (or scan its QR code with your Android Camera app to open PocketIon directly).",
-                        "粘贴来自 Antigravity Desktop → 远程控制 的链接（或使用系统相机扫描二维码直接打开 PocketIon）。",
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.inkSecondary,
-                )
-
-                OutlinedTextField(
-                    value = linkText,
-                    onValueChange = { linkText = it },
-                    label = { Text(tr("Remote Control URL or Pairing URI", "远程控制 URL 或配对链接")) },
-                    placeholder = { Text("https://antigravity.google.com/r/...") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input-remote-control-link"),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.inkReading,
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.surfaceInput,
-                        unfocusedContainerColor = colors.surfaceInput,
-                        focusedBorderColor = colors.accentPeriwinkle,
-                        unfocusedBorderColor = colors.cardBorder,
-                    ),
-                )
-
-                TextButton(
-                    onClick = {
-                        val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        val pasted = mgr?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-                        if (pasted.isNotEmpty()) {
-                            linkText = pasted
-                        }
-                    },
-                    modifier = Modifier.testTag("btn-paste-remote-link"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentPaste,
-                        contentDescription = null,
-                        tint = colors.accentPeriwinkle,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(tr("Paste from Clipboard", "从剪贴板粘贴"), color = colors.accentPeriwinkle)
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(tr("Cancel", "取消"), color = colors.inkSecondary)
+            PocketIonTextActionButton(
+                text = tr("Paste from Clipboard", "从剪贴板粘贴"),
+                onClick = {
+                    val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    val pasted = mgr?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) {
+                        linkText = pasted
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = { onSubmitLink(linkText.trim()) },
-                        enabled = linkText.trim().isNotEmpty(),
-                        modifier = Modifier.testTag("btn-submit-remote-link"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accentPeriwinkle,
-                            contentColor = colors.inkOnPrimaryCta,
-                        ),
-                    ) {
-                        Text(tr("Continue", "继续"))
-                    }
-                }
-            }
-        }
-    }
+                },
+                leadingIcon = Icons.Rounded.ContentPaste,
+                tint = colors.slotIonBlueText,
+                modifier = Modifier.testTag("btn-paste-remote-link"),
+            )
+        },
+    )
 }
 
 internal fun formatCloudRelayWebViewError(
@@ -1109,6 +1076,36 @@ private class CloudRelayWebCaptureState(
     private var pendingInspectTimeoutRunnable: Runnable? = null
     private var pendingKeyInspectRetryRunnable: Runnable? = null
     private var keyInspectRetriesRemaining: Int = 0
+    private val cookieIoExecutor = Executors.newSingleThreadExecutor()
+    private val isShutdown = AtomicBoolean(false)
+
+    fun shutdown() {
+        if (isShutdown.compareAndSet(false, true)) {
+            cookieIoExecutor.shutdownNow()
+        }
+    }
+
+    private fun extractSessionCookieAsync(
+        liveHost: String,
+        handler: Handler,
+        onResult: (String?) -> Unit,
+    ) {
+        if (isShutdown.get() || didComplete) return
+        runCatching {
+            cookieIoExecutor.execute {
+                if (isShutdown.get()) return@execute
+                val cookieHeader = CloudRelayCookieBridge.extractSessionCookieHeaderForHost(liveHost)
+                    ?: CloudRelayCookieBridge.extractSessionCookieHeaderForHost(targetHost)
+                if (!isShutdown.get()) {
+                    handler.post {
+                        if (!isShutdown.get() && !didComplete) {
+                            onResult(cookieHeader)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fun updateLatestUrl(url: String?) {
         val clean = url?.trim()?.takeIf { it.isNotEmpty() } ?: return
@@ -1300,75 +1297,87 @@ private class CloudRelayWebCaptureState(
             )
             return
         }
-        val hasCookies = CloudRelayCookieBridge.extractSessionCookieHeaderForHost(liveHost) != null ||
-            CloudRelayCookieBridge.extractSessionCookieHeaderForHost(targetHost) != null
-        if (hasCookies) {
-            onStatus(
-                appLanguage.t(
-                    "Google session detected — capturing Cloud Relay API key...",
-                    "已检测到 Google 登录态 — 正在获取配对密钥…",
-                ),
-            )
-        }
-        if (verifiedApiKey != null) {
-            scheduleCaptureTimer(
-                mode = TimerMode.API_KEY_VERIFY_GRACE,
-                delayMs = API_KEY_VERIFY_GRACE_DELAY_MS,
-                liveHost = liveHost,
-                webView = webView,
-                handler = handler,
-                reason = "pageFinishedKeyGrace",
-            )
-            return
-        }
-        if (hasCookies && candidateApiKey != null) {
-            if (pendingTimerMode != TimerMode.DOM_KEY_VERIFY_GRACE && pendingTimerMode != TimerMode.API_KEY_VERIFY_GRACE) {
-                scheduleCaptureTimer(
-                    mode = TimerMode.DOM_KEY_VERIFY_GRACE,
-                    delayMs = DOM_KEY_VERIFY_GRACE_DELAY_MS,
+        extractSessionCookieAsync(liveHost = liveHost, handler = handler) { cookieHeader ->
+            if (didComplete) return@extractSessionCookieAsync
+            if (didObserveApiServiceSuccess) {
+                tryAutoCaptureIfSignedIn(
                     liveHost = liveHost,
                     webView = webView,
                     handler = handler,
-                    reason = "domKeyVerifyGrace",
+                    allowImmediateWithoutKey = true,
+                    reason = "pageFinishedVerified",
+                )
+                return@extractSessionCookieAsync
+            }
+            val hasCookies = !cookieHeader.isNullOrBlank()
+            if (hasCookies) {
+                onStatus(
+                    appLanguage.t(
+                        "Google session detected — capturing Cloud Relay API key...",
+                        "已检测到 Google 登录态 — 正在获取配对密钥…",
+                    ),
                 )
             }
-            scheduleBoundedKeyInspectRetriesIfNeeded(webView = webView, handler = handler)
-            return
-        }
-        if (hasCookies && webView != null) {
-            runCatching {
-                webView.evaluateJavascript(ANDROID_API_KEY_INSPECT_JS) { rawResult ->
-                    handler.post {
-                        if (didComplete || didObserveApiServiceSuccess || verifiedApiKey != null) return@post
-                        val inspectedKey = parseEvaluateJsStringResult(rawResult)
-                        if (inspectedKey != null) {
-                            candidateApiKey = inspectedKey
-                            if (pendingTimerMode != TimerMode.DOM_KEY_VERIFY_GRACE && pendingTimerMode != TimerMode.API_KEY_VERIFY_GRACE) {
-                                scheduleCaptureTimer(
-                                    mode = TimerMode.DOM_KEY_VERIFY_GRACE,
-                                    delayMs = DOM_KEY_VERIFY_GRACE_DELAY_MS,
-                                    liveHost = liveHost,
-                                    webView = webView,
-                                    handler = handler,
-                                    reason = "domKeyVerifyGrace",
-                                )
+            if (verifiedApiKey != null) {
+                scheduleCaptureTimer(
+                    mode = TimerMode.API_KEY_VERIFY_GRACE,
+                    delayMs = API_KEY_VERIFY_GRACE_DELAY_MS,
+                    liveHost = liveHost,
+                    webView = webView,
+                    handler = handler,
+                    reason = "pageFinishedKeyGrace",
+                )
+                return@extractSessionCookieAsync
+            }
+            if (hasCookies && candidateApiKey != null) {
+                if (pendingTimerMode != TimerMode.DOM_KEY_VERIFY_GRACE && pendingTimerMode != TimerMode.API_KEY_VERIFY_GRACE) {
+                    scheduleCaptureTimer(
+                        mode = TimerMode.DOM_KEY_VERIFY_GRACE,
+                        delayMs = DOM_KEY_VERIFY_GRACE_DELAY_MS,
+                        liveHost = liveHost,
+                        webView = webView,
+                        handler = handler,
+                        reason = "domKeyVerifyGrace",
+                    )
+                }
+                scheduleBoundedKeyInspectRetriesIfNeeded(webView = webView, handler = handler)
+                return@extractSessionCookieAsync
+            }
+            if (hasCookies && webView != null) {
+                runCatching {
+                    webView.evaluateJavascript(ANDROID_API_KEY_INSPECT_JS) { rawResult ->
+                        handler.post {
+                            if (didComplete || didObserveApiServiceSuccess || verifiedApiKey != null) return@post
+                            val inspectedKey = parseEvaluateJsStringResult(rawResult)
+                            if (inspectedKey != null) {
+                                candidateApiKey = inspectedKey
+                                if (pendingTimerMode != TimerMode.DOM_KEY_VERIFY_GRACE && pendingTimerMode != TimerMode.API_KEY_VERIFY_GRACE) {
+                                    scheduleCaptureTimer(
+                                        mode = TimerMode.DOM_KEY_VERIFY_GRACE,
+                                        delayMs = DOM_KEY_VERIFY_GRACE_DELAY_MS,
+                                        liveHost = liveHost,
+                                        webView = webView,
+                                        handler = handler,
+                                        reason = "domKeyVerifyGrace",
+                                    )
+                                }
+                                scheduleBoundedKeyInspectRetriesIfNeeded(webView = webView, handler = handler)
                             }
-                            scheduleBoundedKeyInspectRetriesIfNeeded(webView = webView, handler = handler)
                         }
                     }
                 }
             }
-        }
-        if (pendingTimerMode != TimerMode.POST_LOAD_GRACE && pendingTimerMode != TimerMode.DOM_KEY_VERIFY_GRACE) {
-            scheduleCaptureTimer(
-                mode = TimerMode.POST_LOAD_GRACE,
-                delayMs = POST_LOAD_FALLBACK_CAPTURE_DELAY_MS,
-                liveHost = liveHost,
-                webView = webView,
-                handler = handler,
-                reason = "postLoadGrace",
-            )
-            scheduleBoundedKeyInspectRetriesIfNeeded(webView = webView, handler = handler)
+            if (pendingTimerMode != TimerMode.POST_LOAD_GRACE && pendingTimerMode != TimerMode.DOM_KEY_VERIFY_GRACE) {
+                scheduleCaptureTimer(
+                    mode = TimerMode.POST_LOAD_GRACE,
+                    delayMs = POST_LOAD_FALLBACK_CAPTURE_DELAY_MS,
+                    liveHost = liveHost,
+                    webView = webView,
+                    handler = handler,
+                    reason = "postLoadGrace",
+                )
+                scheduleBoundedKeyInspectRetriesIfNeeded(webView = webView, handler = handler)
+            }
         }
     }
 
@@ -1405,45 +1414,53 @@ private class CloudRelayWebCaptureState(
         reason: String = "auto",
     ) {
         if (didComplete) return
-        val cookieHeader = CloudRelayCookieBridge.extractSessionCookieHeaderForHost(liveHost)
-            ?: CloudRelayCookieBridge.extractSessionCookieHeaderForHost(targetHost)
-            ?: return
+        extractSessionCookieAsync(liveHost = liveHost, handler = handler) { cookieHeader ->
+            if (didComplete || cookieHeader.isNullOrBlank()) return@extractSessionCookieAsync
 
-        val verified = verifiedApiKey
-        if (verified != null && (didObserveApiServiceSuccess || allowImmediateWithoutKey)) {
-            completeCapture(cookieHeader, verified, "verified", reason, handler)
-        } else if (allowImmediateWithoutKey) {
-            completeCaptureWithDomInspection(cookieHeader, webView, reason, handler)
-        } else {
-            onStatus(
-                appLanguage.t(
-                    "Google session detected — capturing Cloud Relay API key...",
-                    "已检测到 Google 登录态 — 正在获取配对密钥…",
-                ),
-            )
-            scheduleCaptureTimer(
-                mode = TimerMode.POST_LOAD_GRACE,
-                delayMs = POST_LOAD_FALLBACK_CAPTURE_DELAY_MS,
-                liveHost = liveHost,
-                webView = webView,
-                handler = handler,
-                reason = "fallbackAfterCookie",
-            )
+            val verified = verifiedApiKey
+            if (verified != null && (didObserveApiServiceSuccess || allowImmediateWithoutKey)) {
+                completeCapture(cookieHeader, verified, "verified", reason, handler)
+            } else if (allowImmediateWithoutKey) {
+                completeCaptureWithDomInspection(cookieHeader, webView, reason, handler)
+            } else {
+                onStatus(
+                    appLanguage.t(
+                        "Google session detected — capturing Cloud Relay API key...",
+                        "已检测到 Google 登录态 — 正在获取配对密钥…",
+                    ),
+                )
+                scheduleCaptureTimer(
+                    mode = TimerMode.POST_LOAD_GRACE,
+                    delayMs = POST_LOAD_FALLBACK_CAPTURE_DELAY_MS,
+                    liveHost = liveHost,
+                    webView = webView,
+                    handler = handler,
+                    reason = "fallbackAfterCookie",
+                )
+            }
         }
     }
 
-    fun attemptManualCapture(liveHost: String, webView: WebView?, handler: Handler): Boolean {
-        if (didComplete) return true
-        val cookieHeader = CloudRelayCookieBridge.extractSessionCookieHeaderForHost(liveHost)
-            ?: CloudRelayCookieBridge.extractSessionCookieHeaderForHost(targetHost)
-            ?: return false
-        val verified = verifiedApiKey
-        if (verified != null) {
-            completeCapture(cookieHeader, verified, "verified", "manual", handler)
-        } else {
-            completeCaptureWithDomInspection(cookieHeader, webView, "manual", handler)
+    fun attemptManualCapture(
+        liveHost: String,
+        webView: WebView?,
+        handler: Handler,
+        onNotReady: () -> Unit = {},
+    ) {
+        if (didComplete) return
+        extractSessionCookieAsync(liveHost = liveHost, handler = handler) { cookieHeader ->
+            if (didComplete) return@extractSessionCookieAsync
+            if (cookieHeader.isNullOrBlank()) {
+                onNotReady()
+                return@extractSessionCookieAsync
+            }
+            val verified = verifiedApiKey
+            if (verified != null) {
+                completeCapture(cookieHeader, verified, "verified", "manual", handler)
+            } else {
+                completeCaptureWithDomInspection(cookieHeader, webView, "manual", handler)
+            }
         }
-        return true
     }
 
     private fun completeCaptureWithDomInspection(
