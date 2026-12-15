@@ -1,8 +1,5 @@
 import SwiftUI
 import AntigravityData
-#if canImport(LocalAuthentication)
-import LocalAuthentication
-#endif
 
 /// Zero-`GeometryReader` proportional horizontal bar layout for the token-budget bar (Board `128`).
 /// Keeps multi-segment progress widths exact without triggering layout passes inside ScrollViews/Sheets.
@@ -58,6 +55,7 @@ public struct CustomizationsSettingsView: View {
     @State private var searchQuery: String = ""
     @State private var debouncedSearchQuery: String = ""
     @State private var searchDebounceTask: Task<Void, Never>? = nil
+    @State private var pendingEnablePlugin: PluginCatalogItem? = nil
 
     public init(
         store: AntigravitySessionStore,
@@ -220,6 +218,36 @@ public struct CustomizationsSettingsView: View {
             searchDebounceTask?.cancel()
             searchDebounceTask = nil
         }
+        .pocketIonConfirmDialog(
+            isPresented: Binding(
+                get: { pendingEnablePlugin != nil },
+                set: { presented in
+                    if !presented {
+                        pendingEnablePlugin = nil
+                    }
+                }
+            ),
+            title: lang.t(
+                "Enable \(pendingEnablePlugin?.name ?? "Plugin")?",
+                "启用 \(pendingEnablePlugin?.name ?? "插件")？"
+            ),
+            message: lang.t(
+                "Enabling this plugin grants the agent new tools and capabilities on the connected host.",
+                "启用此插件将为已连接主机上的代理授予新工具与能力。"
+            ),
+            confirmTitle: lang.t("Enable Plugin", "启用插件"),
+            confirmRole: .prominent,
+            cancelTitle: lang.t("Cancel", "取消"),
+            onConfirm: {
+                if let plugin = pendingEnablePlugin {
+                    store.togglePlugin(plugin.id, isEnabled: true)
+                }
+                pendingEnablePlugin = nil
+            },
+            onCancel: {
+                pendingEnablePlugin = nil
+            }
+        )
     }
 
     // MARK: - Top Navigation & Title (Board 128)
@@ -760,7 +788,7 @@ public struct CustomizationsSettingsView: View {
                     isOn: Binding(
                         get: { plugin.isEnabled },
                         set: { enabled in
-                            handlePluginToggle(pluginId: plugin.id, enable: enabled)
+                            handlePluginToggle(plugin: plugin, enable: enabled)
                         }
                     )
                 )
@@ -779,33 +807,12 @@ public struct CustomizationsSettingsView: View {
         .accessibilityIdentifier("plugin-row-\(plugin.id)")
     }
 
-    private func handlePluginToggle(pluginId: String, enable: Bool) {
+    private func handlePluginToggle(plugin: PluginCatalogItem, enable: Bool) {
         if !enable || store.isVerificationMode {
-            store.togglePlugin(pluginId, isEnabled: enable)
+            store.togglePlugin(plugin.id, isEnabled: enable)
             return
         }
-        #if canImport(LocalAuthentication)
-        let context = LAContext()
-        var authError: NSError?
-        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) {
-            let reason = lang.t(
-                "Authenticate to enable this plugin and grant the agent new tools.",
-                "验证身份以启用此插件并为代理授予新工具权限。"
-            )
-            Task { @MainActor in
-                do {
-                    let ok = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-                    if ok {
-                        store.togglePlugin(pluginId, isEnabled: true)
-                    }
-                } catch {
-                    // User cancelled biometric confirmation; keep plugin disabled.
-                }
-            }
-            return
-        }
-        #endif
-        store.togglePlugin(pluginId, isEnabled: true)
+        pendingEnablePlugin = plugin
     }
 
     private func pluginComponentSummary(_ plugin: PluginCatalogItem) -> String {
@@ -867,8 +874,8 @@ public struct CustomizationsSettingsView: View {
         Text(
             catalog.supportsPluginToggle
                 ? lang.t(
-                    "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for Face ID / fingerprint first.",
-                    "关闭插件立即生效；开启插件会为代理授予新工具，因此会先请求面容 ID / 触控 ID 验证。"
+                    "Turning a plugin off is instant. Turning one on gives the agent new tools, so it asks for confirmation first.",
+                    "关闭插件立即生效；开启插件会为代理授予新工具，因此会先请求确认。"
                 )
                 : lang.t(
                     "Read-only view of plugins installed on Antigravity Desktop. Switching plugins, installing from Marketplace, editing rules or SKILL.md, and entering API keys stay in Antigravity Desktop → Plugins.",
