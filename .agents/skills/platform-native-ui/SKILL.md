@@ -9,21 +9,23 @@ Use this skill whenever building or refactoring screens, drawers, sheets, dialog
 
 ## 1. Core Principles
 
-1. **System-Native First, Never Flat Custom Fakes**:
+1. **Make Things Simple and Safe (`AGENTS.md` Rule 0)**:
+   - Every product, feature, and interaction design must embody **Simple = Concise (简洁), Easy to Use (易用), Fluid (流畅), Clear (清晰), Easy to Understand (易懂)** alongside **Safe by default** — favor focused flows, clear hierarchy, plain copy, sensible defaults, and responsive, jank-free interactions over visual clutter or unnecessary controls.
+2. **System-Native First, Never Flat Custom Fakes**:
    - Adopt each OS generation's native material, geometry, gesture physics, and sheet container instead of painting flat opaque rectangles with fixed `easeOut` timers.
    - Respect accessibility invariants everywhere: Reduce Motion / Animator Duration Scale, Reduce Transparency / Contrast, Dynamic Type / Font Scale, and RTL layout direction.
-2. **Physics Over Fixed Timers**:
+3. **Physics Over Fixed Timers**:
    - Use interruptible springs for spatial motion (drawers, sheets, push/pop, press feedback, disclosures, selection pills) and fast non-overshooting effect curves only for opacity/color changes.
    - Never mix conditional mounting (`if mounted` + `.transition(...)`) with manual `.offset(...)` on the same layer, never hardcode `Task.sleep` unmount timers that clip a settling spring, and pass gesture release velocity into settle springs.
-3. **Reuse Existing Primitives & Extension Safety**:
+4. **Reuse Existing Primitives & Extension Safety**:
    - Read `apps/ios/SharedUI/DesignSystem/` and `apps/android/core-ui/` directly before creating UI primitives; business screens must consume semantic surface, sheet, and motion tokens instead of scattering `#available(...)`, `Build.VERSION.SDK_INT`, or raw spring/tween literals. For brand icons and marks, reuse the SSOT primitives in `apps/ios/SharedUI/Brand/` and `apps/android/core-ui/` instead of ad-hoc assets (follow `.agents/skills/brand-identity/SKILL.md`).
    - Because `apps/ios/SharedUI/DesignSystem/` is also compiled into `PocketIonLiveActivity` and `PocketIonShare`, never call `UIApplication.shared` inside `SharedUI/DesignSystem/`. Keep `apps/ios/Packages/AntigravityData` pure Swift 6 with zero UIKit/SwiftUI imports.
-4. **Capsule-First Visual Language (Primary Signature Style)**:
+5. **Capsule-First Visual Language (Primary Signature Style)**:
    - Adopt full-pill capsule geometry (`Capsule()` on iOS / `RoundedCornerShape(100.dp)` on Android) as PocketIon's primary contour across interactive chrome and icon carriers — keeping surfaces calm, cohesive, and immediately recognizable across iOS and Android:
      - **Unified Icon Standard (`AntigravityIconBadge` · iOS 26 Liquid Glass Tinted Capsule)**: Always reuse the shared `AntigravityIconBadge` (`34×28pt/dp` full-pill capsule in `apps/ios/SharedUI/DesignSystem/` and `apps/android/core-ui/`) with the closed 7-slot `AntigravityIconTone` (`emerald`, `indigo`, `teal`, `amber`, `coral`, `ionBlue`, `obsidian`) — translucent vertical glass tint (`22–24%` top → `13–14%` bottom), `1pt/dp` crystal rim + subtle top specular highlight (zero offscreen shadows), and a single clean solid rounded glyph (`15pt` SF Symbols `.fill` / `16dp` `Icons.Rounded.*`, or the SSOT monochrome brand mark in `.obsidian`); never hand-roll ad-hoc row icon boxes, nested dual-icons, or bare unframed glyphs in grouped lists.
      - **Actions, Pills & Chips**: Use capsule pills for primary/destructive full-width CTAs (`minHeight: 48pt/dp`), floating/top-bar quick actions (e.g., `Scan QR`), host/permission/filter selectors, status & version badges, and composer prompt capsules — always preserving `≥ 44pt` (iOS) / `48dp` (Android) accessible touch targets.
      - **Grouped List Rhythm**: Pair capsule iconography with solid grouped cards (`18pt/dp` continuous corners), uniform `54pt/dp` rows, inset hairline dividers aligned past the leading icon capsule (`~59pt/dp`), and focused subpages instead of multi-screen inline sprawl.
-5. **Neutral Base + Brand Anchor + 6-Hue Chromatic Accent System (Anti-Blue-Flood Rule)**:
+6. **Neutral Base + Brand Anchor + 6-Hue Chromatic Accent System (Anti-Blue-Flood Rule)**:
    - **85 / 8 / 7 Visual Budget**: Keep ~85% of every screen in calm **Obsidian Dark / Ion Porcelain Light** neutrals (cards, neutral `Done`/`×` header chrome, subtle neutral selected-row fills `surfaceSheetChip`/`surfaceSubtleBox`); reserve **Ion Blue** (`accentPeriwinkle` / `accentCobaltCTA`) strictly for primary CTAs, live running energy, and core agent flow — never pile blue onto sheet headers, full-row washes, and every row icon simultaneously.
    - **Closed 6-Hue Point-Accent Palette (`12–14%` Tinted Carriers Only)**: Draw chromatic accents strictly from the 6 adaptive theme tokens inside compact carriers (`34×28` icon capsules, status chips, checkmarks, dots; never ad-hoc inline hexes or heavy non-warning row washes):
      - **Emerald** (`statusDone`: `#198754` light / `#6FD8A6` dark): connectivity, online/done states, browser/web workflow.
