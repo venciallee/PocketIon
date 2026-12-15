@@ -2382,26 +2382,26 @@ final class AntigravityProtocolTests: XCTestCase {
     func testAgentPermissionPresetsAndStoreRuntimeIsolation() {
         XCTAssertEqual(
             AgentPermissionPreset.availablePresets(isRemote: true),
-            [.requestReview, .defaultPolicy, .turbo]
+            [.requestReview, .turbo]
         )
         XCTAssertEqual(
             AgentPermissionPreset.availablePresets(isRemote: false),
-            [.requestReview, .defaultPolicy, .auto, .turbo]
+            [.requestReview, .auto, .turbo]
         )
         XCTAssertEqual(AgentPermissionPreset.defaultPreset(isRemote: true), .turbo)
-        XCTAssertEqual(AgentPermissionPreset.defaultPreset(isRemote: false), .defaultPolicy)
+        XCTAssertEqual(AgentPermissionPreset.defaultPreset(isRemote: false), .requestReview)
 
         // Every concrete permission preset maps to a distinct SemanticIcon for composer & sheet parity
         XCTAssertEqual(AgentPermissionPreset.requestReview.semanticIcon, .permissionReview)
         XCTAssertEqual(AgentPermissionPreset.defaultPolicy.semanticIcon, .permissionSandbox)
         XCTAssertEqual(AgentPermissionPreset.auto.semanticIcon, .permissionAuto)
         XCTAssertEqual(AgentPermissionPreset.turbo.semanticIcon, .permissionTurbo)
-        XCTAssertEqual(Set(AgentPermissionPreset.concretePresets.map(\.semanticIcon)).count, 4)
+        XCTAssertEqual(Set(AgentPermissionPreset.concretePresets.map(\.semanticIcon)).count, 3)
 
         let store = AntigravitySessionStore.makeESDDVerificationStore()
         // Verification store defaults to local MacBook Pro (`cas-rate-limiter`)
         XCTAssertFalse(store.isActiveSessionCloud)
-        XCTAssertEqual(store.activePermissionPreset, .defaultPolicy)
+        XCTAssertEqual(store.activePermissionPreset, .requestReview)
 
         store.setActivePermissionPreset(.requestReview)
         XCTAssertEqual(store.localPermissionPreset, .requestReview)
@@ -2412,20 +2412,39 @@ final class AntigravityProtocolTests: XCTestCase {
         XCTAssertTrue(store.isActiveSessionCloud)
         XCTAssertEqual(store.activePermissionPreset, .turbo)
 
+        // Legacy `.defaultPolicy` consolidates cleanly into `.requestReview`
         store.setActivePermissionPreset(.defaultPolicy)
-        XCTAssertEqual(store.remotePermissionPreset, .defaultPolicy)
+        XCTAssertEqual(store.remotePermissionPreset, .requestReview)
         XCTAssertEqual(store.localPermissionPreset, .requestReview)
 
         // Local Auto resolves cleanly and never leaks into Remote Permissions
         XCTAssertEqual(AgentPermissionPreset.auto.resolvedForRuntime(isRemote: false), .auto)
-        XCTAssertEqual(AgentPermissionPreset.auto.resolvedForRuntime(isRemote: true), .defaultPolicy)
+        XCTAssertEqual(AgentPermissionPreset.auto.resolvedForRuntime(isRemote: true), .requestReview)
         store.setActivePermissionPreset(.auto, isRemoteOverride: false)
         XCTAssertEqual(store.localPermissionPreset, .auto)
         XCTAssertEqual(store.permissionPreset(isRemote: false), .auto)
-        XCTAssertEqual(store.remotePermissionPreset, .defaultPolicy)
+        XCTAssertEqual(store.remotePermissionPreset, .requestReview)
         store.setActivePermissionPreset(.auto, isRemoteOverride: true)
-        XCTAssertEqual(store.remotePermissionPreset, .defaultPolicy)
+        XCTAssertEqual(store.remotePermissionPreset, .requestReview)
         XCTAssertEqual(store.localPermissionPreset, .auto)
+
+        // Automation Run Now immediately prepends an optimistic `.starting` run record
+        if let firstAuto = store.automations.first {
+            store.triggerAutomationNow(firstAuto.id)
+            let updated = store.automations.first { $0.id == firstAuto.id }
+            XCTAssertEqual(updated?.isRunningNow, true)
+            XCTAssertEqual(updated?.lastRunText, "Starting...")
+            XCTAssertEqual(updated?.recentRuns.first?.status, .starting)
+        }
+
+        // Markdown `[/]` in-progress task checkbox parses into `.taskInProgress`
+        let taskBlocks = AntigravityMarkdownParser.parse("- [x] Done\n- [/] Working\n- [ ] Todo")
+        XCTAssertEqual(taskBlocks.count, 3)
+        if case .listItem(_, _, let marker1, _) = taskBlocks[1] {
+            XCTAssertEqual(marker1, .taskInProgress)
+        } else {
+            XCTFail("Expected in-progress task list item")
+        }
 
         // Wire protocol: Auto explicitly encodes CASCADE_COMMANDS_AUTO_EXECUTION_AUTO (distinct from Default)
         let autoToolCfg = AntigravityRPCClient.buildToolConfig(for: .auto)
@@ -2619,12 +2638,12 @@ final class AntigravityProtocolTests: XCTestCase {
         store.activeHost = host
         store.rpcClient = client
 
-        // Pull from PC (local = AUTO, remote = DEFAULT)
+        // Pull from PC (local = AUTO, remote = DEFAULT -> normalized to .requestReview)
         await store.refreshPermissionSettings()
         XCTAssertTrue(store.localPermissionSyncedFromHost)
         XCTAssertTrue(store.remotePermissionSyncedFromHost)
         XCTAssertEqual(store.localPermissionPreset, .auto)
-        XCTAssertEqual(store.remotePermissionPreset, .defaultPolicy)
+        XCTAssertEqual(store.remotePermissionPreset, .requestReview)
         XCTAssertEqual(store.syncedPermissionHostName, "demo-mac")
 
         // Write Local (This Computer) -> Turbo sends 4 sequential JetboxWriteState requests

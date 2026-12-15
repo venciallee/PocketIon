@@ -480,6 +480,13 @@ internal struct AntigravityMarkdownBlocksView: View {
                 .font(.system(size: max(13.0, variant.baseFontSize - 1.5), weight: .medium))
                 .foregroundStyle(checked ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
                 .frame(width: 16, alignment: .center)
+
+        case .taskInProgress:
+            Image(systemName: "circle.lefthalf.filled")
+                .font(.system(size: max(13.0, variant.baseFontSize - 1.5), weight: .medium))
+                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                .frame(width: 16, alignment: .center)
+                .accessibilityLabel("In progress")
         }
     }
 }

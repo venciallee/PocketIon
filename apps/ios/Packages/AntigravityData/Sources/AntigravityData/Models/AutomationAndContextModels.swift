@@ -56,6 +56,7 @@ public enum AutomationRunStatus: String, ResilientStringEnum, CaseIterable, Iden
     case succeeded = "Succeeded"
     case needsReview = "Needs review"
     case failed = "Failed"
+    case starting = "Starting"
     case running = "Running"
 
     public var id: String { rawValue }

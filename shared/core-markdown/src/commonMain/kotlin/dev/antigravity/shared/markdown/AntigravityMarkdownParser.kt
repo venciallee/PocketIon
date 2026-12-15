@@ -53,7 +53,7 @@ public object AntigravityMarkdownParser {
     private val carouselSlideSepRegex = Regex("<!--\\s*slide\\s*-->", RegexOption.IGNORE_CASE)
     private val htmlAttributeRegex = Regex("""([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
     private val standaloneMarkdownImageRegex = Regex("""^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$""")
-    private val taskListItemRegex = Regex("^[-*+]\\s+\\[([ xX])\\]\\s+(.*)$")
+    private val taskListItemRegex = Regex("^[-*+]\\s+\\[([ xX/])\\]\\s+(.*)$")
     private val bulletListItemRegex = Regex("^[-*+]\\s+(.*)$")
     private val orderedListItemRegex = Regex("^(\\d+)[.)]\\s+(.*)$")
     private val blockBoundaryHeadingRegex = Regex("^#{1,6}\\s+")
@@ -1020,8 +1020,14 @@ public object AntigravityMarkdownParser {
         // Task list: - [x] / - [ ]
         val taskMatch = taskListItemRegex.matchEntire(rest)
         if (taskMatch != null) {
-            val checked = taskMatch.groupValues[1].equals("x", ignoreCase = true)
-            return ParsedListItem(indentLevel, MarkdownListMarker.Task(checked), taskMatch.groupValues[2])
+            val token = taskMatch.groupValues[1]
+            val checked = token.equals("x", ignoreCase = true)
+            val inProgress = token == "/"
+            return ParsedListItem(
+                indentLevel,
+                MarkdownListMarker.Task(checked = checked, inProgress = inProgress),
+                taskMatch.groupValues[2],
+            )
         }
 
         // Bullet list: - / * / +

@@ -25,7 +25,10 @@ public enum class MarkdownAlertKind(
 public sealed interface MarkdownListMarker {
     public data object Bullet : MarkdownListMarker
     public data class Ordered(public val number: Int) : MarkdownListMarker
-    public data class Task(public val checked: Boolean) : MarkdownListMarker
+    public data class Task(
+        public val checked: Boolean,
+        public val inProgress: Boolean = false,
+    ) : MarkdownListMarker
 }
 
 public enum class MarkdownTableAlignment {

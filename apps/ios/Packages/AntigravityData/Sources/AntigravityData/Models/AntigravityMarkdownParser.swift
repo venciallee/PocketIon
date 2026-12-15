@@ -34,6 +34,7 @@ public enum MarkdownListMarker: Sendable, Equatable {
     case bullet
     case ordered(Int)
     case task(checked: Bool)
+    case taskInProgress
 }
 
 public enum MarkdownTableAlignment: Sendable, Equatable {
@@ -2539,10 +2540,13 @@ public enum AntigravityMarkdownParser: Sendable {
                 let abChars = Array(afterBullet)
                 if abChars.count >= 3 && abChars[2] == "]" && (abChars.count == 3 || abChars[3].isWhitespace) {
                     let box = abChars[1]
-                    if box == " " || box == "x" || box == "X" {
+                    if box == " " || box == "x" || box == "X" || box == "/" {
                         let taskBody = abChars.count > 4
                             ? String(abChars.dropFirst(4)).trimmingCharacters(in: .whitespaces)
                             : ""
+                        if box == "/" {
+                            return (.taskInProgress, taskBody)
+                        }
                         return (.task(checked: box != " "), taskBody)
                     }
                 }

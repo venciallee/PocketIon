@@ -94,6 +94,7 @@ import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.platform.R as PlatformR
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityBrandStatusGlyph
+import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
@@ -107,6 +108,7 @@ import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.localizedSummaryDescription
 import dev.antigravity.shared.model.localizedTitle
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -1784,27 +1786,36 @@ private fun SettingsPermissionsSubpage(
         }
 
         val presets = AgentPermissionPreset.availablePresets(isRemote = isRemoteScope).map { preset ->
-            preset to when (preset) {
-                AgentPermissionPreset.REQUEST_REVIEW -> tr("Every command requires approval", "每条命令都需要审批")
-                AgentPermissionPreset.DEFAULT_POLICY -> tr("Ask before sensitive operations", "敏感操作前先征求确认")
-                AgentPermissionPreset.AUTO -> tr("Automatically decide if commands run", "自动判断是否直接执行命令")
-                AgentPermissionPreset.TURBO -> tr("Run all commands without restrictions", "无限制自动执行所有命令")
-                AgentPermissionPreset.INHERIT_GLOBAL -> tr("Follow global setting", "跟随全局设置")
-            }
+            preset to preset.localizedSummaryDescription(lang)
         }
+        val defaultPresetForScope = AgentPermissionPreset.defaultPreset(isRemote = isRemoteScope)
         val presetTagPrefix = if (isRemoteScope) "permission-preset-remote-" else "permission-preset-"
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .alpha(if (isLivePaired && !isDesktopOnlineForSync) 0.62f else 1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             presets.forEach { (preset, desc) ->
                 val selected = activePermissionPreset == preset
+                val isRuntimeDefault = preset == defaultPresetForScope
+                val presetAccent = if (preset == AgentPermissionPreset.TURBO) {
+                    colors.statusWaiting
+                } else {
+                    colors.accentPeriwinkle
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .defaultMinSize(minHeight = 58.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            when {
+                                !selected -> Color.Transparent
+                                preset == AgentPermissionPreset.TURBO -> presetAccent.copy(alpha = 0.12f)
+                                else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.64f)
+                            },
+                        )
                         .clickable {
                             scope.launch {
                                 try {
@@ -1819,28 +1830,81 @@ private fun SettingsPermissionsSubpage(
                                 }
                             }
                         }
-                        .padding(vertical = 8.dp)
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
                         .testTag("$presetTagPrefix${preset.rawValue}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(
-                        imageVector = if (selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = null,
-                        tint = if (selected) colors.accentPeriwinkle else colors.inkMuted,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = preset.localizedTitle(lang),
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                            color = colors.inkReading,
+                    Box(
+                        modifier = Modifier
+                            .size(width = 34.dp, height = 28.dp)
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(
+                                if (selected) presetAccent.copy(alpha = 0.14f) else colors.surfaceSubtleBox,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = preset.semanticIcon.toMaterialIcon(),
+                            contentDescription = null,
+                            tint = if (selected) presetAccent else colors.inkSecondary,
+                            modifier = Modifier.size(16.dp),
                         )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = preset.localizedTitle(lang),
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = colors.inkReading,
+                            )
+                            if (isRuntimeDefault) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surfaceSubtleBox,
+                                ) {
+                                    Text(
+                                        text = tr("Default", "默认"),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.inkSecondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = desc,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                             color = colors.inkSecondary,
                         )
+                    }
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(presetAccent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = presetAccent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
             }

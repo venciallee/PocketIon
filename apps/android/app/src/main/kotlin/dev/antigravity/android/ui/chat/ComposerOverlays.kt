@@ -83,8 +83,8 @@ import dev.antigravity.shared.model.localizedTitle
 
 /**
  * UE07B_PERMISSIONS_PRESET (`and-preset.png`): Anchored Material 3 Permissions Preset popup
- * over the composer (`Request Review`, `Default ✓`, `Auto`, `Turbo` on local projects;
- * `Request Review`, `Default`, `Turbo` on remote Cloud sessions).
+ * over the composer (`Request Review ✓`, `Auto`, `Turbo` on local projects;
+ * `Request Review`, `Turbo` on remote Cloud sessions).
  */
 @Composable
 fun PermissionsPresetOverlayScreen(
@@ -219,10 +219,10 @@ fun PermissionsPresetOverlayScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .size(width = 34.dp, height = 28.dp)
+                                .clip(RoundedCornerShape(100.dp))
                                 .background(
-                                    if (selected) presetAccent.copy(alpha = 0.16f) else colors.surfaceSubtleBox,
+                                    if (selected) presetAccent.copy(alpha = 0.14f) else colors.surfaceSubtleBox,
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {

@@ -1,7 +1,8 @@
 import SwiftUI
 import AntigravityData
 
-/// Reusable Antigravity 2.x Local & Remote Permissions preset card (`Request Review`, `Default`, `Auto`, `Turbo`).
+/// Reusable Antigravity 2.x Local & Remote Permissions preset card (`Request Review`, `Auto`, `Turbo` locally;
+/// `Request Review`, `Turbo` on remote Cloud sessions).
 /// Mirrors Antigravity Desktop & Web's `This Computer` / `Remote` Settings and per-conversation Permissions selector.
 public struct PermissionsPresetListCard: View {
     @Bindable public var store: AntigravitySessionStore
@@ -115,7 +116,7 @@ public struct PermissionsPresetListCard: View {
     private func presetRow(_ preset: AgentPermissionPreset) -> some View {
         let isSelected = (selectedPreset == preset)
         let isFromSettings = !isGlobalSettings && (preset == globalSettingsPreset)
-        let isRuntimeDefaultBadge = isGlobalSettings && (preset == defaultPreset && preset != .defaultPolicy)
+        let isRuntimeDefaultBadge = isGlobalSettings && (preset == defaultPreset)
         let accentColor: Color = (preset == .turbo) ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle
 
         return Button {
@@ -138,9 +139,9 @@ public struct PermissionsPresetListCard: View {
         } label: {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isSelected ? accentColor.opacity(0.16) : AntigravityTheme.surfaceSheetChip)
-                        .frame(width: 30, height: 30)
+                    Capsule()
+                        .fill(isSelected ? accentColor.opacity(0.14) : AntigravityTheme.surfaceSheetChip)
+                        .frame(width: 34, height: 28)
                     Image(systemName: preset.semanticIcon.sfSymbolName)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(isSelected ? accentColor : AntigravityTheme.inkSecondary)
@@ -390,9 +391,10 @@ public struct PermissionsPresetPopoverView: View {
                         let isSelected = (selectedPreset == preset)
                         let isFromSettings = (preset == globalPreset)
                         let shieldColor: Color = {
+                            if preset == .turbo && isSelected { return AntigravityTheme.statusWaiting }
                             if isSelected { return AntigravityTheme.accentPeriwinkle }
                             if preset == .turbo { return AntigravityTheme.statusWaiting }
-                            return AntigravityTheme.textBody
+                            return AntigravityTheme.inkSecondary
                         }()
                         Button {
                             Task {
@@ -404,11 +406,15 @@ public struct PermissionsPresetPopoverView: View {
                             }
                             onDismiss?()
                         } label: {
-                            HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: preset.semanticIcon.sfSymbolName)
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(shieldColor)
-                                    .padding(.top, 2)
+                            HStack(alignment: .center, spacing: 12) {
+                                ZStack {
+                                    Capsule()
+                                        .fill(isSelected ? shieldColor.opacity(0.14) : AntigravityTheme.surfaceSheetChip)
+                                        .frame(width: 34, height: 28)
+                                    Image(systemName: preset.semanticIcon.sfSymbolName)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(shieldColor)
+                                }
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
@@ -729,7 +735,7 @@ func dockedBackdropComposerBar(
     highlightAdd: Bool,
     draftText: String?,
     language: AppLanguage = .english,
-    permissionPreset: AgentPermissionPreset = .defaultPolicy
+    permissionPreset: AgentPermissionPreset = .requestReview
 ) -> some View {
     VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 14) {

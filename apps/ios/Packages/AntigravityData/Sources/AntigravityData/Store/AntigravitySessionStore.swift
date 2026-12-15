@@ -381,7 +381,7 @@ public final class AntigravitySessionStore {
     public var accountPlanDisplayName: String? = nil
     public var isStarterOrFreeTier: Bool = false
     public var upgradeSubscriptionUri: String? = nil
-    public var localPermissionPreset: AgentPermissionPreset = .defaultPolicy
+    public var localPermissionPreset: AgentPermissionPreset = .requestReview
     public var remotePermissionPreset: AgentPermissionPreset = .turbo
     public var draftLocalPermissionOverride: AgentPermissionPreset? = nil
     public var draftRemotePermissionOverride: AgentPermissionPreset? = nil

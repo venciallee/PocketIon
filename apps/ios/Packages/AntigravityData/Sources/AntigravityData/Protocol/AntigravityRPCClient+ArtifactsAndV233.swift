@@ -1511,16 +1511,13 @@ extension AntigravityRPCClient {
         let nonWorkspacePolicyEnum: Int
         let presetEnum: Int
         switch resolved {
-        case .requestReview:
-            sandboxEnabled = false
-            autoExecEnum = 1 // CascadeCommandsAutoExecution.OFF
-            nonWorkspacePolicyEnum = 2 // AgentSettingPolicy.ASK
-            presetEnum = 2 // AgentPermissionPreset.REQUEST_REVIEW
-        case .defaultPolicy, .inheritGlobal:
+        case .requestReview, .defaultPolicy, .inheritGlobal:
+            // Consolidated Request Review preset (v2.39+): runs inside terminal sandbox when available
+            // and asks before sensitive operations (or before every command when unsandboxed).
             sandboxEnabled = true
             autoExecEnum = 4 // CascadeCommandsAutoExecution.PROCEED_IN_SANDBOX
             nonWorkspacePolicyEnum = 2 // AgentSettingPolicy.ASK
-            presetEnum = 1 // AgentPermissionPreset.DEFAULT
+            presetEnum = 2 // AgentPermissionPreset.REQUEST_REVIEW
         case .auto:
             sandboxEnabled = true
             autoExecEnum = 2 // CascadeCommandsAutoExecution.AUTO

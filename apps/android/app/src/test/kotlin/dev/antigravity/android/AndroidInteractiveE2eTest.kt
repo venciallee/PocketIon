@@ -903,7 +903,7 @@ class AndroidInteractiveE2eTest {
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
         // Composer popover updates the draft/conversation override without mutating global Settings
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, coordinator.settingsStore.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.localPermissionPreset)
 
         // Open Slash Menu from composer
         val coordinator2 = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
@@ -2827,7 +2827,7 @@ class AndroidInteractiveE2eTest {
         }
 
         // 1. Local project (`ledger-svc`) exposes Auto mode in Permissions popover, shows `From settings`, and updates draft without mutating global Settings
-        composeRule.onNodeWithTag("btn-permissions-preset").assert(hasStateDescription("default"))
+        composeRule.onNodeWithTag("btn-permissions-preset").assert(hasStateDescription("request_review"))
         composeRule.onNodeWithTag("btn-permissions-preset").performClick()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
         composeRule.onNodeWithText("Permissions for this conversation", useUnmergedTree = true).assertIsDisplayed()
@@ -2840,7 +2840,7 @@ class AndroidInteractiveE2eTest {
             AgentPermissionPreset.AUTO,
             coordinator.settingsStore.state.value.effectivePermissionPresetFor(cascadeId = null, isRemote = false),
         )
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, coordinator.settingsStore.state.value.localPermissionPreset)
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, coordinator.settingsStore.state.value.localPermissionPreset)
         assertEquals(AgentPermissionPreset.TURBO, coordinator.settingsStore.state.value.remotePermissionPreset)
         composeRule.onNodeWithTag("btn-permissions-preset").assert(hasStateDescription("auto"))
         composeRule.onNodeWithContentDescription("Permissions Auto", useUnmergedTree = true).assertIsDisplayed()
@@ -6251,11 +6251,11 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Starts in Default policy
+        // Starts in consolidated Request Review default policy
         composeRule.onNodeWithTag("composer-pill-permissions")
             .assertIsDisplayed()
-            .assert(hasStateDescription("default"))
-        composeRule.onNodeWithContentDescription("Permissions Default").assertIsDisplayed()
+            .assert(hasStateDescription("request_review"))
+        composeRule.onNodeWithContentDescription("Permissions Request Review").assertIsDisplayed()
 
         // Switch to Auto -> composer permissions trigger updates live
         composeRule.onNodeWithTag("composer-pill-permissions").performClick()
@@ -6949,7 +6949,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-slash-item-permissions").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
-        composeRule.onNodeWithTag("preset-option-default_policy").performClick()
+        composeRule.onNodeWithTag("preset-option-request_review").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertDoesNotExist()
 
@@ -7005,7 +7005,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("composer-btn-send").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("permissions-preset-popover").assertIsDisplayed()
-        composeRule.onNodeWithTag("preset-option-default_policy").performClick()
+        composeRule.onNodeWithTag("preset-option-request_review").performClick()
         composeRule.waitForIdle()
 
         // 7. PendingDraft conversation executes client actions (`/mode` + Send) instead of materializing/sending to LLM

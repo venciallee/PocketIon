@@ -2499,8 +2499,6 @@ extension AntigravityRPCClient {
         let autoExecVal = userSettings["autoExecutionPolicy"] ?? userSettings["auto_execution_policy"]
         let autoExecInt = autoExecVal?.intValue ?? autoExecVal?.stringValue.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let autoExecStr = (autoExecVal?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let sandboxEnabled = userSettings["enableTerminalSandbox"]?.boolValue
-            ?? userSettings["enable_terminal_sandbox"]?.boolValue
 
         if autoExecInt == 3 || autoExecStr == "EAGER" || autoExecStr.hasSuffix("_EAGER") {
             return .turbo
@@ -2509,12 +2507,12 @@ extension AntigravityRPCClient {
             return .auto
         }
         if autoExecInt == 4 || autoExecStr == "PROCEED_IN_SANDBOX" || autoExecStr.hasSuffix("_PROCEED_IN_SANDBOX") {
-            return .defaultPolicy
+            return .requestReview
         }
         if autoExecInt == 1 || autoExecStr == "OFF" || autoExecStr.hasSuffix("_OFF") {
-            return (sandboxEnabled == true) ? .defaultPolicy : .requestReview
+            return .requestReview
         }
-        return .defaultPolicy
+        return .requestReview
     }
 
     /// Resolves the `Remote` global permission preset from a `GetPermissionSettings` response.
@@ -2522,10 +2520,8 @@ extension AntigravityRPCClient {
         let rawVal = root["globalPreset"] ?? root["global_preset"] ?? root["preset"]
         let parsed = parseAgentPermissionPreset(rawVal)
         switch parsed {
-        case .requestReview:
+        case .requestReview, .defaultPolicy, .auto:
             return .requestReview
-        case .defaultPolicy, .auto:
-            return .defaultPolicy
         case .turbo, .inheritGlobal, .none:
             return .turbo
         }

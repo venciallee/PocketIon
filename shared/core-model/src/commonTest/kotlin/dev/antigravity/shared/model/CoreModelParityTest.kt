@@ -16,7 +16,6 @@ class CoreModelParityTest {
         assertEquals(
             listOf(
                 AgentPermissionPreset.REQUEST_REVIEW,
-                AgentPermissionPreset.DEFAULT_POLICY,
                 AgentPermissionPreset.TURBO,
             ),
             AgentPermissionPreset.availablePresets(isRemote = true),
@@ -24,18 +23,22 @@ class CoreModelParityTest {
         assertEquals(
             listOf(
                 AgentPermissionPreset.REQUEST_REVIEW,
-                AgentPermissionPreset.DEFAULT_POLICY,
                 AgentPermissionPreset.AUTO,
                 AgentPermissionPreset.TURBO,
             ),
             AgentPermissionPreset.availablePresets(isRemote = false),
         )
         assertEquals(AgentPermissionPreset.TURBO, AgentPermissionPreset.defaultPreset(isRemote = true))
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, AgentPermissionPreset.defaultPreset(isRemote = false))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.defaultPreset(isRemote = false))
         assertEquals(AgentPermissionPreset.AUTO, AgentPermissionPreset.AUTO.resolveForRuntime(isRemote = false))
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, AgentPermissionPreset.AUTO.resolveForRuntime(isRemote = true))
-        assertEquals(AgentPermissionPreset.DEFAULT_POLICY, AgentPermissionPreset.INHERIT_GLOBAL.resolveForRuntime(isRemote = false))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.AUTO.resolveForRuntime(isRemote = true))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.DEFAULT_POLICY.resolveForRuntime(isRemote = false))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.DEFAULT_POLICY.resolveForRuntime(isRemote = true))
+        assertEquals(AgentPermissionPreset.REQUEST_REVIEW, AgentPermissionPreset.INHERIT_GLOBAL.resolveForRuntime(isRemote = false))
         assertEquals(AgentPermissionPreset.TURBO, AgentPermissionPreset.INHERIT_GLOBAL.resolveForRuntime(isRemote = true))
+        assertTrue(AgentPermissionPreset.REQUEST_REVIEW.usesTerminalSandbox)
+        assertEquals("Starting", AutomationRunStatus.STARTING.localizedTitle(AppLanguage.ENGLISH))
+        assertEquals("正在启动", AutomationRunStatus.STARTING.localizedTitle(AppLanguage.CHINESE_SIMPLIFIED))
 
         assertTrue(SlashCommandItem.allCommands.isNotEmpty())
         assertEquals(SemanticIcon.COMMAND_PLAN, SlashCommandItem.allCommands.first { it.command == "/plan" }.icon)

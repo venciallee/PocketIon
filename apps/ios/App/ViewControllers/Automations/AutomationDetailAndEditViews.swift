@@ -353,14 +353,25 @@ public struct AutomationDetailView: View {
 
     private func actionButtonsRow(for item: AutomationItem) -> some View {
         let paused = isPaused(item)
+        let isStarting = item.recentRuns.first?.status == .starting
         return HStack(spacing: 10) {
             Button {
                 store.triggerAutomationNow(item.id)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 12, weight: .bold))
-                    Text(item.isRunningNow ? lang.t("Running...", "运行中...") : lang.t("Run Now", "立即运行"))
+                    if item.isRunningNow && isStarting {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(AntigravityTheme.inkOnPrimaryCTA)
+                    } else {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    Text(
+                        item.isRunningNow
+                            ? (isStarting ? lang.t("Starting...", "正在启动...") : lang.t("Running...", "运行中..."))
+                            : lang.t("Run Now", "立即运行")
+                    )
                         .font(.system(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
@@ -368,6 +379,7 @@ public struct AutomationDetailView: View {
                 .background(Capsule().fill(AntigravityTheme.accentPeriwinkle))
             }
             .buttonStyle(.plain)
+            .disabled(item.isRunningNow)
             .accessibilityIdentifier("btn-automation-run-now")
 
             Button {
@@ -530,7 +542,7 @@ public struct AutomationDetailView: View {
             case .succeeded: return AntigravityTheme.textPrimary
             case .needsReview: return AntigravityTheme.statusWaiting
             case .failed: return AntigravityTheme.statusError
-            case .running: return AntigravityTheme.accentPeriwinkle
+            case .starting, .running: return AntigravityTheme.accentPeriwinkle
             }
         }()
         let localizedTime = AppLocalizationFormatter.localizeRelativeTime(run.relativeTimeLabel, language: lang)
@@ -556,7 +568,7 @@ public struct AutomationDetailView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(AntigravityTheme.statusError)
-                case .running:
+                case .starting, .running:
                     ProgressView()
                         .controlSize(.mini)
                         .tint(AntigravityTheme.accentPeriwinkle)
@@ -568,7 +580,11 @@ public struct AutomationDetailView: View {
                 Text(rowHeader)
                     .font(.system(size: 15.5, weight: .medium))
                     .foregroundStyle(titleColor)
-                Text(run.summaryText)
+                Text(
+                    run.status == .starting && run.summaryText == "Waiting for host to record this run…"
+                        ? lang.t("Waiting for host to record this run…", "已派发主机，等待运行记录落盘…")
+                        : run.summaryText
+                )
                     .font(.system(size: 13.5, weight: .regular))
                     .foregroundStyle(AntigravityTheme.textSecondary)
                     .lineLimit(1)
