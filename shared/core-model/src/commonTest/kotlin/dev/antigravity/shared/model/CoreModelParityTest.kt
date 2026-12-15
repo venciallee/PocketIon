@@ -38,7 +38,7 @@ class CoreModelParityTest {
         assertEquals(AgentPermissionPreset.TURBO, AgentPermissionPreset.INHERIT_GLOBAL.resolveForRuntime(isRemote = true))
         assertTrue(AgentPermissionPreset.REQUEST_REVIEW.usesTerminalSandbox)
         assertEquals("Starting", AutomationRunStatus.STARTING.localizedTitle(AppLanguage.ENGLISH))
-        assertEquals("正在启动", AutomationRunStatus.STARTING.localizedTitle(AppLanguage.CHINESE_SIMPLIFIED))
+        assertEquals("正在启动", AutomationRunStatus.STARTING.localizedTitle(AppLanguage.ZH_HANS))
 
         assertTrue(SlashCommandItem.allCommands.isNotEmpty())
         assertEquals(SemanticIcon.COMMAND_PLAN, SlashCommandItem.allCommands.first { it.command == "/plan" }.icon)
