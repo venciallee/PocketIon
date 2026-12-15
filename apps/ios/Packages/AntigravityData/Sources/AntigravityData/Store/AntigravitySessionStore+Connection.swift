@@ -1927,6 +1927,13 @@ extension AntigravitySessionStore {
             lines.append("Status: \(connectionStatusText)")
             lines.append("Transport: \(transportLabel)")
             lines.append("Network: \(networkLabel) | Suspended: \(isNetworkingSuspended)")
+            let swiftTrace = AntigravityRPCClient.recentProtocolDiagnosticsSnapshot()
+            if !swiftTrace.isEmpty {
+                lines.append("Recent Protocol Trace (\(swiftTrace.count)):")
+                for entry in swiftTrace {
+                    lines.append("  \(entry)")
+                }
+            }
         }
         if !recentConnectionDiagnostics.isEmpty {
             let now = Date()

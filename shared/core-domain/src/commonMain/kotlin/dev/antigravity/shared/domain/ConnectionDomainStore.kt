@@ -548,6 +548,13 @@ public class ConnectionDomainStore(
                     appendLine("  [-${ageSec}s] ${ev.code}: ${ev.detail}")
                 }
             }
+            val protocolTrace = client?.recentProtocolDiagnosticsSnapshot(nowMs).orEmpty()
+            if (protocolTrace.isNotEmpty()) {
+                appendLine("Recent Protocol Trace (${protocolTrace.size}):")
+                for (entry in protocolTrace) {
+                    appendLine("  $entry")
+                }
+            }
         }.trimEnd()
     }
 

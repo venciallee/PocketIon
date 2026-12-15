@@ -10124,5 +10124,120 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         }
         XCTAssertEqual(recorder.snapshot().jsonFallbacks, 0, "Must never fall through to 3x-larger Path 2 JSON after Binary Protobuf timed out")
     }
+
+    func testSwiftExplicitInteractiveWriteBypassesStaleLocalDisconnectedCooldownAndAutoHealsHost() async throws {
+        let instanceUuid = "a1b2c3d4-0001-4000-8000-00000000009f-v2"
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var interactionCalls = 0
+            var workspaceCalls = 0
+
+            func recordInteraction() {
+                lock.lock()
+                interactionCalls += 1
+                lock.unlock()
+            }
+
+            func recordWorkspace() {
+                lock.lock()
+                workspaceCalls += 1
+                lock.unlock()
+            }
+
+            func snapshot() -> (interactions: Int, workspaces: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (interactionCalls, workspaceCalls)
+            }
+        }
+        let recorder = Recorder()
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let path = url.path
+            let makeResp: (Int, String, String) -> (HTTPURLResponse, Data) = { code, contentType, body in
+                let resp = HTTPURLResponse(
+                    url: url,
+                    statusCode: code,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": contentType]
+                )!
+                return (resp, Data(body.utf8))
+            }
+            if path.hasSuffix("/ListInstances") {
+                return makeResp(200, "application/json+protobuf", #"[[["\#(instanceUuid)","demo-mac",1,null,null,null,"2.36.0"]]]"#)
+            }
+            if path.hasSuffix("/ProxyCommand") {
+                let body = HostIsolationMockRelayURLProtocol.readBody(from: request)
+                let arr = (try? JSONSerialization.jsonObject(with: body)) as? [Any]
+                let rpcPath = (arr?.count ?? 0) > 1 ? (arr?[1] as? String ?? "") : ""
+                if rpcPath.hasSuffix("/HandleCascadeUserInteraction") {
+                    recorder.recordInteraction()
+                    let okB64 = Data("{}".utf8).base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+                }
+                if rpcPath.hasSuffix("/GetWorkspaceInfos") {
+                    recorder.recordWorkspace()
+                    let okB64 = Data(#"{"workspaceInfos":[]}"#.utf8).base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+                }
+            }
+            let okB64 = Data("{}".utf8).base64EncodedString()
+            return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+        }
+        defer { HostIsolationMockRelayURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: instanceUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(instanceUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: instanceUuid,
+            relayApiKey: "AI" + "zaSySWIFTBYPASS50300000000000000000",
+            urlSession: session
+        )
+        _ = try await client.resolveCloudRelayInstance(preferredIdentifier: "demo-mac")
+
+        // Mark host locally DISCONNECTED as if a brief WebChannel blip occurred.
+        await client.markRelayInstanceDead(instanceUuid, reasonIsUnregistered: true)
+        let reachableAfterDead = await client.selectReachableRelayUuid(preferred: instanceUuid, allowCrossHostFailover: false)
+        XCTAssertNil(reachableAfterDead, "Precondition: host must be stamped DISCONNECTED in cachedRelayInstances")
+
+        // 1. Explicit Submit (`HandleCascadeUserInteraction`) must bypass local fake-503 and succeed live.
+        let payload = CascadeUserInteractionPayload(
+            cascadeId: "cas-swift-approval-heal-1",
+            stepIndex: 5,
+            kind: .runCommand,
+            runCommand: .init(
+                confirm: true,
+                proposedCommandLine: "git status",
+                submittedCommandLine: "git status"
+            )
+        )
+        try await client.handleCascadeUserInteraction(payload, instanceUuidOverride: instanceUuid)
+
+        // 2. Host auto-healed back to CONNECTED so subsequent read succeeds immediately.
+        _ = try await client.getWorkspaceInfos(instanceUuidOverride: instanceUuid)
+
+        let stats = recorder.snapshot()
+        XCTAssertEqual(stats.interactions, 1, "Explicit approval must reach Cloud Relay instead of failing locally with 503")
+        XCTAssertEqual(stats.workspaces, 1, "Auto-healed host must allow subsequent reads immediately")
+
+        // 3. Protocol trace ring buffer captures the bypass entry for Copy Diagnostics.
+        let trace = AntigravityRPCClient.recentProtocolDiagnosticsSnapshot()
+        XCTAssertTrue(
+            trace.contains(where: { $0.contains("interactive-write bypass") && $0.contains("HandleCascadeUserInteraction") }),
+            "Swift protocol diagnostic trace must capture interactive-write bypass: \(trace)"
+        )
+    }
 }
 

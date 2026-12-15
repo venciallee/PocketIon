@@ -7846,4 +7846,104 @@ class AdaptiveTrajectorySyncTest {
             )
         }
     }
+
+    @Test
+    fun testExplicitInteractiveWriteBypassesStaleLocalDisconnectedCooldownAndAutoHealsHost() = runTest {
+        withContext(Dispatchers.Default) {
+            val instanceUuid = "a1b2c3d4-0001-4000-8000-00000000009e-v2"
+            val mutex = Mutex()
+            var interactionCalls = 0
+            var workspaceCalls = 0
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        respond(
+                            content = """[[["$instanceUuid","demo-mac",1,null,null,null,"2.36.0"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = Json.parseToJsonElement(bodyText) as kotlinx.serialization.json.JsonArray
+                        val rpcPath = (arr[1] as JsonPrimitive).content
+                        when (rpcPath.substringAfterLast('/')) {
+                            "HandleCascadeUserInteraction" -> {
+                                mutex.withLock { interactionCalls += 1 }
+                                respond(
+                                    content = encodeJspbProxyResponse("{}"),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "GetWorkspaceInfos" -> {
+                                mutex.withLock { workspaceCalls += 1 }
+                                respond(
+                                    content = encodeJspbProxyResponse("""{"workspaceInfos":[]}"""),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            else -> respond(
+                                content = encodeJspbProxyResponse("{}"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = instanceUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$instanceUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = instanceUuid,
+                relayApiKey = "AI" + "zaSyBYPASS50300000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.resolveCloudRelayInstance()
+
+            // Simulate a transient local offline mark (e.g. brief WebChannel reconnect blip).
+            client.markRelayInstancesDisconnected(setOf(instanceUuid))
+
+            // 1. Explicit user Submit (`HandleCascadeUserInteraction`) must NOT fail locally with fake HTTP 503;
+            //    it must probe the exact target UUID live against Google Cloud Relay and succeed.
+            client.handleCascadeUserInteraction(
+                payload = dev.antigravity.shared.model.CascadeUserInteractionPayload(
+                    cascadeId = "cas-approval-heal-1",
+                    stepIndex = 5,
+                    kind = dev.antigravity.shared.model.RequestedInteraction.MemberKind.RUN_COMMAND,
+                    runCommand = dev.antigravity.shared.model.CascadeUserInteractionPayload.RunCommandAnswer(
+                        confirm = true,
+                        proposedCommandLine = "git status",
+                        submittedCommandLine = "git status",
+                    ),
+                ),
+                instanceUuidOverride = instanceUuid,
+            )
+            assertEquals(1, mutex.withLock { interactionCalls }, "Explicit approval must reach Cloud Relay instead of local fake 503")
+
+            // 2. Successful live write must have restored cachedRelayInstances back to CONNECTED so
+            //    subsequent reads immediately work without waiting for the next ListInstances poll.
+            val workspaces = client.getWorkspaceInfos(instanceUuidOverride = instanceUuid)
+            assertNotNull(workspaces)
+            assertEquals(1, mutex.withLock { workspaceCalls }, "Auto-healed host must allow subsequent reads immediately")
+
+            // 3. Protocol trace ring buffer captures the bypass breadcrumb for Copy Diagnostics.
+            val trace = client.recentProtocolDiagnosticsSnapshot()
+            assertTrue(
+                trace.any { it.contains("interactive-write bypass") && it.contains("HandleCascadeUserInteraction") },
+                "Protocol diagnostic trace must record interactive-write bypass for Copy Diagnostics: $trace",
+            )
+        }
+    }
 }

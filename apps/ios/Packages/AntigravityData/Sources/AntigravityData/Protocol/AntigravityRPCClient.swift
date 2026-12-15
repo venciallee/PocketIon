@@ -19,12 +19,58 @@ public actor AntigravityRPCClient {
     )
     #endif
 
+    private final class ProtocolDiagnosticTraceBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [(Date, String)] = []
+        private let capacity = 40
+
+        func append(_ message: String) {
+            let clean = String(
+                message
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: "\r", with: " ")
+                    .prefix(180)
+            )
+            let now = Date()
+            lock.lock()
+            entries.append((now, clean))
+            if entries.count > capacity {
+                entries.removeFirst(entries.count - capacity)
+            }
+            lock.unlock()
+        }
+
+        func snapshot(now: Date = Date()) -> [String] {
+            lock.lock()
+            let copy = entries
+            lock.unlock()
+            return copy.reversed().map { (ts, msg) in
+                let ageSec = max(0, Int(now.timeIntervalSince(ts)))
+                return "[-\(ageSec)s] \(msg)"
+            }
+        }
+    }
+
+    nonisolated private static let recentDiagnosticsBuffer = ProtocolDiagnosticTraceBuffer()
+
+    nonisolated public static func recentProtocolDiagnosticsSnapshot(now: Date = Date()) -> [String] {
+        recentDiagnosticsBuffer.snapshot(now: now)
+    }
+
     nonisolated internal static func logStepSyncDiagnostic(_ message: String) {
+        recentDiagnosticsBuffer.append(message)
         #if canImport(os)
         stepSyncLogger.notice("\(message, privacy: .public)")
         #endif
         print("[CloudRelay] \(message)")
     }
+
+    internal static let explicitUserInteractiveWriteMethods: Set<String> = [
+        "HandleCascadeUserInteraction",
+        "SendUserCascadeMessage",
+        "StartCascade",
+        "CancelCascadeInvocation",
+    ]
 
     internal let channel: RemoteConnectionChannel
     internal let initialHostName: String
@@ -341,17 +387,23 @@ public actor AntigravityRPCClient {
                 timedOutInstanceUntilByUuid[clean] = now.addingTimeInterval(Self.timedOutInstanceCooldownSeconds)
             }
         }
+        Self.logStepSyncDiagnostic("RelayHealth markDead target=\(String(clean.prefix(8))) unregistered=\(reasonIsUnregistered)")
     }
 
     internal func clearRelayInstanceHealthCooldown(_ uuid: String) {
         let clean = uuid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        deadInstanceUntilByUuid.removeValue(forKey: clean)
+        let hadLocalDeadCooldown = deadInstanceUntilByUuid.removeValue(forKey: clean) != nil
         deadInstanceStrikesByUuid.removeValue(forKey: clean)
         deadInstanceObservedUpdatedAtByUuid.removeValue(forKey: clean)
         timedOutInstanceUntilByUuid.removeValue(forKey: clean)
         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: clean)
         lastEndToEndVerifiedAtByUuid[clean] = Date()
+        if hadLocalDeadCooldown && cachedRelayInstances.contains(where: { $0.uuid == clean && !$0.status.isReachable }) {
+            cachedRelayInstances = cachedRelayInstances.map { inst in
+                inst.uuid == clean ? inst.withStatus(.connected) : inst
+            }
+        }
     }
 
     internal func isRelayInstanceInDeadCooldown(_ uuid: String, now: Date = Date()) -> Bool {
@@ -2243,10 +2295,24 @@ public actor AntigravityRPCClient {
             if ignoreCachedOfflineStatus, let explicit = instanceUuidOverride, !explicit.isEmpty {
                 return explicit
             }
-            return selectReachableRelayUuid(
+            if let reachable = selectReachableRelayUuid(
                 preferred: instanceUuidOverride,
                 allowCrossHostFailover: allowCrossHostFailover
-            )
+            ), !reachable.isEmpty {
+                return reachable
+            }
+            if Self.explicitUserInteractiveWriteMethods.contains(method) {
+                // Never locally block explicit user actions (Submit approval / Send / Start / Cancel)
+                // with a fake client-side 503 when cachedRelayInstances holds a stale DISCONNECTED stamp:
+                // attempt the exact target UUID live against Google Cloud Relay and auto-heal on success.
+                let directTarget = (instanceUuidOverride?.isEmpty == false ? instanceUuidOverride : nil)
+                    ?? (resolvedInstanceUuid?.isEmpty == false ? resolvedInstanceUuid : nil)
+                if let directTarget {
+                    Self.logStepSyncDiagnostic("ProxyCommand interactive-write bypass local-offline method=\(method) target=\(String(directTarget.prefix(8)))")
+                    return directTarget
+                }
+            }
+            return nil
         }()
         guard let initialTargetUuid = resolvedTargetUuid, !initialTargetUuid.isEmpty else {
             throw AntigravityRPCError.httpError(
@@ -2602,10 +2668,25 @@ public actor AntigravityRPCClient {
             }
             if isInstanceUnregistered && !ignoreCachedOfflineStatus {
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: true)
-            } else if isTransientRelayTransportError && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc {
+            } else if isTransientRelayTransportError
+                && !ignoreCachedOfflineStatus
+                && !isHeavyInteractiveWrite
+                && !isNonCriticalMetadataRpc
+                && !Self.trajectoryReadMethods.contains(method) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtByUuid`
-                // on a single cellular/edge 502/503/504 blip.
+                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads
+                // timing out over VPN poison overall Desktop host liveness.
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: false)
+            }
+            if !isNonCriticalMetadataRpc {
+                let errTag: String
+                if case let AntigravityRPCError.httpError(code, _) = error {
+                    errTag = "HTTP \(code)"
+                } else {
+                    errTag = String(error.localizedDescription.prefix(60))
+                }
+                let elapsedMs = Int(Date().timeIntervalSince(callStartedAt) * 1000)
+                Self.logStepSyncDiagnostic("ProxyCommand fail method=\(method) target=\(String(initialTargetUuid.prefix(8))) err=\(errTag) t=\(elapsedMs)ms")
             }
             if isTransportTimeout && !isNonCriticalMetadataRpc {
                 self.resetTransportConnectionPool(

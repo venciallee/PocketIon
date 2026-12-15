@@ -81,7 +81,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -271,6 +273,13 @@ public class AntigravityKmpRpcClient(
             "GetCascadeTrajectory",
             "LoadTrajectory",
         )
+        internal val EXPLICIT_USER_INTERACTIVE_WRITE_METHODS: Set<String> = setOf(
+            "HandleCascadeUserInteraction",
+            "SendUserCascadeMessage",
+            "StartCascade",
+            "CancelCascadeInvocation",
+        )
+        private const val MAX_PROTOCOL_DIAGNOSTIC_TRACE_ENTRIES: Int = 40
 
         /**
          * Builds the 4 sequential single-field `JetboxWriteState` payloads matching Antigravity Web's
@@ -2743,6 +2752,9 @@ public class AntigravityKmpRpcClient(
                 }
             }
         }
+        logStepSyncDiag(
+            "RelayHealth markDead target=${clean.take(8)} unregistered=$reasonIsUnregistered"
+        )
     }
 
     @Throws(Throwable::class)
@@ -2774,10 +2786,15 @@ public class AntigravityKmpRpcClient(
         stateMutex.withLock {
             lastEndToEndVerifiedAtMsByUuid[uuid] = nowMs
             consecutiveTransientProbeFailuresByUuid.remove(uuid)
-            deadInstanceUntilMsByUuid.remove(uuid)
+            val hadLocalDeadCooldown = deadInstanceUntilMsByUuid.remove(uuid) != null
             deadInstanceStrikesByUuid.remove(uuid)
             deadInstanceObservedUpdatedAtMsByUuid.remove(uuid)
             timedOutInstanceUntilMsByUuid.remove(uuid)
+            if (hadLocalDeadCooldown && cachedRelayInstances.any { it.uuid == uuid && !it.status.isReachable }) {
+                cachedRelayInstances = cachedRelayInstances.map { inst ->
+                    if (inst.uuid == uuid) inst.copy(status = RelayInstanceStatus.CONNECTED) else inst
+                }
+            }
         }
     }
 
@@ -3843,9 +3860,25 @@ public class AntigravityKmpRpcClient(
         val initialTargetUuid = if (ignoreCachedOfflineStatus && !instanceUuidOverride.isNullOrEmpty()) {
             instanceUuidOverride
         } else {
-            selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover)
+            val reachableTarget = selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover)
                 ?.takeIf { it.isNotEmpty() }
-                ?: throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
+            if (reachableTarget != null) {
+                reachableTarget
+            } else if (method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS) {
+                // Never locally block explicit user actions (Submit approval / Send message / Start / Cancel)
+                // with a fake client-side 503 when cachedRelayInstances holds a stale DISCONNECTED stamp:
+                // probe the exact target UUID live against Google Cloud Relay and auto-heal on success.
+                val directTarget = instanceUuidOverride?.takeIf { it.isNotEmpty() }
+                    ?: currentResolvedInstanceUuid()?.takeIf { it.isNotEmpty() }
+                if (directTarget != null) {
+                    logStepSyncDiag("ProxyCommand interactive-write bypass local-offline method=$method target=${directTarget.take(8)}")
+                    directTarget
+                } else {
+                    throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
+                }
+            } else {
+                throw AntigravityRpcError.HttpError(503, "Selected Antigravity Desktop host is offline")
+            }
         }
 
         val isMutatingWrite = method !in IDEMPOTENT_READ_ONLY_PROXY_METHODS &&
@@ -4285,10 +4318,23 @@ public class AntigravityKmpRpcClient(
             }
             if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = true)
-            } else if (isTransientRelayTransportError && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc) {
+            } else if (isTransientRelayTransportError &&
+                !ignoreCachedOfflineStatus &&
+                !isHeavyInteractiveWrite &&
+                !isNonCriticalMetadataRpc &&
+                method !in TRAJECTORY_READ_METHODS
+            ) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtMsByUuid`
-                // on a single cellular/edge 502/503/504 blip.
+                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads
+                // timing out over VPN poison overall Desktop host liveness.
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = false)
+            }
+            if (!isNonCriticalMetadataRpc) {
+                val errTag = (e as? AntigravityRpcError.HttpError)?.let { "HTTP ${it.statusCode}" }
+                    ?: (e::class.simpleName ?: "err")
+                logStepSyncDiag(
+                    "ProxyCommand fail method=$method target=${initialTargetUuid.take(8)} err=$errTag t=${currentTimeMillis() - callStartMs}ms"
+                )
             }
             if (isTransportTimeout && !isNonCriticalMetadataRpc) {
                 resetTransportConnectionPool(
@@ -8835,7 +8881,20 @@ public class AntigravityKmpRpcClient(
             msg.contains("-1001")
     }
 
+    private val recentProtocolDiagnosticsFlow = MutableStateFlow<List<Pair<Long, String>>>(emptyList())
+
+    public fun recentProtocolDiagnosticsSnapshot(nowMs: Long = currentTimeMillis()): List<String> =
+        recentProtocolDiagnosticsFlow.value.asReversed().map { (tsMs, msg) ->
+            val ageSec = ((nowMs - tsMs).coerceAtLeast(0L)) / 1_000L
+            "[-${ageSec}s] $msg"
+        }
+
     private fun logStepSyncDiag(message: String) {
+        val clean = message.replace('\n', ' ').replace('\r', ' ').take(180)
+        val ts = currentTimeMillis()
+        recentProtocolDiagnosticsFlow.update { prev ->
+            (prev + (ts to clean)).takeLast(MAX_PROTOCOL_DIAGNOSTIC_TRACE_ENTRIES)
+        }
         if (ownsHttpClients) {
             logProtocolDiagnostic(message)
         }
