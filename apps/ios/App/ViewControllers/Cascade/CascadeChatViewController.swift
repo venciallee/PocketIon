@@ -981,6 +981,36 @@ public struct CascadeChatViewController: View {
     }
     #endif
 
+    private var activeWorkspaceHasUri: Bool {
+        if let ws = activeProjectWorkspace?.workspaceUri,
+           !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        if let ws = store.activeSummary?.workspaceUri,
+           !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return false
+    }
+
+    private func resolveLatestStepIndices(in steps: [CascadeStep]) -> (latestConversational: Int, lastUser: Int?) {
+        var latestConversational = -1
+        var lastUser: Int? = nil
+        for step in steps.reversed() {
+            if latestConversational < 0
+                && (step.type == .userInput || step.type == .plannerResponse || step.type == .notifyUser) {
+                latestConversational = step.stepIndex
+            }
+            if lastUser == nil && step.type == .userInput {
+                lastUser = step.stepIndex
+            }
+            if latestConversational >= 0 && lastUser != nil {
+                break
+            }
+        }
+        return (latestConversational, lastUser)
+    }
+
     private func hasInlineFailedBubble(lastUserStepIndex: Int?) -> Bool {
         guard let failed = store.activeFailedSend else { return false }
         let trimmedFailed = failed.message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1073,23 +1103,9 @@ public struct CascadeChatViewController: View {
             trailingDisplayItemId: trailingDisplayItemId
         )
         let firstRenderedRowId = renderedRows.first?.id
-        let activeWorkspaceHasUri: Bool = {
-            if let ws = activeProjectWorkspace?.workspaceUri,
-               !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            if let ws = store.activeSummary?.workspaceUri,
-               !ws.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            return false
-        }()
-        let latestConversationalStepIndex: Int = store.activeSteps.reversed().first(where: {
-            $0.type == .userInput || $0.type == .plannerResponse || $0.type == .notifyUser
-        })?.stepIndex ?? -1
-        let lastUserStepIndex: Int? = store.activeSteps.reversed().first(where: {
-            $0.type == .userInput
-        })?.stepIndex
+        let stepIndices = resolveLatestStepIndices(in: store.activeSteps)
+        let latestConversationalStepIndex: Int = stepIndices.latestConversational
+        let lastUserStepIndex: Int? = stepIndices.lastUser
         let assistantFooterEligibleStepIds = CascadeDisplayItem.assistantFooterEligibleStepIds(
             in: allDisplayItems,
             isSessionStreaming: store.isCascadeStreaming
