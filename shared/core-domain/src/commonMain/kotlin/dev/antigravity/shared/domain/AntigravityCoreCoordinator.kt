@@ -4621,7 +4621,7 @@ public class AntigravityCoreCoordinator(
                 previousPinned = previousPinned,
             )
         }
-        val shouldEnsurePostSendLiveStream = (outcome.dispatchedLive || (outcome.queuedInOutbox && !outcome.hostOfflineDetected)) &&
+        val shouldEnsurePostSendLiveStream = (outcome.dispatchedLive || !outcome.hostOfflineDetected) &&
             effectiveCid.isNotBlank() &&
             !isOptimisticLocalDraftId(effectiveCid) &&
             !isVerificationMode
@@ -4630,8 +4630,8 @@ public class AntigravityCoreCoordinator(
             chatStore.state.value.activeCascadeId == effectiveCid
         if (shouldEnsurePostSendLiveStream && isActiveOrStreamedCascade) {
             // Start or reset StreamAgentStateUpdates immediately on a fresh post-send connection
-            // (including brand-new conversations and transient 502/504 sends where the server may
-            // have accepted the turn before the gateway timed out).
+            // (including brand-new conversations and transient 502/503/504 errors where the server
+            // may have accepted the turn before the gateway timed out).
             startLiveChatStreamInternal(
                 cascadeId = effectiveCid,
                 isCloud = isCloud || effectiveCid in knownCloudCascadeIds.value || (existingSummary != null && isSummaryCloud(existingSummary)),

@@ -10863,11 +10863,11 @@ class CoreDomainStoreTest {
     }
 
     @Test
-    fun testTransient504SendQueuesWithoutMarkingHostOfflineAndStartsLiveStream() = runTest {
+    fun testTransient502SendQueuesWithoutMarkingHostOfflineAndStartsLiveStream() = runTest {
         withContext(Dispatchers.Default) {
-            val hostUuid = "host-send-504-1"
-            val cid = "cascade-send-504-1"
-            val validKey = "AI" + "zaSyDummyKeyForSend504RecoveryTest01234"
+            val hostUuid = "host-send-502-1"
+            val cid = "cascade-send-502-1"
+            val validKey = "AI" + "zaSyDummyKeyForSend502RecoveryTest01234"
             val wsPayload = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/demo"}]}"""
             val wsB64 = ByteString.of(*wsPayload.encodeToByteArray()).base64()
 
@@ -10881,8 +10881,8 @@ class CoreDomainStoreTest {
                         headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
                     )
                     path.endsWith("/ProxyCommand") && body.contains("SendUserCascadeMessage") -> respond(
-                        content = "Gateway Timeout",
-                        status = HttpStatusCode.GatewayTimeout,
+                        content = "Bad Gateway",
+                        status = HttpStatusCode.BadGateway,
                         headers = headersOf(HttpHeaders.ContentType, "text/plain"),
                     )
                     path.endsWith("/ProxyCommand") -> respond(
@@ -10928,7 +10928,7 @@ class CoreDomainStoreTest {
 
                 val outcome = coordinator.sendMessage(
                     cascadeId = cid,
-                    message = "Check gateway timeout handling",
+                    message = "Check transient bad gateway handling",
                     workspaceUri = "file:///Users/dev/demo",
                     instanceUuidOverride = hostUuid,
                 )
@@ -10937,11 +10937,11 @@ class CoreDomainStoreTest {
                 assertTrue(outcome.queuedInOutbox)
                 assertFalse(
                     outcome.hostOfflineDetected,
-                    "Single transient HTTP 504 on send must not immediately flag the host offline",
+                    "Single transient HTTP 502 on send must not immediately flag the host offline",
                 )
                 assertTrue(
                     coordinator.connectionState.value.activeHost?.isOnline == true,
-                    "Healthy host must remain online after single 504 send timeout",
+                    "Healthy host must remain online after single 502 send failure",
                 )
                 assertEquals(
                     cid,
