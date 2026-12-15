@@ -127,6 +127,11 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool {
+        let known = try? await coordinator.isRelayInstanceKnownLive(instanceUuid: instanceUuid)
+        return known?.boolValue ?? false
+    }
+
     public func refreshWorkspacesAndSummaries(
         hostScope: AntigravityData.AgentsHostFilterScope,
         skipRelayListRefresh: Bool
@@ -1192,6 +1197,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func probeHostReachability(allowCrossHostFallback: Bool) async throws -> AntigravityData.HostReachabilityProbeResult { throw AntigravityRPCError.invalidEndpoint }
     public func probeHostReachability(allowCrossHostFallback: Bool, verifyEndToEnd: Bool) async throws -> AntigravityData.HostReachabilityProbeResult { throw AntigravityRPCError.invalidEndpoint }
     public func probeHostReachability(allowCrossHostFallback: Bool, verifyEndToEnd: Bool, deferOfflineTransition: Bool) async throws -> AntigravityData.HostReachabilityProbeResult { throw AntigravityRPCError.invalidEndpoint }
+    public func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool { false }
     public func refreshWorkspacesAndSummaries(hostScope: AntigravityData.AgentsHostFilterScope, skipRelayListRefresh: Bool) async throws -> AntigravityData.KmpFederatedSyncResult { throw AntigravityRPCError.invalidEndpoint }
     public func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [AntigravityData.CascadeStep] { [] }
     public func preloadSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?, requireRemoteRefresh: Bool) async throws -> [AntigravityData.CascadeStep] { [] }

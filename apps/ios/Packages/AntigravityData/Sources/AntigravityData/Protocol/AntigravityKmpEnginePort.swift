@@ -249,6 +249,8 @@ public protocol AntigravityKmpEnginePort: Sendable {
         deferOfflineTransition: Bool
     ) async throws -> HostReachabilityProbeResult
 
+    func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool
+
     func refreshWorkspacesAndSummaries(
         hostScope: AgentsHostFilterScope,
         skipRelayListRefresh: Bool
@@ -856,6 +858,10 @@ public extension AntigravityKmpEnginePort {
             allowCrossHostFallback: allowCrossHostFallback,
             verifyEndToEnd: verifyEndToEnd
         )
+    }
+
+    func isRelayInstanceKnownLive(_ instanceUuid: String) async -> Bool {
+        false
     }
 
     func forceSyncSteps(

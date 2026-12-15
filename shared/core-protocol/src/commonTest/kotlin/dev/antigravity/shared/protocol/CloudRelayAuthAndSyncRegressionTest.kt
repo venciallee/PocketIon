@@ -3452,4 +3452,129 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testSoftOfflineProbePreservesLiveCacheAndTwoStepGraceAbsorbsSlowWebChannelReconnect() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-send-grace-v2"
+            val validKey = "AI" + "zaSySENDGRACE000000000000000000000000"
+            val boqUnregistered =
+                """[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"""
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val emptyOkResp = """["${ByteString.of(*"{}".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+
+            val stateMutex = Mutex()
+            var listStatusCode = 1 // 1=CONNECTED, 2=DISCONNECTED
+            var sendFailCountRemaining = 0
+            var sendAttempts = 0
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val unique = req.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val code = stateMutex.withLock { listStatusCode }
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.40.0",true],$code,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        val shouldFail = stateMutex.withLock {
+                            sendAttempts += 1
+                            if (sendFailCountRemaining > 0) {
+                                sendFailCountRemaining -= 1
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldFail) {
+                            respond(
+                                content = boqUnregistered,
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            respond(
+                                content = emptyOkResp,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        respond(
+                            content = wsResp,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            client.transientTunnelRetryDelayMs = 15L
+
+            // 1. Prime live status end-to-end
+            assertEquals(1, client.getWorkspaceInfos().size)
+            assertTrue(client.isRelayInstanceKnownLive(hostUuid))
+
+            // 2. Soft-offline probe (preserveLiveCacheOnOffline = true) seeing a transient DISCONNECTED
+            //    ListInstances blip must report isSelectedHostOnline=false to the caller WITHOUT poisoning
+            //    cachedRelayInstances or erasing known-live status before the 2.5s confirmation recheck.
+            stateMutex.withLock { listStatusCode = 2 }
+            val softProbe = client.probeHostReachability(
+                allowCrossHostFallback = false,
+                verifyEndToEnd = false,
+                preserveLiveCacheOnOffline = true,
+            )
+            assertFalse(softProbe.isSelectedHostOnline)
+            assertEquals(
+                RelayInstanceStatus.CONNECTED,
+                client.currentCachedRelayInstances().firstOrNull { it.uuid == hostUuid }?.status,
+                "Soft-offline probe must preserve live cachedRelayInstances until confirmation probe commits offline",
+            )
+            assertTrue(
+                client.isRelayInstanceKnownLive(hostUuid),
+                "Soft-offline probe must preserve known-live status for concurrent sends and confirmation probe",
+            )
+
+            // 3. Concurrent SendUserCascadeMessage hitting 2 consecutive INSTANCE_NOT_REGISTERED errors
+            //    (simulating a ~2-3.4s Desktop WebChannel reconnect) must recover on attempt 3 via 2-step grace.
+            stateMutex.withLock {
+                listStatusCode = 1
+                sendFailCountRemaining = 2
+                sendAttempts = 0
+            }
+            client.sendUserCascadeMessage(
+                cascadeId = "cas-slow-webchannel-1",
+                message = "hello with image",
+                instanceUuidOverride = hostUuid,
+            )
+            assertEquals(
+                3,
+                stateMutex.withLock { sendAttempts },
+                "SendUserCascadeMessage must absorb 2 consecutive INSTANCE_NOT_REGISTERED via 2-step grace retry",
+            )
+            assertTrue(client.isRelayInstanceKnownLive(hostUuid))
+
+            client.close()
+        }
+    }
 }

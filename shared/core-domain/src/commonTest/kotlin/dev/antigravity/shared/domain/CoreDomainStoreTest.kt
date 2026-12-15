@@ -11214,6 +11214,154 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testSendMessageResistsSoftOfflineProbeAndHealsLiveState() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-send-heal-1"
+            val validKey = "AI" + "zaSySENDHEAL0000000000000000000000000"
+            val boqUnregistered =
+                """[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"""
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val emptyOkResp = """["${ByteString.of(*"{}".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+
+            val stateMutex = Mutex()
+            var listStatusCode = 1
+            var sendFailCountRemaining = 0
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val unique = req.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        val code = stateMutex.withLock { listStatusCode }
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.40.0",true],$code,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        val failNow = stateMutex.withLock {
+                            if (sendFailCountRemaining > 0) {
+                                sendFailCountRemaining -= 1
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (failNow) {
+                            respond(
+                                content = boqUnregistered,
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        } else {
+                            respond(
+                                content = emptyOkResp,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        respond(
+                            content = wsResp,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                    resolvedInstanceUuid = hostUuid,
+                    relayApiKey = validKey,
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                assertTrue(coordinator.connectionState.value.isConnected)
+                assertTrue(coordinator.isRelayInstanceKnownLive(hostUuid))
+
+                // 1. Soft-offline heartbeat probe (deferOfflineTransition=true) seeing transient DISCONNECTED
+                //    must keep both UI state AND client relay cache live so an immediate send succeeds.
+                stateMutex.withLock { listStatusCode = 2 }
+                val softProbe = coordinator.probeHostReachability(
+                    allowCrossHostFallback = false,
+                    verifyEndToEnd = false,
+                    deferOfflineTransition = true,
+                )
+                assertFalse(softProbe.isSelectedHostOnline)
+                assertTrue(coordinator.connectionState.value.isConnected)
+                assertTrue(coordinator.isRelayInstanceKnownLive(hostUuid))
+
+                stateMutex.withLock {
+                    listStatusCode = 1
+                    sendFailCountRemaining = 2
+                }
+                val sendOutcome = coordinator.sendMessage(
+                    cascadeId = "cas-soft-probe-send-1",
+                    message = "send during soft-offline window",
+                    workspaceUri = "file:///Users/dev/demo-app",
+                    isCloud = false,
+                    instanceUuidOverride = hostUuid,
+                    isOptimisticDraft = false,
+                )
+                assertTrue(sendOutcome.dispatchedLive, "Send during soft-offline window + 2x WebChannel blip must dispatch live")
+                assertFalse(sendOutcome.hostOfflineDetected)
+                assertTrue(coordinator.connectionState.value.isConnected)
+
+                // 2. If connectionStore was transiently marked offline while a live send succeeds,
+                //    applySendMessageOutcome must heal the host back Online immediately.
+                coordinator.connectionStore.markInstanceOffline(
+                    instanceUuid = hostUuid,
+                    errorMessage = "Transient offline blip",
+                )
+                assertFalse(coordinator.connectionState.value.isConnected)
+                val healOutcome = coordinator.sendMessage(
+                    cascadeId = "cas-soft-probe-send-1",
+                    message = "follow-up live send heals online status",
+                    workspaceUri = "file:///Users/dev/demo-app",
+                    isCloud = false,
+                    instanceUuidOverride = hostUuid,
+                    isOptimisticDraft = false,
+                )
+                assertTrue(healOutcome.dispatchedLive)
+                assertTrue(
+                    coordinator.connectionState.value.isConnected &&
+                        coordinator.connectionState.value.activeHost?.isOnline == true,
+                    "Successful live send must heal transiently-offline host state back Online",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 

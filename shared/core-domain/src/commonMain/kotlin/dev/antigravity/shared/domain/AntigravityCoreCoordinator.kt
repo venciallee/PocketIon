@@ -201,6 +201,7 @@ public class AntigravityCoreCoordinator(
     internal var softOfflineConfirmDelayMs: Long = ConnectionPowerPolicy.SOFT_OFFLINE_RECHECK_DELAY_MS
     internal var networkHandoffSettleMs: Long = ConnectionPowerPolicy.NETWORK_HANDOFF_SETTLE_MS
     private val relayOfflineEpoch = MutableStateFlow(0L)
+    private val activeLocalSendCount = MutableStateFlow(0)
 
     private val _liveChatUpdates = MutableSharedFlow<AgentStateLiveUpdate>(
         replay = 1,
@@ -1490,6 +1491,13 @@ public class AntigravityCoreCoordinator(
         deferOfflineTransition = deferOfflineTransition,
     )
 
+    @Throws(Throwable::class)
+    public suspend fun isRelayInstanceKnownLive(instanceUuid: String): Boolean {
+        val clean = instanceUuid.trim()
+        if (clean.isEmpty()) return false
+        return connectionStore.activeClient()?.isRelayInstanceKnownLive(clean) == true
+    }
+
     internal suspend fun probeHostReachabilityInternal(
         allowCrossHostFallback: Boolean = true,
         verifyEndToEnd: Boolean = false,
@@ -1816,14 +1824,21 @@ public class AntigravityCoreCoordinator(
             throw e
         } catch (e: Throwable) {
             if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) {
-                if (effectiveHost.instanceId.isNotBlank()) {
-                    client.markRelayInstancesDisconnected(setOf(effectiveHost.instanceId))
+                val stillKnownLive = effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                    effectiveHost.instanceId.isNotBlank() &&
+                    client.isRelayInstanceKnownLive(effectiveHost.instanceId)
+                if (stillKnownLive) {
+                    handleSummaryStreamError(e)
+                } else {
+                    if (effectiveHost.instanceId.isNotBlank()) {
+                        client.markRelayInstancesDisconnected(setOf(effectiveHost.instanceId))
+                    }
+                    connectionStore.markInstanceOffline(
+                        instanceUuid = effectiveHost.instanceId,
+                        errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                    )
+                    wakeOfflineRecoveryLoopIfNeeded()
                 }
-                connectionStore.markInstanceOffline(
-                    instanceUuid = effectiveHost.instanceId,
-                    errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
-                )
-                wakeOfflineRecoveryLoopIfNeeded()
             } else if (ConnectionDomainStore.isBackendOfflineError(e)) {
                 consecutiveSyncFailures += 1
                 val threshold = ConnectionPowerPolicy.offlineFailureThreshold(effectiveHost.channel, e)
@@ -3238,14 +3253,25 @@ public class AntigravityCoreCoordinator(
             } else if (!resolvedCloud) {
                 val targetUuid = instanceUuidOverride ?: summary?.originInstanceUuid
                 if (CascadeChatDomainStore.isLocalHostOfflineSyncError(e)) {
-                    if (!targetUuid.isNullOrBlank()) {
-                        client.markRelayInstancesDisconnected(setOf(targetUuid))
+                    val connSnapshot = connectionStore.state.value
+                    val resolvedTargetUuid = targetUuid?.takeIf { it.isNotBlank() } ?: connSnapshot.activeHost?.instanceId
+                    val stillKnownLive = connSnapshot.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                        !resolvedTargetUuid.isNullOrBlank() &&
+                        client.isRelayInstanceKnownLive(resolvedTargetUuid)
+                    if (stillKnownLive) {
+                        // A stream-drop or unconfirmed local sync error on a known-live Relay host must NOT
+                        // immediately poison cachedRelayInstances or flip the UI Offline; confirm via debounced probe.
+                        handleSummaryStreamError(e)
+                    } else {
+                        if (!targetUuid.isNullOrBlank()) {
+                            client.markRelayInstancesDisconnected(setOf(targetUuid))
+                        }
+                        connectionStore.markInstanceOffline(
+                            instanceUuid = targetUuid,
+                            errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                        )
+                        wakeOfflineRecoveryLoopIfNeeded()
                     }
-                    connectionStore.markInstanceOffline(
-                        instanceUuid = targetUuid,
-                        errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
-                    )
-                    wakeOfflineRecoveryLoopIfNeeded()
                 } else if (connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.DIRECT_HOST &&
                     ConnectionDomainStore.isBackendOfflineError(e)
                 ) {
@@ -4126,7 +4152,11 @@ public class AntigravityCoreCoordinator(
         } else {
             null
         }
-        val outcome = chatStore.sendMessageWithDeferredClient(
+        if (!effectiveIsCloud) {
+            activeLocalSendCount.update { it + 1 }
+        }
+        val outcome = try {
+            chatStore.sendMessageWithDeferredClient(
             client = immediateClient,
             cascadeId = cascadeId,
             message = message,
@@ -4189,6 +4219,11 @@ public class AntigravityCoreCoordinator(
             resolveClient = if (shouldAwaitClient) ({ awaitActiveClientIfConnecting() }) else null,
             isDeviceNetworkReachableProvider = { connectionStore.state.value.isDeviceNetworkReachable },
         )
+        } finally {
+            if (!effectiveIsCloud) {
+                activeLocalSendCount.update { (it - 1).coerceAtLeast(0) }
+            }
+        }
         withContext(workDispatcher) {
             applySendMessageOutcome(
                 originalCascadeId = cascadeId,
@@ -4629,6 +4664,24 @@ public class AntigravityCoreCoordinator(
                 instanceUuidOverride = instanceUuidOverride ?: existingSummary?.originInstanceUuid,
                 previousPinned = previousPinned,
             )
+        }
+        if (outcome.dispatchedLive) {
+            consecutiveSyncFailures = 0
+            lastBackendActivityAtMs = currentTimeMillis()
+            streamErrorProbeJob?.cancel()
+            streamErrorProbeJob = null
+            if (!isCloud && !isVerificationMode) {
+                val conn = connectionStore.state.value
+                val targetUuid = instanceUuidOverride ?: existingSummary?.originInstanceUuid
+                val needsHeal = conn.hasPairedBackend && (
+                    !conn.isConnected ||
+                        conn.activeHost?.isOnline != true ||
+                        (!targetUuid.isNullOrBlank() && !conn.isLocalHostOnline(instanceId = targetUuid, hostname = null))
+                    )
+                if (needsHeal) {
+                    connectionStore.markInstanceOnline(instanceUuid = targetUuid)
+                }
+            }
         }
         val shouldEnsurePostSendLiveStream = (outcome.dispatchedLive || !outcome.hostOfflineDetected) &&
             effectiveCid.isNotBlank() &&
@@ -7838,11 +7891,12 @@ public class AntigravityCoreCoordinator(
                     if (!isActive || hostSwitchGeneration != generation) return@launch
                     val refreshedConn = connectionStore.state.value
                     if (refreshedConn.isNetworkingSuspended || !refreshedConn.isDeviceNetworkReachable) return@launch
-                    // If the push stream already reconnected, live backend traffic arrived, or
-                    // the stream already degraded cleanly into HTTP short-polling fallback, skip
-                    // the redundant probe so weak networks never cause false-offline flapping.
+                    // If the push stream already reconnected, live backend traffic arrived, a local send
+                    // is currently in flight on the tunnel, or the stream already degraded cleanly into
+                    // HTTP short-polling fallback, skip the competing probe so sends never flap offline.
                     val syncSnapshot = conversationSyncStore.state.value
                     if (lastBackendActivityAtMs > nowMs ||
+                        activeLocalSendCount.value > 0 ||
                         syncSnapshot.isStreamHealthy ||
                         syncSnapshot.isUsingShortPollingFallback
                     ) {
