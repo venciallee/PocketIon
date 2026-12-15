@@ -45,6 +45,7 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                         val manager = context.getSystemService(NotificationManager::class.java)
                         manager?.cancel(AgentProgressForegroundService.NOTIFICATION_ID)
                         manager?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
+                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(context.applicationContext) }
                     } finally {
                         pendingResult.finish()
                     }
@@ -68,6 +69,7 @@ class LiveProgressActionReceiver : BroadcastReceiver() {
                         context.getSystemService(NotificationManager::class.java)
                             ?.cancel(AndroidLiveUpdateBuilder.alertNotificationId(cascadeId))
                         AgentProgressForegroundService.stop(context)
+                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(context.applicationContext) }
                     } finally {
                         pendingResult.finish()
                     }

@@ -27,6 +27,7 @@ data class StatusAlertNotificationSpec(
     val requiresBiometricApprovalAction: Boolean,
     val hasDenyAction: Boolean,
     val priority: Int,
+    val publicBody: String = body,
 )
 
 /**
@@ -48,6 +49,8 @@ data class LiveUpdateRenderSpec(
     val hasDenyAction: Boolean,
     val hasStopAction: Boolean,
     val isStale: Boolean = false,
+    val publicTitle: String = title,
+    val publicSubtitle: String = subtitle,
 )
 
 /**
@@ -102,17 +105,20 @@ object AndroidLiveUpdateBuilder {
     const val EXTRA_STEP_INDEX: String = "com.thousandtimes.pocketion.extra.STEP_INDEX"
 
     private const val SEGMENT_UNIT: Int = 10
-    private const val COLOR_RUNNING: Int = 0xFF7DA7FF.toInt()
-    private const val COLOR_WAITING: Int = 0xFFEBB365.toInt()
-    private const val COLOR_DONE: Int = 0xFF57C88A.toInt()
-    private const val COLOR_STALE: Int = 0xFF94A3B8.toInt()
+    // PocketIon v2 Tokens (Boards 001 & 142)
+    private const val COLOR_RUNNING: Int = 0xFF8EB4FF.toInt()
+    private const val COLOR_WAITING: Int = 0xFFF2B866.toInt()
+    private const val COLOR_DONE: Int = 0xFF6FD8A6.toInt()
+    private const val COLOR_STALE: Int = 0xFF8B8D93.toInt()
     private const val COLOR_ERROR: Int = 0xFFF07167.toInt()
-    private const val COLOR_TRACK: Int = 0xFF2A3142.toInt()
+    private const val COLOR_TRACK: Int = 0xFF3A3C40.toInt()
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
         // Promoted ongoing notifications must not use IMPORTANCE_MIN.
+        // Use VISIBILITY_PRIVATE so Android displays our redacted `setPublicVersion(...)`
+        // on the Lock Screen (zero command text exposed before unlock, Board 142).
         val progressChannel = NotificationChannel(
             CHANNEL_LIVE_PROGRESS,
             "Agent Live Progress",
@@ -121,7 +127,7 @@ object AndroidLiveUpdateBuilder {
             description = "Real-time agent execution progress and Android 16 Live Updates"
             setSound(null, null)
             enableVibration(false)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
 
         val waitingChannel = NotificationChannel(
@@ -131,7 +137,7 @@ object AndroidLiveUpdateBuilder {
         ).apply {
             description = "High-priority alerts when an agent pauses for command or plan approval"
             enableVibration(true)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
 
         val statusChannel = NotificationChannel(
@@ -140,7 +146,7 @@ object AndroidLiveUpdateBuilder {
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = "Alerts when an agent task completes or encounters an error"
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
 
         manager.createNotificationChannel(progressChannel)
@@ -176,6 +182,18 @@ object AndroidLiveUpdateBuilder {
             else ->
                 if (isChinese) "$title 已完成" else "Agent finished working on $title"
         }
+        val publicBody = when {
+            isApproval && event.totalSteps > 0 -> {
+                val step = event.stepIndex.coerceIn(1, event.totalSteps)
+                if (isChinese) "运行命令？· 第 $step/${event.totalSteps} 步" else "Run a command? · step $step of ${event.totalSteps}"
+            }
+            isApproval ->
+                if (isChinese) "需要你的确认" else "Needs approval"
+            event.newStatus == CortexStepStatus.ERROR ->
+                if (isChinese) "执行出错" else "Run encountered an error"
+            else ->
+                if (isChinese) "已完成" else "Done"
+        }
         val highPriority = isApproval || event.newStatus == CortexStepStatus.ERROR
         return StatusAlertNotificationSpec(
             notificationId = alertNotificationId(event.cascadeId),
@@ -187,6 +205,7 @@ object AndroidLiveUpdateBuilder {
             requiresBiometricApprovalAction = isApproval,
             hasDenyAction = isApproval,
             priority = if (highPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT,
+            publicBody = publicBody,
         )
     }
 
@@ -205,6 +224,25 @@ object AndroidLiveUpdateBuilder {
             event.newStatus == CortexStepStatus.ERROR -> COLOR_ERROR
             else -> COLOR_DONE
         }
+        val publicTitle = if (spec.isApproval) {
+            if (isChinese) "${spec.title} · 需要你" else "${spec.title} · needs you"
+        } else {
+            spec.title
+        }
+        val publicBuilder = NotificationCompat.Builder(context, spec.channelId)
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(accentColor)
+            .setContentTitle(publicTitle)
+            .setContentText(spec.publicBody)
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setPriority(spec.priority)
+            .setCategory(
+                if (spec.isApproval) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS,
+            )
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setGroup(GROUP_STATUS_ALERTS)
+
         val builder = NotificationCompat.Builder(context, spec.channelId)
             .setSmallIcon(R.drawable.ic_stat_brand)
             .setColor(accentColor)
@@ -222,23 +260,30 @@ object AndroidLiveUpdateBuilder {
             .setCategory(
                 if (spec.isApproval) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS,
             )
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setGroup(GROUP_STATUS_ALERTS)
 
+        if (spec.hasDenyAction && denyIntent != null) {
+            val denyAction = NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                if (isChinese) "拒绝" else "Deny",
+                denyIntent,
+            ).build()
+            builder.addAction(denyAction)
+            publicBuilder.addAction(denyAction)
+        }
         if (spec.requiresBiometricApprovalAction && approveIntent != null) {
-            builder.addAction(
+            val allowAction = NotificationCompat.Action.Builder(
                 android.R.drawable.ic_lock_lock,
                 if (isChinese) "允许" else "Allow",
                 approveIntent,
             )
+                .setAuthenticationRequired(true)
+                .build()
+            builder.addAction(allowAction)
+            publicBuilder.addAction(allowAction)
         }
-        if (spec.hasDenyAction && denyIntent != null) {
-            builder.addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                if (isChinese) "拒绝" else "Deny",
-                denyIntent,
-            )
-        }
+        builder.setPublicVersion(publicBuilder.build())
         return builder.build()
     }
 
@@ -383,6 +428,41 @@ object AndroidLiveUpdateBuilder {
             }
         }
 
+        // Lock-screen public copy (Board 142): NEVER expose raw command text or tool args.
+        val publicTitle = when {
+            !isStale && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
+                if (isChinese) "$title · 需要你" else "$title · needs you"
+            else -> title
+        }
+        val publicSubtitle = when {
+            isStale -> subtitle
+            snapshot.phase == LiveProgressPhase.WAITING_APPROVAL -> {
+                if (hasDeterminateTotal) {
+                    val activeStep = (snapshot.currentStepIndex + 1).coerceIn(1, snapshot.totalSteps)
+                    if (isChinese) {
+                        "运行命令？· 第 $activeStep/${snapshot.totalSteps} 步"
+                    } else {
+                        "Run a command? · step $activeStep of ${snapshot.totalSteps}"
+                    }
+                } else {
+                    if (isChinese) "需要你的确认" else "Needs approval"
+                }
+            }
+            snapshot.phase == LiveProgressPhase.RUNNING -> {
+                val hostLabel = snapshot.hostName.ifBlank { "Host" }
+                when {
+                    hasDeterminateTotal -> if (isChinese) {
+                        "$hostLabel · 已完成 ${snapshot.currentStepIndex}/${snapshot.totalSteps}"
+                    } else {
+                        "$hostLabel · ${snapshot.currentStepIndex} of ${snapshot.totalSteps} done"
+                    }
+                    portfolioSummary != null -> "$hostLabel · $portfolioSummary"
+                    else -> if (isChinese) "$hostLabel · 运行中" else "$hostLabel · Running"
+                }
+            }
+            else -> if (isChinese) "已完成 · ${snapshot.hostName}" else "Done · ${snapshot.hostName}"
+        }
+
         return LiveUpdateRenderSpec(
             cascadeId = snapshot.cascadeId,
             title = title,
@@ -397,6 +477,8 @@ object AndroidLiveUpdateBuilder {
             hasDenyAction = !isStale && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL,
             hasStopAction = !isStale && snapshot.phase == LiveProgressPhase.RUNNING,
             isStale = isStale,
+            publicTitle = publicTitle,
+            publicSubtitle = publicSubtitle,
         )
     }
 
@@ -465,6 +547,64 @@ object AndroidLiveUpdateBuilder {
             else -> COLOR_RUNNING
         }
 
+        val subText = snapshot.hostName.ifBlank { snapshot.workspaceName }
+
+        fun applyProgressStyle(target: NotificationCompat.Builder, bigTitle: String, bigBody: String) {
+            if (Build.VERSION.SDK_INT >= 36) {
+                val segments = (0 until spec.totalSegments).map { index ->
+                    val segmentColor = when {
+                        snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
+                        index < spec.completedSegments ->
+                            if (snapshot.completedTaskCount > 0 && snapshot.phase == LiveProgressPhase.RUNNING) {
+                                COLOR_DONE
+                            } else {
+                                COLOR_RUNNING
+                            }
+                        index == spec.completedSegments && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
+                            COLOR_WAITING
+                        else -> COLOR_TRACK
+                    }
+                    NotificationCompat.ProgressStyle.Segment(SEGMENT_UNIT)
+                        .setColor(segmentColor)
+                }
+                val progressStyle = NotificationCompat.ProgressStyle()
+                    .setStyledByProgress(true)
+                    .setProgressSegments(segments)
+                    .setProgress(spec.completedSegments * SEGMENT_UNIT)
+                target.setStyle(progressStyle)
+            } else {
+                val isIndeterminate = snapshot.phase == LiveProgressPhase.RUNNING &&
+                    snapshot.totalSteps <= 0 &&
+                    snapshot.completedTaskCount == 0
+                if (isIndeterminate) {
+                    target.setProgress(0, 0, true)
+                } else {
+                    target.setProgress(spec.totalSegments, spec.completedSegments, false)
+                }
+                target.setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(bigTitle)
+                        .bigText(bigBody),
+                )
+            }
+        }
+
+        // Public Lock Screen version (Board 142): zero command text; Allow enforces device unlock.
+        val publicBuilder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_brand)
+            .setColor(accentColor)
+            .setContentTitle(spec.publicTitle)
+            .setContentText(spec.publicSubtitle)
+            .setSubText(subText)
+            .setOngoing(!spec.isStale && snapshot.phase != LiveProgressPhase.COMPLETED)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setColorized(false)
+            .setRequestPromotedOngoing(spec.requestPromotedOngoing)
+            .setShortCriticalText(spec.shortCriticalText)
+            .setUsesChronometer(false)
+
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_brand)
             .setColor(accentColor)
@@ -474,82 +614,67 @@ object AndroidLiveUpdateBuilder {
             .setOngoing(!spec.isStale && snapshot.phase != LiveProgressPhase.COMPLETED)
             .setOnlyAlertOnce(spec.isStale || snapshot.phase != LiveProgressPhase.WAITING_APPROVAL)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setColorized(false)
             .setRequestPromotedOngoing(spec.requestPromotedOngoing)
             .setShortCriticalText(spec.shortCriticalText)
-
-        // Never show a local stopwatch chronometer in the notification header; the status chip
-        // (`shortCriticalText`) and progress segments already convey live execution state clearly.
-        builder.setUsesChronometer(false)
+            // Never show a local stopwatch chronometer in the notification header; the status chip
+            // (`shortCriticalText`) and progress segments already convey live execution state clearly.
+            .setUsesChronometer(false)
 
         if (contentIntent != null) {
             builder.setContentIntent(contentIntent)
+            publicBuilder.setContentIntent(contentIntent)
         }
         if (dismissIntent != null) {
             builder.setDeleteIntent(dismissIntent)
+            publicBuilder.setDeleteIntent(dismissIntent)
         }
 
-        if (Build.VERSION.SDK_INT >= 36) {
-            val segments = (0 until spec.totalSegments).map { index ->
-                val segmentColor = when {
-                    snapshot.phase == LiveProgressPhase.COMPLETED -> COLOR_DONE
-                    index < spec.completedSegments ->
-                        if (snapshot.completedTaskCount > 0 && snapshot.phase == LiveProgressPhase.RUNNING) {
-                            COLOR_DONE
-                        } else {
-                            COLOR_RUNNING
-                        }
-                    index == spec.completedSegments && snapshot.phase == LiveProgressPhase.WAITING_APPROVAL ->
-                        COLOR_WAITING
-                    else -> COLOR_TRACK
-                }
-                NotificationCompat.ProgressStyle.Segment(SEGMENT_UNIT)
-                    .setColor(segmentColor)
-            }
-            val progressStyle = NotificationCompat.ProgressStyle()
-                .setStyledByProgress(true)
-                .setProgressSegments(segments)
-                .setProgress(spec.completedSegments * SEGMENT_UNIT)
-            builder.setStyle(progressStyle)
-        } else {
-            val isIndeterminate = snapshot.phase == LiveProgressPhase.RUNNING &&
-                snapshot.totalSteps <= 0 &&
-                snapshot.completedTaskCount == 0
-            if (isIndeterminate) {
-                builder.setProgress(0, 0, true)
-            } else {
-                builder.setProgress(spec.totalSegments, spec.completedSegments, false)
-            }
-            builder.setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(spec.title)
-                    .bigText(spec.subtitle),
-            )
-        }
+        applyProgressStyle(builder, spec.title, spec.subtitle)
+        applyProgressStyle(publicBuilder, spec.publicTitle, spec.publicSubtitle)
 
-        if (spec.requiresBiometricApprovalAction && approveIntent != null) {
-            builder.addAction(
-                android.R.drawable.ic_lock_lock,
-                if (isChinese) "确认" else "Allow",
-                approveIntent,
-            )
-        }
+        // Board 142 action order: Deny · Allow (unlock required) · Open
         if (spec.hasDenyAction && denyIntent != null) {
-            builder.addAction(
+            val denyAction = NotificationCompat.Action.Builder(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 if (isChinese) "拒绝" else "Deny",
                 denyIntent,
+            ).build()
+            builder.addAction(denyAction)
+            publicBuilder.addAction(denyAction)
+        }
+        if (spec.requiresBiometricApprovalAction && approveIntent != null) {
+            val allowAction = NotificationCompat.Action.Builder(
+                android.R.drawable.ic_lock_lock,
+                if (isChinese) "允许" else "Allow",
+                approveIntent,
             )
+                .setAuthenticationRequired(true)
+                .build()
+            builder.addAction(allowAction)
+            publicBuilder.addAction(allowAction)
+        }
+        if (spec.requiresBiometricApprovalAction && contentIntent != null) {
+            val openAction = NotificationCompat.Action.Builder(
+                0,
+                if (isChinese) "打开" else "Open",
+                contentIntent,
+            ).build()
+            builder.addAction(openAction)
+            publicBuilder.addAction(openAction)
         }
         if (spec.hasStopAction && stopIntent != null) {
-            builder.addAction(
+            val stopAction = NotificationCompat.Action.Builder(
                 android.R.drawable.ic_media_pause,
                 if (isChinese) "停止" else "Stop",
                 stopIntent,
-            )
+            ).build()
+            builder.addAction(stopAction)
+            publicBuilder.addAction(stopAction)
         }
 
+        builder.setPublicVersion(publicBuilder.build())
         return builder.build()
     }
 

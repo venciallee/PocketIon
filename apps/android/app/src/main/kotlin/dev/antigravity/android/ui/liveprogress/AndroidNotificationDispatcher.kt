@@ -37,6 +37,7 @@ object AndroidNotificationDispatcher {
                     coordinator.notificationEvents.collect { event ->
                         if (coordinator.isVerificationMode) return@collect
                         postStatusAlert(appContext, event)
+                        runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(appContext) }
                     }
                 } catch (ce: CancellationException) {
                     throw ce
@@ -60,7 +61,9 @@ object AndroidNotificationDispatcher {
         if (!hasNotificationPermission(context)) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val notificationId = AndroidLiveUpdateBuilder.alertNotificationId(event.cascadeId)
-        val isChinese = Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
+        val isChinese = runCatching {
+            AppGraph.coordinator(context).settingsStore.state.value.appearance.language.isChinese
+        }.getOrNull() ?: Locale.getDefault().language.lowercase(Locale.ROOT).startsWith("zh")
 
         val contentIntent = buildOpenCascadeIntent(context, event.cascadeId, requestCode = notificationId)
         val approveIntent = if (event.isApproval) {

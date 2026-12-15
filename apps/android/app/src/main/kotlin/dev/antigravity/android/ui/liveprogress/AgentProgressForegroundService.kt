@@ -106,6 +106,7 @@ class AgentProgressForegroundService : Service() {
             )
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(NOTIFICATION_ID, notification)
+            refreshGlanceWidgets()
             stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
         }
@@ -139,11 +140,13 @@ class AgentProgressForegroundService : Service() {
 
         val notification = buildNotificationFor(snapshot)
         lastPostedRenderKey = renderKeyFor(snapshot)
+        refreshGlanceWidgets()
 
         if (snapshot.phase == LiveProgressPhase.COMPLETED || snapshot.isStale) {
             stopBackgroundLiveSync(suspendCoordinatorIfBackground = true)
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(NOTIFICATION_ID, notification)
+            refreshGlanceWidgets()
             stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
         } else {
@@ -251,6 +254,7 @@ class AgentProgressForegroundService : Service() {
             } else {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             }
+            refreshGlanceWidgets()
             stopSelf()
             return
         }
@@ -264,8 +268,21 @@ class AgentProgressForegroundService : Service() {
             lastPostedRenderKey = key
             val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(NOTIFICATION_ID, buildNotificationFor(snapshot))
+            refreshGlanceWidgets()
         }
         scheduleStaleTransition(snapshot)
+    }
+
+    private fun refreshGlanceWidgets() {
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Best-effort Glance refresh from Live Update stream (Board 143).
+            }
+        }
     }
 
     private fun resolvePreferredIsChinese(): Boolean? =

@@ -11,25 +11,37 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
+import dev.antigravity.android.core.platform.SharedIncomingPayload
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
 import dev.antigravity.android.ui.AntigravityAppRoot
 import dev.antigravity.android.ui.liveprogress.AgentProgressForegroundService
 import dev.antigravity.android.ui.liveprogress.AndroidNotificationDispatcher
+import dev.antigravity.android.ui.liveprogress.AndroidShareIntakeScreen
+import dev.antigravity.android.ui.liveprogress.AntigravityAgentsGlanceWidget
 import dev.antigravity.android.ui.liveprogress.defaultLiveProgressSpecSnapshot
+import dev.antigravity.android.ui.liveprogress.formatSharedPayloadForDraft
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.EsddVerifySceneCase
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,6 +65,7 @@ class MainActivity : FragmentActivity() {
     private var darkThemeOverride by mutableStateOf<Boolean?>(null)
     private var deepLinkCascadeId by mutableStateOf<String?>(null)
     private var deepLinkNavigationNonce by mutableStateOf(0)
+    private var pendingSharedPayload by mutableStateOf<SharedIncomingPayload?>(null)
     private var hasReportedFullyDrawn: Boolean = false
     private var pendingBackgroundSuspendJob: Job? = null
 
@@ -65,29 +78,57 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val coordinator = activeCoordinator ?: AppGraph.coordinator(applicationContext)
-            AntigravityAppRoot(
-                coordinator = coordinator,
-                initialVerifyScene = activeVerifyScene,
-                initialShowcaseScene = activeShowcaseScene,
-                darkThemeOverride = darkThemeOverride,
-                deepLinkCascadeId = deepLinkCascadeId,
-                deepLinkNavigationNonce = deepLinkNavigationNonce,
-                onResolvedDarkThemeChanged = { isDark ->
-                    val barStyle = if (isDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            val sharedPayload = pendingSharedPayload
+            Box(modifier = Modifier.fillMaxSize()) {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = activeVerifyScene,
+                    initialShowcaseScene = activeShowcaseScene,
+                    darkThemeOverride = darkThemeOverride,
+                    deepLinkCascadeId = deepLinkCascadeId,
+                    deepLinkNavigationNonce = deepLinkNavigationNonce,
+                    onResolvedDarkThemeChanged = { isDark ->
+                        val barStyle = if (isDark) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        }
+                        enableEdgeToEdge(
+                            statusBarStyle = barStyle,
+                            navigationBarStyle = barStyle,
+                        )
+                    },
+                    onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                    onRequestNotificationPermission = { forceFromUserToggle ->
+                        requestNotificationPermissionIfNeeded(forceFromUserToggle = forceFromUserToggle)
+                    },
+                )
+                if (sharedPayload != null) {
+                    val settingsState by coordinator.settingsStore.state.collectAsStateWithLifecycle()
+                    val appearance = settingsState.appearance
+                    val isDark = darkThemeOverride ?: when (appearance.mode) {
+                        AppAppearanceMode.DARK -> true
+                        AppAppearanceMode.LIGHT -> false
+                        AppAppearanceMode.SYSTEM -> isSystemInDarkTheme()
                     }
-                    enableEdgeToEdge(
-                        statusBarStyle = barStyle,
-                        navigationBarStyle = barStyle,
-                    )
-                },
-                onBiometricPrompt = { _, onSuccess -> onSuccess() },
-                onRequestNotificationPermission = { forceFromUserToggle ->
-                    requestNotificationPermissionIfNeeded(forceFromUserToggle = forceFromUserToggle)
-                },
-            )
+                    AntigravityTheme(
+                        darkTheme = isDark,
+                        useDynamicColor = appearance.useDynamicColor,
+                        language = appearance.language,
+                    ) {
+                        AndroidShareIntakeScreen(
+                            coordinator = coordinator,
+                            payload = sharedPayload,
+                            onDismiss = { pendingSharedPayload = null },
+                            onOpenConversation = { newCascadeId ->
+                                pendingSharedPayload = null
+                                deepLinkCascadeId = newCascadeId
+                                deepLinkNavigationNonce += 1
+                            },
+                        )
+                    }
+                }
+            }
         }
         window?.decorView?.post {
             if (!hasReportedFullyDrawn) {
@@ -173,6 +214,9 @@ class MainActivity : FragmentActivity() {
         val coordinator = activeCoordinator ?: return
         coordinator.setAppForeground(false)
         if (!coordinator.isVerificationMode) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { AntigravityAgentsGlanceWidget.updateAllWidgets(applicationContext) }
+            }
             val keepingLiveSyncInService = publishBackgroundLiveUpdateIfNeeded()
             if (!keepingLiveSyncInService) {
                 pendingBackgroundSuspendJob?.cancel()
@@ -223,6 +267,7 @@ class MainActivity : FragmentActivity() {
             activeCoordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
             activeVerifyScene = verifyScene
             activeShowcaseScene = null
+            pendingSharedPayload = null
             darkThemeOverride = resolveAppearanceOverride(dataUri)
             return
         }
@@ -237,6 +282,7 @@ class MainActivity : FragmentActivity() {
             activeCoordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
             activeVerifyScene = null
             activeShowcaseScene = showcaseScene
+            pendingSharedPayload = null
             darkThemeOverride = resolveAppearanceOverride(dataUri)
             if (showcaseScene == AndroidShowcaseScene.LIVE_UPDATE_NOTIFICATION) {
                 AgentProgressForegroundService.startOrUpdate(
@@ -256,34 +302,22 @@ class MainActivity : FragmentActivity() {
         darkThemeOverride = resolveAppearanceOverride(dataUri)
 
         // 3. Incoming Android Share Intent (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`)
+        // Always route into a fresh Share-into-new-conversation intake screen (`v2-and-share.png`)
+        // without hijacking or overwriting an existing open conversation's draft.
         val sharedPayload = AndroidSharePayloadParser.parse(this, incomingIntent)
         if (sharedPayload != null) {
-            val formatted = buildString {
-                if (!sharedPayload.subject.isNullOrBlank()) {
-                    append(sharedPayload.subject)
-                    append("\n")
-                }
-                if (sharedPayload.text.isNotBlank()) {
-                    append(sharedPayload.text)
-                }
-                if (sharedPayload.uris.isNotEmpty()) {
-                    if (isNotEmpty()) append("\n")
-                    append(sharedPayload.uris.joinToString("\n"))
-                }
-            }.trim()
+            pendingSharedPayload = sharedPayload
+            val formatted = formatSharedPayloadForDraft(sharedPayload)
             if (formatted.isNotEmpty()) {
-                if (coordinator.chatState.value.activeCascadeId.isBlank()) {
-                    coordinator.chatStore.setHomeDraftInputText(formatted)
-                } else {
-                    coordinator.chatStore.setDraftInputText(formatted)
-                }
+                coordinator.chatStore.setHomeDraftInputText(formatted)
             }
             return
         }
 
-        // 4. Notification or Deep Link targeting a specific Cascade conversation or Pairing URI
+        // 4. Notification or Deep Link targeting a specific Cascade conversation, New Conversation, or Pairing URI
         val extraCascadeId = incomingIntent?.getStringExtra(AndroidLiveUpdateBuilder.EXTRA_CASCADE_ID)
         if (!extraCascadeId.isNullOrBlank()) {
+            pendingSharedPayload = null
             AndroidNotificationDispatcher.clearAlertNotification(this, extraCascadeId)
             val conn = coordinator.connectionState.value
             val shouldMarkRefreshing = !coordinator.isVerificationMode &&
@@ -305,9 +339,18 @@ class MainActivity : FragmentActivity() {
                 dataUri.scheme.equals("antigravity", ignoreCase = true))
         ) {
             val host = dataUri.host.orEmpty().lowercase()
-            if (host == "cascade" || host == "c") {
+            if (host == "new" || host == "new-conversation") {
+                pendingSharedPayload = null
+                deepLinkCascadeId = null
+                coordinator.chatStore.setActiveCascade(
+                    cascadeId = "",
+                    markLoadingIfEmpty = false,
+                    markSyncingLatest = false,
+                )
+            } else if (host == "cascade" || host == "c") {
                 val cascadeId = dataUri.lastPathSegment.orEmpty()
                 if (cascadeId.isNotEmpty()) {
+                    pendingSharedPayload = null
                     AndroidNotificationDispatcher.clearAlertNotification(this, cascadeId)
                     val conn = coordinator.connectionState.value
                     val shouldMarkRefreshing = !coordinator.isVerificationMode &&
