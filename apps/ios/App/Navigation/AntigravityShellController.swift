@@ -320,7 +320,7 @@ public struct AntigravityRootContainerView: View {
     }
 
     private var drawerWidth: CGFloat {
-        min(334.0, max(shellWidth, 320.0) * 0.83)
+        min(PocketIonSpacing.drawerWidthPt, max(shellWidth, 300.0) * 0.83)
     }
 
     private var inspectorPresentedBinding: Binding<Bool> {
@@ -676,21 +676,21 @@ public struct AntigravityRootContainerView: View {
                             isPresentedAsNativeSheet: true,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
+                        .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
                     case .createProject:
                         CreateProjectSheetView(
                             store: store,
                             isPresentedAsNativeSheet: true,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.large], dragIndicator: .visible)
+                        .pocketIonModalSheetPresentation(preset: .largeOnly)
                     case .contextMenuPreview(let cid):
                         ConversationContextPreviewMenu(
                             store: store,
                             targetCascadeId: cid.isEmpty ? "cas-flaky-settlement" : cid,
                             onDismiss: { store.presentedSheet = nil }
                         )
-                        .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                        .pocketIonModalSheetPresentation(preset: .mediumLarge)
                     case .permissionGate(let stepIndex):
                         InteractionGateSheetController(store: store, mode: .permissionGate, stepIndex: stepIndex)
                     case .askQuestion(let stepIndex):
@@ -750,20 +750,20 @@ public struct AntigravityRootContainerView: View {
                     isPresentedAsNativeSheet: true,
                     onDismiss: { activeModalSheet = nil }
                 )
-                .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
             case .createProject:
                 CreateProjectSheetView(
                     store: store,
                     isPresentedAsNativeSheet: true,
                     onDismiss: { activeModalSheet = nil }
                 )
-                .antigravityLiquidGlassSheet(detents: [.large], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .largeOnly)
             case .contextMenuPreview:
                 ConversationContextPreviewMenu(
                     store: store,
                     onDismiss: { activeModalSheet = nil }
                 )
-                .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
     }
@@ -1953,14 +1953,15 @@ private final class SidebarDrawerOverlayViewController<PanelContent: View>: UIVi
         let animator: UIViewPropertyAnimator
         if reduceMotion {
             animator = UIViewPropertyAnimator(
-                duration: toOpen ? 0.18 : 0.16,
+                duration: PocketIonMotionSpec.pageReduceMotionFadeDuration,
                 curve: .easeOut
             )
         } else {
             let clampedVelocity = min(max(initialVelocity, -14.0), 14.0)
+            let springBounce = toOpen ? max(0.0, 1.0 - PocketIonMotionSpec.drawerSpringDamping) : 0.0
             let timing = UISpringTimingParameters(
-                duration: toOpen ? 0.34 : 0.28,
-                bounce: toOpen ? 0.02 : 0.0,
+                duration: PocketIonMotionSpec.drawerSpringResponse,
+                bounce: springBounce,
                 initialVelocity: CGVector(dx: clampedVelocity, dy: 0.0)
             )
             animator = UIViewPropertyAnimator(duration: 0.0, timingParameters: timing)
@@ -2234,7 +2235,7 @@ private final class SidebarDrawerGestureHandler: NSObject, UIGestureRecognizerDe
         let bounds = containerView.bounds
         guard bounds.width > 0 else { return }
 
-        let drawerWidth = min(334.0, bounds.width * 0.83)
+        let drawerWidth = min(PocketIonSpacing.drawerWidthPt, bounds.width * 0.83)
         let isRTL = containerView.effectiveUserInterfaceLayoutDirection == .rightToLeft
         let translation = pan.translation(in: containerView)
         let velocity = pan.velocity(in: containerView)

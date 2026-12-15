@@ -249,9 +249,12 @@ public enum CloudRelayCookieExtractor {
 /// Interactive Google Sign-In sheet (`WKWebView`) opening `https://antigravity.google.com/r/<id>`,
 /// automatically capturing the authenticated Google cookies and frontend `X-Goog-Api-Key`
 /// to establish native Connect-RPC over `devtools_jetski_boq_api_proto.ApiService`.
+/// Matches UE v2 Board `011_iOS_Google_登录_WebView_外壳` (`v2-ios-signin.png`).
 public struct CloudRelaySignInSheet: View {
     public let targetRelayURLString: String
     public let clearExistingSession: Bool
+    public let hostDisplayName: String?
+    public let isReauthFlow: Bool
     public var onAuthenticated: (
         _ cookieHeader: String,
         _ finalURLString: String?,
@@ -261,9 +264,10 @@ public struct CloudRelaySignInSheet: View {
     public var onDismiss: () -> Void
 
     @Environment(\.appLanguage) private var lang
-    @State private var currentURLDisplay: String = "antigravity.google.com"
+    @State private var currentURLDisplay: String = "accounts.google.com"
     @State private var latestFullURLString: String? = nil
     @State private var isLoadingPage: Bool = true
+    @State private var hasVisitedGoogleAuthHost: Bool = false
     @State private var detectedCookiesReady: Bool = false
     @State private var detectedRelayApiKey: String? = nil
     @State private var loadErrorText: String? = nil
@@ -275,6 +279,8 @@ public struct CloudRelaySignInSheet: View {
     public init(
         targetRelayURLString: String,
         clearExistingSession: Bool = false,
+        hostDisplayName: String? = nil,
+        isReauthFlow: Bool = false,
         onAuthenticated: @escaping (
             _ cookieHeader: String,
             _ finalURLString: String?,
@@ -285,6 +291,8 @@ public struct CloudRelaySignInSheet: View {
     ) {
         self.targetRelayURLString = targetRelayURLString
         self.clearExistingSession = clearExistingSession
+        self.hostDisplayName = hostDisplayName
+        self.isReauthFlow = isReauthFlow
         self.onAuthenticated = onAuthenticated
         self.onDismiss = onDismiss
     }
@@ -306,49 +314,67 @@ public struct CloudRelaySignInSheet: View {
         return URL(string: SAPISIDHashGenerator.defaultOrigin)!
     }
 
+    /// Dynamic 3-stage sign-in progression (`1` loading -> `2` Google auth -> `3` relay key capture).
+    private var completedStepCount: Int {
+        if detectedCookiesReady {
+            return 3
+        }
+        let host = currentURLDisplay.lowercased()
+        let isRelayHost = host.contains("antigravity.google")
+        let isGoogleAuthHost = host.contains("accounts.google") || host.contains("myaccount.google")
+        if isRelayHost && hasVisitedGoogleAuthHost {
+            return 2
+        }
+        if isGoogleAuthHost || !isLoadingPage {
+            return 1
+        }
+        return 0
+    }
+
+    private var displayStepNumber: Int {
+        min(3, completedStepCount + 1)
+    }
+
+    private var resolvedHostDisplayName: String {
+        if let explicit = hostDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !explicit.isEmpty {
+            return explicit
+        }
+        if let parsed = RemoteHostInstance.parseRemoteControlTarget(targetRelayURLString) {
+            let friendly = RemoteHostInstance.friendlyPlaceholderHostName(
+                from: parsed.instanceId,
+                channel: .cloudRelay
+            )
+            if !friendly.isEmpty {
+                return friendly
+            }
+        }
+        return "Antigravity"
+    }
+
     public var body: some View {
-        VStack(spacing: 0) {
-            // Minimal Browser-Sheet Top Bar: Circular Close · Title + Verified Host · Overflow Menu / Continue
-            HStack(spacing: 10) {
-                Button {
-                    onDismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(AntigravityTheme.surfaceElevated))
-                        .overlay(Circle().strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
-                        .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Cancel", "取消"))
+        let browserShape = RoundedRectangle(cornerRadius: PocketIonRadii.groupInSheet, style: .continuous)
 
-                Spacer(minLength: 4)
-
-                VStack(spacing: 2) {
-                    Text(lang.t("Sign in with Google", "登录 Google"))
-                        .font(.system(size: 15, weight: .bold))
-                        .tracking(-0.2)
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusDone)
-                        Text(currentURLDisplay)
-                            .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-
-                Spacer(minLength: 4)
-
+        VStack(spacing: PocketIonSpacing.s14) {
+            // Board 011 Header: Glass Capsule Cancel (Left) · "Sign in with Google" (Center) · Conditional Continue (Right)
+            PocketIonSheetHeaderBar(
+                title: lang.t("Sign in with Google", "登录 Google"),
+                horizontalPadding: 0
+            ) {
+                PocketIonSheetNestedPillButton(
+                    lang.t("Cancel", "取消"),
+                    height: 40,
+                    accessibilityIdentifier: "btn-signin-cancel",
+                    action: onDismiss
+                )
+            } trailing: {
                 if detectedCookiesReady {
-                    Button {
+                    PocketIonCapsuleButton(
+                        lang.t("Continue", "继续"),
+                        role: .prominent,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-signin-continue"
+                    ) {
                         Task {
                             let liveHost = latestFullURLString.flatMap { URL(string: $0)?.host }
                             let targetHost = liveHost ?? initialURL.host ?? "antigravity.google.com"
@@ -359,154 +385,205 @@ public struct CloudRelaySignInSheet: View {
                                 onAuthenticated(cookie, latestFullURLString, parsed?.authUser, detectedRelayApiKey)
                             }
                         }
-                    } label: {
-                        Text(lang.t("Continue", "继续"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 34)
-                            .background(Capsule().fill(AntigravityTheme.accentPeriwinkle))
-                            .frame(minHeight: AntigravityTheme.minTouchTargetPt)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Menu {
-                        Button {
-                            self.loadErrorText = nil
-                            self.isLoadingPage = true
-                            self.reloadTrigger &+= 1
-                        } label: {
-                            Label(lang.t("Reload Page", "刷新页面"), systemImage: "arrow.clockwise")
-                        }
-
-                        Button(role: .destructive) {
-                            self.loadErrorText = nil
-                            self.isLoadingPage = true
-                            self.resetCookiesTrigger &+= 1
-                        } label: {
-                            Label(lang.t("Reset Cookies", "重置 Cookie"), systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(AntigravityTheme.surfaceElevated))
-                            .overlay(Circle().strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
-                            .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt, alignment: .trailing)
-                    }
-                    .accessibilityLabel(lang.t("More options", "更多选项"))
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(AntigravityTheme.surfaceCard)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(AntigravityTheme.subtleDivider)
-                    .frame(height: 1)
+
+            // Board 011 Dynamic 3-Segment Step Progress Bar + Host Context Caption
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                PocketIonSegmentedProgressBar(
+                    completedCount: completedStepCount,
+                    totalCount: 3,
+                    completedSlot: .ionBlue,
+                    activeSlot: .ionBlue,
+                    isActivePulsing: !detectedCookiesReady && loadErrorText == nil
+                )
+
+                stepContextCaption
+                    .padding(.horizontal, PocketIonSpacing.s4)
             }
 
-            if isLoadingPage {
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(AntigravityTheme.accentPeriwinkle)
-            }
-
+            // Actionable Network / VPN Error Banner (preserved resilience, v2 styled)
             if let loadErrorText, !loadErrorText.isEmpty {
-                HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.statusWaiting)
+                        .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .accessibilityHidden(true)
+
                     Text(loadErrorText)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .pocketIonFont(.caption1, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkReading)
+                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button(lang.t("Retry", "重试")) {
+
+                    Spacer(minLength: PocketIonSpacing.s4)
+
+                    PocketIonCapsuleButton(
+                        lang.t("Retry", "重试"),
+                        role: .secondary,
+                        size: .compact,
+                        accessibilityIdentifier: "btn-signin-retry"
+                    ) {
                         self.loadErrorText = nil
                         self.isLoadingPage = true
                         self.reloadTrigger &+= 1
                     }
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(AntigravityTheme.statusWaiting.opacity(0.14))
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .background(
+                    RoundedRectangle(cornerRadius: PocketIonSpacing.s16, style: .continuous)
+                        .fill(PocketIonAccentSlot.amber.softCarrierFill)
+                )
+            }
+
+            // Board 011 Rounded Embedded Browser Frame (r=22pt, integrated 36pt #ECEEF1 lock+domain bar + trailing recovery menu)
+            VStack(spacing: 0) {
+                ZStack {
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(PocketIonPalette.emeraldLightSwatch.swiftUIColor)
+                            .accessibilityHidden(true)
+
+                        Text(currentURLDisplay)
+                            .pocketIonFont(.mono, maxPointSize: 14)
+                            .foregroundStyle(PocketIonPalette.bodyLight.swiftUIColor)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 40)
+
+                    HStack {
+                        Spacer()
+                        Menu {
+                            Button {
+                                self.loadErrorText = nil
+                                self.isLoadingPage = true
+                                self.reloadTrigger &+= 1
+                            } label: {
+                                Label(lang.t("Reload Page", "刷新页面"), systemImage: "arrow.clockwise")
+                            }
+
+                            Button(role: .destructive) {
+                                self.loadErrorText = nil
+                                self.isLoadingPage = true
+                                self.resetCookiesTrigger &+= 1
+                            } label: {
+                                Label(lang.t("Reset Cookies", "重置 Cookie"), systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                                .foregroundStyle(PocketIonPalette.secondaryLight.swiftUIColor)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(lang.t("More options", "更多选项"))
+                        .accessibilityIdentifier("btn-signin-more")
+                    }
+                    .padding(.trailing, PocketIonSpacing.s6)
+                }
+                .frame(height: 36)
+                .frame(maxWidth: .infinity)
+                .background(PocketIonPalette.bubbleLight.swiftUIColor)
                 .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(AntigravityTheme.statusWaiting.opacity(0.32))
-                        .frame(height: 1)
+                    if isLoadingPage {
+                        Rectangle()
+                            .fill(PocketIonAccentSlot.ionBlue.swatchColor.opacity(0.75))
+                            .frame(height: 2)
+                            .transition(.opacity)
+                    } else {
+                        Rectangle()
+                            .fill(PocketIonPalette.hairlineLight.swiftUIColor)
+                            .frame(height: 1)
+                    }
                 }
-            }
 
-            #if canImport(WebKit) && canImport(UIKit)
-            CloudRelayWebViewRepresentable(
-                initialURL: initialURL,
-                clearExistingSession: clearExistingSession,
-                appLanguage: lang,
-                reloadTrigger: reloadTrigger,
-                resetCookiesTrigger: resetCookiesTrigger,
-                onStateChange: { hostStr, fullURLStr, loading, cookiesReady, apiKey, errorText, statusHint in
-                    if let hostStr {
-                        currentURLDisplay = hostStr
+                #if canImport(WebKit) && canImport(UIKit)
+                CloudRelayWebViewRepresentable(
+                    initialURL: initialURL,
+                    clearExistingSession: clearExistingSession,
+                    appLanguage: lang,
+                    reloadTrigger: reloadTrigger,
+                    resetCookiesTrigger: resetCookiesTrigger,
+                    onStateChange: { hostStr, fullURLStr, loading, cookiesReady, apiKey, errorText, statusHint in
+                        if let hostStr {
+                            currentURLDisplay = hostStr
+                            let lowerHost = hostStr.lowercased()
+                            if lowerHost.contains("accounts.google") || lowerHost.contains("myaccount.google") {
+                                hasVisitedGoogleAuthHost = true
+                            }
+                        }
+                        if let fullURLStr {
+                            latestFullURLString = fullURLStr
+                        }
+                        isLoadingPage = loading
+                        detectedCookiesReady = cookiesReady
+                        if let apiKey, !apiKey.isEmpty {
+                            detectedRelayApiKey = apiKey
+                        }
+                        loadErrorText = errorText
+                        statusHintText = (statusHint?.isEmpty == false) ? statusHint : nil
+                    },
+                    onAutoCapturedSession: { cookieHeader, finalURL, authUser, apiKey in
+                        onAuthenticated(cookieHeader, finalURL, authUser, apiKey)
                     }
-                    if let fullURLStr {
-                        latestFullURLString = fullURLStr
-                    }
-                    isLoadingPage = loading
-                    detectedCookiesReady = cookiesReady
-                    if let apiKey, !apiKey.isEmpty {
-                        detectedRelayApiKey = apiKey
-                    }
-                    loadErrorText = errorText
-                    statusHintText = (statusHint?.isEmpty == false) ? statusHint : nil
-                },
-                onAutoCapturedSession: { cookieHeader, finalURL, authUser, apiKey in
-                    onAuthenticated(cookieHeader, finalURL, authUser, apiKey)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                #else
+                VStack(spacing: PocketIonSpacing.s12) {
+                    Spacer()
+                    Text(lang.t("WebKit Sign-In is available on iOS.", "WebKit 登录仅在 iOS 上可用。"))
+                        .pocketIonFont(.subhead, maxPointSize: 18)
+                        .foregroundStyle(PocketIonPalette.secondaryLight.swiftUIColor)
+                    Spacer()
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                #endif
+            }
+            .background(PocketIonPalette.codeLight.swiftUIColor)
+            .clipShape(browserShape)
+            .overlay(
+                browserShape
+                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
             )
-            #else
-            VStack(spacing: 12) {
-                Spacer()
-                Text(lang.t("WebKit Sign-In is available on iOS.", "WebKit 登录仅在 iOS 上可用。"))
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                Spacer()
-            }
-            #endif
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Transient status pill only when actively loading/capturing without an active load failure
+            // Transient status pill when actively verifying/capturing without an active load failure
             if CloudRelaySignInUXPolicy.shouldShowStatusProgressBar(
                 isLoading: isLoadingPage,
                 loadErrorText: loadErrorText,
                 statusHintText: statusHintText
             ), let statusHintText {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(AntigravityTheme.accentPeriwinkle)
+                HStack(spacing: PocketIonSpacing.s8) {
+                    PocketIonRingSpinner(
+                        isLoading: true,
+                        size: PocketIonMetrics.Progress.inlineRingSize,
+                        respectsShowDelay: false
+                    )
                     Text(statusHintText)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
+                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: PocketIonSpacing.s4)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(AntigravityTheme.subtleDivider)
-                        .frame(height: 1)
-                }
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s8)
+                .pocketIonGlassNestedSurface(.sheetNestedGroup, in: Capsule())
             }
         }
-        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
+        .padding(.horizontal, PocketIonSpacing.s14)
+        .padding(.top, PocketIonSpacing.s10)
+        .padding(.bottom, PocketIonSpacing.s14)
+        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .pocketIonModalSheetPresentation(
+            preset: .largeOnly,
+            dragIndicator: .visible,
+            disableDuoVerticalBar: true,
+            duoPlacement: .centered
+        )
         .onAppear {
             CloudRelayCookieExtractor.markWebKitSessionActive()
             if !isRegisteredInteractiveSession {
@@ -521,6 +598,35 @@ public struct CloudRelaySignInSheet: View {
                 CloudRelayHeadlessSessionRenewer.shared.endInteractiveSignIn()
                 AntigravitySessionStore.endGlobalInteractiveCloudSignInPresentation()
             }
+        }
+    }
+
+    private var stepContextCaption: Text {
+        let host = resolvedHostDisplayName
+        let stepNum = displayStepNumber
+        if lang == .zhHans {
+            let verb = isReauthFlow ? "重新连接 " : "配对 "
+            let lead = Text("第 \(stepNum) 步（共 3 步）· 通过云端中继\(verb)")
+                .font(PocketIonTypography.Style.footnote.fixedFont)
+                .foregroundColor(AntigravityTheme.inkSecondary)
+            let hostSegment = Text(host)
+                .font(PocketIonTypography.Style.footnoteSemibold.fixedFont)
+                .fontWeight(.bold)
+                .foregroundColor(AntigravityTheme.textBody)
+            return Text("\(lead)\(hostSegment)")
+        } else {
+            let verb = isReauthFlow ? "Reconnect " : "Pair "
+            let lead = Text("Step \(stepNum) of 3 · \(verb)")
+                .font(PocketIonTypography.Style.footnote.fixedFont)
+                .foregroundColor(AntigravityTheme.inkSecondary)
+            let hostSegment = Text(host)
+                .font(PocketIonTypography.Style.footnoteSemibold.fixedFont)
+                .fontWeight(.bold)
+                .foregroundColor(AntigravityTheme.textBody)
+            let tail = Text(" through Cloud Relay")
+                .font(PocketIonTypography.Style.footnote.fixedFont)
+                .foregroundColor(AntigravityTheme.inkSecondary)
+            return Text("\(lead)\(hostSegment)\(tail)")
         }
     }
 }

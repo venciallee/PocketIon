@@ -196,21 +196,22 @@ public final class VoiceWaveformFeed: @unchecked Sendable {
     }
 }
 
-/// Standalone Claude-inspired voice recording toolbar retained for reuse/previews.
-/// `ChatComposerView` uses `VoiceWaveformStripView` directly inside its persistent shared-anchor
-/// morphing toolbar so `+ ⇄ ×`, `mic ⇄ ■`, and pinned `→` transition with interruptible iOS springs.
+/// Standalone PocketIon v2 voice recording control bar matching Board 044 & Board 159:
+/// `40×40 ×` cancel circle | `36pt` live scrolling waveform | mono `0:07` elapsed time |
+/// `40×40` inverted monochrome `■` stop-to-edit circle. Voice NEVER auto-sends.
 public struct VoiceRecordingToolbarView: View {
     public let samples: [Float]
     public let feed: VoiceWaveformFeed?
     public let isStarting: Bool
     public let isRecording: Bool
     public let isFinishingForSend: Bool
+    public let elapsedText: String
     public let canSend: Bool
     public let isMidTurnSteer: Bool
     public let language: AppLanguage
     public let onCancel: () -> Void
     public let onStopToEdit: () -> Void
-    public let onDirectSend: () -> Void
+    public let onDirectSend: (() -> Void)?
 
     public init(
         samples: [Float],
@@ -218,18 +219,20 @@ public struct VoiceRecordingToolbarView: View {
         isStarting: Bool,
         isRecording: Bool = false,
         isFinishingForSend: Bool,
-        canSend: Bool,
-        isMidTurnSteer: Bool,
+        elapsedText: String = "0:00",
+        canSend: Bool = false,
+        isMidTurnSteer: Bool = false,
         language: AppLanguage,
         onCancel: @escaping () -> Void,
         onStopToEdit: @escaping () -> Void,
-        onDirectSend: @escaping () -> Void
+        onDirectSend: (() -> Void)? = nil
     ) {
         self.samples = samples
         self.feed = feed
         self.isStarting = isStarting
         self.isRecording = isRecording
         self.isFinishingForSend = isFinishingForSend
+        self.elapsedText = elapsedText
         self.canSend = canSend
         self.isMidTurnSteer = isMidTurnSteer
         self.language = language
@@ -238,42 +241,17 @@ public struct VoiceRecordingToolbarView: View {
         self.onDirectSend = onDirectSend
     }
 
-    private var isSendEnabled: Bool {
-        canSend && !isFinishingForSend
-    }
-
-    private var sendBackground: Color {
-        (canSend || isFinishingForSend)
-            ? AntigravityTheme.accentPeriwinkle
-            : AntigravityTheme.surfacePopover
-    }
-
-    private var sendForeground: Color {
-        (canSend || isFinishingForSend)
-            ? AntigravityTheme.inkOnPrimaryCTA
-            : AntigravityTheme.inkSecondary
-    }
-
     public var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                onCancel()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(AntigravityTheme.surfaceBadge)
-                        .frame(width: 36, height: 36)
-                    Image(systemName: "plus")
-                        .font(.system(size: 16.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .rotationEffect(.degrees(45))
-                }
-                .frame(width: 36, height: AntigravityTheme.minTouchTargetPt)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(language.t("Cancel dictation", "取消语音输入"))
-            .accessibilityIdentifier("composer-btn-voice-cancel")
+        HStack(spacing: PocketIonSpacing.s10) {
+            PocketIonSheetNestedIconButton(
+                systemImage: "xmark",
+                diameter: 40,
+                iconSize: 15,
+                iconWeight: .bold,
+                accessibilityLabel: language.t("Cancel dictation", "取消语音输入"),
+                accessibilityIdentifier: "composer-btn-voice-cancel",
+                action: onCancel
+            )
 
             VoiceWaveformStripView(
                 samples: samples,
@@ -284,7 +262,7 @@ public struct VoiceRecordingToolbarView: View {
                 revealProgress: 1.0
             )
             .frame(maxWidth: .infinity)
-            .frame(height: 30)
+            .frame(height: 36)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
                 isStarting
@@ -295,68 +273,32 @@ public struct VoiceRecordingToolbarView: View {
             )
             .accessibilityIdentifier("composer-voice-waveform")
 
-            HStack(spacing: 6) {
-                Button {
-                    onStopToEdit()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(AntigravityTheme.surfaceBadge)
-                            .frame(width: 36, height: 36)
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(AntigravityTheme.inkReading)
-                            .frame(width: 10.5, height: 10.5)
-                    }
-                    .opacity(isFinishingForSend ? 0.45 : 1.0)
-                    .frame(width: 36, height: AntigravityTheme.minTouchTargetPt)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(isFinishingForSend)
-                .accessibilityLabel(language.t("Stop dictation and edit", "停止收音并编辑"))
-                .accessibilityIdentifier("composer-btn-voice-stop")
+            Text(elapsedText)
+                .pocketIonFont(.monoSmall, maxPointSize: 14)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .monospacedDigit()
+                .fixedSize()
+                .accessibilityIdentifier("composer-voice-elapsed")
 
-                Button {
-                    onDirectSend()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(sendBackground)
-                            .frame(width: 36, height: 36)
-
-                        if isFinishingForSend {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(AntigravityTheme.inkOnPrimaryCTA)
-                        } else {
-                            Image(systemName: isMidTurnSteer ? "bolt.fill" : "arrow.right")
-                                .font(.system(size: isMidTurnSteer ? 14.5 : 15.5, weight: .bold))
-                                .foregroundStyle(sendForeground)
-                        }
-                    }
-                    .frame(width: 36, height: AntigravityTheme.minTouchTargetPt)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!isSendEnabled)
-                .animation(.snappy(duration: 0.18), value: canSend)
-                .animation(.snappy(duration: 0.18), value: isFinishingForSend)
-                .accessibilityLabel(
-                    isMidTurnSteer
-                        ? language.t("Finish dictation and steer agent", "完成语音并立即引导代理")
-                        : language.t("Finish dictation and send", "完成语音并发送")
-                )
-                .accessibilityIdentifier("composer-btn-voice-send")
-            }
+            PocketIonComposerActionButton(
+                mode: .voiceStop,
+                isExpanded: false,
+                isDisabled: isFinishingForSend,
+                accessibilityLabel: language.t("Stop dictation and edit", "停止收音并编辑"),
+                accessibilityIdentifier: "composer-btn-voice-stop",
+                action: onStopToEdit
+            )
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-voice-recording-bar")
     }
 }
 
-/// GPU-backed `Animatable` `Canvas` rendering a display-synced 60/120fps scrolling dot-bar acoustic
-/// waveform with right-to-left staggered dot unfurl (`revealProgress: 0 -> 1`) and smooth vertical
-/// bar collapse + gather back toward the mic slot (`revealProgress: 1 -> 0`).
+/// GPU-backed `Animatable` `Canvas` rendering a display-synced 60/120fps scrolling bar acoustic
+/// waveform aligned to Board 044 & Board 159:
+/// - `3pt` wide rounded bars (`radius: 1.5pt`), `3pt` gap, up to `36pt` strip height.
+/// - Oldest 7 bars smoothly fade to `0.45` (`PocketIonMotionSpec.voiceWaveformFadeTailCount`).
+/// - Under Reduce Motion, renders a single smooth horizontal level meter bar instead of scrolling bars.
 nonisolated public struct VoiceWaveformStripView: View, Animatable {
     public let samples: [Float]
     public let feed: VoiceWaveformFeed?
@@ -406,7 +348,32 @@ nonisolated public struct VoiceWaveformStripView: View, Animatable {
                     reduceMotion: reduceMotion
                 )
 
-                let barWidth: CGFloat = 2.4
+                // Board 159 Reduce Motion fallback: single horizontal level meter bar
+                if reduceMotion {
+                    let level: CGFloat = {
+                        if isFlushing { return 0.10 }
+                        if let snapshot {
+                            return min(max(snapshot.liveLevel, 0.08), 1.0)
+                        }
+                        return min(max(CGFloat(samples.last ?? 0.12), 0.08), 1.0)
+                    }()
+                    let trackHeight: CGFloat = 6.0
+                    let y = (size.height - trackHeight) * 0.5
+                    let trackRect = CGRect(x: 0, y: y, width: size.width, height: trackHeight)
+                    context.fill(
+                        Path(roundedRect: trackRect, cornerRadius: trackHeight * 0.5),
+                        with: .color(AntigravityTheme.surfaceProgressTrack)
+                    )
+                    let activeWidth = max(trackHeight, size.width * level * clampedReveal)
+                    let activeRect = CGRect(x: 0, y: y, width: activeWidth, height: trackHeight)
+                    context.fill(
+                        Path(roundedRect: activeRect, cornerRadius: trackHeight * 0.5),
+                        with: .color(AntigravityTheme.inkReading.opacity(Double(clampedReveal)))
+                    )
+                    return
+                }
+
+                let barWidth: CGFloat = PocketIonMotionSpec.voiceWaveformBarWidthPt
                 let minSpacing: CGFloat = 3.0
                 let slotWidth = barWidth + minSpacing
                 let maxFitCount = max(8, Int((size.width + minSpacing) / slotWidth))
@@ -421,18 +388,17 @@ nonisolated public struct VoiceWaveformStripView: View, Animatable {
                 let totalWidth = CGFloat(barCount) * barWidth + CGFloat(max(0, barCount - 1)) * actualGap
                 let startX = (size.width - totalWidth) * 0.5
                 let midY = size.height * 0.5
-                let minDotHeight: CGFloat = 2.4
-                let maxBarHeight = max(minDotHeight + 2, min(22.0, size.height - 4.0))
+                let minDotHeight: CGFloat = 3.5
+                let maxBarHeight = max(minDotHeight + 2, min(32.0, size.height - 4.0))
 
                 let scrollFraction = snapshot?.scrollFraction ?? 0
                 let startingBlend: CGFloat = snapshot?.startingBlend ?? (isStarting ? 1.0 : 0.0)
                 let sourceStart = max(0, sourceCount - barCount)
                 let baseColor = AntigravityTheme.inkReading
+                let fadeTailCount = PocketIonMotionSpec.voiceWaveformFadeTailCount
 
                 let drawSlotCount = (snapshot != nil && scrollFraction > 0.0005) ? (barCount + 1) : barCount
-                let leftFadeWidth = max(slotStep * 3.5, 1.0)
-                let rightFadeWidth = max(slotStep * 2.5, 1.0)
-                let leftEdgeBound = startX - slotStep * 0.5
+                let rightFadeWidth = max(slotStep * 2.0, 1.0)
                 let rightEdgeBound = startX + totalWidth + slotStep * 0.5
 
                 context.clip(to: Path(CGRect(origin: .zero, size: size)))
@@ -466,8 +432,8 @@ nonisolated public struct VoiceWaveformStripView: View, Animatable {
                     let baseAmplitude: CGFloat
                     if startingBlend > 0.001 {
                         let normPos = Double(clampedLogical) / Double(max(1, barCount - 1))
-                        let wave = reduceMotion ? 0.5 : (0.5 + 0.5 * sin(phase - normPos * 5.2))
-                        let shimmerAmp = CGFloat(0.05 + 0.14 * wave)
+                        let wave = 0.5 + 0.5 * sin(phase - normPos * 5.2)
+                        let shimmerAmp = CGFloat(0.06 + 0.16 * wave)
                         baseAmplitude = shimmerAmp * startingBlend + liveAmplitude * (1.0 - startingBlend)
                     } else {
                         baseAmplitude = liveAmplitude
@@ -476,30 +442,37 @@ nonisolated public struct VoiceWaveformStripView: View, Animatable {
                     // Active bars flatten smoothly toward baseline dots before dots gather away
                     let shapedAmplitude = baseAmplitude * pow(localReveal, 1.35)
                     let barHeight = max(
-                        1.5,
+                        2.5,
                         (minDotHeight + shapedAmplitude * (maxBarHeight - minDotHeight)) * (0.35 + 0.65 * localReveal)
                     )
                     let driftX = (1.0 - localReveal) * 8.0
                     let x = startX + (CGFloat(slot) - scrollFraction) * slotStep + driftX
                     let centerX = x + barWidth * 0.5
 
-                    let leftFade = min(max((centerX - leftEdgeBound) / leftFadeWidth, 0), 1)
+                    // Board 044 / 159: oldest 7 bars on the left gently fade toward 0.45
+                    let logicalProgress = Double(slot) - Double(scrollFraction)
+                    let leftTailFactor: Double
+                    if logicalProgress < Double(fadeTailCount) {
+                        let normalized = max(0.0, min(1.0, (logicalProgress + 0.5) / Double(fadeTailCount)))
+                        leftTailFactor = 0.45 + 0.55 * normalized
+                    } else {
+                        leftTailFactor = 1.0
+                    }
                     let rightFade = min(max((rightEdgeBound - centerX) / rightFadeWidth, 0), 1)
-                    let edgeFade = min(leftFade, rightFade)
-                    guard edgeFade > 0.005 else { continue }
+                    guard rightFade > 0.005 else { continue }
 
                     let y = midY - barHeight * 0.5
                     let rect = CGRect(x: x, y: y, width: barWidth, height: barHeight)
 
                     let intensityOpacity: Double
                     if isFlushing {
-                        intensityOpacity = 0.24
-                    } else if shapedAmplitude > 0.12 {
-                        intensityOpacity = 0.48 + Double(shapedAmplitude) * 0.52
-                    } else {
                         intensityOpacity = 0.28
+                    } else if shapedAmplitude > 0.12 {
+                        intensityOpacity = 0.55 + Double(shapedAmplitude) * 0.45
+                    } else {
+                        intensityOpacity = 0.34
                     }
-                    let finalOpacity = intensityOpacity * (0.30 + 0.70 * Double(edgeFade)) * Double(localReveal)
+                    let finalOpacity = intensityOpacity * leftTailFactor * (0.35 + 0.65 * Double(rightFade)) * Double(localReveal)
 
                     let path = Path(roundedRect: rect, cornerRadius: barWidth * 0.5)
                     context.fill(path, with: .color(baseColor.opacity(finalOpacity)))

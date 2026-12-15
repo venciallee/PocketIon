@@ -555,7 +555,8 @@ internal enum SwiftUIInlinePillTextBuilder {
                 var fnStyle = style
                 fnStyle.isSuperscript = true
                 fnStyle.isFootnoteRef = true
-                runs.append(StyledRun(text: "[\(label)]", style: fnStyle, pillGroupId: nil, pillKind: nil))
+                fnStyle.isBold = true
+                runs.append(StyledRun(text: label, style: fnStyle, pillGroupId: nil, pillKind: nil))
             }
         }
     }
@@ -926,8 +927,8 @@ internal enum UIKitInlineAttributedBuilder {
                 let font = UIFont.monospacedSystemFont(ofSize: max(11.5, baseSize - 1.7), weight: .medium)
                 output.append(NSAttributedString(string: "🖼 \(label)", attributes: [.font: font]))
             case .footnoteRef(let label):
-                let font = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.72), weight: .medium)
-                output.append(NSAttributedString(string: "[\(label)]", attributes: [.font: font]))
+                let font = UIFont.systemFont(ofSize: max(10.0, baseSize * 0.72), weight: .semibold)
+                output.append(NSAttributedString(string: label, attributes: [.font: font]))
             }
         }
         return output

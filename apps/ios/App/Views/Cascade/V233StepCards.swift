@@ -1,100 +1,419 @@
 import SwiftUI
 import AntigravityData
+#if canImport(UIKit)
+import UIKit
+#endif
 
-// MARK: - Antigravity 2.0 (v2.33) Step Cards (Subagent, Workflow, Swarm, MCP, Voice Summary, PR Pills, Extended Approvals)
+// MARK: - Deterministic Client-Side Command Risk Analyzer (Boards 038, 039, 040, 157)
+
+internal struct CommandRiskToken: Hashable, Sendable {
+    let token: String
+    let isCritical: Bool
+}
+
+internal struct CommandRiskReason: Identifiable, Hashable, Sendable {
+    let id: String
+    let slot: PocketIonAccentSlot
+    let iconName: String
+    let title: String
+    let detail: String
+}
+
+internal enum CommandRiskAnalyzer {
+    private struct Rule {
+        let needle: String
+        let displayToken: String
+        let isCritical: Bool
+        let category: String
+    }
+
+    private static let rules: [Rule] = [
+        Rule(needle: "rm -rf", displayToken: "rm -rf", isCritical: true, category: "delete"),
+        Rule(needle: "rm -r ", displayToken: "rm -r", isCritical: true, category: "delete"),
+        Rule(needle: "rm -fr", displayToken: "rm -fr", isCritical: true, category: "delete"),
+        Rule(needle: "git reset --hard", displayToken: "git reset --hard", isCritical: true, category: "git-destructive"),
+        Rule(needle: "git push --force", displayToken: "git push --force", isCritical: true, category: "git-destructive"),
+        Rule(needle: "git push -f", displayToken: "git push -f", isCritical: true, category: "git-destructive"),
+        Rule(needle: "chmod 777", displayToken: "chmod 777", isCritical: true, category: "privilege"),
+        Rule(needle: "mkfs", displayToken: "mkfs", isCritical: true, category: "delete"),
+        Rule(needle: "dd if=", displayToken: "dd if=", isCritical: true, category: "delete"),
+        Rule(needle: "--network host", displayToken: "--network host", isCritical: false, category: "network"),
+        Rule(needle: "--network=host", displayToken: "--network=host", isCritical: false, category: "network"),
+        Rule(needle: "--privileged", displayToken: "--privileged", isCritical: true, category: "privilege"),
+        Rule(needle: "sudo ", displayToken: "sudo", isCritical: true, category: "privilege"),
+        Rule(needle: "curl ", displayToken: "curl", isCritical: false, category: "network"),
+        Rule(needle: "wget ", displayToken: "wget", isCritical: false, category: "network"),
+        Rule(needle: "ssh ", displayToken: "ssh", isCritical: false, category: "network"),
+        Rule(needle: "scp ", displayToken: "scp", isCritical: false, category: "network"),
+        Rule(needle: "docker run", displayToken: "docker run", isCritical: false, category: "container"),
+        Rule(needle: "chmod ", displayToken: "chmod", isCritical: false, category: "privilege"),
+        Rule(needle: "chown ", displayToken: "chown", isCritical: false, category: "privilege"),
+    ]
+
+    static func detectTokens(in command: String) -> [CommandRiskToken] {
+        guard !command.isEmpty else { return [] }
+        let lower = command.lowercased()
+        var found: [CommandRiskToken] = []
+        var seen: Set<String> = []
+        for rule in rules {
+            if lower.contains(rule.needle), !seen.contains(rule.displayToken) {
+                seen.insert(rule.displayToken)
+                found.append(CommandRiskToken(token: rule.displayToken, isCritical: rule.isCritical))
+            }
+        }
+        return found
+    }
+
+    static func riskReasons(in command: String, secondaryNote: String?, lang: AppLanguage) -> [CommandRiskReason] {
+        let tokens = detectTokens(in: command)
+        let lower = command.lowercased()
+        var reasons: [CommandRiskReason] = []
+        var addedCategories: Set<String> = []
+
+        if tokens.contains(where: { $0.token == "--network host" || $0.token == "--network=host" || $0.token == "curl" || $0.token == "wget" || $0.token == "ssh" || $0.token == "scp" }) {
+            addedCategories.insert("network")
+            let networkTokens = tokens
+                .filter { ["--network host", "--network=host", "curl", "wget", "ssh", "scp"].contains($0.token) }
+                .map(\.token)
+                .joined(separator: ", ")
+            let detail: String = {
+                if let hostMatch = extractFirstURLHost(in: command) {
+                    return lang.t("Accesses network (\(networkTokens)) · \(hostMatch)", "访问网络（\(networkTokens)）· \(hostMatch)")
+                }
+                return lang.t("Uses network access (\(networkTokens))", "使用网络访问（\(networkTokens)）")
+            }()
+            reasons.append(
+                CommandRiskReason(
+                    id: "risk-network",
+                    slot: .amber,
+                    iconName: "globe",
+                    title: lang.t("Network", "网络访问"),
+                    detail: detail
+                )
+            )
+        }
+
+        if tokens.contains(where: { $0.token.hasPrefix("rm ") || $0.token == "mkfs" || $0.token == "dd if=" }) {
+            addedCategories.insert("delete")
+            let targetHint = extractRmTarget(in: command)
+            let detail = targetHint.map {
+                lang.t("Removes \($0)", "删除 \($0)")
+            } ?? lang.t("Deletes files on the connected host", "在已连接主机上删除文件")
+            reasons.append(
+                CommandRiskReason(
+                    id: "risk-delete",
+                    slot: .coral,
+                    iconName: "xmark",
+                    title: lang.t("Deletes files", "删除文件"),
+                    detail: detail
+                )
+            )
+        }
+
+        if tokens.contains(where: { $0.token.hasPrefix("git ") }) {
+            addedCategories.insert("git-destructive")
+            let matched = tokens.first(where: { $0.token.hasPrefix("git ") })?.token ?? "git"
+            reasons.append(
+                CommandRiskReason(
+                    id: "risk-git",
+                    slot: .coral,
+                    iconName: "arrow.triangle.branch",
+                    title: lang.t("Destructive Git action", "破坏性 Git 操作"),
+                    detail: lang.t("Runs \(matched) on the repository", "在仓库中执行 \(matched)")
+                )
+            )
+        }
+
+        if tokens.contains(where: { ["sudo", "--privileged", "chmod 777", "chmod", "chown"].contains($0.token) }) {
+            addedCategories.insert("privilege")
+            let matched = tokens.first(where: { ["sudo", "--privileged", "chmod 777", "chmod", "chown"].contains($0.token) })?.token ?? "sudo"
+            reasons.append(
+                CommandRiskReason(
+                    id: "risk-privilege",
+                    slot: .amber,
+                    iconName: "exclamationmark.triangle.fill",
+                    title: lang.t("Elevated privileges", "高权限操作"),
+                    detail: lang.t("Contains \(matched)", "包含 \(matched)")
+                )
+            )
+        }
+
+        if lower.contains("docker run"), !addedCategories.contains("network") {
+            reasons.append(
+                CommandRiskReason(
+                    id: "risk-container",
+                    slot: .amber,
+                    iconName: "shippingbox.fill",
+                    title: lang.t("Runs container", "运行容器"),
+                    detail: lang.t("Executes a Docker container on the host", "在主机上执行 Docker 容器")
+                )
+            )
+        }
+
+        if let note = secondaryNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            reasons.append(
+                CommandRiskReason(
+                    id: "risk-host-note",
+                    slot: .amber,
+                    iconName: "shield.lefthalf.filled",
+                    title: lang.t("Host policy", "主机策略"),
+                    detail: note
+                )
+            )
+        }
+
+        if reasons.isEmpty {
+            reasons.append(
+                CommandRiskReason(
+                    id: "risk-review-policy",
+                    slot: .emerald,
+                    iconName: "eye.fill",
+                    title: lang.t("Request Review", "需要确认"),
+                    detail: lang.t("Your current permission preset asks before running this command.", "当前权限策略要求在运行此命令前先经你确认。")
+                )
+            )
+        }
+
+        return reasons
+    }
+
+    static func highlightedCommand(_ command: String, fontSize: CGFloat = 12) -> AttributedString {
+        var attributed = AttributedString(command)
+        attributed.font = .system(size: fontSize, weight: .regular, design: .monospaced)
+        attributed.foregroundColor = AntigravityTheme.inkLabel
+
+        let tokens = detectTokens(in: command)
+        guard !tokens.isEmpty else { return attributed }
+
+        for risk in tokens {
+            var searchStart = attributed.startIndex
+            while searchStart < attributed.endIndex,
+                  let range = attributed[searchStart..<attributed.endIndex].range(of: risk.token, options: .caseInsensitive) {
+                if risk.isCritical {
+                    attributed[range].foregroundColor = PocketIonAccentSlot.coral.textColor
+                    attributed[range].backgroundColor = PocketIonAccentSlot.coral.swatchColor.opacity(0.22)
+                } else {
+                    attributed[range].foregroundColor = PocketIonAccentSlot.amber.textColor
+                    attributed[range].backgroundColor = PocketIonAccentSlot.amber.swatchColor.opacity(0.20)
+                }
+                searchStart = range.upperBound
+            }
+        }
+        return attributed
+    }
+
+    private static func extractFirstURLHost(in command: String) -> String? {
+        for scheme in ["https://", "http://"] {
+            if let range = command.range(of: scheme) {
+                let tail = command[range.upperBound...]
+                let host = tail.prefix { ch in
+                    !ch.isWhitespace && ch != "/" && ch != "'" && ch != "\"" && ch != "\\" && ch != ";"
+                }
+                if !host.isEmpty {
+                    return String(host)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func extractRmTarget(in command: String) -> String? {
+        let lower = command.lowercased()
+        for flag in ["rm -rf ", "rm -fr ", "rm -r "] {
+            if let range = lower.range(of: flag) {
+                let offset = lower.distance(from: lower.startIndex, to: range.upperBound)
+                let idx = command.index(command.startIndex, offsetBy: offset)
+                let rest = command[idx...].trimmingCharacters(in: .whitespaces)
+                let target = rest.prefix { !$0.isWhitespace && $0 != ";" && $0 != "&" && $0 != "|" }
+                if !target.isEmpty {
+                    return String(target)
+                }
+            }
+        }
+        return nil
+    }
+}
+
+// MARK: - Antigravity 2.0 Step Cards (Boards 075 & 076 — Subagent, Workflow, Swarm, MCP, Voice Summary, PR Pills)
 
 internal struct SubagentStepCardView: View {
     let subagent: SubagentPayload
     let onStop: () -> Void
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded: Bool = false
+
+    private var isRunning: Bool {
+        subagent.status == .inProgress || subagent.status == .waiting
+    }
+
+    private var subtitleText: String {
+        let trimmed = subagent.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return "\(subagent.typeName) · \(subagent.modelLabel)"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "person.2.wave.2.fill")
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(subagent.role)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                    Text("\(subagent.typeName) · \(subagent.modelLabel)")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    AntigravityHaptics.selection()
+                    let anim = isExpanded
+                        ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                        : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                    withAnimation(anim) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    PocketIonListRow(
+                        leading: .badge(systemName: "person.2.fill", slot: .violet),
+                        title: lang.t("Subagent · \(subagent.role)", "子代理 · \(subagent.role)"),
+                        subtitle: subtitleText,
+                        minHeight: PocketIonSpacing.streamCardMinHeight
+                    ) {
+                        if isRunning {
+                            PocketIonRingSpinner(isLoading: true, size: 13)
+                        } else {
+                            Text(subagent.status.localizedTitle(for: lang))
+                                .pocketIonFont(.caption1, maxPointSize: 14)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(
+                                    subagent.status == .done
+                                        ? PocketIonAccentSlot.emerald.textColor
+                                        : AntigravityTheme.inkSecondary
+                                )
+                        }
+                    }
                 }
-                Spacer()
-                Text(subagent.status.localizedTitle(for: lang))
-                    .font(.system(size: 10, weight: .bold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(AntigravityTheme.accentPeriwinkle.opacity(0.16), in: Capsule())
-                    .foregroundStyle(subagent.status == .done ? AntigravityTheme.statusDone : AntigravityTheme.accentPeriwinkle)
-            }
-            if !subagent.summary.isEmpty {
-                Text(subagent.summary)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(AntigravityTheme.inkLabel)
-                    .lineLimit(3)
-            }
-            if subagent.status == .inProgress || subagent.status == .waiting {
-                Button(lang.t("Stop Subagent", "停止子代理"), action: onStop)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.statusError)
+                .buttonStyle(.plain)
+
+                if isExpanded {
+                    PocketIonInsetDivider()
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                        Text("\(subagent.typeName) · \(subagent.modelLabel)")
+                            .pocketIonFont(.monoSmall, maxPointSize: 14)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+
+                        if !subagent.summary.isEmpty {
+                            Text(subagent.summary)
+                                .pocketIonFont(.footnote, maxPointSize: 16)
+                                .foregroundStyle(AntigravityTheme.inkLabel)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if isRunning {
+                            PocketIonCapsuleButton(
+                                lang.t("Stop Subagent", "停止子代理"),
+                                role: .destructive,
+                                size: .compact,
+                                isFullWidth: false,
+                                action: onStop
+                            )
+                        }
+                    }
+                    .padding(.leading, PocketIonSpacing.rowDividerInset)
+                    .padding(.trailing, PocketIonSpacing.s14)
+                    .padding(.vertical, PocketIonSpacing.s10)
+                    .transition(.opacity)
+                }
             }
         }
-        .padding(12)
-        .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AntigravityTheme.glassHairline, lineWidth: 1))
     }
 }
 
 internal struct DynamicWorkflowStepCardView: View {
     let workflow: DynamicWorkflowPayload
     @Environment(\.appLanguage) private var lang
-    @State private var showScript: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded: Bool = false
+
+    private var subtitleText: String {
+        let total = max(1, workflow.phases.isEmpty ? workflow.totalAgents : workflow.phases.count)
+        let current = workflow.phases.isEmpty
+            ? min(total, max(1, workflow.completedAgents))
+            : min(total, workflow.phases.filter(\.isCompleted).count + 1)
+        return lang.t(
+            "Python orchestrator · phase \(current) of \(total)",
+            "Python 编排器 · 第 \(current)/\(total) 阶段"
+        )
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(lang.t("Dynamic Workflow · \(workflow.currentPhase)", "动态工作流 · \(workflow.currentPhase)"), systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                Spacer()
-                Text("\(workflow.completedAgents)/\(max(1, workflow.totalAgents))")
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-            }
-            Text(workflow.description)
-                .font(.system(size: 13))
-                .foregroundStyle(AntigravityTheme.inkReading)
-            ForEach(workflow.phases) { phase in
-                HStack(spacing: 6) {
-                    Image(systemName: phase.isCompleted ? "checkmark.circle.fill" : "circle.dashed")
-                        .font(.system(size: 12))
-                        .foregroundStyle(phase.isCompleted ? AntigravityTheme.statusDone : AntigravityTheme.accentPeriwinkle)
-                    Text(phase.name)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkLabel)
+        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    AntigravityHaptics.selection()
+                    let anim = isExpanded
+                        ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                        : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                    withAnimation(anim) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    PocketIonListRow(
+                        leading: .badge(systemName: "sparkles", slot: .ionBlue),
+                        title: lang.t("Dynamic Workflow · \(workflow.currentPhase)", "动态工作流 · \(workflow.currentPhase)"),
+                        subtitle: subtitleText,
+                        trailingValue: isExpanded ? lang.t("Hide", "收起") : lang.t("Inspect", "查看"),
+                        minHeight: PocketIonSpacing.streamCardMinHeight
+                    )
                 }
-            }
-            if !workflow.pythonScript.isEmpty {
-                Button(showScript ? lang.t("Hide Python Orchestrator", "隐藏 Python 编排脚本") : lang.t("Inspect Python Orchestrator", "查看 Python 编排脚本")) {
-                    showScript.toggle()
-                }
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                if showScript {
-                    Text(workflow.pythonScript)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: 8))
+                .buttonStyle(.plain)
+
+                if isExpanded {
+                    PocketIonInsetDivider()
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                        if !workflow.description.isEmpty {
+                            Text(workflow.description)
+                                .pocketIonFont(.footnote, maxPointSize: 16)
+                                .foregroundStyle(AntigravityTheme.inkLabel)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        ForEach(workflow.phases) { phase in
+                            HStack(spacing: PocketIonSpacing.s8) {
+                                Image(systemName: phase.isCompleted ? "checkmark" : "circle")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(
+                                        phase.isCompleted
+                                            ? PocketIonAccentSlot.emerald.swatchColor
+                                            : AntigravityTheme.inkMuted
+                                    )
+                                    .frame(width: 14)
+                                Text(phase.name)
+                                    .pocketIonFont(.footnote, maxPointSize: 16)
+                                    .foregroundStyle(
+                                        phase.isCompleted
+                                            ? AntigravityTheme.inkReading
+                                            : AntigravityTheme.inkSecondary
+                                    )
+                            }
+                        }
+
+                        if !workflow.pythonScript.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                Text(workflow.pythonScript)
+                                    .pocketIonFont(.monoSmall, maxPointSize: 14)
+                                    .foregroundStyle(AntigravityTheme.inkLabel)
+                                    .textSelection(.enabled)
+                                    .padding(PocketIonSpacing.s10)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                AntigravityTheme.surfaceCodeBlock,
+                                in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                            )
+                        }
+                    }
+                    .padding(.leading, PocketIonSpacing.rowDividerInset)
+                    .padding(.trailing, PocketIonSpacing.s14)
+                    .padding(.vertical, PocketIonSpacing.s10)
+                    .transition(.opacity)
                 }
             }
         }
-        .padding(12)
-        .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AntigravityTheme.glassHairline, lineWidth: 1))
     }
 }
 
@@ -103,36 +422,47 @@ internal struct SwarmStepCardView: View {
     let onOpenBoard: () -> Void
     @Environment(\.appLanguage) private var lang
 
+    private var runningCount: Int {
+        board.members.filter { member in
+            member.status == .inProgress || member.status == .pending
+        }.count
+    }
+
+    private var doneCount: Int {
+        board.members.filter { member in
+            member.status == .done || member.status == .waiting
+        }.count
+    }
+
+    private var summarySubtitle: String {
+        let total = board.members.count
+        if runningCount > 0 {
+            return lang.t(
+                "\(total) agents · \(doneCount) done · \(runningCount) running",
+                "\(total) 位代理 · \(doneCount) 已完成 · \(runningCount) 运行中"
+            )
+        }
+        return lang.t("\(total) specialists", "\(total) 位专家")
+    }
+
     var body: some View {
-        Button(action: onOpenBoard) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label(lang.t("Agent Swarm · \(board.title)", "多代理协作 · \(board.title)"), systemImage: "hexagon.fill")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    Spacer()
-                    Text(lang.t("\(board.members.count) specialists", "\(board.members.count) 位专家"))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                HStack(spacing: 6) {
-                    ForEach(board.members.prefix(4)) { member in
-                        Text("@\(member.name)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(AntigravityTheme.surfaceElevated, in: Capsule())
+        Button {
+            AntigravityHaptics.selection()
+            onOpenBoard()
+        } label: {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                PocketIonListRow(
+                    leading: .badge(systemName: "person.2.fill", slot: .ionBlue),
+                    title: lang.t("Agent Swarm · \(board.title)", "多代理协作 · \(board.title)"),
+                    subtitle: summarySubtitle,
+                    showsChevron: runningCount == 0,
+                    minHeight: PocketIonSpacing.streamCardMinHeight
+                ) {
+                    if runningCount > 0 {
+                        PocketIonRingSpinner(isLoading: true, size: 13)
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
                 }
             }
-            .padding(12)
-            .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AntigravityTheme.glassHairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -140,82 +470,114 @@ internal struct SwarmStepCardView: View {
 
 internal struct McpToolStepCardView: View {
     let mcp: McpToolCallPayload
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded: Bool = false
+
+    private var trimmedArgs: String {
+        let trimmed = mcp.argumentsPreview.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed == "{}" ? "" : trimmed
+    }
+
+    private var subtitleText: String? {
+        if !trimmedArgs.isEmpty {
+            return trimmedArgs
+        }
+        return mcp.pluginName
+    }
+
+    private var hasExpandablePayload: Bool {
+        !trimmedArgs.isEmpty || !(mcp.resultPreview?.isEmpty ?? true)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "server.rack")
-                    .foregroundStyle(mcp.isError ? AntigravityTheme.statusError : AntigravityTheme.accentPeriwinkle)
-                Text("\(mcp.serverName) · \(mcp.toolName)")
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Spacer()
-                if let plugin = mcp.pluginName {
-                    Text(plugin)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AntigravityTheme.accentPeriwinkle.opacity(0.14), in: Capsule())
+        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    guard hasExpandablePayload else { return }
+                    AntigravityHaptics.selection()
+                    let anim = isExpanded
+                        ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                        : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                    withAnimation(anim) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    PocketIonListRow(
+                        leading: .badge(
+                            systemName: "puzzlepiece.extension.fill",
+                            slot: mcp.isError ? .coral : .cyan
+                        ),
+                        title: "\(mcp.serverName) · \(mcp.toolName)",
+                        subtitle: subtitleText,
+                        minHeight: PocketIonSpacing.streamCardMinHeight
+                    ) {
+                        Text(mcp.isError ? lang.t("Failed", "失败") : lang.t("Done", "完成"))
+                            .pocketIonFont(.caption1, maxPointSize: 14)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(
+                                mcp.isError
+                                    ? PocketIonAccentSlot.coral.textColor
+                                    : PocketIonAccentSlot.emerald.textColor
+                            )
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if isExpanded, let res = mcp.resultPreview, !res.isEmpty {
+                    PocketIonInsetDivider()
+                    Text(res)
+                        .pocketIonFont(.monoSmall, maxPointSize: 14)
+                        .foregroundStyle(mcp.isError ? PocketIonAccentSlot.coral.textColor : AntigravityTheme.inkLabel)
+                        .lineLimit(8)
+                        .padding(PocketIonSpacing.s10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            AntigravityTheme.surfaceCodeBlock,
+                            in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                        )
+                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.vertical, PocketIonSpacing.s10)
+                        .transition(.opacity)
                 }
             }
-            let trimmedArgs = mcp.argumentsPreview.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedArgs.isEmpty && trimmedArgs != "{}" {
-                Text(trimmedArgs)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(2)
-            }
-            if let res = mcp.resultPreview, !res.isEmpty {
-                Text(res)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(mcp.isError ? AntigravityTheme.statusError : AntigravityTheme.inkLabel)
-                    .lineLimit(3)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: 8))
-            }
         }
-        .padding(11)
-        .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
 internal struct VoiceCallSummaryCardView: View {
     let summary: VoiceCallTranscriptSummary
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                isExpanded.toggle()
-            } label: {
-                HStack {
-                    Image(systemName: "waveform.circle.fill")
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    Text(summary.summaryText)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .multilineTextAlignment(.leading)
-                    Spacer()
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 11))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                }
+        PocketIonDisclosureCard(
+            isExpanded: $isExpanded,
+            cornerRadius: PocketIonRadii.card
+        ) {
+            HStack(spacing: PocketIonSpacing.s12) {
+                AntigravityIconBadge(systemName: "waveform", slot: .ionBlue)
+                Text(summary.summaryText)
+                    .pocketIonFont(.subheadSemibold, maxPointSize: 17)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .multilineTextAlignment(.leading)
             }
-            .buttonStyle(.plain)
-            if isExpanded {
+            .padding(.leading, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s10)
+        } expandedContent: {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+                PocketIonInsetDivider()
                 ForEach(summary.turns) { turn in
-                    Text("\(turn.isUser ? lang.t("You", "我") : "Gemini"): \(turn.transcript)")
-                        .font(.system(size: 12))
+                    Text("\(turn.isUser ? lang.t("You", "我") : "Agent"): \(turn.transcript)")
+                        .pocketIonFont(.footnote, maxPointSize: 15)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
+                .padding(.leading, PocketIonSpacing.rowDividerInset)
+                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s8)
             }
         }
-        .padding(11)
-        .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(AntigravityTheme.accentPeriwinkle.opacity(0.25), lineWidth: 1))
     }
 }
 
@@ -226,58 +588,53 @@ internal struct GitHubPRStatusPillsRow: View {
 
     @Environment(\.openURL) private var openURL
 
-    private func accentColor(for state: GitHubPullRequestInfo.PRState) -> Color {
+    private func slot(for state: GitHubPullRequestInfo.PRState) -> PocketIonAccentSlot {
         switch state {
-        case .open:
-            return AntigravityTheme.statusDone
-        case .merged:
-            return AntigravityTheme.statusMerged
-        case .closed:
-            return AntigravityTheme.statusError
-        case .draft, .unknown:
-            return AntigravityTheme.inkSecondary
+        case .open: return .emerald
+        case .merged: return .violet
+        case .closed: return .coral
+        case .draft, .unknown: return .neutral
         }
     }
 
     private func iconName(for state: GitHubPullRequestInfo.PRState) -> String {
         switch state {
-        case .merged:
-            return "arrow.triangle.merge"
-        case .closed:
-            return "xmark.circle"
-        case .open, .draft, .unknown:
-            return "arrow.triangle.pull"
+        case .merged: return "arrow.triangle.merge"
+        case .closed: return "xmark.circle"
+        case .open, .draft, .unknown: return "arrow.triangle.pull"
         }
     }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: PocketIonSpacing.s8) {
                 ForEach(pullRequests) { pr in
                     if let url = URL(string: pr.url) {
-                        let tint = accentColor(for: pr.state)
+                        let accentSlot = slot(for: pr.state)
                         Button {
+                            AntigravityHaptics.selection()
                             onOpenPR(pr)
                             openURL(url)
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: PocketIonSpacing.s6) {
                                 Image(systemName: iconName(for: pr.state))
                                     .font(.system(size: 11, weight: .semibold))
                                 Text("\(pr.ownerRepo) #\(pr.number)")
-                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .pocketIonFont(.monoSmall, maxPointSize: 14)
+                                    .fontWeight(.semibold)
                                 if pr.state != .unknown {
                                     Text(pr.state.rawValue.uppercased())
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .padding(.horizontal, 5)
+                                        .pocketIonFont(.caption2Bold, maxPointSize: 12)
+                                        .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(tint.opacity(0.18), in: Capsule())
+                                        .background(accentSlot.softCarrierFill, in: Capsule())
                                 }
                             }
-                            .foregroundStyle(tint)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .foregroundStyle(accentSlot.textColor)
+                            .padding(.horizontal, PocketIonSpacing.s10)
+                            .padding(.vertical, PocketIonSpacing.s6)
                             .background(AntigravityTheme.surfaceCard, in: Capsule())
-                            .overlay(Capsule().stroke(tint.opacity(0.32), lineWidth: 1))
+                            .overlay(Capsule().stroke(accentSlot.swatchColor.opacity(0.30), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     }
@@ -292,19 +649,31 @@ internal struct GitHubPRStatusPillsRow: View {
     }
 }
 
+// MARK: - Step Inline & Docked Approval Card (Boards 034, 035, 038, 039, 040, 077, 157)
+
+public enum ApprovalCardPresentationStyle: Sendable, Equatable {
+    /// Floating Liquid Glass dock above composer (`r=26`, `50pt` CTAs — Boards 034/035/038/039).
+    case docked
+    /// Solid grouped card inside transcript stream (`r=18`, `40pt` CTAs — Board 077).
+    case inlineCard
+}
+
 public struct StepInlineApprovalCardView: View {
     @Bindable public var store: AntigravitySessionStore
     public let step: CascadeStep
     public let requested: RequestedInteraction
+    public var presentationStyle: ApprovalCardPresentationStyle
 
     public init(
         store: AntigravitySessionStore,
         step: CascadeStep,
-        requested: RequestedInteraction
+        requested: RequestedInteraction,
+        presentationStyle: ApprovalCardPresentationStyle = .docked
     ) {
         self.store = store
         self.step = step
         self.requested = requested
+        self.presentationStyle = presentationStyle
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -314,38 +683,32 @@ public struct StepInlineApprovalCardView: View {
 
     private struct CardDescriptor {
         let icon: String
-        let iconTintIsWarning: Bool
+        let slot: PocketIonAccentSlot
         let title: String
         let detail: String
         let secondaryNote: String?
         let supportsScopedAllow: Bool
+        let isCommandApproval: Bool
     }
 
-    private enum ApprovalOptionKind: Hashable {
-        case allowOnce
-        case allowInConversation
-        case alwaysAllow
-        case reject
-    }
-
-    private struct ApprovalOptionRow: Identifiable {
-        let number: Int
-        let kind: ApprovalOptionKind
-        let title: String
-        let subtitle: String?
-        let accessibilityId: String
-
-        var id: ApprovalOptionKind { kind }
-    }
-
-    @State private var selectedOption: ApprovalOptionKind = .allowOnce
-    @State private var rejectReasonText: String = ""
     @State private var isCommandExpanded: Bool = false
-    @State private var isCommandWrapped: Bool = true
-    @State private var didCopyCommand: Bool = false
-    @State private var copyFeedbackResetTask: Task<Void, Never>?
     @State private var isCommandDetailSheetPresented: Bool = false
-    @FocusState private var isRejectReasonFocused: Bool
+
+    private var hostPresetSubtitle: String {
+        let hostName = store.activeSummary?.originHostName ?? store.activeHost.hostname
+        let preset = store.effectivePermissionPreset(for: step.cascadeId.isEmpty ? nil : step.cascadeId)
+        let presetTitle: String = {
+            switch preset {
+            case .turbo: return lang.t("Turbo", "极速模式")
+            case .auto: return lang.t("Auto", "自动模式")
+            case .requestReview, .defaultPolicy, .inheritGlobal: return lang.t("Request Review", "需经确认")
+            }
+        }()
+        if hostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return presetTitle
+        }
+        return "\(hostName) · \(presetTitle)"
+    }
 
     private var descriptor: CardDescriptor {
         switch requested.kind {
@@ -355,14 +718,15 @@ public struct StepInlineApprovalCardView: View {
                 ?? step.runCommand?.commandLine
                 ?? ""
             return CardDescriptor(
-                icon: "terminal",
-                iconTintIsWarning: false,
-                title: lang.t("Allow running this command?", "允许运行此命令？"),
+                icon: "terminal.fill",
+                slot: .amber,
+                title: lang.t("Run this command?", "运行此命令？"),
                 detail: resolvedCmd.isEmpty
                     ? lang.t("Confirm pending terminal command", "确认待执行的终端命令")
                     : resolvedCmd,
                 secondaryNote: nil,
-                supportsScopedAllow: true
+                supportsScopedAllow: true,
+                isCommandApproval: true
             )
         case .permission:
             let spec = requested.permission
@@ -374,11 +738,16 @@ public struct StepInlineApprovalCardView: View {
             let isCommand = (lowerAction == "command" || isUnsandboxed)
             let isFile = ApprovalDisplayFormatter.isFileAction(action)
             let icon: String = {
-                if isUnsandboxed { return "exclamationmark.triangle" }
-                if isCommand { return "terminal" }
-                if lowerAction == "list_dir" || lowerAction == "create_directory" { return "folder" }
-                if isFile { return "doc.text" }
-                return "shield"
+                if isUnsandboxed { return "exclamationmark.triangle.fill" }
+                if isCommand { return "terminal.fill" }
+                if lowerAction == "list_dir" || lowerAction == "create_directory" { return "folder.fill" }
+                if isFile { return "doc.text.fill" }
+                return "checkmark.shield.fill"
+            }()
+            let slot: PocketIonAccentSlot = {
+                if isUnsandboxed || isCommand { return .amber }
+                if isFile || lowerAction == "list_dir" || lowerAction == "create_directory" { return .neutral }
+                return .ionBlue
             }()
             let title = ApprovalDisplayFormatter.permissionQuestionTitle(
                 action: action,
@@ -395,11 +764,12 @@ public struct StepInlineApprovalCardView: View {
                 : spec?.reason
             return CardDescriptor(
                 icon: icon,
-                iconTintIsWarning: isUnsandboxed,
+                slot: slot,
                 title: title,
                 detail: detail.isEmpty ? action : detail,
                 secondaryNote: cautionNote,
-                supportsScopedAllow: allowScopes
+                supportsScopedAllow: allowScopes,
+                isCommandApproval: isCommand
             )
         case .filePermission:
             let rawPath = requested.filePermission?.absolutePathUri
@@ -409,8 +779,8 @@ public struct StepInlineApprovalCardView: View {
             let cleanedPath = ApprovalDisplayFormatter.abbreviateHomePath(rawPath)
             let isDir = requested.filePermission?.isDirectory ?? (step.type == .listDirectory)
             return CardDescriptor(
-                icon: isDir ? "folder" : "doc.text",
-                iconTintIsWarning: false,
+                icon: isDir ? "folder.fill" : "doc.text.fill",
+                slot: .neutral,
                 title: isDir
                     ? lang.t("Allow access to this folder?", "允许访问此文件夹？")
                     : lang.t("Allow access to this path?", "允许访问此路径？"),
@@ -418,7 +788,8 @@ public struct StepInlineApprovalCardView: View {
                     ? lang.t("Confirm access to workspace or external file", "确认访问工作区或外部文件")
                     : cleanedPath,
                 secondaryNote: requested.filePermission?.blockReason,
-                supportsScopedAllow: true
+                supportsScopedAllow: true,
+                isCommandApproval: false
             )
         case .executeUrl, .openBrowserUrl, .browserAction, .executeBrowserJavascript,
              .captureBrowserScreenshot, .clickBrowserPixel, .openBrowserSetup, .confirmBrowserSetup:
@@ -427,90 +798,99 @@ public struct StepInlineApprovalCardView: View {
                 ?? requested.rawSummary
                 ?? lang.t("Allow agent to continue browser action", "允许 Agent 继续执行浏览器操作")
             return CardDescriptor(
-                icon: "safari",
-                iconTintIsWarning: false,
+                icon: "globe",
+                slot: .emerald,
                 title: lang.t("Allow browser action on \(domain)?", "允许在 \(domain) 执行浏览器操作？"),
                 detail: detail.isEmpty ? lang.t("Allow agent to continue browser action", "允许 Agent 继续执行浏览器操作") : detail,
                 secondaryNote: nil,
-                supportsScopedAllow: true
+                supportsScopedAllow: true,
+                isCommandApproval: false
             )
         case .downloadUrl:
             let file = requested.downloadUrl?.fileName ?? "file"
             let origin = requested.downloadUrl?.origin ?? ""
             return CardDescriptor(
-                icon: "arrow.down.circle",
-                iconTintIsWarning: false,
+                icon: "arrow.down.circle.fill",
+                slot: .ionBlue,
                 title: lang.t("Allow downloading \(file)?", "允许下载 \(file)？"),
                 detail: lang.t("From \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")", "从 \(origin) → \(requested.downloadUrl?.destinationFolder ?? "~/Downloads")"),
                 secondaryNote: nil,
-                supportsScopedAllow: true
+                supportsScopedAllow: true,
+                isCommandApproval: false
             )
         case .browserUpload:
             let files = requested.browserUpload?.fileNames.joined(separator: ", ") ?? "files"
             return CardDescriptor(
-                icon: "arrow.up.doc",
-                iconTintIsWarning: false,
+                icon: "arrow.up.doc.fill",
+                slot: .amber,
                 title: lang.t("Allow uploading files?", "允许上传文件？"),
                 detail: lang.t("Upload \(files) to \(requested.browserUpload?.origin ?? "site")", "上传 \(files) 至 \(requested.browserUpload?.origin ?? "站点")"),
                 secondaryNote: nil,
-                supportsScopedAllow: false
+                supportsScopedAllow: false,
+                isCommandApproval: false
             )
         case .workflowScript:
             return CardDescriptor(
-                icon: "flowchart",
-                iconTintIsWarning: false,
+                icon: "sparkles",
+                slot: .ionBlue,
                 title: lang.t("Allow running workflow script?", "允许运行动态工作流脚本？"),
                 detail: requested.workflowScript?.title ?? lang.t("Python orchestrator script", "Python 编排脚本"),
                 secondaryNote: nil,
-                supportsScopedAllow: false
+                supportsScopedAllow: false,
+                isCommandApproval: false
             )
         case .mcp:
             let server = requested.mcpServerName ?? step.mcpToolCall?.serverName ?? "MCP"
             let tool = requested.mcpToolName ?? step.mcpToolCall?.toolName ?? "tool"
             return CardDescriptor(
-                icon: "wrench.and.screwdriver",
-                iconTintIsWarning: false,
+                icon: "puzzlepiece.extension.fill",
+                slot: .cyan,
                 title: lang.t("Allow \(server) tool action?", "允许调用 \(server) 工具？"),
                 detail: tool,
                 secondaryNote: requested.rawSummary,
-                supportsScopedAllow: true
+                supportsScopedAllow: true,
+                isCommandApproval: false
             )
         case .sendCommandInput:
             let stdinText = requested.rawSummary ?? step.runCommand?.commandLine ?? lang.t("Send input to running terminal process", "向运行中的终端进程发送输入")
             return CardDescriptor(
-                icon: "terminal",
-                iconTintIsWarning: false,
+                icon: "terminal.fill",
+                slot: .amber,
                 title: lang.t("Allow sending terminal input?", "允许发送终端输入？"),
                 detail: stdinText,
                 secondaryNote: nil,
-                supportsScopedAllow: false
+                supportsScopedAllow: false,
+                isCommandApproval: true
             )
         case .readUrlContent:
             return CardDescriptor(
-                icon: "globe",
-                iconTintIsWarning: false,
+                icon: "link",
+                slot: .ionBlue,
                 title: lang.t("Allow fetching this URL?", "允许读取此网页？"),
                 detail: requested.rawSummary ?? lang.t("Allow agent to fetch external web content", "允许 Agent 读取外部网页内容"),
                 secondaryNote: nil,
-                supportsScopedAllow: true
+                supportsScopedAllow: true,
+                isCommandApproval: false
             )
         case .deploy:
             return CardDescriptor(
-                icon: "paperplane",
-                iconTintIsWarning: false,
+                icon: "paperplane.fill",
+                slot: .amber,
                 title: lang.t("Allow this deployment?", "允许执行部署？"),
                 detail: requested.rawSummary ?? lang.t("Allow agent to proceed with deployment", "允许 Agent 执行部署"),
                 secondaryNote: nil,
-                supportsScopedAllow: false
+                supportsScopedAllow: false,
+                isCommandApproval: false
             )
         case .runExtensionCode:
             return CardDescriptor(
-                icon: "puzzlepiece.extension",
-                iconTintIsWarning: false,
+                icon: "puzzlepiece.extension.fill",
+                slot: .cyan,
                 title: lang.t("Allow extension action?", "允许执行扩展操作？"),
                 detail: requested.rawSummary ?? lang.t("Allow agent to execute IDE extension action", "允许 Agent 执行 IDE 扩展操作"),
                 secondaryNote: nil,
-                supportsScopedAllow: false
+                supportsScopedAllow: false,
+                isCommandApproval: false
             )
         default:
             let fallbackCandidates: [String?] = [
@@ -535,77 +915,25 @@ public struct StepInlineApprovalCardView: View {
                 return lang.t("Allow this action?", "允许执行此操作？")
             }()
             return CardDescriptor(
-                icon: "shield",
-                iconTintIsWarning: false,
+                icon: "checkmark.shield.fill",
+                slot: .amber,
                 title: title,
                 detail: fallbackDetail,
                 secondaryNote: nil,
-                supportsScopedAllow: false
+                supportsScopedAllow: false,
+                isCommandApproval: false
             )
         }
     }
 
-    private func options(for info: CardDescriptor) -> [ApprovalOptionRow] {
-        var rows: [ApprovalOptionRow] = [
-            ApprovalOptionRow(
-                number: 1,
-                kind: .allowOnce,
-                title: lang.t("Yes, allow this time", "允许本次"),
-                subtitle: nil,
-                accessibilityId: "btn-approval-option-once-\(step.stepIndex)"
-            )
-        ]
-        if info.supportsScopedAllow {
-            rows.append(
-                ApprovalOptionRow(
-                    number: 2,
-                    kind: .allowInConversation,
-                    title: lang.t("Yes, and always allow in this conversation", "本对话内始终允许"),
-                    subtitle: nil,
-                    accessibilityId: "btn-approval-option-chat-\(step.stepIndex)"
-                )
-            )
-            rows.append(
-                ApprovalOptionRow(
-                    number: 3,
-                    kind: .alwaysAllow,
-                    title: lang.t("Yes, and always allow", "始终允许"),
-                    subtitle: nil,
-                    accessibilityId: "btn-approval-option-always-\(step.stepIndex)"
-                )
-            )
-        }
-        rows.append(
-            ApprovalOptionRow(
-                number: rows.count + 1,
-                kind: .reject,
-                title: lang.t("No", "拒绝"),
-                subtitle: lang.t("(tell the agent what to do instead)", "（可告诉 Agent 改怎么做）"),
-                accessibilityId: "btn-approval-option-deny-\(step.stepIndex)"
-            )
-        )
-        return rows
-    }
-
-    private func submitSelectedOption() {
+    private func resolve(decision: InteractionDecision, denialFeedback: String? = nil) {
         guard !store.isSubmittingApproval(for: step) else { return }
-        isRejectReasonFocused = false
-        switch selectedOption {
-        case .allowOnce:
-            store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .allowOnce, stepOverride: step)
-        case .allowInConversation:
-            store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .allowInConversation, stepOverride: step)
-        case .alwaysAllow:
-            store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .alwaysAllow, stepOverride: step)
-        case .reject:
-            let feedback = rejectReasonText.trimmingCharacters(in: .whitespacesAndNewlines)
-            store.resolveWaitingStep(
-                stepIndex: step.stepIndex,
-                decision: .reject,
-                stepOverride: step,
-                denialFeedback: feedback.isEmpty ? nil : feedback
-            )
-        }
+        store.resolveWaitingStep(
+            stepIndex: step.stepIndex,
+            decision: decision,
+            stepOverride: step,
+            denialFeedback: denialFeedback
+        )
     }
 
     public var body: some View {
@@ -622,631 +950,440 @@ public struct StepInlineApprovalCardView: View {
                 hostName: store.activeSummary?.originHostName ?? store.activeHost.hostname
             )
         } else if requested.kind == .askQuestion || requested.kind == .elicitation {
-            Button {
-                store.syncActiveLiveQuestionFromSteps(stepIndex: step.stepIndex)
-                store.presentedSheet = .askQuestion(stepIndex: step.stepIndex)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "list.bullet.rectangle.portrait")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(lang.t("Question Pending", "待回答问题"))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                        Text(requested.askQuestion?.question ?? requested.rawSummary ?? lang.t("Tap to answer agent question", "点击回答 Agent 的问题"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(3)
-                    }
-                    Spacer(minLength: 6)
-                    Text(lang.t("Answer", "回答"))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
-                        .background(AntigravityTheme.accentPeriwinkle, in: Capsule())
-                }
-                .padding(14)
-                .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("card-step-approval-\(step.stepIndex)")
+            questionPendingCard
         } else if requested.isUnrecognizedWireMember && (requested.rawMemberKey?.isEmpty != false) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "desktopcomputer.and.arrow.down")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Text(lang.t("Approve on Desktop", "请在桌面端处理此审批"))
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(2)
-                    Spacer()
-                    if let fieldNum = requested.rawWireFieldNumber {
-                        Text("#\(fieldNum)")
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                }
-
-                if let summary = requested.rawSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-                    Text(summary)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineSpacing(2)
-                        .lineLimit(4)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-
-                Text(
-                    lang.t(
-                        "This Antigravity Desktop host requested a newer interaction schema. Approve or deny it directly in Antigravity Desktop, then refresh.",
-                        "此 Antigravity 桌面端请求了较新版协议的审批类型。请直接在桌面端批准或拒绝后点击刷新。"
-                    )
-                )
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                Button {
-                    store.syncStepsForCascade(step.cascadeId, pollUntilIdle: false, forceRefresh: true)
-                } label: {
-                    Label(lang.t("Refresh Status", "刷新状态"), systemImage: "arrow.clockwise")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .frame(maxWidth: .infinity, minHeight: AntigravityTheme.minTouchTargetPt)
-                        .background(AntigravityTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-step-approval-refresh-\(step.stepIndex)")
-            }
-            .padding(14)
-            .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("card-step-approval-desktop-required-\(step.stepIndex)")
+            approveOnDesktopCard
         } else {
-            let info = descriptor
-            let optionRows = options(for: info)
-            let newlineCount = info.detail.reduce(into: 0) { count, ch in
-                if ch == "\n" { count += 1 }
-            }
-            let canExpandDetail = info.detail.count > 84 || newlineCount > 0
-            let canOpenFullScreenSheet = info.detail.count > 420 || newlineCount >= 12
-            let isSubmitting = store.isSubmittingApproval(for: step)
-            let failureMessage = store.approvalFailureMessage(for: step)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cardShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            standardApprovalCard
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 10) {
-                if let subRole = step.subagentRole?.trimmingCharacters(in: .whitespacesAndNewlines), !subRole.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: step.subagentTypeName?.lowercased() == "browser" ? "globe" : "cpu")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(subRole)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
+    // MARK: - Question Pending Inline Card
+
+    private var questionPendingCard: some View {
+        Button {
+            AntigravityHaptics.selection()
+            store.syncActiveLiveQuestionFromSteps(stepIndex: step.stepIndex)
+            store.presentedSheet = .askQuestion(stepIndex: step.stepIndex)
+        } label: {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                PocketIonListRow(
+                    leading: .badge(systemName: "bubble.left.fill", slot: .violet),
+                    title: lang.t("Question pending", "待回答问题"),
+                    subtitle: requested.askQuestion?.question
+                        ?? requested.rawSummary
+                        ?? lang.t("Tap to answer agent question", "点击回答 Agent 的问题"),
+                    minHeight: PocketIonSpacing.listRowHeightSubtitle
+                ) {
+                    Text(lang.t("Answer", "回答"))
+                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
+                        .padding(.horizontal, PocketIonSpacing.s12)
+                        .frame(minHeight: 32)
+                        .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
                 }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("card-step-approval-\(step.stepIndex)")
+    }
 
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: info.icon)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(info.iconTintIsWarning ? AntigravityTheme.statusWaiting : AntigravityTheme.accentPeriwinkle)
-                        .frame(width: 34, height: 28)
-                        .background(
-                            Capsule()
-                                .fill(info.iconTintIsWarning ? AntigravityTheme.surfaceAmberTint : AntigravityTheme.accentPeriwinkle.opacity(0.12))
-                        )
-                        .accessibilityHidden(true)
+    // MARK: - Board 077 Approve on Desktop Card
 
+    private var approveOnDesktopCard: some View {
+        Button {
+            AntigravityHaptics.selection()
+            store.syncStepsForCascade(step.cascadeId, pollUntilIdle: false, forceRefresh: true)
+        } label: {
+            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+                PocketIonListRow(
+                    leading: .bareSymbol(
+                        systemName: "laptopcomputer",
+                        color: AntigravityTheme.inkSecondary,
+                        size: 16
+                    ),
+                    title: lang.t("Approve on Desktop", "请在桌面端处理此审批"),
+                    subtitle: lang.t(
+                        "This phone can't show this request. Open it on your computer.",
+                        "手机端暂不支持此请求，请在电脑上处理。"
+                    ),
+                    minHeight: PocketIonSpacing.listRowHeightSubtitle
+                )
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("btn-step-approval-refresh-\(step.stepIndex)")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("card-step-approval-desktop-required-\(step.stepIndex)")
+    }
+
+    // MARK: - Board 034/035/038/039/077 Standardized 2-CTA Approval Card
+
+    private var standardApprovalCard: some View {
+        let info = descriptor
+        let lineCount = max(1, info.detail.split(separator: "\n", omittingEmptySubsequences: false).count)
+        let isLongCommand = info.isCommandApproval && (lineCount > 3 || info.detail.count > 120)
+        let riskTokens = info.isCommandApproval ? CommandRiskAnalyzer.detectTokens(in: info.detail) : []
+        let isSubmitting = store.isSubmittingApproval(for: step)
+        let failureMessage = store.approvalFailureMessage(for: step)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isDocked = (presentationStyle == .docked)
+        let cardCornerRadius: CGFloat = isDocked ? PocketIonRadii.dock : PocketIonRadii.card
+        let cardShape = RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
+
+        return VStack(alignment: .leading, spacing: isDocked ? PocketIonSpacing.s10 : PocketIonSpacing.s12) {
+            if let subRole = step.subagentRole?.trimmingCharacters(in: .whitespacesAndNewlines), !subRole.isEmpty {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    Image(systemName: step.subagentTypeName?.lowercased() == "browser" ? "globe" : "cpu")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                    Text(subRole)
+                        .pocketIonFont(.caption1, maxPointSize: 14)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            // Header row: 34×28 semantic badge + title/subtitle + Details (or chevron for inline cards)
+            HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
+                AntigravityIconBadge(systemName: info.icon, slot: info.slot)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(info.title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .pocketIonFont(isDocked ? .subheadSemibold : .chrome, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Text(isDocked ? hostPresetSubtitle : info.detail)
+                        .pocketIonFont(isDocked ? .caption1 : .monoSmall, maxPointSize: 14)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                if !isSubmitting, let failure = failureMessage, !failure.isEmpty {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusError)
-                            .padding(.top, 1.5)
-                        Text(
-                            lang.t(
-                                "Submission failed: \(failure). Please try again.",
-                                "刚才提交失败：\(failure)，请重试"
-                            )
-                        )
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.statusError)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityIdentifier("label-approval-failure-\(step.stepIndex)")
-                }
-
-                // Reason / unsandboxed risk note directly below title (natural Browser 2.38.0 reading order)
-                if let note = info.secondaryNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
-                    if info.iconTintIsWarning {
-                        HStack(alignment: .top, spacing: 7) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.statusWaiting)
-                                .padding(.top, 1)
-                            Text(note)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceAmberTint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else {
-                        Text(note)
-                            .font(.system(size: 13))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineSpacing(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                // Inline-expandable, scrollable, selectable monospaced command/target box
-                VStack(spacing: 0) {
-                    ApprovalScrollableCodeBox(
-                        text: info.detail,
-                        lineSpacing: 2.5,
-                        horizontalPadding: 11,
-                        verticalPadding: 9,
-                        maxHeight: isCommandExpanded ? 260 : 108,
-                        wrapLines: isCommandExpanded ? isCommandWrapped : true,
-                        showsBottomFade: canExpandDetail && !isCommandExpanded,
-                        showsContainerChrome: false,
-                        onTapCollapsed: (canExpandDetail && !isCommandExpanded) ? {
-                            AntigravityHaptics.lightImpact()
-                            withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                                isCommandExpanded = true
-                            }
-                        } : nil
-                    )
-
-                    if canExpandDetail {
-                        Rectangle()
-                            .fill(AntigravityTheme.subtleDivider)
-                            .frame(height: 1)
-
-                        HStack(spacing: 6) {
-                            Button {
-                                AntigravityHaptics.lightImpact()
-                                withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                                    isCommandExpanded.toggle()
-                                    if !isCommandExpanded {
-                                        isCommandWrapped = true
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(
-                                        isCommandExpanded
-                                            ? lang.t("Collapse", "收起")
-                                            : lang.t("Expand command", "展开完整命令")
-                                    )
-                                    .font(.system(size: 12, weight: .semibold))
-                                    Image(systemName: isCommandExpanded ? "chevron.up" : "chevron.down")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                }
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                .frame(minHeight: 38, alignment: .leading)
-                                .padding(.leading, 11)
-                                .padding(.trailing, 8)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("btn-approval-expand-\(step.stepIndex)")
-
-                            Spacer(minLength: 4)
-
-                            if isCommandExpanded {
-                                Button {
-                                    AntigravityHaptics.selection()
-                                    withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                        isCommandWrapped.toggle()
-                                    }
-                                } label: {
-                                    Text(
-                                        isCommandWrapped
-                                            ? lang.t("No Wrap", "不换行")
-                                            : lang.t("Wrap", "自动换行")
-                                    )
-                                    .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .padding(.horizontal, 9)
-                                .frame(minHeight: 28)
-                                .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
-                                .frame(minHeight: 40)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94))
-                            .accessibilityIdentifier("btn-approval-wrap-\(step.stepIndex)")
-
-                            if canOpenFullScreenSheet {
-                                Button {
-                                    AntigravityHaptics.lightImpact()
-                                    isCommandDetailSheetPresented = true
-                                } label: {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                                        .frame(width: 28, height: 28)
-                                        .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
-                                        .frame(minWidth: 36, minHeight: 40)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92))
-                                .accessibilityLabel(lang.t("Full screen command", "全屏查看命令"))
-                                .accessibilityIdentifier("btn-approval-fullscreen-\(step.stepIndex)")
-                            }
-                        }
-
-                        Button {
-                            #if canImport(UIKit)
-                            UIPasteboard.general.string = info.detail
-                            #endif
-                            AntigravityHaptics.lightImpact()
-                            copyFeedbackResetTask?.cancel()
-                            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                didCopyCommand = true
-                            }
-                            copyFeedbackResetTask = Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 1_600_000_000)
-                                guard !Task.isCancelled else { return }
-                                withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                                    didCopyCommand = false
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: didCopyCommand ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(didCopyCommand ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            .foregroundStyle(didCopyCommand ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 9)
-                            .frame(minHeight: 28)
-                            .background(
-                                didCopyCommand
-                                    ? AntigravityTheme.statusDone.opacity(0.14)
-                                    : AntigravityTheme.surfaceSheetChip,
-                                in: Capsule()
-                            )
-                            .frame(minHeight: 40)
-                            .contentShape(Rectangle())
-                        }
-                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94))
-                            .padding(.trailing, 8)
-                            .accessibilityIdentifier("btn-approval-copy-\(step.stepIndex)")
-                        }
-                        .background(AntigravityTheme.surfaceSubtleBox.opacity(0.55))
-                    }
-                }
-                .background(
-                    AntigravityTheme.surfaceCodeBlock,
-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                VStack(spacing: 4) {
-                    ForEach(optionRows) { option in
-                        let isSelected = (selectedOption == option.kind)
-                        let rowShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        Button {
-                            AntigravityHaptics.selection()
-                            withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
-                                selectedOption = option.kind
-                            }
-                            if option.kind == .reject {
-                                if isCommandExpanded {
-                                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
-                                        isCommandExpanded = false
-                                        isCommandWrapped = true
-                                    }
-                                }
-                                isRejectReasonFocused = true
-                            } else {
-                                isRejectReasonFocused = false
-                            }
-                        } label: {
-                            HStack(alignment: .top, spacing: 10) {
-                                Text("\(option.number)")
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(isSelected ? Color.white : AntigravityTheme.inkSecondary)
-                                    .frame(width: 20, height: 20)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(isSelected ? AntigravityTheme.accentCobaltCTA : AntigravityTheme.surfaceSheetChip)
-                                    )
-                                    .padding(.top, 1)
-
-                                HStack(spacing: 4) {
-                                    Text(option.title)
-                                        .font(.system(size: 13.5, weight: isSelected ? .medium : .regular))
-                                        .foregroundStyle(AntigravityTheme.inkReading)
-                                    if let sub = option.subtitle {
-                                        Text(sub)
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(AntigravityTheme.inkMuted)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-
-                                Spacer(minLength: 4)
-
-                                if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(AntigravityTheme.accentCobaltCTA)
-                                        .padding(.top, 3)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                            .background(
-                                rowShape.fill(isSelected ? AntigravityTheme.surfaceSheetSelectionWash : Color.clear)
-                            )
-                            .overlay(
-                                rowShape.strokeBorder(
-                                    isSelected ? AntigravityTheme.borderEffortSelection : Color.clear,
-                                    lineWidth: 1
-                                )
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isSubmitting)
-                        .opacity(isSubmitting ? 0.6 : 1.0)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityIdentifier(option.accessibilityId)
-                    }
-                }
-
-                if selectedOption == .reject {
-                    TextField(
-                        lang.t("Tell the agent what to do instead (optional)", "告诉 Agent 改怎么做（可选）"),
-                        text: $rejectReasonText,
-                        axis: .vertical
-                    )
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1...3)
-                    .focused($isRejectReasonFocused)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 9)
-                    .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(AntigravityTheme.borderEffortSelection, lineWidth: 1)
-                    )
-                    .disabled(isSubmitting)
-                    .submitLabel(.send)
-                    .onSubmit {
-                        submitSelectedOption()
-                    }
-                    .accessibilityIdentifier("field-approval-reject-reason-\(step.stepIndex)")
-                }
-
-                Rectangle()
-                    .fill(AntigravityTheme.subtleDivider)
-                    .frame(height: 1)
-
-                HStack(spacing: 8) {
-                    if !info.supportsScopedAllow && step.type == .notifyUser && !store.activeArtifacts.isEmpty {
-                        Button {
-                            store.currentRoute = .planReview
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "doc.text.magnifyingglass")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text(lang.t("Review Plan", "审查方案"))
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            .frame(minHeight: 36)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        guard !isSubmitting else { return }
-                        AntigravityHaptics.softImpact()
-                        isRejectReasonFocused = false
-                        rejectReasonText = ""
-                        store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .reject, stepOverride: step)
-                    } label: {
-                        Text(lang.t("Skip", "跳过"))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95))
-                    .disabled(isSubmitting)
-                    .opacity(isSubmitting ? 0.45 : 1.0)
-                    .accessibilityIdentifier("btn-step-deny-\(step.stepIndex)")
-
+                if isDocked {
                     Button {
                         AntigravityHaptics.lightImpact()
-                        submitSelectedOption()
+                        isCommandDetailSheetPresented = true
                     } label: {
-                        HStack(spacing: 6) {
-                            if isSubmitting {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(AntigravityTheme.monochromeCTAForeground)
-                                Text(lang.t("Submitting...", "提交中…"))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                            } else {
-                                Text(selectedOption == .reject ? lang.t("Send", "发送") : lang.t("Submit", "提交"))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                Image(systemName: "return")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .opacity(0.84)
-                            }
-                        }
-                        .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 38)
-                        .background(
-                            AntigravityTheme.monochromeCTABackground.opacity(isSubmitting ? 0.78 : 1.0),
-                            in: Capsule()
-                        )
+                        Text(lang.t("Details", "详情"))
+                            .pocketIonFont(.chrome, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .padding(.horizontal, PocketIonSpacing.s6)
+                            .frame(minHeight: 32)
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95))
-                    .disabled(isSubmitting)
-                    .accessibilityIdentifier("btn-step-approve-\(step.stepIndex)")
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("btn-approval-fullscreen-\(step.stepIndex)")
+                } else {
+                    Button {
+                        AntigravityHaptics.lightImpact()
+                        isCommandDetailSheetPresented = true
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(lang.t("Details & always allow", "详情与始终允许"))
+                    .accessibilityIdentifier("btn-approval-fullscreen-\(step.stepIndex)")
                 }
             }
-            .padding(14)
-            .background(cardShape.fill(AntigravityTheme.surfaceCard))
-            .overlay(
-                cardShape.strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-            .shadow(
-                color: colorScheme == .light ? AntigravityTheme.glassShadow : .clear,
-                radius: colorScheme == .light ? 12 : 0,
-                x: 0,
-                y: colorScheme == .light ? 3 : 0
-            )
-            .onChange(of: step.stepIndex) { _, _ in
-                selectedOption = .allowOnce
-                rejectReasonText = ""
-                isCommandExpanded = false
-                isCommandWrapped = true
-                didCopyCommand = false
-                copyFeedbackResetTask?.cancel()
-                copyFeedbackResetTask = nil
-                isRejectReasonFocused = false
+            .contentShape(Rectangle())
+            .onTapGesture {
+                AntigravityHaptics.lightImpact()
+                isCommandDetailSheetPresented = true
             }
-            .onChange(of: step.cascadeId) { _, _ in
-                selectedOption = .allowOnce
-                rejectReasonText = ""
-                isCommandExpanded = false
-                isCommandWrapped = true
-                didCopyCommand = false
-                copyFeedbackResetTask?.cancel()
-                copyFeedbackResetTask = nil
-                isRejectReasonFocused = false
+
+            if !isSubmitting, let failure = failureMessage, !failure.isEmpty {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PocketIonAccentSlot.coral.swatchColor)
+                        .padding(.top, 1.5)
+                    Text(
+                        lang.t(
+                            "Submission failed: \(failure). Please try again.",
+                            "刚才提交失败：\(failure)，请重试"
+                        )
+                    )
+                    .pocketIonFont(.caption1, maxPointSize: 14)
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("label-approval-failure-\(step.stepIndex)")
             }
-            .onDisappear {
-                copyFeedbackResetTask?.cancel()
-                copyFeedbackResetTask = nil
+
+            // Board 038 / 039 / 157: Risk tokens ALWAYS visible above code box (no animation)
+            if !riskTokens.isEmpty {
+                riskTokensBanner(tokens: riskTokens)
+            } else if let note = info.secondaryNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
+                        .padding(.top, 1.5)
+                    Text(note)
+                        .pocketIonFont(.caption1, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .sheet(isPresented: $isCommandDetailSheetPresented) {
-                ApprovalCommandDetailSheet(
-                    title: info.title,
-                    commandText: info.detail,
-                    reasonText: info.secondaryNote,
-                    lang: lang
+
+            // Code box for docked approvals or multi-line commands (Boards 034/038/039/157)
+            if isDocked || info.isCommandApproval {
+                ApprovalScrollableCodeBox(
+                    text: info.detail,
+                    highlightedText: info.isCommandApproval ? CommandRiskAnalyzer.highlightedCommand(info.detail, fontSize: 12) : nil,
+                    lineSpacing: 3.0,
+                    horizontalPadding: PocketIonSpacing.s12,
+                    verticalPadding: PocketIonSpacing.s10,
+                    bottomExtraPadding: isLongCommand ? (isCommandExpanded ? 44 : 30) : 0,
+                    maxHeight: isLongCommand ? (isCommandExpanded ? 320 : 84) : 108,
+                    wrapLines: !isLongCommand,
+                    showsBottomFade: isLongCommand && !isCommandExpanded,
+                    showsContainerChrome: true,
+                    fadePillTitle: isLongCommand
+                        ? (isCommandExpanded
+                            ? lang.t("Collapse", "收起")
+                            : lang.t("Show all \(lineCount) lines", "展开全部 \(lineCount) 行"))
+                        : nil,
+                    isExpanded: isCommandExpanded,
+                    expandPillAccessibilityIdentifier: "btn-approval-expand-\(step.stepIndex)",
+                    onToggleExpand: isLongCommand ? {
+                        let anim = isCommandExpanded
+                            ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                            : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                        withAnimation(anim) {
+                            isCommandExpanded.toggle()
+                        }
+                    } : nil
                 )
-                .antigravityAdaptiveSheet(detents: [.medium, .large])
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("card-step-approval-\(step.stepIndex)")
+
+            // Action CTA pair: Deny (96pt) + Allow (flex-1 monochrome prominent, Face ID on commands)
+            PocketIonApprovalActionPair(
+                denyTitle: lang.t("Deny", "拒绝"),
+                allowTitle: lang.t("Allow", "允许"),
+                allowSystemImage: info.isCommandApproval ? "faceid" : nil,
+                isSubmitting: isSubmitting,
+                denyWidth: PocketIonMetrics.Button.approvalDenyWidth,
+                buttonSize: isDocked ? .large : .compact,
+                denyAccessibilityIdentifier: "btn-step-deny-\(step.stepIndex)",
+                allowAccessibilityIdentifier: "btn-step-approve-\(step.stepIndex)",
+                onDeny: {
+                    resolve(decision: .reject)
+                },
+                onAllow: {
+                    resolve(decision: .allowOnce)
+                }
+            )
+            .contextMenu {
+                if info.supportsScopedAllow {
+                    Button {
+                        resolve(decision: .allowInConversation)
+                    } label: {
+                        Label(
+                            lang.t("Always allow in this conversation", "本对话内始终允许"),
+                            systemImage: "checkmark.circle"
+                        )
+                    }
+                    Button {
+                        resolve(decision: .alwaysAllow)
+                    } label: {
+                        Label(
+                            lang.t("Always allow", "始终允许"),
+                            systemImage: "checkmark.shield"
+                        )
+                    }
+                }
+                Button {
+                    isCommandDetailSheetPresented = true
+                } label: {
+                    Label(
+                        lang.t("View details / Deny with note", "查看详情 / 附说明拒绝"),
+                        systemImage: "doc.text.magnifyingglass"
+                    )
+                }
+            }
+        }
+        .padding(isDocked ? PocketIonSpacing.s14 : PocketIonSpacing.s16)
+        .background {
+            if isDocked {
+                Color.clear
+                    .antigravityLiquidGlass(in: cardShape, isInteractive: false)
+            } else {
+                cardShape
+                    .fill(AntigravityTheme.surfaceCard)
+                    .overlay(cardShape.strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1))
+            }
+        }
+        .onChange(of: step.stepIndex) { _, _ in
+            isCommandExpanded = false
+        }
+        .onChange(of: step.cascadeId) { _, _ in
+            isCommandExpanded = false
+        }
+        .sheet(isPresented: $isCommandDetailSheetPresented) {
+            ApprovalCommandDetailSheet(
+                title: lang.t("Command details", "命令详情"),
+                commandText: info.detail,
+                reasonText: info.secondaryNote,
+                hostName: store.activeSummary?.originHostName ?? store.activeHost.hostname,
+                cwd: requested.runCommand?.cwd ?? store.activeSummary?.workspaceUri,
+                branchName: store.activeSummary?.projectSlug,
+                stepIndex: step.stepIndex,
+                taskTitle: store.activeSummary?.title,
+                supportsScopedAllow: info.supportsScopedAllow,
+                isCommandApproval: info.isCommandApproval,
+                isSubmitting: isSubmitting,
+                lang: lang,
+                onDecision: { decision, feedback in
+                    resolve(decision: decision, denialFeedback: feedback)
+                    isCommandDetailSheetPresented = false
+                }
+            )
+            .pocketIonModalSheetPresentation(preset: .tallLarge)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("card-step-approval-\(step.stepIndex)")
+    }
+
+    private func riskTokensBanner(tokens: [CommandRiskToken]) -> some View {
+        let shown = Array(tokens.prefix(3))
+        var text = AttributedString(lang.t("Contains ", "包含 "))
+        text.font = .system(size: 12.5, weight: .regular)
+        text.foregroundColor = AntigravityTheme.inkSecondary
+
+        for (index, item) in shown.enumerated() {
+            if index > 0 {
+                var joiner = AttributedString(index == shown.count - 1 ? lang.t(" and ", " 和 ") : ", ")
+                joiner.font = .system(size: 12.5, weight: .regular)
+                joiner.foregroundColor = AntigravityTheme.inkSecondary
+                text.append(joiner)
+            }
+            var tokenAttr = AttributedString(item.token)
+            tokenAttr.font = .system(size: 12, weight: .bold, design: .monospaced)
+            tokenAttr.foregroundColor = item.isCritical
+                ? PocketIonAccentSlot.coral.textColor
+                : PocketIonAccentSlot.amber.textColor
+            text.append(tokenAttr)
+        }
+
+        return HStack(spacing: PocketIonSpacing.s6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(PocketIonAccentSlot.amber.swatchColor)
+                .accessibilityHidden(true)
+            Text(text)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-/// Single-pass self-sizing scrollable code box for approval cards.
-/// Uses a hidden `.fixedSize(horizontal: false, vertical: true)` text anchor capped at `maxHeight`
-/// so short commands grow naturally to their content height and long commands cap cleanly with
-/// vertical scrolling — never collapsing to near-zero height inside `safeAreaInset` or `UIHostingController`.
+/// Single-pass self-sizing scrollable code box for approval cards (Boards 038, 039, 157).
+/// Supports inline risk-token highlighting, 3-line collapsed fade mask (`56pt`), and centered
+/// floating `PocketIonCollapsedCodeFadePill` (`"Show all N lines"` ↔ `"Collapse"`).
 internal struct ApprovalScrollableCodeBox: View {
     let text: String
+    let highlightedText: AttributedString?
     let lineSpacing: CGFloat
     let horizontalPadding: CGFloat
     let verticalPadding: CGFloat
+    let bottomExtraPadding: CGFloat
     let maxHeight: CGFloat
     let wrapLines: Bool
     let showsBottomFade: Bool
     let showsContainerChrome: Bool
+    let fadePillTitle: String?
+    let isExpanded: Bool
+    let expandPillAccessibilityIdentifier: String?
     let onTapCollapsed: (() -> Void)?
+    let onToggleExpand: (() -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         text: String,
+        highlightedText: AttributedString? = nil,
         lineSpacing: CGFloat = 2.5,
-        horizontalPadding: CGFloat = 11,
-        verticalPadding: CGFloat = 9,
+        horizontalPadding: CGFloat = 12,
+        verticalPadding: CGFloat = 10,
+        bottomExtraPadding: CGFloat = 0,
         maxHeight: CGFloat = 104,
         wrapLines: Bool = true,
         showsBottomFade: Bool = false,
         showsContainerChrome: Bool = true,
-        onTapCollapsed: (() -> Void)? = nil
+        fadePillTitle: String? = nil,
+        isExpanded: Bool = false,
+        expandPillAccessibilityIdentifier: String? = nil,
+        onTapCollapsed: (() -> Void)? = nil,
+        onToggleExpand: (() -> Void)? = nil
     ) {
         self.text = text
+        self.highlightedText = highlightedText
         self.lineSpacing = lineSpacing
         self.horizontalPadding = horizontalPadding
         self.verticalPadding = verticalPadding
+        self.bottomExtraPadding = bottomExtraPadding
         self.maxHeight = maxHeight
         self.wrapLines = wrapLines
         self.showsBottomFade = showsBottomFade
         self.showsContainerChrome = showsContainerChrome
+        self.fadePillTitle = fadePillTitle
+        self.isExpanded = isExpanded
+        self.expandPillAccessibilityIdentifier = expandPillAccessibilityIdentifier
         self.onTapCollapsed = onTapCollapsed
+        self.onToggleExpand = onToggleExpand
+    }
+
+    @ViewBuilder
+    private var renderedText: some View {
+        if let highlightedText {
+            Text(highlightedText)
+        } else {
+            Text(text)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(AntigravityTheme.inkLabel)
+        }
     }
 
     private var wrappedText: some View {
-        Text(text)
-            .font(.system(size: 12.5, design: .monospaced))
-            .foregroundStyle(AntigravityTheme.inkReading)
+        renderedText
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
+            .padding(.top, verticalPadding)
+            .padding(.bottom, verticalPadding + bottomExtraPadding)
     }
 
     private var unwrappedSizingStub: some View {
         let lineCount = max(1, text.split(separator: "\n", omittingEmptySubsequences: false).count)
         let stub = Array(repeating: "M", count: lineCount).joined(separator: "\n")
         return Text(stub)
-            .font(.system(size: 12.5, design: .monospaced))
+            .font(.system(size: 12, design: .monospaced))
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
+            .padding(.top, verticalPadding)
+            .padding(.bottom, verticalPadding + bottomExtraPadding)
     }
 
     private var unwrappedText: some View {
-        Text(text)
-            .font(.system(size: 12.5, design: .monospaced))
-            .foregroundStyle(AntigravityTheme.inkReading)
+        renderedText
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: true, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
+            .padding(.top, verticalPadding)
+            .padding(.bottom, verticalPadding + bottomExtraPadding)
     }
 
     @ViewBuilder
@@ -1264,17 +1401,15 @@ internal struct ApprovalScrollableCodeBox: View {
         .clipped()
         .overlay {
             if wrapLines {
-                ScrollView(.vertical, showsIndicators: true) {
+                ScrollView(.vertical, showsIndicators: isExpanded) {
                     wrappedText
                         .textSelection(.enabled)
                 }
-                .scrollBounceBehavior(.basedOnSize)
             } else {
-                ScrollView([.vertical, .horizontal], showsIndicators: true) {
+                ScrollView([.vertical, .horizontal], showsIndicators: isExpanded) {
                     unwrappedText
                         .textSelection(.enabled)
                 }
-                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .overlay(alignment: .bottom) {
@@ -1287,8 +1422,21 @@ internal struct ApprovalScrollableCodeBox: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 24)
+                .frame(height: 56)
                 .allowsHitTesting(false)
+                .transition(.opacity)
+                .animation(AntigravityMotion.fadeMaskOut(reduceMotion: reduceMotion), value: showsBottomFade)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let fadePillTitle, let onToggleExpand {
+                PocketIonCollapsedCodeFadePill(
+                    title: fadePillTitle,
+                    isExpanded: isExpanded,
+                    action: onToggleExpand
+                )
+                .padding(.bottom, PocketIonSpacing.s8)
+                .accessibilityIdentifier(expandPillAccessibilityIdentifier ?? "btn-approval-expand")
             }
         }
     }
@@ -1307,98 +1455,308 @@ internal struct ApprovalScrollableCodeBox: View {
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         if showsContainerChrome {
             interactiveCoreBox
-                .background(
-                    AntigravityTheme.surfaceCodeBlock,
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(AntigravityTheme.surfaceCodeBlock, in: shape)
+                .overlay(shape.strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1))
+                .clipShape(shape)
         } else {
             interactiveCoreBox
         }
     }
 }
 
-/// Native iOS adaptive sheet showing the full, selectable command/detail text for long approvals.
+// MARK: - Board 040 Command Details Sheet (`040_iOS_命令详情`)
+
 private struct ApprovalCommandDetailSheet: View {
     let title: String
     let commandText: String
     let reasonText: String?
+    let hostName: String?
+    let cwd: String?
+    let branchName: String?
+    let stepIndex: Int?
+    let taskTitle: String?
+    let supportsScopedAllow: Bool
+    let isCommandApproval: Bool
+    let isSubmitting: Bool
     let lang: AppLanguage
+    let onDecision: ((InteractionDecision, String?) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isCodeExpanded: Bool = false
     @State private var didCopy: Bool = false
+    @State private var showMoreOptions: Bool = false
+    @State private var denialNote: String = ""
+
+    private var lineCount: Int {
+        max(1, commandText.split(separator: "\n", omittingEmptySubsequences: false).count)
+    }
+
+    private var formattedHostPath: String? {
+        let host = hostName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let path = cwd.map { ApprovalDisplayFormatter.abbreviateHomePath($0) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !host.isEmpty && !path.isEmpty {
+            return "\(host) · \(path)"
+        }
+        if !host.isEmpty { return host }
+        if !path.isEmpty { return path }
+        return nil
+    }
+
+    private var riskReasons: [CommandRiskReason] {
+        CommandRiskAnalyzer.riskReasons(in: commandText, secondaryNote: reasonText, lang: lang)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Text(title)
-                    .font(.system(size: 16.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-                Button {
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = commandText
-                    #endif
-                    AntigravityHaptics.lightImpact()
-                    didCopy = true
-                } label: {
-                    Label(
-                        didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
-                        systemImage: didCopy ? "checkmark" : "doc.on.doc"
-                    )
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentCobaltCTA)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 32)
-                    .background(AntigravityTheme.surfaceSheetSelectionWash, in: Capsule())
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94))
-
-                Button {
+        PocketIonModalSheet(
+            title: title,
+            isPresentedAsNativeSheet: true,
+            contentHorizontalPadding: PocketIonSpacing.s14,
+            contentSpacing: PocketIonSpacing.s14,
+            leading: { EmptyView() },
+            trailing: {
+                PocketIonSheetNestedIconButton(
+                    systemImage: "xmark",
+                    diameter: 40,
+                    iconSize: 15,
+                    iconWeight: .bold,
+                    accessibilityLabel: lang.t("Close", "关闭"),
+                    accessibilityIdentifier: "btn-close-command-details"
+                ) {
                     dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .frame(width: 32, height: 32)
-                        .background(AntigravityTheme.surfaceSheetChip, in: Circle())
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92))
-            }
+            },
+            content: {
+                // Code preview card with line-count toggle pill & copy
+                ZStack(alignment: .bottomTrailing) {
+                    ScrollView([.vertical, .horizontal], showsIndicators: true) {
+                        Text(isCommandApproval ? CommandRiskAnalyzer.highlightedCommand(commandText, fontSize: 11.5) : AttributedString(commandText))
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(PocketIonSpacing.s12)
+                            .padding(.bottom, 32)
+                    }
+                    .frame(minHeight: 72, maxHeight: isCodeExpanded ? 360 : 150)
 
-            if let reasonText, !reasonText.isEmpty {
-                Text(reasonText)
-                    .font(.system(size: 13))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        Button {
+                            AntigravityHaptics.lightImpact()
+                            MarkdownClipboardHelper.copyText(commandText)
+                            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                                didCopy = true
+                            }
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(1.5))
+                                withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                                    didCopy = false
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
+                                    .pocketIonFont(.caption1, maxPointSize: 14)
+                                    .fontWeight(.semibold)
+                            }
+                            .foregroundStyle(didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkReading)
+                            .padding(.horizontal, PocketIonSpacing.s10)
+                            .frame(height: 26)
+                            .background(AntigravityTheme.surfaceWell.opacity(0.92), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
 
-            ScrollView {
-                Text(commandText)
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
+                        Button {
+                            AntigravityHaptics.selection()
+                            let anim = isCodeExpanded
+                                ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                                : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                            withAnimation(anim) {
+                                isCodeExpanded.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isCodeExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(lang.t("\(lineCount) lines", "\(lineCount) 行"))
+                                    .pocketIonFont(.caption1, maxPointSize: 14)
+                                    .fontWeight(.semibold)
+                            }
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .padding(.horizontal, PocketIonSpacing.s10)
+                            .frame(height: 26)
+                            .background(AntigravityTheme.surfaceWell.opacity(0.92), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.trailing, PocketIonSpacing.s10)
+                    .padding(.bottom, PocketIonSpacing.s8)
+                }
+                .background(
+                    AntigravityTheme.surfaceCodeBlock,
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                // Context grouped card (Host/Path + Agent Step)
+                if formattedHostPath != nil || stepIndex != nil {
+                    PocketIonSheetNestedCard {
+                        if let hostPath = formattedHostPath {
+                            PocketIonListRow(
+                                leading: .badge(systemName: "folder.fill", slot: .neutral),
+                                title: hostPath,
+                                subtitle: branchName?.isEmpty == false ? branchName : nil,
+                                minHeight: PocketIonSpacing.listRowHeightSubtitle
+                            )
+                        }
+                        if formattedHostPath != nil && stepIndex != nil {
+                            PocketIonInsetDivider()
+                        }
+                        if let stepIndex {
+                            PocketIonListRow(
+                                leading: .badge(systemName: "doc.text.fill", slot: .violet),
+                                title: lang.t("Requested by the agent · step \(stepIndex + 1)", "由 Agent 请求 · 第 \(stepIndex + 1) 步"),
+                                subtitle: taskTitle,
+                                minHeight: PocketIonSpacing.listRowHeightSubtitle
+                            )
+                        }
+                    }
+                }
+
+                // "Why it needs you" structured risk section
+                PocketIonSectionEyebrow(lang.t("Why it needs you", "需要你确认的原因"))
+
+                PocketIonSheetNestedCard {
+                    ForEach(Array(riskReasons.enumerated()), id: \.element.id) { idx, reason in
+                        if idx > 0 {
+                            PocketIonInsetDivider()
+                        }
+                        PocketIonListRow(
+                            leading: .badge(systemName: reason.iconName, slot: reason.slot),
+                            title: reason.title,
+                            subtitle: reason.detail,
+                            minHeight: PocketIonSpacing.listRowHeightSubtitle
+                        )
+                    }
+                }
+
+                // Scoped Allow / Deny with Feedback disclosure (preserves all RPC approval options)
+                if onDecision != nil {
+                    PocketIonDisclosureCard(
+                        isExpanded: $showMoreOptions,
+                        cornerRadius: PocketIonRadii.groupInSheet,
+                        usesSheetNesting: true
+                    ) {
+                        Text(lang.t("More options (always allow / deny note)", "更多选项（始终允许 / 拒绝说明）"))
+                            .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .padding(.leading, PocketIonSpacing.s16)
+                            .padding(.vertical, PocketIonSpacing.s12)
+                    } expandedContent: {
+                        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                            if supportsScopedAllow {
+                                PocketIonCapsuleButton(
+                                    lang.t("Always allow in this conversation", "本对话内始终允许"),
+                                    systemImage: "checkmark.circle",
+                                    role: .secondary,
+                                    size: .regular,
+                                    isFullWidth: true
+                                ) {
+                                    onDecision?(.allowInConversation, nil)
+                                }
+
+                                PocketIonCapsuleButton(
+                                    lang.t("Always allow", "始终允许"),
+                                    systemImage: "checkmark.shield",
+                                    role: .secondary,
+                                    size: .regular,
+                                    isFullWidth: true
+                                ) {
+                                    onDecision?(.alwaysAllow, nil)
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                                TextField(
+                                    lang.t("Tell the agent what to do instead (optional)", "告诉 Agent 改怎么做（可选）"),
+                                    text: $denialNote,
+                                    axis: .vertical
+                                )
+                                .pocketIonFont(.footnote, maxPointSize: 16)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .lineLimit(1...3)
+                                .padding(.horizontal, PocketIonSpacing.s12)
+                                .padding(.vertical, PocketIonSpacing.s10)
+                                .background(
+                                    AntigravityTheme.surfaceCodeBlock,
+                                    in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
+                                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                                )
+
+                                if !denialNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    PocketIonCapsuleButton(
+                                        lang.t("Deny with feedback", "附说明拒绝"),
+                                        role: .destructive,
+                                        size: .regular,
+                                        isFullWidth: true
+                                    ) {
+                                        onDecision?(.reject, denialNote.trimmingCharacters(in: .whitespacesAndNewlines))
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.bottom, PocketIonSpacing.s14)
+                    }
+                }
+
+                Text(
+                    lang.t(
+                        "Approving allows this exact command once. It never changes your permission preset.",
+                        "批准仅允许执行这一次完全相同的命令，不会修改你的权限策略。"
+                    )
+                )
+                .pocketIonFont(.footnote, maxPointSize: 15)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .padding(.horizontal, PocketIonSpacing.s4)
+                .fixedSize(horizontal: false, vertical: true)
+            },
+            footer: {
+                if let onDecision {
+                    PocketIonApprovalActionPair(
+                        denyTitle: lang.t("Deny", "拒绝"),
+                        allowTitle: lang.t("Allow", "允许"),
+                        allowSystemImage: isCommandApproval ? "faceid" : nil,
+                        isSubmitting: isSubmitting,
+                        denyWidth: 110,
+                        buttonSize: .regular,
+                        denyAccessibilityIdentifier: "btn-command-detail-deny",
+                        allowAccessibilityIdentifier: "btn-command-detail-allow",
+                        onDeny: { onDecision(.reject, nil) },
+                        onAllow: { onDecision(.allowOnce, nil) }
+                    )
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .padding(.top, PocketIonSpacing.s8)
+                    .padding(.bottom, PocketIonSpacing.s16)
+                }
             }
-            .background(AntigravityTheme.surfaceCodeBlock, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-        }
-        .padding(16)
-        .antigravitySheetContentBackground(isPresentedAsNativeSheet: true)
+        )
     }
 }
+
+// MARK: - Inline Generic Interaction Card (Board 077)
 
 internal struct InlineGenericInteractionCardView: View {
     @Bindable var store: AntigravitySessionStore
@@ -1408,78 +1766,66 @@ internal struct InlineGenericInteractionCardView: View {
     private var lang: AppLanguage { store.appearancePreferences.language }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: interaction.kind == .askQuestion ? "questionmark.bubble" : "checkmark.shield")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                Text(interaction.kind == .askQuestion ? lang.t("Agent needs your input", "Agent 需要你的输入") : lang.t("Permission required", "需要权限审批"))
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Spacer()
-            }
+        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                HStack(spacing: PocketIonSpacing.s12) {
+                    AntigravityIconBadge(
+                        systemName: interaction.kind == .askQuestion ? "bubble.left.fill" : "checkmark.shield.fill",
+                        slot: interaction.kind == .askQuestion ? .violet : .amber
+                    )
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                        Text(
+                            interaction.kind == .askQuestion
+                                ? lang.t("Question pending", "待回答问题")
+                                : lang.t("Permission required", "需要权限审批")
+                        )
+                        .pocketIonFont(.chrome, maxPointSize: 17)
+                        .foregroundStyle(AntigravityTheme.inkReading)
 
-            if let qa = interaction.askQuestion {
-                Text(qa.question)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Button {
-                    store.presentedSheet = .askQuestion(stepIndex: step.stepIndex)
-                } label: {
-                    Text(lang.t("Review & Answer", "查看并回答"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
+                        let subtitle = interaction.askQuestion?.question
+                            ?? interaction.filePermission?.absolutePathUri
+                            ?? interaction.permission?.target
+                            ?? lang.t("Workspace action", "工作区操作")
+                        Text(subtitle)
+                            .pocketIonFont(interaction.kind == .askQuestion ? .caption1 : .monoSmall, maxPointSize: 14)
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97))
-            } else {
-                let targetText = interaction.filePermission?.absolutePathUri
-                    ?? interaction.permission?.target
-                    ?? lang.t("Workspace action", "工作区操作")
-                Text(targetText)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkLabel)
-                    .lineLimit(3)
-                HStack(spacing: 10) {
-                    Button {
-                        store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .reject, stepOverride: step)
-                    } label: {
-                        Text(lang.t("Deny", "拒绝"))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(AntigravityTheme.surfaceBadge, in: Capsule())
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
-                            )
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
 
-                    Button {
-                        store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .allowOnce, stepOverride: step)
-                    } label: {
-                        Text(lang.t("Allow Once", "仅允许一次"))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(AntigravityTheme.monochromeCTABackground, in: Capsule())
+                if interaction.askQuestion != nil {
+                    PocketIonCapsuleButton(
+                        lang.t("Review & Answer", "查看并回答"),
+                        role: .prominent,
+                        size: .regular,
+                        isFullWidth: true
+                    ) {
+                        store.presentedSheet = .askQuestion(stepIndex: step.stepIndex)
                     }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
+                } else {
+                    PocketIonApprovalActionPair(
+                        denyTitle: lang.t("Deny", "拒绝"),
+                        allowTitle: lang.t("Allow", "允许"),
+                        allowSystemImage: nil,
+                        denyWidth: PocketIonMetrics.Button.approvalDenyWidth,
+                        buttonSize: .compact,
+                        onDeny: {
+                            store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .reject, stepOverride: step)
+                        },
+                        onAllow: {
+                            store.resolveWaitingStep(stepIndex: step.stepIndex, decision: .allowOnce, stepOverride: step)
+                        }
+                    )
                 }
             }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.vertical, PocketIonSpacing.s14)
         }
-        .padding(14)
-        .background(AntigravityTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
     }
 }
 
-// MARK: - Referenced Artifact / File Pills
+// MARK: - Referenced Artifact / File Pills (Board 078 MIT File Icons)
 
 internal struct ReferencedFilePillsRow: View {
     let paths: [String]
@@ -1487,26 +1833,26 @@ internal struct ReferencedFilePillsRow: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: PocketIonSpacing.s6) {
                 ForEach(paths, id: \.self) { rawPath in
                     Button {
+                        AntigravityHaptics.selection()
                         onTap(rawPath)
                     } label: {
-                        HStack(spacing: 6) {
-                            AntigravityFileIconView(path: rawPath, size: 16)
+                        HStack(spacing: 5) {
+                            AntigravityFileIconView(path: rawPath, size: 15, style: .bare)
                             Text(MarkdownLinkFormatting.shortFileBadge(rawPath))
-                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                .pocketIonFont(.monoSmall, maxPointSize: 14)
+                                .foregroundStyle(AntigravityTheme.inkReading)
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(AntigravityTheme.accentPeriwinkle.opacity(0.12))
+                        .frame(height: 28)
+                        .background(AntigravityTheme.attachmentChipFill, in: Capsule())
                         .overlay(
                             Capsule()
-                                .stroke(AntigravityTheme.accentPeriwinkle.opacity(0.26), lineWidth: 1)
+                                .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
                         )
-                        .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }

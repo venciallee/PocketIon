@@ -7,39 +7,22 @@ import UIKit
 // MARK: - Unified `/` Slash Command & `@` Mention Capsule Styling (iOS)
 
 /// Semantic palette for `/` command and `@` context capsules across user bubbles and composer chips.
+/// Strictly backed by Stage 1 PocketIon v2 tokens (Obsidian × Porcelain, 85/8/7 accent budget).
 internal enum PromptCapsuleColors {
-    static let slashFill = AntigravityTheme.dynamicColor(
-        dark: .init(0x8DB8FF, alpha: 0.16),
-        light: .init(0x2F66E8, alpha: 0.11)
-    )
-    static let slashBorder = AntigravityTheme.dynamicColor(
-        dark: .init(0x8DB8FF, alpha: 0.34),
-        light: .init(0x2F66E8, alpha: 0.25)
-    )
-    static let slashForeground = AntigravityTheme.dynamicColor(
-        dark: .init(0x9EC3FF),
-        light: .init(0x1E52CC)
-    )
+    static let slashFill: Color = PocketIonAccentSlot.ionBlue.softCarrierFill
+    static let slashBorder: Color = PocketIonAccentSlot.ionBlue.swatchColor.opacity(0.30)
+    static let slashForeground: Color = PocketIonAccentSlot.ionBlue.textColor
 
-    static let mentionFill = AntigravityTheme.dynamicColor(
-        dark: .init(white: 1.0, alpha: 0.085),
-        light: .init(white: 1.0, alpha: 0.88)
-    )
-    static let mentionBorder = AntigravityTheme.dynamicColor(
-        dark: .init(white: 1.0, alpha: 0.13),
-        light: .init(white: 0.0, alpha: 0.09)
-    )
-    static let mentionForeground = AntigravityTheme.dynamicColor(
-        dark: .init(0xE6E9F0),
-        light: .init(0x1E222D)
-    )
+    static let mentionFill: Color = AntigravityTheme.attachmentChipFill
+    static let mentionBorder: Color = AntigravityTheme.attachmentChipBorder
+    static let mentionForeground: Color = AntigravityTheme.inkReading
 
     static func iconColor(for kind: PromptCapsuleKind) -> Color {
         switch kind {
         case .slashCommand, .skill:
-            return slashForeground
+            return PocketIonAccentSlot.ionBlue.glyphColor
         case .conversation, .rule, .plugin:
-            return AntigravityTheme.accentPeriwinkle
+            return PocketIonAccentSlot.violet.glyphColor
         case .file, .folder, .terminal, .mention:
             return AntigravityTheme.inkSecondary
         }
@@ -52,93 +35,110 @@ internal enum PromptCapsuleColors {
         foreground: UIColor,
         icon: UIColor
     ) {
+        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
         if kind.isSlashStyle {
-            if isDark {
-                return (
-                    fill: UIColor(red: 141 / 255, green: 184 / 255, blue: 1.0, alpha: 0.16),
-                    border: UIColor(red: 141 / 255, green: 184 / 255, blue: 1.0, alpha: 0.34),
-                    foreground: UIColor(red: 158 / 255, green: 195 / 255, blue: 1.0, alpha: 1.0),
-                    icon: UIColor(red: 141 / 255, green: 184 / 255, blue: 1.0, alpha: 1.0)
-                )
-            } else {
-                return (
-                    fill: UIColor(red: 47 / 255, green: 102 / 255, blue: 232 / 255, alpha: 0.11),
-                    border: UIColor(red: 47 / 255, green: 102 / 255, blue: 232 / 255, alpha: 0.25),
-                    foreground: UIColor(red: 30 / 255, green: 82 / 255, blue: 204 / 255, alpha: 1.0),
-                    icon: UIColor(red: 47 / 255, green: 102 / 255, blue: 232 / 255, alpha: 1.0)
-                )
-            }
+            return (
+                fill: UIColor(slashFill).resolvedColor(with: traits),
+                border: UIColor(slashBorder).resolvedColor(with: traits),
+                foreground: UIColor(slashForeground).resolvedColor(with: traits),
+                icon: UIColor(PocketIonAccentSlot.ionBlue.glyphColor).resolvedColor(with: traits)
+            )
         } else {
-            let iconColor: UIColor
-            switch kind {
-            case .conversation, .rule, .plugin:
-                iconColor = isDark
-                    ? UIColor(red: 141 / 255, green: 184 / 255, blue: 1.0, alpha: 1.0)
-                    : UIColor(red: 47 / 255, green: 102 / 255, blue: 232 / 255, alpha: 1.0)
-            default:
-                iconColor = isDark
-                    ? UIColor(red: 162 / 255, green: 168 / 255, blue: 180 / 255, alpha: 1.0)
-                    : UIColor(red: 91 / 255, green: 97 / 255, blue: 112 / 255, alpha: 1.0)
-            }
-            if isDark {
-                return (
-                    fill: UIColor(white: 1.0, alpha: 0.085),
-                    border: UIColor(white: 1.0, alpha: 0.13),
-                    foreground: UIColor(red: 230 / 255, green: 233 / 255, blue: 240 / 255, alpha: 1.0),
-                    icon: iconColor
-                )
-            } else {
-                return (
-                    fill: UIColor(white: 1.0, alpha: 0.88),
-                    border: UIColor(white: 0.0, alpha: 0.09),
-                    foreground: UIColor(red: 30 / 255, green: 34 / 255, blue: 45 / 255, alpha: 1.0),
-                    icon: iconColor
-                )
-            }
+            return (
+                fill: UIColor(mentionFill).resolvedColor(with: traits),
+                border: UIColor(mentionBorder).resolvedColor(with: traits),
+                foreground: UIColor(mentionForeground).resolvedColor(with: traits),
+                icon: UIColor(iconColor(for: kind)).resolvedColor(with: traits)
+            )
         }
     }
     #endif
 }
 
 /// Standalone SwiftUI pill view used for remaining (non-inline) bubble context chips and composer chips.
+/// Matches Board 002 / Board 041: `30pt` (`r=15`) glass-on-glass chip in composer with MIT Material Icon Theme
+/// vectors for file/folder references and monospaced `12.5pt` file labels.
 internal struct PromptCapsulePillView: View {
     let capsule: PromptCapsule
     var showRemoveIcon: Bool = false
 
+    private var isFileOrFolder: Bool {
+        capsule.kind == .file || capsule.kind == .folder
+    }
+
+    private var filePathCandidate: String {
+        let raw = capsule.rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !raw.isEmpty {
+            return raw.hasPrefix("@") ? String(raw.dropFirst()) : raw
+        }
+        return capsule.label
+    }
+
     var body: some View {
         let isSlash = capsule.kind.isSlashStyle
-        HStack(spacing: 5) {
-            if let symbol = capsule.kind.sfSymbolName {
+        let pillHeight: CGFloat = showRemoveIcon
+            ? PocketIonMetrics.AttachmentChip.height
+            : 26
+
+        HStack(spacing: PocketIonMetrics.AttachmentChip.contentGap) {
+            if isFileOrFolder {
+                AntigravityFileIconView(
+                    path: filePathCandidate,
+                    isDirectory: capsule.kind == .folder,
+                    size: PocketIonMetrics.FileIcon.compactGlyphPt,
+                    style: .bare
+                )
+            } else if let symbol = capsule.kind.sfSymbolName {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline - 0.5, weight: .semibold))
                     .foregroundStyle(PromptCapsuleColors.iconColor(for: capsule.kind))
+                    .accessibilityHidden(true)
             }
+
             Text(capsule.label)
-                .font(.system(size: 12.5, weight: isSlash ? .semibold : .medium))
+                .pocketIonFont(isFileOrFolder ? .monoSmall : .footnoteSemibold, maxPointSize: 15)
+                .fontWeight(isSlash || isFileOrFolder ? .semibold : .medium)
                 .foregroundStyle(isSlash ? PromptCapsuleColors.slashForeground : PromptCapsuleColors.mentionForeground)
                 .lineLimit(1)
+
             if showRemoveIcon {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(.system(size: PocketIonMetrics.AttachmentChip.removeGlyphSize, weight: .bold))
                     .foregroundStyle(
                         isSlash
                             ? PromptCapsuleColors.slashForeground.opacity(0.75)
                             : AntigravityTheme.inkSecondary
                     )
+                    .frame(
+                        width: PocketIonMetrics.AttachmentChip.removeButtonSize,
+                        height: PocketIonMetrics.AttachmentChip.removeButtonSize
+                    )
+                    .accessibilityHidden(true)
             }
         }
-        .padding(.leading, capsule.kind.sfSymbolName != nil ? 8 : 10)
-        .padding(.trailing, showRemoveIcon ? 9 : 10)
-        .frame(height: showRemoveIcon ? 30 : 25)
-        .background(isSlash ? PromptCapsuleColors.slashFill : PromptCapsuleColors.mentionFill)
-        .overlay(
-            Capsule()
-                .strokeBorder(
-                    isSlash ? PromptCapsuleColors.slashBorder : PromptCapsuleColors.mentionBorder,
-                    lineWidth: 0.9
+        .padding(.leading, (isFileOrFolder || capsule.kind.sfSymbolName != nil) ? PocketIonMetrics.AttachmentChip.leadingPadding : PocketIonSpacing.s10)
+        .padding(.trailing, showRemoveIcon ? PocketIonMetrics.AttachmentChip.trailingPadding : PocketIonSpacing.s10)
+        .frame(height: pillHeight)
+        .modifier(PromptCapsuleSurfaceModifier(isSlash: isSlash))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct PromptCapsuleSurfaceModifier: ViewModifier {
+    let isSlash: Bool
+
+    func body(content: Content) -> some View {
+        if isSlash {
+            content
+                .background(PromptCapsuleColors.slashFill, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(PromptCapsuleColors.slashBorder, lineWidth: 1)
                 )
-        )
-        .clipShape(Capsule())
+        } else {
+            content
+                .pocketIonGlassNestedSurface(.composerNestedChip, in: Capsule())
+        }
     }
 }
 
@@ -288,9 +288,10 @@ internal struct UserPromptInlineTextView: View {
         for segment in parsed.segments {
             switch segment {
             case .text(let value):
-                combined = combined + Text(value)
+                let chunk = Text(value)
                     .font(.system(size: fontSize))
                     .foregroundStyle(AntigravityTheme.inkReading)
+                combined = Text("\(combined)\(chunk)")
             case .capsule(let capsule):
                 #if canImport(UIKit)
                 let rendered = InlinePromptCapsuleImageCache.shared.render(
@@ -299,12 +300,14 @@ internal struct UserPromptInlineTextView: View {
                     isDark: isDark,
                     displayScale: displayScale
                 )
-                combined = combined + Text(Image(uiImage: rendered.image))
+                let pill = Text(Image(uiImage: rendered.image))
                     .baselineOffset(rendered.baselineOffset)
+                combined = Text("\(combined)\(pill)")
                 #else
-                combined = combined + Text(capsule.kind == .slashCommand ? capsule.label : "@\(capsule.label)")
+                let pill = Text(capsule.kind == .slashCommand ? capsule.label : "@\(capsule.label)")
                     .font(.system(size: fontSize - 1, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                combined = Text("\(combined)\(pill)")
                 #endif
             }
         }

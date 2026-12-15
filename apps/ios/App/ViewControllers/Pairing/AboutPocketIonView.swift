@@ -15,7 +15,7 @@ public struct PocketIonWordmarkView: View {
     public init(
         fontSize: CGFloat = 22,
         weight: Font.Weight = .bold,
-        color: Color = AntigravityTheme.textPrimary
+        color: Color = AntigravityTheme.inkReading
     ) {
         self.fontSize = fontSize
         self.weight = weight
@@ -55,18 +55,20 @@ public struct PocketIonWordmarkView: View {
     }
 }
 
-/// WeChat-inspired "About PocketIon" screen (`关于 PocketIon`):
-/// centered brand hero + grouped actions (Rate, Features & What's New, Check for Updates)
-/// + bottom-aligned Privacy Policy, GitHub, and App Store 5.2.2 disclaimer footer.
+/// "About PocketIon" screen (UE v2 Board `129` / `v2-ios-about.png`).
+/// Preserves App Store Guideline 5.2.2 nominative fair-use trademark disclaimer (`card-about-copyright`),
+/// open-source acknowledgements (Material Icon Theme · MIT), and shipped Features / Update / Rate flows.
 public struct AboutPocketIonView: View {
     private enum AboutModalSheet: Identifiable {
         case updateAvailable(AppUpdateCheckResult)
         case rateFallback
+        case acknowledgements
 
         var id: String {
             switch self {
             case .updateAvailable(let res): return "update-\(res.latestVersion ?? res.currentVersion)"
             case .rateFallback: return "rate-fallback"
+            case .acknowledgements: return "acknowledgements"
             }
         }
     }
@@ -78,6 +80,7 @@ public struct AboutPocketIonView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.requestReview) private var requestReview
+    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isShowingFeaturesLocal: Bool = false
     @State private var activeModalSheet: AboutModalSheet? = nil
     @State private var feedbackToast: String? = nil
@@ -99,7 +102,7 @@ public struct AboutPocketIonView: View {
     }
 
     private var appShortVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
     }
 
     private var appBuildNumber: String {
@@ -113,33 +116,34 @@ public struct AboutPocketIonView: View {
     public var body: some View {
         ZStack(alignment: .bottom) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 0) {
+                VStack(spacing: PocketIonSpacing.s14) {
                     brandHeroSection
-                        .padding(.top, 20)
-                        .padding(.bottom, 30)
+                        .padding(.top, PocketIonSpacing.s8)
+                        .padding(.bottom, PocketIonSpacing.s6)
 
-                    actionsGroupCard
+                    // Primary v2 About Card (Board 129 1:1)
+                    primaryAboutGroupCard
 
-                    Spacer(minLength: 36)
-
+                    // App Store 5.2.2 Nominative Fair-Use Compliance Footer (`card-about-copyright`)
                     complianceFooter
-                        .padding(.top, 24)
-                        .padding(.bottom, 16)
+                        .padding(.top, PocketIonSpacing.s2)
+
+                    // Shipped Product Actions Card (Features, Check for Updates, Rate PocketIon)
+                    releaseAndReviewGroupCard
+                        .padding(.top, PocketIonSpacing.s4)
                 }
-                .padding(.horizontal, 16)
-                .containerRelativeFrame(.vertical, alignment: .top) { height, _ in
-                    max(height - 24, 0)
-                }
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.bottom, PocketIonSpacing.s28)
             }
             .antigravitySoftTopScrollEdge()
 
             if let toast = feedbackToast {
                 Text(toast)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkReading)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.vertical, PocketIonSpacing.s10)
                     .background(
                         Capsule()
                             .fill(AntigravityTheme.surfaceElevated)
@@ -148,25 +152,15 @@ public struct AboutPocketIonView: View {
                                     .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
                             )
                     )
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 22)
+                    .padding(.horizontal, PocketIonSpacing.s24)
+                    .padding(.bottom, PocketIonSpacing.s20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityIdentifier("about-feedback-toast")
             }
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            AntigravityFloatingBackBar(
-                backAccessibilityLabel: lang.t("Back", "返回"),
-                backAccessibilityIdentifier: "btn-about-back",
-                onBack: {
-                    if let onBack {
-                        onBack()
-                    } else {
-                        dismiss()
-                    }
-                }
-            )
+            aboutCenteredTopBar
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
@@ -180,10 +174,13 @@ public struct AboutPocketIonView: View {
             switch sheet {
             case .updateAvailable(let result):
                 updateAvailableSheet(for: result)
-                    .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                    .pocketIonModalSheetPresentation(preset: .mediumLarge)
             case .rateFallback:
                 rateFallbackSheet
-                    .antigravityLiquidGlassSheet(detents: [.medium], dragIndicator: .visible)
+                    .pocketIonModalSheetPresentation(preset: .compactLarge)
+            case .acknowledgements:
+                acknowledgementsSheet
+                    .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
         .onDisappear {
@@ -193,211 +190,248 @@ public struct AboutPocketIonView: View {
         .accessibilityIdentifier("screen-about-pocketion")
     }
 
-    private var brandHeroSection: some View {
-        VStack(spacing: 12) {
-            AntigravityBrandAppIconView(size: 76, cornerRadius: 18)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
+    @ViewBuilder
+    private var aboutCenteredTopBar: some View {
+        if !duoLayout.usesVerticalSystemBar {
+            ZStack {
+                Text(lang.t("About", "关于"))
+                    .pocketIonFont(.headline, maxPointSize: 20)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                    .padding(.horizontal, 56)
+                    .accessibilityAddTraits(.isHeader)
 
-            VStack(spacing: 5) {
-                PocketIonWordmarkView(fontSize: 23, weight: .bold)
-
-                Button {
-                    AntigravityHaptics.selection()
-                    let fullVersion = "PocketIon v\(appShortVersion) (\(appBuildNumber))"
-                    #if canImport(UIKit)
-                    UIPasteboard.general.string = fullVersion
-                    #endif
-                    showToast(lang.t("Copied \(fullVersion)", "已复制：\(fullVersion)"))
-                } label: {
-                    Text("Version \(appShortVersion) (\(appBuildNumber))")
-                        .font(.system(size: 14, weight: .regular, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
+                HStack {
+                    AntigravityBackButton(
+                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                        accessibilityLabel: lang.t("Back", "返回"),
+                        accessibilityIdentifier: "btn-about-back"
+                    ) {
+                        if let onBack {
+                            onBack()
+                        } else {
+                            dismiss()
+                        }
+                    }
+                    Spacer()
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-about-copy-version")
             }
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.top, PocketIonSpacing.s6)
+            .padding(.bottom, PocketIonSpacing.s6)
+        }
+    }
+
+    private var brandHeroSection: some View {
+        VStack(spacing: PocketIonSpacing.s10) {
+            AntigravityBrandAppIconView(size: 72, cornerRadius: 16)
+
+            PocketIonWordmarkView(fontSize: 22, weight: .bold)
+
+            Button {
+                AntigravityHaptics.selection()
+                let fullVersion = "PocketIon v\(appShortVersion) (\(appBuildNumber))"
+                #if canImport(UIKit)
+                UIPasteboard.general.string = fullVersion
+                #endif
+                showToast(lang.t("Copied \(fullVersion)", "已复制：\(fullVersion)"))
+            } label: {
+                Text("Version \(appShortVersion) (\(appBuildNumber))")
+                    .pocketIonFont(.chrome, maxPointSize: 17)
+                    .fontWeight(.regular)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .padding(.horizontal, PocketIonSpacing.s10)
+                    .padding(.vertical, PocketIonSpacing.s2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("btn-about-copy-version")
         }
         .frame(maxWidth: .infinity)
     }
 
-    private var actionsGroupCard: some View {
-        VStack(spacing: 0) {
-            aboutActionRow(
-                title: lang.t("Rate PocketIon", "去评分"),
-                accessibilityId: "row-about-rate"
-            ) {
-                chevronIcon
-            } action: {
+    private var primaryAboutGroupCard: some View {
+        PocketIonGroupedCard {
+            Button {
                 AntigravityHaptics.selection()
-                handleRateTap()
+                activeModalSheet = .acknowledgements
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "doc.text.fill", slot: .neutral),
+                    title: lang.t("Acknowledgements", "开源许可与致谢"),
+                    subtitle: lang.t(
+                        "Open-source licenses (Material Icon Theme · MIT, …)",
+                        "开源许可证（Material Icon Theme · MIT 等）"
+                    ),
+                    showsChevron: true
+                )
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-about-acknowledgements")
 
-            rowDivider
+            PocketIonInsetDivider()
 
-            aboutActionRow(
-                title: lang.t("Features & What's New", "功能介绍"),
-                accessibilityId: "row-about-features"
-            ) {
-                chevronIcon
-            } action: {
+            Button {
+                AntigravityHaptics.selection()
+                if let url = URL(string: PocketIonAppMetadata.privacyPolicyURLString) {
+                    openURL(url)
+                }
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "lock.fill", slot: .neutral),
+                    title: lang.t("Privacy policy", "隐私政策"),
+                    showsChevron: true,
+                    minHeight: PocketIonSpacing.streamCardMinHeight
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("btn-privacy-policy")
+
+            PocketIonInsetDivider()
+
+            Button {
+                AntigravityHaptics.selection()
+                if let url = URL(string: PocketIonAppMetadata.githubRepoURLString) {
+                    openURL(url)
+                }
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "arrow.triangle.branch", slot: .neutral),
+                    title: lang.t("Source on GitHub", "GitHub 源码仓库"),
+                    subtitle: "\(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)",
+                    showsChevron: true
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("btn-github-repo")
+
+            PocketIonInsetDivider()
+
+            Button {
+                AntigravityHaptics.selection()
+                if let url = URL(string: PocketIonAppMetadata.feedbackURLString) {
+                    openURL(url)
+                }
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "bell.fill", slot: .neutral),
+                    title: lang.t("Send feedback", "问题反馈"),
+                    showsChevron: true,
+                    minHeight: PocketIonSpacing.streamCardMinHeight
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-about-feedback")
+        }
+    }
+
+    private var releaseAndReviewGroupCard: some View {
+        PocketIonGroupedCard {
+            Button {
                 AntigravityHaptics.selection()
                 if let onOpenFeatures {
                     onOpenFeatures()
                 } else {
                     isShowingFeaturesLocal = true
                 }
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "sparkles", slot: .neutral),
+                    title: lang.t("Features & What's New", "功能介绍"),
+                    showsChevron: true,
+                    minHeight: PocketIonSpacing.streamCardMinHeight
+                )
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-about-features")
 
-            rowDivider
+            PocketIonInsetDivider()
 
-            aboutActionRow(
-                title: lang.t("Check for Updates", "版本更新"),
-                accessibilityId: "row-about-check-update"
-            ) {
-                updateTrailingView
-            } action: {
+            Button {
                 AntigravityHaptics.selection()
                 handleUpdateCheckTap()
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "arrow.down.circle.fill", slot: .neutral),
+                    title: lang.t("Check for Updates", "版本更新"),
+                    showsChevron: !store.isCheckingAppUpdate,
+                    minHeight: PocketIonSpacing.streamCardMinHeight
+                ) {
+                    updateTrailingView
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-about-check-update")
+
+            PocketIonInsetDivider()
+
+            Button {
+                AntigravityHaptics.selection()
+                handleRateTap()
+            } label: {
+                PocketIonListRow(
+                    leading: .badge(systemName: "star.fill", slot: .neutral),
+                    title: lang.t("Rate PocketIon", "去评分"),
+                    showsChevron: true,
+                    minHeight: PocketIonSpacing.streamCardMinHeight
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-about-rate")
         }
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AntigravityTheme.surfaceCard)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-        )
-    }
-
-    private var rowDivider: some View {
-        Rectangle()
-            .fill(AntigravityTheme.subtleDivider)
-            .frame(height: 1)
-            .padding(.leading, 16)
-    }
-
-    private var chevronIcon: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(AntigravityTheme.textMuted)
     }
 
     @ViewBuilder
     private var updateTrailingView: some View {
         if store.isCheckingAppUpdate {
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(AntigravityTheme.accentPeriwinkle)
+            HStack(spacing: PocketIonSpacing.s6) {
+                PocketIonRingSpinner(
+                    isLoading: true,
+                    size: PocketIonMetrics.Progress.inlineRingSize - 2,
+                    tint: AntigravityTheme.brandRingStroke
+                )
                 Text(lang.t("Checking…", "检查中…"))
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
             }
         } else if let result = store.latestAppUpdateResult {
             switch result.status {
             case .updateAvailable:
-                HStack(spacing: 7) {
-                    Text(lang.t("v\(result.latestVersion ?? "")", "新版本 v\(result.latestVersion ?? "")"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(AntigravityTheme.accentPeriwinkle.opacity(0.14)))
-                    Circle()
-                        .fill(AntigravityTheme.accentPeriwinkle)
-                        .frame(width: 7, height: 7)
-                    chevronIcon
-                }
+                PocketIonStatusChip(
+                    lang.t("v\(result.latestVersion ?? "")", "新版本 v\(result.latestVersion ?? "")"),
+                    slot: .ionBlue,
+                    showsDot: true
+                )
             case .upToDate where didPerformManualCheck:
-                HStack(spacing: 6) {
-                    Text(lang.t("Up to date", "已是最新版本"))
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                    chevronIcon
-                }
+                Text(lang.t("Up to date", "已是最新版本"))
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
             case .failed where didPerformManualCheck:
-                HStack(spacing: 6) {
-                    Text(lang.t("Failed · Retry", "检查失败 · 重试"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.statusError)
-                    chevronIcon
-                }
+                Text(lang.t("Failed · Retry", "检查失败 · 重试"))
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
             default:
-                chevronIcon
+                EmptyView()
             }
-        } else {
-            chevronIcon
         }
     }
 
-    private func aboutActionRow<Trailing: View>(
-        title: String,
-        accessibilityId: String,
-        @ViewBuilder trailing: () -> Trailing,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Text(title)
-                    .font(.system(size: 15.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
-                Spacer(minLength: 8)
-                trailing()
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 54)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(accessibilityId)
-    }
-
+    /// Non-negotiable App Store Guideline 5.2.2 nominative fair-use trademark compliance block (`card-about-copyright`).
     private var complianceFooter: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                if let privacyURL = URL(string: PocketIonAppMetadata.privacyPolicyURLString) {
-                    Link(destination: privacyURL) {
-                        Text(lang.t("Privacy Policy", "隐私政策"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    }
-                    .accessibilityIdentifier("btn-privacy-policy")
-                }
-
-                Text("|")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.subtleDivider)
-
-                if let repoURL = URL(string: PocketIonAppMetadata.githubRepoURLString) {
-                    Link(destination: repoURL) {
-                        Text(lang.t("Open Source (MIT)", "GitHub 开源仓库"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    }
-                    .accessibilityIdentifier("btn-github-repo")
-                }
-            }
-
+        VStack(spacing: PocketIonSpacing.s6) {
             Text(lang.t(
                 "PocketIon is an independent, unofficial third-party companion client and is not affiliated with, endorsed by, or sponsored by Google LLC. \"Google\" and \"Antigravity\" are trademarks of Google LLC.",
                 "PocketIon 为独立第三方 Antigravity 伴侣客户端，与 Google LLC 无隶属、背书或赞助关系。“Google” 与 “Antigravity” 为 Google LLC 的商标。"
             ))
-            .font(.system(size: 11.5, weight: .regular))
-            .foregroundStyle(AntigravityTheme.textMuted)
+            .pocketIonFont(.footnote, maxPointSize: 15)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, PocketIonSpacing.s4)
 
             Text(PocketIonAppMetadata.copyrightNotice)
-                .font(.system(size: 11.5, weight: .regular))
-                .foregroundStyle(AntigravityTheme.textMuted.opacity(0.85))
+                .pocketIonFont(.caption1, maxPointSize: 14)
+                .foregroundStyle(AntigravityTheme.inkMuted)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -450,6 +484,33 @@ public struct AboutPocketIonView: View {
         }
     }
 
+    private var acknowledgementsSheet: some View {
+        PocketIonModalSheet(
+            title: lang.t("Acknowledgements", "开源许可与致谢"),
+            onClose: { activeModalSheet = nil }
+        ) {
+            PocketIonSheetNestedCard {
+                PocketIonListRow(
+                    leading: .badge(systemName: "doc.text.fill", slot: .neutral),
+                    title: "Material Icon Theme",
+                    subtitle: "MIT License · File-type vector icons"
+                )
+                PocketIonInsetDivider()
+                PocketIonListRow(
+                    leading: .badge(systemName: "swift", slot: .neutral),
+                    title: "Kotlin Multiplatform & SKIE",
+                    subtitle: "Apache 2.0 · Shared protocol & domain core"
+                )
+                PocketIonInsetDivider()
+                PocketIonListRow(
+                    leading: .badge(systemName: "chevron.left.forwardslash.chevron.right", slot: .neutral),
+                    title: "PocketIon",
+                    subtitle: "MIT License · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)"
+                )
+            }
+        }
+    }
+
     private func updateAvailableSheet(for result: AppUpdateCheckResult) -> some View {
         let targetURLString = result.downloadURL ?? result.releasePageURL ?? PocketIonAppMetadata.githubReleasesURLString
         let ctaTitle: String = {
@@ -462,161 +523,114 @@ public struct AboutPocketIonView: View {
             return lang.t("Open Release on GitHub", "前往 GitHub 查看新版")
         }()
 
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 14) {
-                    AntigravityBrandAppIconView(size: 52, cornerRadius: 13)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                        )
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(lang.t(
-                            "Update Available · v\(result.latestVersion ?? "")",
-                            "发现新版本 v\(result.latestVersion ?? "")"
-                        ))
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
+        return PocketIonModalSheet(
+            title: lang.t("Update Available", "发现新版本"),
+            onClose: { activeModalSheet = nil }
+        ) {
+            HStack(spacing: PocketIonSpacing.s14) {
+                AntigravityBrandAppIconView(size: 52, cornerRadius: 13)
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                    Text(lang.t("PocketIon v\(result.latestVersion ?? "")", "PocketIon v\(result.latestVersion ?? "")"))
+                        .pocketIonFont(.headline, maxPointSize: 20)
+                        .foregroundStyle(AntigravityTheme.inkReading)
 
-                        let dateSuffix = result.releaseDate.map { " · \($0)" } ?? ""
-                        Text(lang.t(
-                            "Current v\(result.currentVersion)\(dateSuffix)",
-                            "当前版本 v\(result.currentVersion)\(dateSuffix)"
-                        ))
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
-                    }
-                }
-
-                if !result.releaseHighlights.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(lang.t("RELEASE HIGHLIGHTS", "本次更新内容"))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .tracking(0.6)
-                            .foregroundStyle(AntigravityTheme.textMuted)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(result.releaseHighlights, id: \.self) { item in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text("•")
-                                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                    Text(item)
-                                        .font(.system(size: 14, weight: .regular))
-                                        .foregroundStyle(AntigravityTheme.textPrimary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(AntigravityTheme.surfaceSubtleBox)
-                        )
-                    }
-                }
-
-                VStack(spacing: 10) {
-                    Button {
-                        AntigravityHaptics.selection()
-                        activeModalSheet = nil
-                        if let url = URL(string: targetURLString) {
-                            openURL(url)
-                        }
-                    } label: {
-                        Text(ctaTitle)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(Capsule().fill(AntigravityTheme.accentCobaltCTA))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-about-open-update")
-
-                    Button {
-                        activeModalSheet = nil
-                    } label: {
-                        Text(lang.t("Later", "暂不更新"))
-                            .font(.system(size: 14.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-about-dismiss-update")
+                    let dateSuffix = result.releaseDate.map { " · \($0)" } ?? ""
+                    Text(lang.t("Current v\(result.currentVersion)\(dateSuffix)", "当前版本 v\(result.currentVersion)\(dateSuffix)"))
+                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 24)
+
+            if !result.releaseHighlights.isEmpty {
+                PocketIonSectionEyebrow(lang.t("Release highlights", "本次更新内容"))
+                PocketIonSheetNestedCard {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+                        ForEach(result.releaseHighlights, id: \.self) { item in
+                            HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                                Text("•")
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                Text(item)
+                                    .pocketIonFont(.footnote, maxPointSize: 16)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .padding(PocketIonSpacing.s14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            VStack(spacing: PocketIonSpacing.s10) {
+                PocketIonCapsuleButton(
+                    ctaTitle,
+                    role: .prominent,
+                    size: .large,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-about-open-update"
+                ) {
+                    activeModalSheet = nil
+                    if let url = URL(string: targetURLString) {
+                        openURL(url)
+                    }
+                }
+
+                PocketIonCapsuleButton(
+                    lang.t("Later", "暂不更新"),
+                    role: .secondary,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-about-dismiss-update"
+                ) {
+                    activeModalSheet = nil
+                }
+            }
         }
     }
 
     private var rateFallbackSheet: some View {
-        VStack(spacing: 16) {
-            AntigravityBrandAppIconView(size: 54, cornerRadius: 13)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-
-            VStack(spacing: 6) {
-                Text(lang.t("Enjoying PocketIon?", "喜欢 PocketIon 吗？"))
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
+        PocketIonModalSheet(
+            title: lang.t("Rate PocketIon", "喜欢 PocketIon 吗？"),
+            onClose: { activeModalSheet = nil }
+        ) {
+            VStack(spacing: PocketIonSpacing.s14) {
+                AntigravityBrandAppIconView(size: 56, cornerRadius: 14)
 
                 Text(lang.t(
                     "PocketIon is currently in pre-release / TestFlight. You can support the open-source project with a Star on GitHub or try the system rating prompt.",
                     "PocketIon 目前处于预览 / TestFlight 阶段。欢迎在 GitHub 点亮 Star 支持开源项目，或唤起系统内评分窗口。"
                 ))
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundStyle(AntigravityTheme.textSecondary)
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            }
 
-            VStack(spacing: 10) {
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(
+                    lang.t("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
+                    systemImage: "star.fill",
+                    role: .prominent,
+                    size: .large,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-about-rate-github"
+                ) {
                     activeModalSheet = nil
                     if let url = URL(string: PocketIonAppMetadata.githubRepoURLString) {
                         openURL(url)
                     }
-                } label: {
-                    Label(
-                        lang.t("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                        systemImage: "star.fill"
-                    )
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(Capsule().fill(AntigravityTheme.accentCobaltCTA))
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-about-rate-github")
 
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(
+                    lang.t("In-App Rating Prompt", "唤起系统评分"),
+                    role: .secondary,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-about-rate-storekit"
+                ) {
                     activeModalSheet = nil
                     requestReview()
-                } label: {
-                    Text(lang.t("In-App Rating Prompt", "唤起系统评分"))
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(
-                            Capsule()
-                                .fill(AntigravityTheme.accentPeriwinkle.opacity(0.12))
-                        )
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-about-rate-storekit")
             }
-
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 24)
-        .padding(.bottom, 20)
     }
 
     private func showToast(_ message: String) {
@@ -636,14 +650,14 @@ public struct AboutPocketIonView: View {
     }
 }
 
-/// Hybrid "Features & What's New" (`功能介绍`) subpage:
-/// offline bundled release highlights + core capabilities overview + link to full GitHub Releases.
+/// Hybrid "Features & What's New" (`功能介绍`) subpage upgraded to PocketIon v2 DS cards & Board 005 rows.
 public struct AboutFeaturesView: View {
     @Bindable public var store: AntigravitySessionStore
     public var onBack: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
 
     public init(store: AntigravitySessionStore, onBack: (() -> Void)? = nil) {
         self.store = store
@@ -656,142 +670,102 @@ public struct AboutFeaturesView: View {
 
     public var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(lang.t("Features & What's New", "功能介绍"))
-                    .font(.system(size: 30, weight: .bold))
-                    .tracking(-0.4)
-                    .foregroundStyle(AntigravityTheme.textPrimary)
-
-                // 1. Current Version Release Highlights
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
                 ForEach(PocketIonFeatureCatalog.latestReleases) { release in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(release.localizedTitle(for: lang))
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.textPrimary)
-                            Spacer()
-                            Text(release.date)
-                                .font(.system(size: 12.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.textMuted)
-                        }
+                    PocketIonGroupedCard {
+                        VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(release.localizedTitle(for: lang))
+                                    .pocketIonFont(.calloutSemibold, maxPointSize: 19)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                Spacer()
+                                Text(release.date)
+                                    .pocketIonFont(.monoSmall, maxPointSize: 14)
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                            }
 
-                        VStack(alignment: .leading, spacing: 7) {
-                            ForEach(release.localizedHighlights(for: lang), id: \.self) { bullet in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text("•")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                    Text(bullet)
-                                        .font(.system(size: 14, weight: .regular))
-                                        .foregroundStyle(AntigravityTheme.textSecondary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+                                ForEach(release.localizedHighlights(for: lang), id: \.self) { bullet in
+                                    HStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                                        Text("•")
+                                            .pocketIonFont(.footnoteSemibold, maxPointSize: 16)
+                                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                                        Text(bullet)
+                                            .pocketIonFont(.footnote, maxPointSize: 16)
+                                            .foregroundStyle(AntigravityTheme.inkLabel)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                             }
                         }
+                        .padding(PocketIonSpacing.s16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(AntigravityTheme.surfaceCard)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                    )
                 }
 
-                // 2. Core Capabilities Overview
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(lang.t("KEY CAPABILITIES", "核心能力"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(AntigravityTheme.textMuted)
+                PocketIonSectionEyebrow(lang.t("Key capabilities", "核心能力"))
 
-                    VStack(spacing: 0) {
-                        ForEach(Array(PocketIonFeatureCatalog.coreCapabilities.enumerated()), id: \.element.id) { index, item in
-                            HStack(alignment: .top, spacing: 12) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(AntigravityTheme.accentPeriwinkle.opacity(0.14))
-                                        .frame(width: 36, height: 36)
-                                    Image(systemName: item.sfSymbol)
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                }
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.localizedTitle(for: lang))
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(AntigravityTheme.textPrimary)
-                                    Text(item.localizedDescription(for: lang))
-                                        .font(.system(size: 13.5, weight: .regular))
-                                        .foregroundStyle(AntigravityTheme.textSecondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(14)
-
-                            if index < PocketIonFeatureCatalog.coreCapabilities.count - 1 {
-                                Rectangle()
-                                    .fill(AntigravityTheme.subtleDivider)
-                                    .frame(height: 1)
-                                    .padding(.leading, 62)
-                            }
+                PocketIonGroupedCard {
+                    ForEach(Array(PocketIonFeatureCatalog.coreCapabilities.enumerated()), id: \.element.id) { index, item in
+                        PocketIonListRow(
+                            leading: .badge(systemName: item.sfSymbol, slot: .neutral),
+                            title: item.localizedTitle(for: lang),
+                            subtitle: item.localizedDescription(for: lang)
+                        )
+                        if index < PocketIonFeatureCatalog.coreCapabilities.count - 1 {
+                            PocketIonInsetDivider()
                         }
                     }
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(AntigravityTheme.surfaceCard)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-                    )
                 }
 
-                // 3. Full Changelog Link
-                Button {
-                    AntigravityHaptics.selection()
+                PocketIonCapsuleButton(
+                    lang.t("View Full Release Notes on GitHub", "在 GitHub 查看完整更新日志"),
+                    systemImage: "arrow.up.right",
+                    role: .secondary,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-features-github-releases"
+                ) {
                     if let url = URL(string: PocketIonAppMetadata.githubReleasesURLString) {
                         openURL(url)
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(lang.t("View Full Release Notes on GitHub", "在 GitHub 查看完整更新日志"))
-                            .font(.system(size: 14.5, weight: .semibold))
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(AntigravityTheme.accentPeriwinkle.opacity(0.12))
-                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-features-github-releases")
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 28)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s4)
+            .padding(.bottom, PocketIonSpacing.s28)
         }
         .antigravitySoftTopScrollEdge()
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
-            AntigravityFloatingBackBar(
-                backAccessibilityLabel: lang.t("Back", "返回"),
-                backAccessibilityIdentifier: "btn-features-back",
-                onBack: {
-                    if let onBack {
-                        onBack()
-                    } else {
-                        dismiss()
+            if !duoLayout.usesVerticalSystemBar {
+                ZStack {
+                    Text(lang.t("Features & What's New", "功能介绍"))
+                        .pocketIonFont(.headline, maxPointSize: 20)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+                        .padding(.horizontal, 56)
+                        .accessibilityAddTraits(.isHeader)
+
+                    HStack {
+                        AntigravityBackButton(
+                            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                            accessibilityLabel: lang.t("Back", "返回"),
+                            accessibilityIdentifier: "btn-features-back"
+                        ) {
+                            if let onBack {
+                                onBack()
+                            } else {
+                                dismiss()
+                            }
+                        }
+                        Spacer()
                     }
                 }
-            )
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.top, PocketIonSpacing.s6)
+                .padding(.bottom, PocketIonSpacing.s6)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)

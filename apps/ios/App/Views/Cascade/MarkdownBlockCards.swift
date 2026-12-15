@@ -4,107 +4,97 @@ import AntigravityData
 import UIKit
 #endif
 
-// MARK: - Carousel Card (` ````carousel ... <!-- slide --> ... ```` `)
+// MARK: - Carousel Card (` ````carousel ... <!-- slide --> ... ```` ` — Board 073)
 
 internal struct MarkdownCarouselCardView: View {
     let slides: [[MarkdownBlock]]
     let variant: MarkdownRenderVariant
     let store: AntigravitySessionStore?
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeIndex: Int = 0
+    @State private var scrolledIndex: Int? = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "rectangle.stack")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                Text(lang.t("Carousel", "轮播卡片"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkLabel)
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                Text(lang.t("Carousel · \(slides.count)", "轮播 · \(slides.count)"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
                 Spacer()
                 Text("\(min(activeIndex + 1, max(1, slides.count))) / \(slides.count)")
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 12.5, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(AntigravityTheme.inkSecondary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(AntigravityTheme.surfaceSubtleBox)
-
-            Rectangle()
-                .fill(AntigravityTheme.subtleDivider)
-                .frame(height: 1)
 
             if !slides.isEmpty {
-                let safeIdx = min(max(0, activeIndex), slides.count - 1)
-                AnyView(AntigravityMarkdownBlocksView(blocks: slides[safeIdx], variant: variant, store: store))
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: PocketIonSpacing.s8) {
+                        ForEach(0..<slides.count, id: \.self) { idx in
+                            AnyView(AntigravityMarkdownBlocksView(blocks: slides[idx], variant: variant, store: store))
+                                .padding(PocketIonSpacing.s10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(AntigravityTheme.surfaceWell)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .containerRelativeFrame(.horizontal)
+                                .id(idx)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $scrolledIndex)
+                .onChange(of: scrolledIndex) { _, newValue in
+                    if let newValue, newValue != activeIndex {
+                        activeIndex = min(max(0, newValue), max(0, slides.count - 1))
+                    }
+                }
 
                 if slides.count > 1 {
-                    HStack(spacing: 12) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                activeIndex = max(0, activeIndex - 1)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(activeIndex > 0 ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary.opacity(0.4))
-                                .frame(width: 30, height: 28)
-                                .background(AntigravityTheme.surfaceElevated)
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(activeIndex == 0)
-
+                    HStack(spacing: PocketIonSpacing.s6) {
                         Spacer()
-
-                        HStack(spacing: 5) {
-                            ForEach(0..<slides.count, id: \.self) { idx in
+                        ForEach(0..<slides.count, id: \.self) { idx in
+                            Button {
+                                AntigravityHaptics.selection()
+                                withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
+                                    activeIndex = idx
+                                    scrolledIndex = idx
+                                }
+                            } label: {
                                 Circle()
-                                    .fill(idx == activeIndex ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkMuted.opacity(0.45))
-                                    .frame(width: idx == activeIndex ? 7 : 5, height: idx == activeIndex ? 7 : 5)
+                                    .fill(idx == activeIndex ? AntigravityTheme.inkReading : AntigravityTheme.inkMuted)
+                                    .frame(width: 6, height: 6)
+                                    .padding(3)
                             }
+                            .buttonStyle(.plain)
                         }
-
                         Spacer()
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                activeIndex = min(slides.count - 1, activeIndex + 1)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(activeIndex + 1 < slides.count ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary.opacity(0.4))
-                                .frame(width: 30, height: 28)
-                                .background(AntigravityTheme.surfaceElevated)
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(activeIndex + 1 >= slides.count)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
                 }
             }
         }
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
+        .padding(.leading, PocketIonSpacing.s16)
+        .padding(.trailing, PocketIonSpacing.s14)
         .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
-// MARK: - Collapsible `<details>` Disclosure Card
+// MARK: - Collapsible `<details>` Disclosure Card (Boards 069, 073 & 157)
 
 internal struct MarkdownDetailsCardView: View {
     let summary: [MarkdownInline]
     let innerBlocks: [MarkdownBlock]
     let store: AntigravitySessionStore?
+    @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded: Bool
 
     init(
@@ -119,18 +109,39 @@ internal struct MarkdownDetailsCardView: View {
         self._isExpanded = State(initialValue: isOpenByDefault)
     }
 
+    private var trailingMetadataHint: String? {
+        var totalCodeLines = 0
+        for block in innerBlocks {
+            if case .codeBlock(_, _, let code) = block {
+                totalCodeLines += code.components(separatedBy: "\n").count
+            }
+        }
+        if totalCodeLines >= 5 {
+            return lang.t("\(totalCodeLines) lines", "\(totalCodeLines) 行")
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isExpanded.toggle()
+                AntigravityHaptics.selection()
+                let nextExpanded = !isExpanded
+                let anim = nextExpanded
+                    ? AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
+                    : AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
+                withAnimation(anim) {
+                    isExpanded = nextExpanded
                 }
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                HStack(spacing: PocketIonSpacing.s8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(AntigravityMotion.chevronRotate(reduceMotion: reduceMotion), value: isExpanded)
                         .frame(width: 14)
+
                     Text(
                         MarkdownInlineBuilder.build(
                             summary,
@@ -140,38 +151,49 @@ internal struct MarkdownDetailsCardView: View {
                         )
                     )
                     .multilineTextAlignment(.leading)
-                    Spacer()
+
+                    Spacer(minLength: PocketIonSpacing.s6)
+
+                    if let hint = trailingMetadataHint, !isExpanded {
+                        Text(hint)
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .fixedSize()
+                    }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .frame(minHeight: 46)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             if isExpanded && !innerBlocks.isEmpty {
                 Rectangle()
-                    .fill(AntigravityTheme.subtleDivider)
+                    .fill(AntigravityTheme.glassHairline)
                     .frame(height: 1)
 
                 AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: .blockquote, store: store))
-                    .padding(12)
+                    .padding(PocketIonSpacing.s14)
+                    .transition(.opacity)
             }
         }
         .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
-// MARK: - `<plugin-card>` Connection Card
+// MARK: - `<plugin-card>` Connection Card (Board 073)
 
 internal struct MarkdownPluginCardView: View {
     let catalogId: String
     let explicitTitle: String?
     @Environment(\.appLanguage) private var lang
+    @State private var didCopyId: Bool = false
 
     private var displayTitle: String {
         if let explicitTitle, !explicitTitle.isEmpty { return explicitTitle }
@@ -182,38 +204,65 @@ internal struct MarkdownPluginCardView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(AntigravityTheme.syntaxKeyword.opacity(0.16))
-                    .frame(width: 36, height: 36)
-                Image(systemName: "puzzlepiece.extension.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.syntaxKeyword)
-            }
+        HStack(spacing: PocketIonSpacing.s12) {
+            AntigravityIconBadge(
+                systemName: "puzzlepiece.extension.fill",
+                slot: .cyan
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(displayTitle)
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
                 Text(lang.t("Plugin · Connect in Antigravity Plugins", "插件 · 在 Antigravity 插件中连接"))
                     .font(.system(size: 12))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: PocketIonSpacing.s6)
+
+            Button {
+                AntigravityHaptics.selection()
+                MarkdownClipboardHelper.copyText(catalogId)
+                didCopyId = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.6))
+                    didCopyId = false
+                }
+            } label: {
+                Text(didCopyId ? lang.t("Copied", "已复制") : lang.t("Open", "打开"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(
+                        didCopyId
+                            ? PocketIonAccentSlot.emerald.textColor
+                            : AntigravityTheme.inkReading
+                    )
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .frame(height: 28)
+                    .background(AntigravityTheme.attachmentChipFill, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(AntigravityTheme.attachmentChipBorder, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
         }
-        .padding(12)
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
+        .padding(.leading, PocketIonSpacing.s16)
+        .padding(.trailing, PocketIonSpacing.s14)
         .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(AntigravityTheme.syntaxKeyword.opacity(0.28), lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
-// MARK: - Standalone Image Block (`![alt](url)` & `<img src="..." />`)
+// MARK: - Standalone Image Block (`![alt](url)` & `<img src="..." />` — Board 073)
 
 internal struct MarkdownImageBlockView: View {
     let alt: String
@@ -261,42 +310,38 @@ internal struct MarkdownImageBlockView: View {
         return primary.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var shortFileName: String {
+        let badge = MarkdownLinkFormatting.shortFileBadge(src)
+        return badge.isEmpty ? captionText : badge
+    }
+
+    private var loadingWell: some View {
+        HStack(spacing: PocketIonSpacing.s8) {
+            PocketIonRingSpinner(
+                size: 14,
+                tint: AntigravityTheme.inkSecondary,
+                respectsShowDelay: false
+            )
+            Text(
+                shortFileName.isEmpty
+                    ? lang.t("Loading image…", "正在加载图片…")
+                    : lang.t("Loading \(shortFileName)…", "正在加载 \(shortFileName)…")
+            )
+            .font(.system(size: 13))
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 70)
+        .background(AntigravityTheme.surfaceWell)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
     var body: some View {
         let lower = src.lowercased()
-        VStack(alignment: .leading, spacing: 6) {
-            if lower.hasPrefix("https://") || lower.hasPrefix("http://"), let url = URL(string: src) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: 260)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .onTapGesture {
-                                AntigravityHaptics.selection()
-                                showFullScreen = true
-                            }
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityLabel(lang.t("Preview image \(captionText)", "预览图片 \(captionText)"))
-                    case .failure:
-                        fallbackImageCard
-                    case .empty:
-                        HStack(spacing: 8) {
-                            ProgressView().tint(AntigravityTheme.accentPeriwinkle)
-                            Text(lang.t("Loading image…", "正在加载图片…"))
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 80)
-                        .background(AntigravityTheme.surfaceCard)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    @unknown default:
-                        fallbackImageCard
-                    }
-                }
-            } else if let res = resolved, res.isSVG, res.textContent != nil {
+        Group {
+            if let res = resolved, res.isSVG, res.textContent != nil {
                 MarkdownAgentEmbedCardView(
                     src: src,
                     explicitTitle: captionText,
@@ -304,44 +349,77 @@ internal struct MarkdownImageBlockView: View {
                     isStreamingIncomplete: false,
                     store: store
                 )
-            } else if let data = resolved?.binaryData {
-                #if canImport(UIKit)
-                if let uiImg = AntigravityImageCache.thumbnail(
-                    cacheKey: "md-img:\(src):\(data.count)",
-                    binaryData: data,
-                    maxPixelSide: 960
-                ) {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: 260)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .onTapGesture { showFullScreen = true }
-                } else {
-                    fallbackImageCard
-                }
-                #else
-                fallbackImageCard
-                #endif
-            } else if isLoading {
-                HStack(spacing: 8) {
-                    ProgressView().tint(AntigravityTheme.accentPeriwinkle)
-                    Text(lang.t("Loading \(MarkdownLinkFormatting.shortFileBadge(src))…", "正在加载 \(MarkdownLinkFormatting.shortFileBadge(src))…"))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
-                fallbackImageCard
-            }
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    if lower.hasPrefix("https://") || lower.hasPrefix("http://"), let url = URL(string: src) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: .infinity, maxHeight: 260)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .onTapGesture {
+                                        AntigravityHaptics.selection()
+                                        showFullScreen = true
+                                    }
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityLabel(lang.t("Preview image \(captionText)", "预览图片 \(captionText)"))
+                            case .failure:
+                                fallbackImageRow
+                            case .empty:
+                                loadingWell
+                            @unknown default:
+                                fallbackImageRow
+                            }
+                        }
+                    } else if let data = resolved?.binaryData {
+                        #if canImport(UIKit)
+                        if let uiImg = AntigravityImageCache.thumbnail(
+                            cacheKey: "md-img:\(src):\(data.count)",
+                            binaryData: data,
+                            maxPixelSide: 960
+                        ) {
+                            Image(uiImage: uiImg)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity, maxHeight: 260)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .onTapGesture {
+                                    AntigravityHaptics.selection()
+                                    showFullScreen = true
+                                }
+                        } else {
+                            fallbackImageRow
+                        }
+                        #else
+                        fallbackImageRow
+                        #endif
+                    } else if isLoading {
+                        loadingWell
+                    } else {
+                        fallbackImageRow
+                    }
 
-            if !captionText.isEmpty {
-                Text(captionText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    if !captionText.isEmpty && !isLoading {
+                        Text("\(captionText) · \(lang.t("tap to zoom", "点击缩放"))")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, PocketIonSpacing.s4)
+                    }
+                }
+                .padding(PocketIonSpacing.s8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AntigravityTheme.surfaceCard)
+                .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                )
             }
         }
         .task(id: src) {
@@ -391,11 +469,11 @@ internal struct MarkdownImageBlockView: View {
         #endif
     }
 
-    private var fallbackImageCard: some View {
-        HStack(spacing: 10) {
+    private var fallbackImageRow: some View {
+        HStack(spacing: PocketIonSpacing.s10) {
             Image(systemName: "photo")
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(captionText.isEmpty ? lang.t("Host Image", "主机图片") : captionText)
                     .font(.system(size: 13.5, weight: .medium))
@@ -410,43 +488,39 @@ internal struct MarkdownImageBlockView: View {
             Button(lang.t("Copy", "复制")) {
                 MarkdownClipboardHelper.copyText(MarkdownLinkFormatting.cleanDisplayPath(src))
             }
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(AntigravityTheme.inkReading)
             .buttonStyle(.plain)
         }
-        .padding(12)
-        .background(AntigravityTheme.surfaceCard)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
-        )
+        .padding(PocketIonSpacing.s10)
+        .background(AntigravityTheme.surfaceWell)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
-// MARK: - Footnote Section View
+// MARK: - Footnote Section View (Board 072)
 
 internal struct MarkdownFootnoteSectionView: View {
     let items: [MarkdownFootnoteItem]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s4) {
             Rectangle()
-                .fill(AntigravityTheme.subtleDivider)
+                .fill(AntigravityTheme.glassHairline)
                 .frame(height: 1)
-                .padding(.vertical, 2)
+                .padding(.bottom, PocketIonSpacing.s4)
 
             ForEach(items) { item in
-                HStack(alignment: .top, spacing: 6) {
-                    Text("[\(item.label)]")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .padding(.top, 2)
+                HStack(alignment: .top, spacing: PocketIonSpacing.s6) {
+                    Text(item.label)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
+                        .baselineOffset(2)
                         .fixedSize()
                         .layoutPriority(1)
                     RichMarkdownInlineBlockView(
                         inlines: item.inlines,
-                        baseSize: 12.5,
+                        baseSize: 12.0,
                         baseWeight: .regular,
                         defaultColor: AntigravityTheme.inkSecondary,
                         lineSpacing: 2.0
@@ -454,15 +528,17 @@ internal struct MarkdownFootnoteSectionView: View {
                 }
             }
         }
+        .padding(.top, PocketIonSpacing.s6)
     }
 }
 
-// MARK: - Fenced Code Block Card (Syntax Highlighting + Wrap Toggle + Copy + Diff Coloring)
+// MARK: - Fenced Code Block Card (Board 069 — MIT File Icon, Calm Wrap/Copy)
 
 internal struct MarkdownCodeBlockCardView: View {
     let language: String?
     let code: String
     @Environment(\.appLanguage) private var lang
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var didCopy: Bool = false
     @State private var wrapLines: Bool = false
 
@@ -477,60 +553,72 @@ internal struct MarkdownCodeBlockCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(normalizedLanguage)
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            // Board 069 36pt Transparent Header (MIT language icon + calm plain text Wrap / Copy)
+            HStack(spacing: PocketIonSpacing.s8) {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    AntigravityFileIconView(
+                        path: "file.\(normalizedLanguage)",
+                        size: 15,
+                        style: .bare
+                    )
+                    Text(normalizedLanguage)
+                        .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
 
                 Spacer()
 
-                Button {
-                    withAnimation(.easeInOut(duration: 0.14)) {
-                        wrapLines.toggle()
-                    }
-                } label: {
-                    Text(wrapLines ? lang.t("Scroll", "滚动") : lang.t("Wrap", "换行"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(AntigravityTheme.surfaceElevated)
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    MarkdownClipboardHelper.copyText(code)
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        didCopy = true
-                    }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1.6))
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            didCopy = false
+                HStack(spacing: PocketIonSpacing.s12) {
+                    Button {
+                        AntigravityHaptics.selection()
+                        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                            wrapLines.toggle()
                         }
+                    } label: {
+                        Text(wrapLines ? lang.t("Scroll", "滚动") : lang.t("Wrap", "换行"))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(
+                                wrapLines ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary
+                            )
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
-                            .font(.system(size: 11.5, weight: .semibold))
+                    .buttonStyle(.plain)
+
+                    Button {
+                        AntigravityHaptics.selection()
+                        MarkdownClipboardHelper.copyText(code)
+                        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                            didCopy = true
+                        }
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.6))
+                            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                                didCopy = false
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if didCopy {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .foregroundStyle(
+                            didCopy
+                                ? PocketIonAccentSlot.emerald.textColor
+                                : AntigravityTheme.inkSecondary
+                        )
                     }
-                    .foregroundStyle(didCopy ? AntigravityTheme.statusDone : AntigravityTheme.accentPeriwinkle)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(AntigravityTheme.surfaceElevated)
-                    .clipShape(Capsule())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(AntigravityTheme.surfaceSubtleBox)
+            .padding(.leading, PocketIonSpacing.s12)
+            .padding(.trailing, PocketIonSpacing.s10)
+            .frame(height: 36)
 
             Rectangle()
-                .fill(AntigravityTheme.subtleDivider)
+                .fill(AntigravityTheme.glassHairline)
                 .frame(height: 1)
 
             if wrapLines {
@@ -544,11 +632,11 @@ internal struct MarkdownCodeBlockCardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AntigravityTheme.surfaceCodeBlock)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder
@@ -768,44 +856,65 @@ internal enum MarkdownSyntaxHighlighter {
     }
 }
 
-// MARK: - Blockquote & GitHub Alert Callout Card (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`)
+// MARK: - Blockquote & GitHub Alert Callout Card (Boards 069 & 072)
 
 internal struct MarkdownBlockquoteCardView: View {
     let alert: MarkdownAlertKind?
     let innerBlocks: [MarkdownBlock]
     let store: AntigravitySessionStore?
 
+    private var singleParagraphInlines: [MarkdownInline]? {
+        guard innerBlocks.count == 1, case .paragraph(_, let inlines) = innerBlocks[0] else {
+            return nil
+        }
+        return inlines
+    }
+
     var body: some View {
         if let alert {
-            let accent = alertAccent(for: alert)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: alert.semanticIcon.sfSymbolName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(accent)
-                    Text(alert.displayTitle)
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(accent)
-                }
+            let slot = alertSlot(for: alert)
+            let accent = slot.textColor
+            Group {
+                if let inlines = singleParagraphInlines {
+                    // Board 072 compact single-paragraph alert: Icon + BoldTitle · inline body
+                    HStack(alignment: .top, spacing: 9) {
+                        Image(systemName: alert.semanticIcon.sfSymbolName)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.top, 1.5)
 
-                if !innerBlocks.isEmpty {
-                    AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: .blockquote, store: store))
+                        Text(inlineAlertAttributed(title: alert.displayTitle, accent: accent, bodyInlines: inlines))
+                            .lineSpacing(3.0)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s6) {
+                        HStack(spacing: PocketIonSpacing.s6) {
+                            Image(systemName: alert.semanticIcon.sfSymbolName)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(accent)
+                            Text(alert.displayTitle)
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundStyle(accent)
+                        }
+
+                        if !innerBlocks.isEmpty {
+                            AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: .blockquote, store: store))
+                        }
+                    }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(accent.opacity(0.08))
+            .background(slot.swatchColor.opacity(0.09))
             .overlay(alignment: .leading) {
                 Rectangle()
-                    .fill(accent)
+                    .fill(slot.swatchColor)
                     .frame(width: 3)
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(accent.opacity(0.24), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         } else {
             AnyView(AntigravityMarkdownBlocksView(blocks: innerBlocks, variant: .blockquote, store: store))
                 .padding(.leading, 13)
@@ -813,25 +922,43 @@ internal struct MarkdownBlockquoteCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(AntigravityTheme.accentPeriwinkle.opacity(0.45))
+                        .fill(AntigravityTheme.inkMuted)
                         .frame(width: 3)
                         .padding(.vertical, 2)
                 }
         }
     }
 
-    private func alertAccent(for kind: MarkdownAlertKind) -> Color {
+    private func inlineAlertAttributed(
+        title: String,
+        accent: Color,
+        bodyInlines: [MarkdownInline]
+    ) -> AttributedString {
+        var prefix = AttributedString("\(title) · ")
+        prefix.swiftUI.font = .system(size: 13.5, weight: .bold)
+        prefix.swiftUI.foregroundColor = accent
+        let body = MarkdownInlineBuilder.build(
+            bodyInlines,
+            baseSize: 13.5,
+            baseWeight: .regular,
+            defaultColor: AntigravityTheme.inkLabel
+        )
+        prefix.append(body)
+        return prefix
+    }
+
+    private func alertSlot(for kind: MarkdownAlertKind) -> PocketIonAccentSlot {
         switch kind {
-        case .note: return AntigravityTheme.accentPeriwinkle
-        case .tip: return AntigravityTheme.statusDone
-        case .important: return AntigravityTheme.syntaxKeyword
-        case .warning: return AntigravityTheme.statusWaiting
-        case .caution: return AntigravityTheme.statusError
+        case .note: return .ionBlue
+        case .tip: return .emerald
+        case .important: return .violet
+        case .warning: return .amber
+        case .caution: return .coral
         }
     }
 }
 
-// MARK: - GFM Pipe & HTML Table Card (Adaptive Column Widths + Multi-Line Safe Rows + Horizontal Scroll)
+// MARK: - GFM Pipe & HTML Table Card (Board 069 — Clean Transparent Header, No Zebra Striping)
 
 internal struct MarkdownTableCardView: View {
     let headers: [[MarkdownInline]]
@@ -868,8 +995,8 @@ internal struct MarkdownTableCardView: View {
                                     inlines: headerInlines,
                                     baseSize: 13.0,
                                     baseWeight: .semibold,
-                                    defaultColor: AntigravityTheme.inkReading,
-                                    lineSpacing: 3.0,
+                                    defaultColor: AntigravityTheme.inkSecondary,
+                                    lineSpacing: 2.5,
                                     textAlignment: textAlignment(for: colIdx),
                                     expandsToProposedWidth: true,
                                     maxLayoutWidth: colContentWidth
@@ -877,17 +1004,16 @@ internal struct MarkdownTableCardView: View {
                                 .frame(width: colContentWidth, alignment: frameAlignment(for: colIdx))
                                 .frame(minHeight: 18, alignment: .top)
                                 .padding(.horizontal, Self.cellHorizontalPadding)
-                                .padding(.vertical, 9)
+                                .padding(.vertical, 7)
                             }
                         }
                         .frame(width: totalTableWidth, alignment: .leading)
-                        .background(AntigravityTheme.surfaceSubtleBox)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("markdown-table-header")
 
                         if !rows.isEmpty {
                             Rectangle()
-                                .fill(AntigravityTheme.subtleDivider)
+                                .fill(AntigravityTheme.glassHairline)
                                 .frame(width: totalTableWidth, height: 1)
                         }
                     }
@@ -901,26 +1027,26 @@ internal struct MarkdownTableCardView: View {
                                     inlines: cellInlines,
                                     baseSize: 13.0,
                                     baseWeight: .regular,
-                                    defaultColor: AntigravityTheme.inkLabel,
-                                    lineSpacing: 3.5,
+                                    defaultColor: AntigravityTheme.inkReading,
+                                    lineSpacing: 3.0,
                                     textAlignment: textAlignment(for: colIdx),
                                     expandsToProposedWidth: true,
                                     maxLayoutWidth: colContentWidth
                                 )
+                                .monospacedDigit()
                                 .frame(width: colContentWidth, alignment: frameAlignment(for: colIdx))
                                 .frame(minHeight: 18, alignment: .top)
                                 .padding(.horizontal, Self.cellHorizontalPadding)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 7)
                             }
                         }
                         .frame(width: totalTableWidth, alignment: .leading)
-                        .background(rowIdx.isMultiple(of: 2) ? Color.clear : AntigravityTheme.surfaceSubtleBox.opacity(0.5))
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("markdown-table-row-\(rowIdx)")
 
                         if rowIdx + 1 < rows.count {
                             Rectangle()
-                                .fill(AntigravityTheme.subtleDivider)
+                                .fill(AntigravityTheme.glassHairline)
                                 .frame(width: totalTableWidth, height: 1)
                         }
                     }
@@ -936,11 +1062,11 @@ internal struct MarkdownTableCardView: View {
                 }
             }
             .background(AntigravityTheme.surfaceCard)
+            .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+                RoundedRectangle(cornerRadius: PocketIonRadii.filterPill, style: .continuous)
+                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("markdown-table-card")
         }
@@ -1041,26 +1167,38 @@ internal struct MarkdownTableCardView: View {
     }
 }
 
-// MARK: - Display Math Block Card (`$$ ... $$` / `\[ ... \]`)
+// MARK: - Display Math Block Card (`$$ ... $$` / `\[ ... \]` — Board 072)
 
 internal struct MarkdownMathBlockCardView: View {
     let latex: String
+    @Environment(\.appLanguage) private var lang
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(MarkdownMathNormalizer.prettify(latex))
-                .font(.system(size: 13.5, weight: .regular, design: .serif).italic())
-                .foregroundStyle(AntigravityTheme.inkInlineCode)
-                .textSelection(.enabled)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+        VStack(alignment: .trailing, spacing: PocketIonSpacing.s8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(MarkdownMathNormalizer.prettify(latex))
+                    .font(.system(size: 19, weight: .regular, design: .serif).italic())
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, PocketIonSpacing.s4)
+            }
+            .defaultScrollAnchor(.center)
+
+            Text(lang.t("LaTeX · scroll if wider", "LaTeX · 过宽可横向滚动"))
+                .font(.system(size: 11.5))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
         }
+        .padding(.top, PocketIonSpacing.s12)
+        .padding(.bottom, PocketIonSpacing.s12)
+        .padding(.leading, PocketIonSpacing.s16)
+        .padding(.trailing, PocketIonSpacing.s14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCodeBlock)
+        .background(AntigravityTheme.surfaceCard)
+        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(AntigravityTheme.glassHairline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }

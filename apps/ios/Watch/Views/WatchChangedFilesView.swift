@@ -1,13 +1,18 @@
 import SwiftUI
 import AntigravityData
 
-/// Screens `W05_CHANGED_FILES_COMPACT` (<= 5 files AND zero risk items -> Watch `Accept all`)
-/// & `W06_CHANGED_FILES_GROUPED` (> 5 files OR any risk item -> `WORTH A LOOK` + intent groups + iPhone review).
-/// Never displays source code diffs on Apple Watch—only file path, `A`/`M`/`D` badge, and a one-line summary.
+/// Screens `W05_CHANGED_FILES_COMPACT` (`150_Watch_改动文件_少.html`, <= 5 files AND zero risk items)
+/// & `W06_CHANGED_FILES_GROUPED` (`151_Watch_改动文件_多.html`, > 5 files OR any risk item).
+/// Never displays source code diffs on Apple Watch — strictly file status, Material Icon Theme file-type
+/// hints on drill-down, concise summaries, and iPhone Handoff for full code review.
 public struct WatchChangedFilesView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable public var store: WatchAppStore
     public let cascadeId: String
     public var onBack: () -> Void
+
+    @State private var isWorthALookExpanded: Bool = false
+    @State private var expandedCompactFileIds: Set<String> = []
     @State private var expandedGroupIds: Set<String> = []
 
     public init(store: WatchAppStore, cascadeId: String, onBack: @escaping () -> Void) {
@@ -24,40 +29,60 @@ public struct WatchChangedFilesView: View {
         session?.changes ?? WatchVerificationFixtures.makeCompactChanges()
     }
 
-    private var isAccepted: Bool {
+    private var isReviewed: Bool {
         store.acceptedChangesCascadeIds.contains(cascadeId)
     }
 
-    private var showsCompactAcceptBar: Bool {
+    private var showsCompactReviewBar: Bool {
         changes.canAcceptAllOnWatch
     }
 
+    private var headlineText: String {
+        let unit = changes.totalFiles == 1 ? "file" : "files"
+        return "\(changes.totalFiles) \(unit) changed"
+    }
+
     public var body: some View {
-        ZStack(alignment: showsCompactAcceptBar ? .bottom : .bottomTrailing) {
+        ZStack(alignment: .bottom) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    WatchNavigationHeader(title: "Changes", onBack: onBack)
-
-                    statsHeaderLine
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 2)
-
-                    if changes.isGroupedMode || !changes.worthALookFiles.isEmpty {
-                        groupedChangesContent
-                    } else {
-                        compactChangesContent
+                VStack(alignment: .leading, spacing: WatchMetrics.contentStackGap) {
+                    WatchTopChromeBar(topInset: WatchMetrics.topSafeInsetCompact) {
+                        WatchGlassCircleButton(
+                            systemName: "chevron.left",
+                            accessibilityLabel: "Back",
+                            accessibilityId: "watch.nav.back",
+                            action: onBack
+                        )
+                    } trailing: {
+                        WatchDiffStatsLabel(
+                            additions: changes.totalAdditions,
+                            deletions: changes.totalDeletions
+                        )
                     }
+
+                    VStack(alignment: .leading, spacing: WatchMetrics.contentStackGap) {
+                        Text(headlineText)
+                            .font(WatchTypography.screenTitle)
+                            .foregroundStyle(WatchTheme.v2InkPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
+                            .accessibilityHint("Changes")
+
+                        if changes.isGroupedMode || !changes.worthALookFiles.isEmpty {
+                            groupedChangesCard
+                        } else {
+                            compactChangesCard
+                            compactHandoffFooter
+                        }
+                    }
+                    .padding(.horizontal, WatchMetrics.contentHorizontalInset)
+                    .padding(.bottom, WatchMetrics.scrollBottomClearanceWithCTA)
                 }
-                .padding(.bottom, 54)
             }
             .contentMargins(.vertical, 0, for: .scrollContent)
-            .background(WatchTheme.canvas.ignoresSafeArea())
+            .watchBackdrop()
 
-            if showsCompactAcceptBar {
-                compactBottomActionBar
-            } else {
-                floatingPhoneHandoffButton
-            }
+            bottomActionDock
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.container, edges: [.top, .bottom])
@@ -68,299 +93,344 @@ public struct WatchChangedFilesView: View {
         }
     }
 
-    private var statsHeaderLine: some View {
-        (
-            Text("\(changes.totalFiles) \(changes.totalFiles == 1 ? "file" : "files") · ")
-                .foregroundStyle(WatchTheme.inkSecondary)
-            + Text("+\(changes.totalAdditions)")
-                .foregroundStyle(WatchTheme.emerald)
-            + Text(" ")
-                .foregroundStyle(WatchTheme.inkSecondary)
-            + Text("-\(changes.totalDeletions)")
-                .foregroundStyle(WatchTheme.coralRed)
-        )
-        .font(.system(size: 12, weight: .regular))
-        .lineLimit(1)
-    }
+    // MARK: - W05 Compact Mode (`150_Watch_改动文件_少.html`)
 
-    // MARK: - W05 Compact Mode (<= 5 files AND zero risk items)
-
-    private var compactChangesContent: some View {
-        VStack(spacing: 4.5) {
-            ForEach(changes.compactFiles) { file in
-                compactFileCard(file)
-            }
-        }
-        .padding(.horizontal, WatchTheme.horizontalInset)
-    }
-
-    private func compactFileCard(_ file: WatchChangedFileItem) -> some View {
-        HStack(spacing: 6.5) {
-            fileStatusBadge(file.statusLetter)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(file.displayName)
-                    .font(.system(size: 12.2, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(WatchTheme.inkPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                Text(file.summary)
-                    .font(.system(size: 10.8, weight: .regular))
-                    .foregroundStyle(WatchTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(1)
-
-            VStack(alignment: .trailing, spacing: 0.5) {
-                if file.additions > 0 {
-                    Text("+\(file.additions)")
-                        .font(.system(size: 10.8, weight: .regular, design: .monospaced))
-                        .foregroundStyle(WatchTheme.emerald)
-                }
-                if file.deletions > 0 {
-                    Text("-\(file.deletions)")
-                        .font(.system(size: 10.8, weight: .regular, design: .monospaced))
-                        .foregroundStyle(WatchTheme.coralRed)
+    private var compactChangesCard: some View {
+        WatchPlatterCard(
+            cornerRadius: WatchMetrics.contentCardCornerRadius,
+            horizontalPadding: WatchMetrics.fileGroupHorizontalPadding,
+            verticalPadding: WatchMetrics.fileGroupVerticalPadding
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(changes.compactFiles) { file in
+                    compactFileRow(file)
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous)
-                .fill(WatchTheme.card)
-        )
+    }
+
+    private func compactFileRow(_ file: WatchChangedFileItem) -> some View {
+        let isExpanded = expandedCompactFileIds.contains(file.id)
+        return VStack(alignment: .leading, spacing: WatchSpacing.xs) {
+            Button {
+                WatchHaptics.click()
+                let anim = isExpanded ? WatchMotion.collapseSpring : WatchMotion.expandSpring
+                withAnimation(WatchMotion.adaptive(anim, reduceMotion: reduceMotion)) {
+                    if isExpanded {
+                        expandedCompactFileIds.remove(file.id)
+                    } else {
+                        expandedCompactFileIds.insert(file.id)
+                    }
+                }
+            } label: {
+                HStack(spacing: WatchMetrics.compactRowGap) {
+                    WatchFileChangeBadge(status: file.statusLetter)
+
+                    Text(file.displayName)
+                        .font(WatchTypography.monoFileName)
+                        .foregroundStyle(WatchTheme.v2InkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+
+                    Text(compactDeltaLabel(for: file))
+                        .font(WatchTypography.monoDelta)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .frame(minHeight: WatchMetrics.compactFileRowMinHeight)
+            }
+            .buttonStyle(WatchTactileButtonStyle())
+
+            if isExpanded {
+                HStack(spacing: WatchSpacing.sm) {
+                    WatchMaterialFileTypeBadge(path: file.filePath)
+
+                    Text(file.summary)
+                        .font(WatchTypography.metaCompact)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, WatchMetrics.fileLetterDiameter + WatchMetrics.compactRowGap)
+                .padding(.bottom, WatchSpacing.xs)
+                .transition(.opacity)
+            }
+        }
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("watch.changes.file.\(file.filePath)")
     }
 
-    private var compactBottomActionBar: some View {
-        HStack(spacing: 7) {
-            WatchCircleChromeButton(
+    private func compactDeltaLabel(for file: WatchChangedFileItem) -> String {
+        if file.additions > 0 && file.deletions > 0 {
+            return "+\(file.additions)/\u{2212}\(file.deletions)"
+        }
+        if file.deletions > 0 {
+            return "\u{2212}\(file.deletions)"
+        }
+        return "+\(file.additions)"
+    }
+
+    private var compactHandoffFooter: some View {
+        HStack {
+            Spacer(minLength: 0)
+            WatchSecondaryTextAction(
+                "Open on iPhone",
                 systemName: "iphone",
-                foreground: WatchTheme.inkPrimary,
-                background: WatchTheme.elevatedButton,
-                diameter: WatchTheme.bottomControlHeight,
-                iconSize: 14,
                 accessibilityId: "watch.changes.openOnPhone"
             ) {
                 store.openOnPhone(cascadeId: cascadeId, target: .changes)
             }
-
-            Button {
-                store.acceptAllChanges(for: cascadeId)
-            } label: {
-                HStack(spacing: 5) {
-                    if isAccepted {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 12.5, weight: .bold))
-                    }
-                    Text(isAccepted ? "Accepted" : "Accept all")
-                        .font(.system(size: 13.5, weight: .semibold))
-                }
-                .foregroundStyle(WatchTheme.inkOnPeriwinkle)
-                .frame(maxWidth: .infinity)
-                .frame(height: WatchTheme.bottomControlHeight)
-                .background(
-                    Capsule().fill(isAccepted ? WatchTheme.emerald : WatchTheme.accentPeriwinkle)
-                )
-            }
-            .buttonStyle(.plain)
-            .watchPrimaryDoubleTap(enabled: !isAccepted)
-            .accessibilityIdentifier("watch.changes.acceptAll")
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, WatchTheme.bottomBezelInset)
-        .background(
-            LinearGradient(
-                colors: [WatchTheme.canvas.opacity(0.0), WatchTheme.canvas.opacity(0.92), WatchTheme.canvas],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .bottom)
-        )
     }
 
-    // MARK: - W06 Intent-Grouped Triage Mode (> 5 files OR any risk item)
+    // MARK: - W06 Grouped Triage Mode (`151_Watch_改动文件_多.html`)
 
-    private var groupedChangesContent: some View {
-        VStack(alignment: .leading, spacing: 4.5) {
-            if !changes.worthALookFiles.isEmpty {
-                Text("WORTH A LOOK · \(changes.worthALookFiles.count)")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .tracking(0.6)
-                    .foregroundStyle(WatchTheme.amber)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 1)
-
-                VStack(spacing: 4.5) {
-                    ForEach(changes.worthALookFiles) { file in
-                        worthALookCard(file)
-                    }
+    private var groupedChangesCard: some View {
+        WatchPlatterCard(
+            cornerRadius: WatchMetrics.contentCardCornerRadius,
+            horizontalPadding: WatchMetrics.fileGroupHorizontalPadding,
+            verticalPadding: WatchMetrics.fileGroupVerticalPadding
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                if !changes.worthALookFiles.isEmpty {
+                    worthALookSection
                 }
-                .padding(.horizontal, WatchTheme.horizontalInset)
-            }
 
-            if !changes.intentGroups.isEmpty {
-                Text("GROUPED · \(changes.groupedFileCount)")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .tracking(0.6)
-                    .foregroundStyle(WatchTheme.inkMuted)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
-
-                VStack(spacing: 4.5) {
-                    ForEach(changes.intentGroups) { group in
-                        intentGroupCard(group)
-                    }
+                ForEach(changes.intentGroups) { group in
+                    intentGroupSection(group)
                 }
-                .padding(.horizontal, WatchTheme.horizontalInset)
             }
         }
     }
 
-    private func worthALookCard(_ file: WatchChangedFileItem) -> some View {
-        HStack(spacing: 7) {
-            fileStatusBadge(file.statusLetter)
+    private var worthALookSection: some View {
+        WatchCollapsibleSection(isExpanded: $isWorthALookExpanded) {
+            HStack(spacing: WatchMetrics.glassPillSpacing) {
+                Circle()
+                    .fill(WatchTheme.slotAmber)
+                    .frame(width: WatchMetrics.worthALookDotSize, height: WatchMetrics.worthALookDotSize)
 
-            VStack(alignment: .leading, spacing: 1) {
+                Text("Worth a look")
+                    .font(WatchTypography.groupRowBold)
+                    .foregroundStyle(WatchTheme.v2InkPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text("\(changes.worthALookFiles.count)")
+                    .font(WatchTypography.groupCount)
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: WatchMetrics.trailingChevronSize, weight: .semibold))
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .rotationEffect(.degrees(isWorthALookExpanded ? 90 : 0))
+            }
+            .frame(minHeight: WatchMetrics.compactFileRowMinHeight)
+        } bodyContent: {
+            VStack(alignment: .leading, spacing: WatchSpacing.sm) {
+                ForEach(changes.worthALookFiles) { file in
+                    worthALookExpandedRow(file)
+                }
+            }
+            .padding(.bottom, WatchSpacing.xs)
+        }
+        .accessibilityIdentifier("watch.changes.worthALookSection")
+    }
+
+    private func worthALookExpandedRow(_ file: WatchChangedFileItem) -> some View {
+        HStack(alignment: .top, spacing: WatchSpacing.sm) {
+            WatchMaterialFileTypeBadge(path: file.filePath)
+                .padding(.top, WatchSpacing.xxs)
+
+            VStack(alignment: .leading, spacing: WatchSpacing.xxs) {
                 Text(file.displayName)
-                    .font(.system(size: 12.2, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(WatchTheme.inkPrimary)
+                    .font(WatchTypography.monoFileName)
+                    .foregroundStyle(WatchTheme.v2InkPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 Text(file.summary)
-                    .font(.system(size: 11.2, weight: .regular))
-                    .foregroundStyle(WatchTheme.amberSubtitle)
+                    .font(WatchTypography.monoDelta)
+                    .foregroundStyle(WatchTheme.slotAmber)
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6.5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous)
-                .fill(WatchTheme.cardWorthALook)
-        )
+        .padding(.leading, WatchSpacing.sm)
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("watch.changes.worthALook.\(file.filePath)")
     }
 
-    private func intentGroupCard(_ group: WatchFileIntentGroup) -> some View {
+    private func intentGroupSection(_ group: WatchFileIntentGroup) -> some View {
+        let isExpandedBinding = Binding<Bool>(
+            get: { expandedGroupIds.contains(group.id) },
+            set: { expanded in
+                if expanded {
+                    expandedGroupIds.insert(group.id)
+                } else {
+                    expandedGroupIds.remove(group.id)
+                }
+            }
+        )
         let isExpanded = expandedGroupIds.contains(group.id)
-        return Button {
-            WatchHaptics.click()
-            if isExpanded {
-                expandedGroupIds.remove(group.id)
-            } else {
-                expandedGroupIds.insert(group.id)
+
+        return WatchCollapsibleSection(isExpanded: isExpandedBinding) {
+            HStack(spacing: WatchMetrics.compactRowGap) {
+                Text(group.title)
+                    .font(WatchTypography.groupRow)
+                    .foregroundStyle(WatchTheme.v2InkPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text("\(group.count)")
+                    .font(WatchTypography.groupCount)
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: WatchMetrics.trailingChevronSize, weight: .semibold))
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 7) {
-                    Text("\(group.count)")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(WatchTheme.inkPrimary)
-                        .frame(width: 20, height: 20)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                .fill(WatchTheme.countTile)
-                        )
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(group.title)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(WatchTheme.inkPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        Text(group.subtitle)
-                            .font(.system(size: 11, weight: .regular))
-                            .foregroundStyle(WatchTheme.inkSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Spacer(minLength: 0)
+            .frame(minHeight: WatchMetrics.compactFileRowMinHeight)
+        } bodyContent: {
+            VStack(alignment: .leading, spacing: WatchSpacing.xs) {
+                if !group.subtitle.isEmpty {
+                    Text(group.subtitle)
+                        .font(WatchTypography.monoDelta)
+                        .foregroundStyle(WatchTheme.v2InkMuted)
+                        .lineLimit(1)
                 }
-
-                if isExpanded && !group.filePaths.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(group.filePaths.prefix(5), id: \.self) { path in
-                            Text(path)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(WatchTheme.inkSecondary)
-                                .lineLimit(1)
-                                .truncationMode(.head)
-                        }
-                        if group.filePaths.count > 5 {
-                            Text("+\(group.filePaths.count - 5) more on iPhone")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(WatchTheme.accentPeriwinkle)
-                        }
+                ForEach(group.filePaths.prefix(5), id: \.self) { path in
+                    HStack(spacing: WatchSpacing.sm) {
+                        WatchMaterialFileTypeBadge(path: path)
+                        Text(path)
+                            .font(WatchTypography.monoDelta)
+                            .foregroundStyle(WatchTheme.v2InkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
                     }
-                    .padding(.leading, 27)
+                }
+                if group.filePaths.count > 5 {
+                    Text("+\(group.filePaths.count - 5) more on iPhone")
+                        .font(WatchTypography.monoDelta)
+                        .foregroundStyle(WatchTheme.slotIonBlue)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous)
-                    .fill(WatchTheme.card)
-            )
+            .padding(.leading, WatchSpacing.sm)
+            .padding(.bottom, WatchSpacing.xs)
         }
-        .buttonStyle(.plain)
         .accessibilityIdentifier("watch.changes.group.\(group.id)")
     }
 
-    private var floatingPhoneHandoffButton: some View {
-        Button {
-            store.openOnPhone(cascadeId: cascadeId, target: .changes)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "iphone")
-                    .font(.system(size: 13, weight: .semibold))
-                Text("iPhone")
-                    .font(.system(size: 13.5, weight: .semibold))
+    // MARK: - Bottom Action Dock (`150` / `151`)
+
+    private var bottomActionDock: some View {
+        WatchBottomActionDock {
+            if showsCompactReviewBar {
+                // Honest label: Watch compact action flips local reviewed state (no AcknowledgeCascadeCodeEdit RPC).
+                WatchPrimaryCTAButton(
+                    isReviewed ? "Reviewed" : "Mark reviewed",
+                    isConfirmed: isReviewed,
+                    enableDoubleTap: !isReviewed,
+                    accessibilityId: "watch.changes.acceptAll"
+                ) {
+                    store.acceptAllChanges(for: cascadeId)
+                }
+            } else {
+                WatchPrimaryCTAButton(
+                    "Review on iPhone",
+                    systemName: "iphone",
+                    enableDoubleTap: true,
+                    accessibilityId: "watch.changes.handoffIPhone"
+                ) {
+                    store.openOnPhone(cascadeId: cascadeId, target: .changes)
+                }
             }
-            .foregroundStyle(WatchTheme.inkOnPeriwinkle)
-            .padding(.horizontal, 14)
-            .frame(height: WatchTheme.bottomControlHeight)
-            .background(Capsule().fill(WatchTheme.accentPeriwinkle))
         }
-        .buttonStyle(.plain)
-        .watchPrimaryDoubleTap()
-        .padding(.trailing, 8)
-        .padding(.bottom, WatchTheme.bottomBezelInset)
-        .accessibilityIdentifier("watch.changes.handoffIPhone")
+    }
+}
+
+// MARK: - Compact Material Icon Theme File-Type Badge (`004_v2_文件类型图标_Material_Icon_Theme_MIT.html`)
+
+/// Lightweight watchOS file-type badge resolved through `AntigravityData.FileTypeIconResolver`
+/// and mapped cleanly onto the closed 7-slot `WatchIconTone` palette for expanded changed-file inspection.
+private struct WatchMaterialFileTypeBadge: View {
+    let kind: FileTypeIconKind
+    let isGoModule: Bool
+
+    init(path: String) {
+        self.kind = FileTypeIconResolver.resolve(path)
+        let basename = (path as NSString).lastPathComponent.lowercased()
+        self.isGoModule = (basename == "go.mod" || basename == "go.sum")
     }
 
-    // MARK: - Shared File Status Letter Tile
+    private var tone: WatchIconTone {
+        if isGoModule {
+            return .coral
+        }
+        switch kind {
+        case .go, .typescript, .tsx, .jsx, .python, .docker, .markdown, .css, .sql:
+            return .ionBlue
+        case .swift, .rust, .shell, .yaml, .html, .git, .diff:
+            return .coral
+        case .kotlin, .protobuf, .graphql, .lua:
+            return .violet
+        case .json, .javascript, .env, .lockfile, .license:
+            return .amber
+        case .vue, .toml, .csv, .archive:
+            return .emerald
+        case .c, .cpp, .csharp, .java, .ruby, .php, .dart:
+            return .cyan
+        default:
+            return .neutral
+        }
+    }
 
-    private func fileStatusBadge(_ status: WatchFileStatusLetter) -> some View {
-        let colors: (bg: Color, fg: Color) = {
-            switch status {
-            case .added: return (WatchTheme.iconTileGreen, WatchTheme.emerald)
-            case .modified: return (WatchTheme.iconTileBlue, WatchTheme.accentPeriwinkle)
-            case .deleted: return (WatchTheme.iconTileRed, WatchTheme.coralRed)
-            case .renamed: return (WatchTheme.iconTileBlue, WatchTheme.accentPeriwinkle)
+    private var shortGlyphLabel: String? {
+        guard let label = kind.badgeLabel, !label.isEmpty else { return nil }
+        return String(label.prefix(2))
+    }
+
+    private var fallbackSymbol: String {
+        switch kind {
+        case .docker: return "shippingbox.fill"
+        case .git: return "arrow.triangle.branch"
+        case .env: return "key.fill"
+        case .lockfile: return "lock.fill"
+        case .config: return "gearshape.fill"
+        case .folder: return "folder.fill"
+        default: return "doc.text.fill"
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Capsule()
+                .fill(tone.pillFillColor)
+                .overlay(
+                    Capsule()
+                        .strokeBorder(tone.badgeBorderColor, lineWidth: 0.75)
+                )
+
+            if let label = shortGlyphLabel {
+                Text(label)
+                    .font(WatchTypography.fileLetter)
+                    .foregroundStyle(tone.glyphColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            } else {
+                Image(systemName: fallbackSymbol)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(tone.glyphColor)
             }
-        }()
-
-        return Text(status.rawValue)
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(colors.fg)
-            .frame(width: 19, height: 19)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(colors.bg)
-            )
+        }
+        .frame(width: WatchMetrics.fileLetterDiameter, height: WatchMetrics.fileLetterDiameter - 2)
+        .accessibilityHidden(true)
     }
 }

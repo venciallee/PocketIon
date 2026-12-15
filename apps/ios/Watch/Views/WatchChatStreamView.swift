@@ -1,7 +1,10 @@
 import SwiftUI
 import AntigravityData
 
-/// Screen `W03_CHAT_STREAM`: Watch · 对话流 (status header, voice/agent messages, Walkthrough card, diff pill & floating voice FAB).
+/// Screen `W03_CHAT_STREAM` (Board `146_Watch_会话`): Watch · 会话
+/// Renders the v2 ambient OLED backdrop, `32×32` Liquid Glass back button + open-ring step fraction (`4/7`),
+/// bold session title, concise agent status summary, translucent pending-command card with `26×22` Amber
+/// capsule badge + `40pt` monochrome `Review` CTA, and scrollable conversation / artifact / diff continuation.
 public struct WatchChatStreamView: View {
     @Bindable public var store: WatchAppStore
     public let cascadeId: String
@@ -19,21 +22,48 @@ public struct WatchChatStreamView: View {
             ?? WatchVerificationFixtures.makeSnapshot(for: .chatStream).sessions[0]
     }
 
+    private var activePendingApproval: WatchPendingApproval? {
+        guard session.status == .waitingApproval else { return nil }
+        return session.pendingApproval
+    }
+
+    private var clampedCurrentStep: Int {
+        max(1, session.currentStepIndex)
+    }
+
+    private var clampedTotalSteps: Int {
+        max(clampedCurrentStep, max(1, session.totalSteps))
+    }
+
+    private var stepProgressFraction: Double {
+        Double(clampedCurrentStep) / Double(clampedTotalSteps)
+    }
+
+    private var stepLabelText: String {
+        "\(clampedCurrentStep)/\(clampedTotalSteps)"
+    }
+
+    private var headlineSummaryMessage: WatchChatBubbleItem? {
+        session.recentMessages.last(where: { !$0.isUser }) ?? session.recentMessages.last
+    }
+
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    WatchNavigationHeader(title: session.title, onBack: onBack)
+                VStack(alignment: .leading, spacing: WatchMetrics.contentStackGap) {
+                    topBar
 
-                    VStack(alignment: .leading, spacing: 6.5) {
-                        statusLine
+                    VStack(alignment: .leading, spacing: WatchMetrics.contentStackGap) {
+                        Text(session.title)
+                            .font(WatchTypography.screenTitle)
+                            .foregroundStyle(WatchTheme.v2InkPrimary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                        if let approval = session.pendingApproval, session.status == .waitingApproval {
-                            pendingApprovalBanner(approval)
-                        }
-
-                        ForEach(session.recentMessages) { message in
-                            messageRow(message)
+                        if let approval = activePendingApproval {
+                            approvalFocusedStream(approval)
+                        } else {
+                            standardChatStream
                         }
 
                         if let artifact = session.artifactSummary {
@@ -43,29 +73,35 @@ public struct WatchChatStreamView: View {
                         if let changes = session.changes, changes.totalFiles > 0 {
                             diffSummaryPill(changes)
                         }
+
+                        if activePendingApproval != nil {
+                            replyByVoiceRow
+                        }
                     }
-                    .padding(.horizontal, WatchTheme.horizontalInset)
-                    .padding(.bottom, 48)
+                    .padding(.horizontal, WatchMetrics.contentHorizontalInset)
+                    .padding(.bottom, WatchMetrics.scrollBottomClearanceWithCTA)
                 }
             }
             .contentMargins(.vertical, 0, for: .scrollContent)
-            .background(WatchTheme.canvas.ignoresSafeArea())
 
-            // Floating Voice Reply FAB (`#8DB8FF` bottom-right bezel)
-            WatchCircleChromeButton(
-                systemName: "mic",
-                foreground: WatchTheme.inkOnPeriwinkle,
-                background: WatchTheme.accentPeriwinkle,
-                diameter: 34,
-                iconSize: 15,
-                accessibilityId: "watch.chat.voiceFab"
-            ) {
-                store.openVoiceInput(for: session.cascadeId)
+            if let approval = activePendingApproval {
+                WatchBottomActionDock {
+                    WatchPrimaryCTAButton(
+                        "Review",
+                        accessibilityId: "watch.chat.reviewButton"
+                    ) {
+                        WatchHaptics.notification()
+                        store.activeApprovalSheet = approval
+                    }
+                }
+            } else {
+                voiceReplyFab
+                    .padding(.trailing, WatchMetrics.listHorizontalInset)
+                    .padding(.bottom, WatchMetrics.bottomBezelInset)
             }
-            .padding(.trailing, 8)
-            .padding(.bottom, WatchTheme.bottomBezelInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .watchBackdrop()
         .ignoresSafeArea(.container, edges: [.top, .bottom])
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .automatic)
@@ -74,142 +110,206 @@ public struct WatchChatStreamView: View {
         }
     }
 
-    private var statusLine: some View {
-        HStack(spacing: 6) {
-            switch session.status {
-            case .running:
-                WatchRunningArcView(
-                    size: 11.5,
-                    lineWidth: 1.8,
-                    isAnimated: !store.isVerificationMode
-                )
-            case .waitingApproval:
-                WatchAmberHaloDot()
-                    .scaleEffect(0.82)
-            case .done:
-                Circle()
-                    .fill(WatchTheme.emerald)
-                    .frame(width: 7, height: 7)
-            case .error:
-                Circle()
-                    .fill(WatchTheme.coralRed)
-                    .frame(width: 7, height: 7)
-            case .idle:
-                Circle()
-                    .fill(WatchTheme.inkMuted)
-                    .frame(width: 7, height: 7)
-            }
+    // MARK: - Top Bar (`146`: 32×32 Glass Back + 18×18 Open Ring & Step Fraction)
 
-            Text(session.chatHeaderStatusText)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(session.status == .waitingApproval ? WatchTheme.amber : WatchTheme.accentPeriwinkle)
-                .lineLimit(1)
+    private var topBar: some View {
+        WatchTopChromeBar {
+            WatchGlassCircleButton(
+                systemName: "chevron.left",
+                accessibilityLabel: "Back",
+                accessibilityId: "watch.nav.back",
+                action: onBack
+            )
+        } trailing: {
+            HStack(spacing: WatchSpacing.sm) {
+                stepIndicatorMark
+                Text(stepLabelText)
+                    .font(WatchTypography.groupCount)
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .lineLimit(1)
+            }
+            .accessibilityLabel("Step \(clampedCurrentStep) of \(clampedTotalSteps)")
         }
-        .padding(.horizontal, 3)
     }
 
-    private func pendingApprovalBanner(_ approval: WatchPendingApproval) -> some View {
+    @ViewBuilder
+    private var stepIndicatorMark: some View {
+        switch session.status {
+        case .running:
+            WatchProgressRing(
+                progress: clampedTotalSteps > 1 ? stepProgressFraction : nil,
+                size: WatchMetrics.markHeaderRingSize,
+                tint: WatchTheme.v2InkGlyph,
+                isAnimated: !store.isVerificationMode
+            )
+        case .waitingApproval:
+            WatchPocketIonMark(
+                variant: .openRingOnly(tint: WatchTheme.v2InkGlyph),
+                size: WatchMetrics.markHeaderRingSize
+            )
+        case .done:
+            WatchPocketIonMark(
+                variant: .openRingOnly(tint: WatchTheme.slotEmerald),
+                size: WatchMetrics.markHeaderRingSize
+            )
+        case .error:
+            WatchPocketIonMark(
+                variant: .openRingOnly(tint: WatchTheme.slotCoralGlyph),
+                size: WatchMetrics.markHeaderRingSize
+            )
+        case .idle:
+            WatchPocketIonMark(
+                variant: .openRingOnly(tint: WatchTheme.v2InkMuted),
+                size: WatchMetrics.markHeaderRingSize
+            )
+        }
+    }
+
+    // MARK: - Board 146 Approval-Focused Layout
+
+    @ViewBuilder
+    private func approvalFocusedStream(_ approval: WatchPendingApproval) -> some View {
+        if let summary = headlineSummaryMessage {
+            Text(summary.text)
+                .font(WatchTypography.body)
+                .foregroundStyle(WatchTheme.v2InkBody)
+                .lineSpacing(WatchTypography.bodyLineSpacing)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let detail = approval.detailSummary, !detail.isEmpty {
+            Text(detail)
+                .font(WatchTypography.body)
+                .foregroundStyle(WatchTheme.v2InkBody)
+                .lineSpacing(WatchTypography.bodyLineSpacing)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        pendingCommandCard(approval)
+
+        let remainingMessages = session.recentMessages.filter { $0.id != headlineSummaryMessage?.id }
+        ForEach(remainingMessages) { message in
+            messageRow(message)
+        }
+    }
+
+    private func pendingCommandCard(_ approval: WatchPendingApproval) -> some View {
         Button {
             WatchHaptics.notification()
             store.activeApprovalSheet = approval
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "hand.tap")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(WatchTheme.inkOnAmber)
-                Text("Approve command")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(WatchTheme.inkOnAmber)
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(WatchTheme.inkOnAmber.opacity(0.75))
+            WatchPlatterCard(
+                cornerRadius: WatchMetrics.contentCardCornerRadius,
+                horizontalPadding: WatchMetrics.inlineCardHorizontalPadding,
+                verticalPadding: WatchMetrics.inlineCardVerticalPadding
+            ) {
+                VStack(alignment: .leading, spacing: WatchMetrics.listStackGap) {
+                    HStack(spacing: WatchMetrics.glassPillSpacing) {
+                        WatchIconBadge(
+                            systemName: "terminal.fill",
+                            tone: .amber,
+                            size: .compact
+                        )
+                        Text(approval.promptTitle)
+                            .font(WatchTypography.cardHeader)
+                            .foregroundStyle(WatchTheme.v2InkPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+
+                    Text(approval.commandLine)
+                        .font(WatchTypography.monoCommand)
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(WatchTheme.amber)
-            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WatchTactileButtonStyle())
         .accessibilityIdentifier("watch.chat.pendingApprovalBanner")
+    }
+
+    // MARK: - Running / Completed Conversation Stream
+
+    @ViewBuilder
+    private var standardChatStream: some View {
+        ForEach(session.recentMessages) { message in
+            messageRow(message)
+        }
     }
 
     @ViewBuilder
     private func messageRow(_ message: WatchChatBubbleItem) -> some View {
         if message.isUser {
             HStack {
-                Spacer(minLength: 4)
-                HStack(spacing: 4) {
+                Spacer(minLength: WatchSpacing.xs)
+                HStack(spacing: WatchSpacing.xs) {
                     if message.isVoiceInput {
                         Image(systemName: "mic")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(WatchTheme.inkSecondary)
+                            .font(WatchTypography.metaCompact)
+                            .foregroundStyle(WatchTheme.v2InkSecondary)
                     }
                     Text(message.text)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(WatchTheme.inkPrimary)
+                        .font(WatchTypography.meta)
+                        .foregroundStyle(WatchTheme.v2InkPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 8.5)
-                .padding(.vertical, 5.5)
+                .padding(.horizontal, WatchMetrics.sessionRowHorizontalPadding)
+                .padding(.vertical, WatchSpacing.sm)
                 .background(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(WatchTheme.elevatedButton)
+                    RoundedRectangle(cornerRadius: WatchMetrics.contentCardCornerRadius, style: .continuous)
+                        .fill(WatchTheme.platterFill)
                 )
             }
         } else {
             Text(message.text)
-                .font(.system(size: 12.8, weight: .regular))
-                .foregroundStyle(WatchTheme.inkPrimary)
-                .lineSpacing(1.2)
+                .font(WatchTypography.body)
+                .foregroundStyle(WatchTheme.v2InkBody)
+                .lineSpacing(WatchTypography.bodyLineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 2)
         }
     }
 
+    // MARK: - Artifact Card & Diff Pill (v2 Platter + 7-Slot Capsule Badges)
+
     private func artifactCard(_ artifact: WatchArtifactSummarySnapshot) -> some View {
-        Button {
+        let tone: WatchIconTone = (artifact.primaryAction == .proceed) ? .violet : .ionBlue
+        return Button {
             WatchHaptics.click()
             store.navigationPath.append(.artifact(cascadeId: session.cascadeId))
         } label: {
-            HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(WatchTheme.iconTileBlue)
-                    .frame(width: 24, height: 24)
-                    .overlay(
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(WatchTheme.accentPeriwinkle)
+            WatchPlatterCard(
+                cornerRadius: WatchMetrics.contentCardCornerRadius,
+                horizontalPadding: WatchMetrics.sessionRowHorizontalPadding,
+                verticalPadding: WatchMetrics.sessionRowVerticalPadding
+            ) {
+                HStack(spacing: WatchMetrics.compactRowGap) {
+                    WatchIconBadge(
+                        systemName: "doc.text.fill",
+                        tone: tone,
+                        size: .compact
                     )
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(artifact.title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(WatchTheme.inkPrimary)
-                        .lineLimit(1)
-                    Text(artifact.pointsCountLabel)
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(WatchTheme.inkSecondary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: WatchSpacing.xxs) {
+                        Text(artifact.title)
+                            .font(WatchTypography.cardHeader)
+                            .foregroundStyle(WatchTheme.v2InkPrimary)
+                            .lineLimit(1)
+                        Text(artifact.pointsCountLabel)
+                            .font(WatchTypography.metaCompact)
+                            .foregroundStyle(WatchTheme.v2InkSecondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: WatchSpacing.xs)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: WatchMetrics.trailingChevronSize, weight: .semibold))
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
                 }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(WatchTheme.inkMuted)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: WatchTheme.cardCornerRadius, style: .continuous)
-                    .fill(WatchTheme.card)
-            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WatchTactileButtonStyle())
         .accessibilityIdentifier("watch.chat.artifactCard")
     }
 
@@ -218,24 +318,76 @@ public struct WatchChatStreamView: View {
             WatchHaptics.click()
             store.navigationPath.append(.changes(cascadeId: session.cascadeId))
         } label: {
-            (
-                Text("+\(changes.totalAdditions)")
-                    .foregroundStyle(WatchTheme.emerald)
-                + Text("  -\(changes.totalDeletions)")
-                    .foregroundStyle(WatchTheme.coralRed)
-                + Text(" · \(changes.totalFiles) \(changes.totalFiles == 1 ? "file" : "files")")
-                    .foregroundStyle(WatchTheme.inkSecondary)
-            )
-            .font(.system(size: 11.8, weight: .regular))
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6.5)
+            HStack(spacing: WatchSpacing.xs) {
+                WatchDiffStatsLabel(
+                    additions: changes.totalAdditions,
+                    deletions: changes.totalDeletions,
+                    font: WatchTypography.monoFileName
+                )
+                Text("· \(changes.totalFiles) \(changes.totalFiles == 1 ? "file" : "files")")
+                    .font(WatchTypography.metaCompact)
+                    .foregroundStyle(WatchTheme.v2InkSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, WatchMetrics.inlineCardHorizontalPadding)
+            .padding(.vertical, WatchSpacing.sm)
             .background(
                 Capsule()
-                    .fill(WatchTheme.card)
+                    .fill(WatchTheme.platterFill)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WatchTactileButtonStyle())
         .accessibilityIdentifier("watch.chat.diffPill")
+    }
+
+    // MARK: - Monochrome Voice Reply Triggers
+
+    private var voiceReplyFab: some View {
+        Button {
+            WatchHaptics.click()
+            store.openVoiceInput(for: session.cascadeId)
+        } label: {
+            Image(systemName: "mic")
+                .font(.system(size: WatchMetrics.primaryCTAIconSize, weight: .semibold))
+                .foregroundStyle(WatchTheme.v2InkOnPrimaryCTA)
+                .frame(width: WatchMetrics.compactCTAHeight, height: WatchMetrics.compactCTAHeight)
+                .background(
+                    Circle()
+                        .fill(WatchTheme.v2InkPrimary)
+                )
+        }
+        .buttonStyle(WatchTactileButtonStyle())
+        .accessibilityLabel("Reply by voice")
+        .accessibilityIdentifier("watch.chat.voiceFab")
+    }
+
+    private var replyByVoiceRow: some View {
+        Button {
+            WatchHaptics.click()
+            store.openVoiceInput(for: session.cascadeId)
+        } label: {
+            WatchPlatterCard(
+                cornerRadius: WatchMetrics.contentCardCornerRadius,
+                fill: WatchTheme.platterFillSubtle,
+                horizontalPadding: WatchMetrics.sessionRowHorizontalPadding,
+                verticalPadding: WatchMetrics.sessionRowVerticalPadding
+            ) {
+                HStack(spacing: WatchMetrics.compactRowGap) {
+                    Image(systemName: "mic")
+                        .font(.system(size: WatchMetrics.badgeCompactIconSize, weight: .semibold))
+                        .foregroundStyle(WatchTheme.v2InkPrimary)
+                    Text("Reply by voice")
+                        .font(WatchTypography.secondaryAction)
+                        .foregroundStyle(WatchTheme.v2InkPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: WatchSpacing.xs)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: WatchMetrics.trailingChevronSize, weight: .semibold))
+                        .foregroundStyle(WatchTheme.v2InkSecondary)
+                }
+            }
+        }
+        .buttonStyle(WatchTactileButtonStyle())
+        .accessibilityIdentifier("watch.chat.voiceFab")
     }
 }

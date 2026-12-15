@@ -27,6 +27,7 @@ public struct MentionAutocompletePopupView: View {
     public var onSelectGoogleDrive: (() -> Void)?
     public var onDismiss: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var measuredChromeHeight: CGFloat = 0
     @State private var measuredContentHeight: CGFloat = 0
 
@@ -135,6 +136,20 @@ public struct MentionAutocompletePopupView: View {
         return max(60, total)
     }
 
+    private var firstCandidateId: String? {
+        recentFiles.first?.id
+            ?? otherFiles.first?.id
+            ?? rules.first?.id
+            ?? conversations.first?.id
+            ?? plugins.first?.id
+    }
+
+    private var highlightedRowFill: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.05)
+    }
+
     private var resolvedScrollHeight: CGFloat {
         let chromeHeight = measuredChromeHeight > 1 ? measuredChromeHeight : estimatedChromeHeight
         let availableScroll = max(60, maxHeight - chromeHeight)
@@ -145,96 +160,103 @@ public struct MentionAutocompletePopupView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                // Compact header bar
-                HStack(spacing: 8) {
-                    Image(systemName: "at")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    Text(
-                        isCloudSession
-                            ? language.t("Mention (Cloud)", "引用上下文（云端）")
-                            : language.t("Mention Context", "引用上下文")
-                    )
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                    if isSearchingHostFiles {
-                        ProgressView()
-                            .controlSize(.mini)
+                // Compact header matching Board 042 ("Files matching “...”" when filtering)
+                HStack(spacing: PocketIonSpacing.s8) {
+                    if !query.isEmpty {
+                        Text(
+                            language.t(
+                                "Files matching “\(query)”",
+                                "匹配 “\(query)” 的文件"
+                            )
+                        )
+                        .pocketIonFont(.caption1, maxPointSize: 14)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
                     } else {
-                        Text("\(candidates.count)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
+                        Text(
+                            isCloudSession
+                                ? language.t("Mention (Cloud)", "引用上下文（云端）")
+                                : language.t("Mention Context", "引用上下文")
+                        )
+                        .pocketIonFont(.caption1, maxPointSize: 14)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
                     }
 
-                    Spacer(minLength: 4)
+                    if isSearchingHostFiles {
+                        PocketIonRingSpinner(size: 13)
+                    }
+
+                    Spacer(minLength: PocketIonSpacing.s4)
 
                     Button(action: onDismiss) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .frame(width: 28, height: 28)
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Rectangle())
+                            .frame(width: 24, height: 24)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(language.t("Dismiss mention menu", "关闭引用菜单"))
                     .accessibilityIdentifier("composer-mention-dismiss")
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 7)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.top, PocketIonSpacing.s10)
+                .padding(.bottom, query.isEmpty ? PocketIonSpacing.s8 : PocketIonSpacing.s4)
 
-                // Browse filter pills on bare `@`
+                // Browse filter pills on bare `@` using v2 PocketIonFilterPill (`32pt`)
                 if query.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            filterPill(
-                                title: language.t("All", "全部"),
-                                selected: activeBrowseFilter == nil,
-                                id: "mention-filter-all"
+                        HStack(spacing: PocketIonSpacing.s6) {
+                            PocketIonFilterPill(
+                                language.t("All", "全部"),
+                                isSelected: activeBrowseFilter == nil,
+                                accessibilityIdentifier: "mention-filter-all"
                             ) {
                                 onSelectBrowseFilter(nil)
                             }
                             ForEach(browseCategories) { cat in
-                                filterPill(
-                                    title: cat.localizedTitle(for: language),
-                                    selected: activeBrowseFilter == cat,
-                                    id: "mention-filter-\(cat.rawValue.lowercased())"
+                                PocketIonFilterPill(
+                                    cat.localizedTitle(for: language),
+                                    isSelected: activeBrowseFilter == cat,
+                                    accessibilityIdentifier: "mention-filter-\(cat.rawValue.lowercased())"
                                 ) {
                                     onSelectBrowseFilter(activeBrowseFilter == cat ? nil : cat)
                                 }
                             }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 6)
+                        .padding(.horizontal, PocketIonSpacing.s12)
+                        .padding(.bottom, PocketIonSpacing.s8)
                     }
                 }
 
                 if let notice = resolvedHostNoticeBanner {
-                    HStack(spacing: 6) {
-                        Image(systemName: "info.circle")
+                    HStack(spacing: PocketIonSpacing.s6) {
+                        Image(systemName: "info.circle.fill")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusWaiting)
+                            .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
                         Text(notice.message)
-                            .font(.system(size: 11.5))
+                            .pocketIonFont(.caption1, maxPointSize: 14)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(2)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, PocketIonSpacing.s10)
+                    .padding(.vertical, PocketIonSpacing.s6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AntigravityTheme.statusWaiting.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 6)
+                    .background(
+                        PocketIonAccentSlot.amber.softCarrierFill,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .padding(.horizontal, PocketIonSpacing.s10)
+                    .padding(.bottom, PocketIonSpacing.s6)
                     .accessibilityIdentifier(notice.accessibilityId)
                 }
 
-                Divider()
-                    .overlay(AntigravityTheme.subtleDivider)
+                if query.isEmpty {
+                    PocketIonInsetDivider(leadingInset: PocketIonSpacing.s12, trailingInset: PocketIonSpacing.s12)
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                 if newHeight > 1, abs(measuredChromeHeight - newHeight) > 1 {
@@ -250,41 +272,45 @@ public struct MentionAutocompletePopupView: View {
                             ? language.t("No matching rules or conversations. Cloud sessions support Rules and Conversations only.", "未找到匹配的规则或对话。云端对话仅支持引用规则与对话。")
                             : language.t("No matching files, rules, conversations, or plugins.", "未找到匹配的文件、规则、对话或插件。"))
                 )
-                .font(.system(size: 12.5))
+                .pocketIonFont(.footnote, maxPointSize: 15)
                 .foregroundStyle(AntigravityTheme.inkMuted)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s14)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                         if !recentFiles.isEmpty {
-                            sectionHeader(language.t("Recently opened", "最近打开"))
+                            if query.isEmpty {
+                                sectionHeader(language.t("Recently opened", "最近打开"))
+                            }
                             ForEach(recentFiles) { item in
-                                candidateRow(item)
+                                candidateRow(item, isHighlighted: item.id == firstCandidateId)
                             }
                         }
                         if !otherFiles.isEmpty {
-                            sectionHeader(language.t("Files", "文件"))
+                            if query.isEmpty {
+                                sectionHeader(language.t("Files", "文件"))
+                            }
                             ForEach(otherFiles) { item in
-                                candidateRow(item)
+                                candidateRow(item, isHighlighted: item.id == firstCandidateId)
                             }
                         }
                         if !rules.isEmpty {
                             sectionHeader(language.t("Rules", "规则"))
                             ForEach(rules) { item in
-                                candidateRow(item)
+                                candidateRow(item, isHighlighted: item.id == firstCandidateId)
                             }
                         }
                         if !conversations.isEmpty {
                             sectionHeader(language.t("Conversations", "对话"))
                             ForEach(conversations) { item in
-                                candidateRow(item)
+                                candidateRow(item, isHighlighted: item.id == firstCandidateId)
                             }
                         }
                         if !plugins.isEmpty {
                             sectionHeader(language.t("Plugins", "插件"))
                             ForEach(plugins) { item in
-                                candidateRow(item)
+                                candidateRow(item, isHighlighted: item.id == firstCandidateId)
                             }
                         }
                         if showsGoogleDriveRow, let onSelectGoogleDrive {
@@ -292,8 +318,7 @@ public struct MentionAutocompletePopupView: View {
                             googleDriveRow(action: onSelectGoogleDrive)
                         }
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
+                    .padding(PocketIonSpacing.s6)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                         if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
                             measuredContentHeight = newHeight
@@ -304,115 +329,141 @@ public struct MentionAutocompletePopupView: View {
                 .antigravitySoftVerticalScrollEdges()
             }
         }
-        .antigravityLiquidGlassPopover(cornerRadius: 24)
+        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.menu)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-mention-popup")
     }
 
-    private func filterPill(
-        title: String,
-        selected: Bool,
-        id: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(selected ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    selected ? AntigravityTheme.accentPeriwinkle.opacity(0.18) : AntigravityTheme.surfaceSheetChip,
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            selected ? AntigravityTheme.accentPeriwinkle.opacity(0.45) : AntigravityTheme.cardBorder,
-                            lineWidth: 1
-                        )
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(id)
-    }
-
     private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.6)
-            .foregroundStyle(AntigravityTheme.inkMuted)
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
+        Text(title)
+            .pocketIonFont(.caption1, maxPointSize: 13)
+            .fontWeight(.semibold)
+            .foregroundStyle(AntigravityTheme.inkSecondary)
+            .padding(.horizontal, PocketIonSpacing.s10)
+            .padding(.top, PocketIonSpacing.s6)
+            .padding(.bottom, PocketIonSpacing.s2)
     }
 
-    private func candidateRow(_ item: ContextCandidateItem) -> some View {
-        let iconName: String = {
-            if item.isRecent { return "clock" }
-            switch item.category {
-            case .folder: return "folder"
-            case .files: return "doc.text"
-            case .rules: return "list.bullet.rectangle"
-            case .plugins: return "puzzlepiece.extension"
-            case .mentions: return "bubble.left"
-            case .actions: return "bolt"
-            case .skills: return "cube"
-            case .drive: return "externaldrive"
-            }
-        }()
-        let isMono = item.category == .files || item.category == .folder || item.category == .rules
+    private func candidateRow(_ item: ContextCandidateItem, isHighlighted: Bool) -> some View {
+        let isFileOrFolder = item.category == .files || item.category == .folder
+        let isMono = isFileOrFolder || item.category == .rules
 
         return Button {
+            AntigravityHaptics.selection()
             onSelectCandidate(item)
         } label: {
-            HStack(spacing: 10) {
-                if !item.isRecent && (item.category == .files || item.category == .folder) {
-                    AntigravityFileIconView(
+            HStack(spacing: PocketIonSpacing.s12) {
+                if isFileOrFolder {
+                    PocketIonFileIconCapsule(
                         path: item.subtitle.isEmpty ? item.title : item.subtitle,
-                        isDirectory: item.category == .folder,
-                        size: 20
+                        isDirectory: item.category == .folder
                     )
                 } else {
-                    Image(systemName: iconName)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        .frame(width: 20)
+                    AntigravityIconBadge(
+                        systemName: nonFileSymbol(for: item),
+                        slot: nonFileSlot(for: item)
+                    )
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.system(size: 13.5, weight: .semibold, design: isMono ? .monospaced : .default))
-                        .foregroundStyle(AntigravityTheme.inkReading)
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                    highlightedTitleText(item.title, isMono: isMono)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+
                     if !item.subtitle.isEmpty {
                         Text(item.subtitle)
-                            .font(.system(size: 11.5))
+                            .pocketIonFont(.caption1, maxPointSize: 14)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
-                Spacer(minLength: 4)
+
+                Spacer(minLength: PocketIonSpacing.s4)
+
+                if item.category == .folder {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .flipsForRightToLeftLayoutDirection(true)
+                        .accessibilityHidden(true)
+                }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, PocketIonSpacing.s10)
+            .padding(.vertical, PocketIonSpacing.s6)
+            .frame(minHeight: 48, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isHighlighted ? highlightedRowFill : Color.clear)
+            )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
         .accessibilityIdentifier("mention-row-\(item.id)")
+    }
+
+    /// Highlights the first case-insensitive match of `query` in bold inside the filename (Board 042).
+    private func highlightedTitleText(_ title: String, isMono: Bool) -> Text {
+        let baseFont: Font = isMono
+            ? .system(size: 14, weight: .regular, design: .monospaced)
+            : .system(size: 14.5, weight: .regular)
+        let matchFont: Font = isMono
+            ? .system(size: 14, weight: .bold, design: .monospaced)
+            : .system(size: 14.5, weight: .bold)
+
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty,
+              let range = title.range(of: trimmedQuery, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return Text(title)
+                .font(isMono ? .system(size: 14, weight: .semibold, design: .monospaced) : .system(size: 14.5, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkReading)
+        }
+
+        let prefix = String(title[..<range.lowerBound])
+        let matched = String(title[range])
+        let suffix = String(title[range.upperBound...])
+        let prefixText = Text(prefix).font(baseFont).foregroundStyle(AntigravityTheme.inkSecondary)
+        let matchedText = Text(matched).font(matchFont).foregroundStyle(AntigravityTheme.inkReading)
+        let suffixText = Text(suffix).font(baseFont).foregroundStyle(AntigravityTheme.inkSecondary)
+        return Text("\(prefixText)\(matchedText)\(suffixText)")
+    }
+
+    private func nonFileSymbol(for item: ContextCandidateItem) -> String {
+        switch item.category {
+        case .rules: return "list.bullet.rectangle.fill"
+        case .plugins: return "puzzlepiece.extension.fill"
+        case .mentions: return "bubble.left.fill"
+        case .actions: return "bolt.fill"
+        case .skills: return "sparkles"
+        case .drive: return "externaldrive.fill"
+        case .folder: return "folder.fill"
+        case .files: return "doc.text.fill"
+        }
+    }
+
+    private func nonFileSlot(for item: ContextCandidateItem) -> PocketIonAccentSlot {
+        switch item.category {
+        case .rules: return .amber
+        case .plugins: return .violet
+        case .mentions: return .ionBlue
+        case .actions: return .cyan
+        case .skills: return .violet
+        case .drive: return .emerald
+        case .folder, .files: return .neutral
+        }
     }
 
     private func googleDriveRow(action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "externaldrive")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(isGoogleDriveEnabled ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkMuted)
-                    .frame(width: 20)
+            HStack(spacing: PocketIonSpacing.s12) {
+                AntigravityIconBadge(
+                    systemName: "externaldrive.fill",
+                    slot: isGoogleDriveEnabled ? .emerald : .neutral
+                )
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                     Text(language.t("Google Drive", "Google Drive"))
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .pocketIonFont(.subheadSemibold, maxPointSize: 16)
                         .foregroundStyle(isGoogleDriveEnabled ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                     Text(
@@ -420,24 +471,26 @@ public struct MentionAutocompletePopupView: View {
                             ? language.t("Search files with @drive: or paste Drive links", "使用 @drive: 搜索文件或直接粘贴 Drive 链接")
                             : language.t("Install or enable the Google Drive plugin in Customizations to search with @drive:", "在自定义中安装并启用 Google Drive 插件后即可使用 @drive:")
                     )
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .pocketIonFont(.caption1, maxPointSize: 14)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(2)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: PocketIonSpacing.s4)
 
                 if !isGoogleDriveEnabled {
                     Text(language.t("Set up", "去配置"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        .pocketIonFont(.caption1, maxPointSize: 14)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, PocketIonSpacing.s10)
+            .padding(.vertical, PocketIonSpacing.s6)
+            .frame(minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
         .accessibilityIdentifier("mention-row-google-drive")
     }
 }

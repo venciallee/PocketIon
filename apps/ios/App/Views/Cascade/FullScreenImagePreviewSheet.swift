@@ -15,6 +15,7 @@ public struct ImagePreviewItem: Identifiable, Hashable, Sendable {
     public let binaryData: Data?
     public let remoteURL: URL?
     public let hostResourceURI: String?
+    public let stepIndex: Int?
 
     public init(
         id: String,
@@ -24,7 +25,8 @@ public struct ImagePreviewItem: Identifiable, Hashable, Sendable {
         thumbnailBase64Data: String? = nil,
         binaryData: Data? = nil,
         remoteURL: URL? = nil,
-        hostResourceURI: String? = nil
+        hostResourceURI: String? = nil,
+        stepIndex: Int? = nil
     ) {
         self.id = id
         self.title = title
@@ -34,6 +36,7 @@ public struct ImagePreviewItem: Identifiable, Hashable, Sendable {
         self.binaryData = binaryData
         self.remoteURL = remoteURL
         self.hostResourceURI = hostResourceURI
+        self.stepIndex = stepIndex
     }
 
     public static func fromComposerChip(_ chip: ComposerAttachmentChip) -> ImagePreviewItem {
@@ -56,7 +59,7 @@ public struct ImagePreviewItem: Identifiable, Hashable, Sendable {
         )
     }
 
-    public static func fromStepMedia(_ media: StepMediaAttachment) -> ImagePreviewItem {
+    public static func fromStepMedia(_ media: StepMediaAttachment, stepIndex: Int? = nil) -> ImagePreviewItem {
         let rawUri = media.uri?.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = (rawUri ?? "").lowercased()
         let remote: URL? = (lower.hasPrefix("https://") || lower.hasPrefix("http://"))
@@ -71,7 +74,8 @@ public struct ImagePreviewItem: Identifiable, Hashable, Sendable {
             thumbnailBase64Data: media.thumbnailBase64Data,
             binaryData: nil,
             remoteURL: remote,
-            hostResourceURI: hostUri
+            hostResourceURI: hostUri,
+            stepIndex: stepIndex
         )
     }
 }
@@ -491,8 +495,7 @@ internal struct StepMediaThumbnailView: View {
                 .resizable()
                 .scaledToFill()
         } else if isLoading {
-            ProgressView()
-                .tint(AntigravityTheme.accentPeriwinkle)
+            PocketIonRingSpinner(size: 16, tint: AntigravityTheme.inkSecondary, respectsShowDelay: false)
         } else {
             fallbackPlaceholder
         }
@@ -516,7 +519,7 @@ internal struct StepMediaThumbnailView: View {
     }
 }
 
-// MARK: - Full-Screen Interactive Lightbox
+// MARK: - Full-Screen Interactive Lightbox (Board 048)
 
 public struct FullScreenImagePreviewSheet: View {
     public let items: [ImagePreviewItem]
@@ -529,6 +532,11 @@ public struct FullScreenImagePreviewSheet: View {
 
     @State private var currentIndex: Int
     @State private var dismissDragY: CGFloat = 0
+    #if canImport(UIKit)
+    @State private var resolvedImages: [String: UIImage] = [:]
+    @State private var shareActivityItems: [Any]? = nil
+    #endif
+    @State private var transientToast: String? = nil
 
     public init(
         items: [ImagePreviewItem],
@@ -546,13 +554,74 @@ public struct FullScreenImagePreviewSheet: View {
         return items[currentIndex]
     }
 
+    #if canImport(UIKit)
+    private var activeImage: UIImage? {
+        guard let item = activeItem else { return nil }
+        return resolvedImages[item.id]
+    }
+    #endif
+
     private var backdropOpacity: Double {
         let progress = min(1.0, abs(Double(dismissDragY)) / 240.0)
         return max(0.35, 1.0 - progress * 0.65)
     }
 
+    private var chromeOpacity: Double {
+        let progress = min(1.0, abs(Double(dismissDragY)) / 140.0)
+        return max(0.0, 1.0 - progress)
+    }
+
+    private var metadataSubtitle: String {
+        var parts: [String] = []
+        #if canImport(UIKit)
+        if let image = activeImage {
+            let pxW = image.cgImage?.width ?? Int((image.size.width * image.scale).rounded())
+            let pxH = image.cgImage?.height ?? Int((image.size.height * image.scale).rounded())
+            if pxW > 0 && pxH > 0 {
+                parts.append("\(pxW) × \(pxH)")
+            }
+        }
+        #endif
+        if let stepIndex = activeItem?.stepIndex, stepIndex >= 0 {
+            parts.append(lang.t("from step \(stepIndex + 1)", "来自步骤 \(stepIndex + 1)"))
+        }
+        parts.append(lang.t("pinch to zoom, swipe down to close", "双指缩放，下滑关闭"))
+        return parts.joined(separator: " · ")
+    }
+
+    private func showToast(_ message: String) {
+        withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+            transientToast = message
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
+                if transientToast == message {
+                    transientToast = nil
+                }
+            }
+        }
+    }
+
+    private func presentShare() {
+        #if canImport(UIKit)
+        var activityItems: [Any] = []
+        if let img = activeImage {
+            activityItems.append(img)
+        } else if let remote = activeItem?.remoteURL {
+            activityItems.append(remote)
+        } else if let uri = activeItem?.hostResourceURI, !uri.isEmpty {
+            activityItems.append(uri)
+        } else if let title = activeItem?.title, !title.isEmpty {
+            activityItems.append(title)
+        }
+        guard !activityItems.isEmpty else { return }
+        shareActivityItems = activityItems
+        #endif
+    }
+
     public var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             Color.black
                 .opacity(backdropOpacity)
                 .ignoresSafeArea()
@@ -566,13 +635,18 @@ public struct FullScreenImagePreviewSheet: View {
                             isNearbyPage: abs(currentIndex - idx) <= 1,
                             store: store,
                             dismissDragY: $dismissDragY,
+                            onImageResolved: { resolved in
+                                #if canImport(UIKit)
+                                resolvedImages[item.id] = resolved
+                                #endif
+                            },
                             onDismissRequest: { dismiss() }
                         )
                         .tag(idx)
                     }
                 }
                 #if os(iOS)
-                .tabViewStyle(.page(indexDisplayMode: .automatic))
+                .tabViewStyle(.page(indexDisplayMode: .never))
                 #endif
                 .accessibilityIdentifier("image-preview-pager")
             } else if let item = items.first {
@@ -582,60 +656,172 @@ public struct FullScreenImagePreviewSheet: View {
                     isNearbyPage: true,
                     store: store,
                     dismissDragY: $dismissDragY,
+                    onImageResolved: { resolved in
+                        #if canImport(UIKit)
+                        resolvedImages[item.id] = resolved
+                        #endif
+                    },
                     onDismissRequest: { dismiss() }
                 )
             }
 
-            // Floating Top Chrome
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+            // Board 048 Floating Top & Bottom Chrome
+            VStack(spacing: 0) {
+                HStack(spacing: PocketIonSpacing.s12) {
+                    AntigravityGlassIconButton(
+                        systemImage: "xmark",
+                        diameter: 44,
+                        iconSize: 16,
+                        iconTint: .white,
+                        accessibilityLabel: lang.t("Close preview", "关闭预览"),
+                        accessibilityIdentifier: "image-preview-close"
+                    ) {
+                        dismiss()
+                    }
+
+                    Spacer(minLength: PocketIonSpacing.s8)
+
+                    AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
+                        HStack(spacing: PocketIonSpacing.s8) {
+                            AntigravityGlassIconButton(
+                                systemImage: "square.and.arrow.up",
+                                diameter: 44,
+                                iconSize: 16,
+                                iconTint: .white,
+                                accessibilityLabel: lang.t("Share image", "分享图片"),
+                                accessibilityIdentifier: "image-preview-share"
+                            ) {
+                                presentShare()
+                            }
+
+                            Menu {
+                                #if canImport(UIKit)
+                                if let img = activeImage {
+                                    Button {
+                                        UIPasteboard.general.image = img
+                                        AntigravityHaptics.selection()
+                                        showToast(lang.t("Image copied", "已复制图片"))
+                                    } label: {
+                                        Label(lang.t("Copy Image", "复制图片"), systemImage: "doc.on.doc")
+                                    }
+                                }
+                                #endif
+                                if let path = activeItem?.hostResourceURI ?? activeItem?.remoteURL?.absoluteString,
+                                   !path.isEmpty {
+                                    Button {
+                                        MarkdownClipboardHelper.copyText(path)
+                                        AntigravityHaptics.selection()
+                                        showToast(lang.t("Path copied", "已复制路径"))
+                                    } label: {
+                                        Label(lang.t("Copy Path", "复制路径"), systemImage: "link")
+                                    }
+                                } else if let title = activeItem?.title, !title.isEmpty {
+                                    Button {
+                                        MarkdownClipboardHelper.copyText(title)
+                                        AntigravityHaptics.selection()
+                                        showToast(lang.t("Filename copied", "已复制文件名"))
+                                    } label: {
+                                        Label(lang.t("Copy Filename", "复制文件名"), systemImage: "text.cursor")
+                                    }
+                                }
+                                Button {
+                                    presentShare()
+                                } label: {
+                                    Label(lang.t("Share…", "分享…"), systemImage: "square.and.arrow.up")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 44, height: 44)
+                                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
+                                    .contentShape(Circle())
+                            }
+                            .accessibilityLabel(lang.t("More options", "更多操作"))
+                            .accessibilityIdentifier("image-preview-more")
+                        }
+                    }
+                }
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.top, PocketIonSpacing.s12)
+
+                if let toast = transientToast {
+                    Text(toast)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, PocketIonSpacing.s14)
+                        .padding(.vertical, PocketIonSpacing.s8)
+                        .antigravityLiquidGlass(in: Capsule(), isInteractive: false)
+                        .padding(.top, PocketIonSpacing.s10)
+                        .transition(.opacity)
+                }
+
+                Spacer(minLength: 0)
+
+                // Board 048 Bottom Centered Metadata + 7×7 Page Dots
+                VStack(spacing: PocketIonSpacing.s6) {
                     Text(activeItem?.title.isEmpty == false ? (activeItem?.title ?? "") : lang.t("Image Preview", "图片预览"))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .accessibilityIdentifier("image-preview-title")
+
+                    Text(metadataSubtitle)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.58))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.center)
+
                     if items.count > 1 {
-                        Text("\(currentIndex + 1) / \(items.count)")
-                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.72))
-                            .accessibilityIdentifier("image-preview-counter")
+                        HStack(spacing: PocketIonSpacing.s6) {
+                            ForEach(0..<items.count, id: \.self) { idx in
+                                Circle()
+                                    .fill(idx == currentIndex ? Color.white : Color.white.opacity(0.38))
+                                    .frame(width: 7, height: 7)
+                            }
+                        }
+                        .padding(.top, PocketIonSpacing.s2)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(currentIndex + 1) / \(items.count)")
+                        .accessibilityIdentifier("image-preview-counter")
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .environment(\.colorScheme, .dark)
-
-                Spacer(minLength: 8)
-
-                Button {
-                    AntigravityHaptics.selection()
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 36, height: 36)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
-                        )
-                        .environment(\.colorScheme, .dark)
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.85))
-                .accessibilityLabel(lang.t("Close preview", "关闭预览"))
-                .accessibilityIdentifier("image-preview-close")
+                .padding(.horizontal, PocketIonSpacing.s20)
+                .padding(.bottom, 36)
+                .allowsHitTesting(false)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
+            .opacity(chromeOpacity)
         }
+        #if canImport(UIKit)
+        .sheet(isPresented: Binding(
+            get: { shareActivityItems != nil },
+            set: { if !$0 { shareActivityItems = nil } }
+        )) {
+            if let shareActivityItems {
+                ImagePreviewActivityShareSheet(activityItems: shareActivityItems)
+                    .ignoresSafeArea()
+            }
+        }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("image-preview-lightbox")
         .preferredColorScheme(.dark)
     }
 }
+
+#if canImport(UIKit)
+private struct ImagePreviewActivityShareSheet: UIViewControllerRepresentable {
+    let activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+#endif
 
 private enum ImagePreviewLoadPhase: Equatable {
     case loading
@@ -649,6 +835,11 @@ private struct ZoomableImagePageView: View {
     let isNearbyPage: Bool
     let store: AntigravitySessionStore?
     @Binding var dismissDragY: CGFloat
+    #if canImport(UIKit)
+    let onImageResolved: (UIImage) -> Void
+    #else
+    let onImageResolved: (Any) -> Void
+    #endif
     let onDismissRequest: () -> Void
 
     @Environment(\.appLanguage) private var lang
@@ -674,12 +865,14 @@ private struct ZoomableImagePageView: View {
         fetchableURI != nil
     }
 
+    #if canImport(UIKit)
     init(
         item: ImagePreviewItem,
         isActivePage: Bool,
         isNearbyPage: Bool,
         store: AntigravitySessionStore?,
         dismissDragY: Binding<CGFloat>,
+        onImageResolved: @escaping (UIImage) -> Void,
         onDismissRequest: @escaping () -> Void
     ) {
         self.item = item
@@ -687,12 +880,12 @@ private struct ZoomableImagePageView: View {
         self.isNearbyPage = isNearbyPage
         self.store = store
         self._dismissDragY = dismissDragY
+        self.onImageResolved = onImageResolved
         self.onDismissRequest = onDismissRequest
 
         let trimmedHostURI = item.hostResourceURI?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let canFetch = item.remoteURL != nil || !trimmedHostURI.isEmpty
 
-        #if canImport(UIKit)
         let seededFull = Self.resolveCachedFullImage(item: item, store: store)
         let seededThumb = seededFull == nil
             ? Self.resolveCachedThumbnailImage(item: item)
@@ -708,10 +901,30 @@ private struct ZoomableImagePageView: View {
         } else {
             self._loadPhase = State(initialValue: .failed)
         }
-        #else
-        self._loadPhase = State(initialValue: canFetch ? .loading : .failed)
-        #endif
     }
+    #else
+    init(
+        item: ImagePreviewItem,
+        isActivePage: Bool,
+        isNearbyPage: Bool,
+        store: AntigravitySessionStore?,
+        dismissDragY: Binding<CGFloat>,
+        onImageResolved: @escaping (Any) -> Void,
+        onDismissRequest: @escaping () -> Void
+    ) {
+        self.item = item
+        self.isActivePage = isActivePage
+        self.isNearbyPage = isNearbyPage
+        self.store = store
+        self._dismissDragY = dismissDragY
+        self.onImageResolved = onImageResolved
+        self.onDismissRequest = onDismissRequest
+
+        let trimmedHostURI = item.hostResourceURI?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let canFetch = item.remoteURL != nil || !trimmedHostURI.isEmpty
+        self._loadPhase = State(initialValue: canFetch ? .loading : .failed)
+    }
+    #endif
 
     #if canImport(UIKit)
     @MainActor
@@ -788,9 +1001,14 @@ private struct ZoomableImagePageView: View {
 
     private func seedFromCacheIfAvailable() {
         #if canImport(UIKit)
-        if fullImage == nil, let cachedFull = Self.resolveCachedFullImage(item: item, store: store) {
+        if let existing = fullImage {
+            onImageResolved(existing)
+            return
+        }
+        if let cachedFull = Self.resolveCachedFullImage(item: item, store: store) {
             fullImage = cachedFull
             loadPhase = .loaded
+            onImageResolved(cachedFull)
             return
         }
         if fullImage == nil, thumbnailImage == nil,
@@ -871,6 +1089,7 @@ private struct ZoomableImagePageView: View {
 
             if let loadedImage {
                 fullImage = loadedImage
+                onImageResolved(loadedImage)
                 AntigravityImageCache.cacheThumbnail(
                     loadedImage,
                     itemId: currentItem.id,

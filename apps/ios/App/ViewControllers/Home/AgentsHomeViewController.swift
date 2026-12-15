@@ -79,15 +79,63 @@ public struct AgentsHomeViewController: View {
     }
 
     private var waitingApprovalConversations: [CascadeSummary] {
-        store.summaries.filter {
-            !$0.isArchived
-                && !store.isUnsentLocalNewConversation($0.cascadeId)
-                && ($0.status == .waiting
-                    || $0.status == .blocked
-                    || !($0.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                    || !$0.pendingWaitingSteps.isEmpty)
-                && (!usesLiveStoreData || store.summaryMatchesHostScope($0))
+        store.summaries
+            .filter {
+                !$0.isArchived
+                    && !store.isUnsentLocalNewConversation($0.cascadeId)
+                    && ($0.status == .waiting
+                        || $0.status == .blocked
+                        || !($0.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                        || !$0.pendingWaitingSteps.isEmpty)
+                    && (!usesLiveStoreData || store.summaryMatchesHostScope($0))
+            }
+            .sorted { $0.updatedAt < $1.updatedAt }
+    }
+
+    private var runningHomeConversations: [CascadeSummary] {
+        let waitingIds = Set(waitingApprovalConversations.map(\.cascadeId))
+        return store.summaries
+            .filter {
+                !$0.isArchived
+                    && !waitingIds.contains($0.cascadeId)
+                    && !store.isUnsentLocalNewConversation($0.cascadeId)
+                    && ($0.status == .inProgress || $0.status == .pending)
+                    && (!usesLiveStoreData || store.summaryMatchesHostScope($0))
+            }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private var homeGreetingEyebrow: String {
+        if let name = store.homeGreetingDisplayName, !name.isEmpty {
+            return lang.t("Welcome back, \(name)", "欢迎回来，\(name)")
         }
+        return lang.t("Welcome back", "欢迎回来")
+    }
+
+    private func approvalBadgeSymbol(for summary: CascadeSummary) -> String {
+        if store.isWaitingConversationQuestionOnly(summary) {
+            return "bubble.left.fill"
+        }
+        let hint = (
+            (summary.pendingInteractionTitle ?? "") + " " + (store.waitingApprovalPreview(for: summary) ?? "")
+        ).lowercased()
+        if hint.contains("browser") || hint.contains("url") || hint.contains("http") || hint.contains("page") {
+            return "globe"
+        }
+        if hint.contains("command") || hint.contains("run") || hint.contains("shell") || hint.contains("test") || hint.contains("git") {
+            return "terminal.fill"
+        }
+        return "checkmark.shield.fill"
+    }
+
+    private func approvalSubtitleText(for summary: CascadeSummary) -> String {
+        let isQuestionOnly = store.isWaitingConversationQuestionOnly(summary)
+        let action = store.waitingApprovalPreview(for: summary)
+            ?? (isQuestionOnly
+                ? lang.t("Answer a question", "回答问题")
+                : lang.t("Approve a command", "批准命令"))
+        let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
+        return rel.isEmpty ? action : "\(action) · \(rel)"
     }
 
     private var selectableProjects: [ProjectWorkspace] {
@@ -242,13 +290,32 @@ public struct AgentsHomeViewController: View {
         let isAutocompleteOpen = !slashMatches.isEmpty || mentionContext != nil
         let popupAnimationKey = "\(slashMatches.map(\.id).joined(separator: ","))|\(mentionContext?.query ?? "")"
         let popupMaxHeight = min(340, max(120, homeCanvasHeight - 24))
+        let pendingApprovals = waitingApprovalConversations
+        let runningConversations = runningHomeConversations
+        let isCompactManyPending = pendingApprovals.count >= 2
+        let hasActiveHomeCards = !pendingApprovals.isEmpty || !runningConversations.isEmpty
 
         VStack(spacing: 0) {
             topNavigationBar
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.top, PocketIonSpacing.s8)
+                .padding(.bottom, PocketIonSpacing.s6)
+                .background(alignment: .top) {
+                    LinearGradient(
+                        colors: [
+                            AntigravityTheme.canvasObsidian,
+                            AntigravityTheme.canvasObsidian.opacity(0.86),
+                            AntigravityTheme.canvasObsidian.opacity(0.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 128)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                }
 
-            // Main Home Canvas: Status/Error Banners + Centered Hero Greeting (`Main.png`).
+            // Main Home Canvas: Hero + Active `Needs you` & `Running` solid grouped cards (Boards 018, 019, 026).
             // Avoid wrapping the docked composer in a `GeometryReader` + fixed-frame `ZStack`
             // so SwiftUI's native keyboard safe-area avoidance keeps the composer above the keyboard.
             ZStack {
@@ -259,84 +326,32 @@ public struct AgentsHomeViewController: View {
                     }
                     .accessibilityHidden(true)
 
-                VStack(spacing: 0) {
-                    if store.isInteractiveDemoMode {
-                        Button {
-                            Task {
-                                await store.exitInteractiveDemoMode()
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(AntigravityTheme.accentPeriwinkle)
-                                    .frame(width: 8, height: 8)
-                                Text(lang.t("Offline Demo · Sample data", "离线演示模式 · 本地示例数据"))
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(AntigravityTheme.textPrimary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 8)
-                                Text(lang.t("Pair Host", "配对主机"))
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                                    .accessibilityIdentifier("btn-exit-demo-mode")
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(AntigravityTheme.surfaceCard)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(AntigravityTheme.accentPeriwinkle.opacity(0.35), lineWidth: 1)
-                            )
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: PocketIonSpacing.s16) {
+                        homeStatusBanners
+
+                        if isCompactManyPending {
+                            compactManyPendingHero(waitingCount: pendingApprovals.count)
+                                .padding(.top, PocketIonSpacing.s6)
+                        } else {
+                            verticalBrandHero
+                                .padding(.top, hasActiveHomeCards ? PocketIonSpacing.s20 : max(48, (homeCanvasHeight - 200) * 0.42))
+                                .padding(.bottom, hasActiveHomeCards ? PocketIonSpacing.s8 : PocketIonSpacing.s24)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 10)
-                        .accessibilityIdentifier("home-demo-mode-banner")
+
+                        if !pendingApprovals.isEmpty {
+                            homeNeedsYouSection(pendingApprovals)
+                        }
+
+                        if !runningConversations.isEmpty {
+                            homeRunningSection(runningConversations)
+                        }
                     }
-
-                    if store.shouldShowHomeCloudReauthBanner {
-                        googleSessionExpiredBanner
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                    } else if usesLiveStoreData,
-                              let syncErr = store.connectionErrorText,
-                              syncErr.contains("Cloud state sync failed") {
-                        cloudSyncErrorBanner(syncErr)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    // Centered Hero Greeting (`Main.png`)
-                    VStack(spacing: 8) {
-                        Text(store.homeHeroGreetingText)
-                            .font(.system(size: 30, weight: .bold))
-                            .tracking(-0.5)
-                            .lineSpacing(3)
-                            .multilineTextAlignment(.center)
-                            .minimumScaleFactor(0.72)
-                            .foregroundStyle(AntigravityTheme.textPrimary)
-                            .accessibilityIdentifier("home-hero-greeting")
-
-                        Text(store.homeHeroSubtitleText)
-                            .font(.system(size: 15, weight: .regular))
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                            .accessibilityIdentifier("home-hero-subtitle")
-                    }
-                    .padding(.horizontal, 28)
-
-                    Spacer(minLength: 8)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.bottom, PocketIonSpacing.s16)
+                    .antigravityReadableContentWidth()
                 }
-                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .antigravitySoftVerticalScrollEdges()
                 .antigravityDismissKeyboardOnTap(isEnabled: !isAutocompleteOpen)
             }
             .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
@@ -401,17 +416,10 @@ public struct AgentsHomeViewController: View {
             .animation(.easeOut(duration: 0.16), value: popupAnimationKey)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 10) {
-                let pendingApprovals = waitingApprovalConversations
-                if !isAutocompleteOpen, !pendingApprovals.isEmpty {
-                    needsApprovalBanner(pendingApprovals)
-                }
-
-                homeComposerContainer
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 10)
-            .antigravityReadableContentWidth()
+            homeComposerContainer
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.bottom, PocketIonSpacing.s10)
+                .antigravityReadableContentWidth()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AntigravityTheme.canvasObsidian)
@@ -490,7 +498,7 @@ public struct AgentsHomeViewController: View {
                         activeHomeSheet = nil
                     }
                 )
-                .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .largeOnly)
 
             case .displayOptions:
                 DisplayOptionsSheetView(
@@ -498,7 +506,7 @@ public struct AgentsHomeViewController: View {
                     isPresentedAsNativeSheet: true,
                     onDismiss: { activeHomeSheet = nil }
                 )
-                .antigravityLiquidGlassSheet(detents: [.fraction(0.76), .large], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.72), .large]))
 
             case .newProject:
                 CreateProjectSheetView(
@@ -506,11 +514,11 @@ public struct AgentsHomeViewController: View {
                     isPresentedAsNativeSheet: true,
                     onDismiss: { activeHomeSheet = nil }
                 )
-                .antigravityLiquidGlassSheet(detents: [.large], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .largeOnly)
 
             case .contextMenu:
                 ConversationContextPreviewMenu(store: store, onDismiss: { activeHomeSheet = nil })
-                    .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                    .pocketIonModalSheetPresentation(preset: .mediumLarge)
 
             case .googleSignIn:
                 let targetURL = store.lastScannedRelayURL.isEmpty
@@ -553,134 +561,309 @@ public struct AgentsHomeViewController: View {
                         activeHomeSheet = nil
                     }
                 )
-                .antigravityLiquidGlassSheet(detents: [.medium, .large], dragIndicator: .visible)
+                .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
     }
 
-    // MARK: - Top Bar (Sidebar Trigger + Centered Host Pill + Search Trigger)
+    // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 40pt Host Pill + 44×44 Search)
 
     private var topNavigationBar: some View {
-        HStack(spacing: 8) {
-            Button {
-                if let onOpenSidebar {
-                    onOpenSidebar()
-                } else {
-                    withAnimation(.spring(duration: 0.34, bounce: 0.0)) {
-                        store.isSidebarPresented = true
-                    }
-                }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
-                    .overlay(alignment: .topTrailing) {
-                        if !store.lastFailedSendByCascadeId.isEmpty {
-                            Circle()
-                                .fill(AntigravityTheme.statusError)
-                                .frame(width: 7, height: 7)
-                                .offset(x: 3, y: -2)
-                                .accessibilityIdentifier("sidebar-trigger-failed-dot")
+        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
+            HStack(spacing: PocketIonSpacing.s8) {
+                AntigravityGlassIconButton(
+                    systemImage: "sidebar.left",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: 18,
+                    iconWeight: .medium,
+                    iconTint: AntigravityTheme.inkReading,
+                    accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
+                    accessibilityIdentifier: "btn-sidebar"
+                ) {
+                    if let onOpenSidebar {
+                        onOpenSidebar()
+                    } else {
+                        withAnimation(AntigravityMotion.drawerOpen()) {
+                            store.isSidebarPresented = true
                         }
                     }
-                    .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .layoutPriority(1)
-            .accessibilityLabel(lang.t("Open sidebar", "打开侧边栏"))
-            .accessibilityIdentifier("btn-sidebar")
+                }
+                .overlay(alignment: .topTrailing) {
+                    if !store.lastFailedSendByCascadeId.isEmpty {
+                        Circle()
+                            .fill(PocketIonAccentSlot.coral.swatchColor)
+                            .frame(width: 8, height: 8)
+                            .offset(x: -3, y: 3)
+                            .accessibilityIdentifier("sidebar-trigger-failed-dot")
+                    }
+                }
+                .fixedSize()
+                .layoutPriority(1)
 
-            // Centered Host Switcher Capsule isolated in its own view so unrelated Home
-            // updates (summaries, draft edits, composer height) never rebuild or diff `UIMenu`.
-            HomeHostSwitcherMenuView(
-                store: store,
-                onOpenGoogleSignIn: {
-                    activeHomeSheet = .googleSignIn
-                },
-                onOpenSettings: onOpenSettings
-            )
+                // Centered Host Switcher Capsule isolated in its own view so unrelated Home
+                // updates (summaries, draft edits, composer height) never rebuild or diff `UIMenu`.
+                HomeHostSwitcherMenuView(
+                    store: store,
+                    onOpenGoogleSignIn: {
+                        activeHomeSheet = .googleSignIn
+                    },
+                    onOpenSettings: onOpenSettings
+                )
 
-            Button {
-                activeHomeSheet = .globalSearch
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
-                    .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt, alignment: .trailing)
-                    .contentShape(Rectangle())
+                AntigravityGlassIconButton(
+                    systemImage: "magnifyingglass",
+                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                    iconSize: 17,
+                    iconWeight: .medium,
+                    iconTint: AntigravityTheme.inkReading,
+                    accessibilityLabel: lang.t("Search conversations", "搜索对话"),
+                    accessibilityIdentifier: "btn-global-search"
+                ) {
+                    activeHomeSheet = .globalSearch
+                }
+                .fixedSize()
+                .layoutPriority(1)
             }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .layoutPriority(1)
-            .accessibilityLabel(lang.t("Search conversations", "搜索对话"))
-            .accessibilityIdentifier("btn-global-search")
         }
     }
 
-    // MARK: - Waiting Approval Banner (Zero-Shadow Liquid Glass Pill)
+    // MARK: - Home Hero & Active Status Cards (Boards 018, 019, 026)
 
-    private func needsApprovalBanner(_ summaries: [CascadeSummary]) -> some View {
-        let first = summaries[0]
-        let count = summaries.count
-        let isMultiple = count > 1
-        return Button {
-            AntigravityHaptics.selection()
-            if isMultiple {
-                dismissHomeKeyboard()
-                activeHomeSheet = .pendingApprovals
-            } else {
-                triggerOpenConversation(first.cascadeId)
-            }
-        } label: {
-            HStack(spacing: 9) {
-                Circle()
-                    .fill(AntigravityTheme.statusWaiting)
-                    .frame(width: 8, height: 8)
-
-                HStack(spacing: 0) {
-                    Text(lang.t("Needs approval", "需要审批"))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.statusWaiting)
-                    Text(" · \(store.displayTitle(for: first))")
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+    @ViewBuilder
+    private var homeStatusBanners: some View {
+        if store.isInteractiveDemoMode {
+            Button {
+                Task {
+                    await store.exitInteractiveDemoMode()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } label: {
+                PocketIonGroupedCard {
+                    PocketIonListRow(
+                        leading: .statusDot(slot: .ionBlue, diameter: 8),
+                        title: lang.t("Offline Demo · Sample data", "离线演示模式 · 本地示例数据"),
+                        trailingValue: lang.t("Pair Host", "配对主机"),
+                        showsChevron: true
+                    )
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home-demo-mode-banner")
+        }
 
-                if isMultiple {
-                    Text("\(count)")
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
-                        .foregroundStyle(AntigravityTheme.statusWaiting)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 2.5)
+        if store.shouldShowHomeCloudReauthBanner {
+            googleSessionExpiredBanner
+        } else if usesLiveStoreData,
+                  let syncErr = store.connectionErrorText,
+                  syncErr.contains("Cloud state sync failed") {
+            cloudSyncErrorBanner(syncErr)
+        }
+    }
+
+    private var verticalBrandHero: some View {
+        VStack(spacing: PocketIonSpacing.s14) {
+            AntigravityBrandVectorBadge(size: 52, cornerRadius: 12)
+
+            VStack(spacing: PocketIonSpacing.s6) {
+                Text(homeGreetingEyebrow)
+                    .pocketIonFont(.subhead, maxPointSize: 18)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("home-hero-subtitle")
+
+                Text(lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人开发代理。"))
+                    .font(.system(size: 27, weight: .bold))
+                    .tracking(-0.4)
+                    .lineSpacing(3)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.76)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .accessibilityIdentifier("home-hero-greeting")
+            }
+            .padding(.horizontal, PocketIonSpacing.s12)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func compactManyPendingHero(waitingCount: Int) -> some View {
+        HStack(spacing: PocketIonSpacing.s12) {
+            AntigravityBrandVectorBadge(size: 40, cornerRadius: 9)
+
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                Text(homeGreetingEyebrow)
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("home-hero-subtitle")
+
+                Text(lang.t("\(waitingCount) things need you", "\(waitingCount) 件事需要你处理"))
+                    .pocketIonFont(.title3, maxPointSize: 24)
+                    .fontWeight(.bold)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("home-hero-greeting")
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func homeNeedsYouSection(_ summaries: [CascadeSummary]) -> some View {
+        let visibleItems = Array(summaries.prefix(3))
+        let overflowCount = max(0, summaries.count - visibleItems.count)
+
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            PocketIonSectionEyebrow(lang.t("Needs you", "待你处理")) {
+                if summaries.count > 1 {
+                    Text("\(summaries.count)")
+                        .pocketIonFont(.caption2Bold, maxPointSize: 14)
+                        .monospacedDigit()
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .padding(.horizontal, PocketIonSpacing.s8)
+                        .padding(.vertical, PocketIonSpacing.s2)
                         .background(
                             Capsule()
-                                .fill(AntigravityTheme.statusWaiting.opacity(0.14))
+                                .fill(PocketIonAccentSlot.amber.softCarrierFill)
                         )
                         .accessibilityIdentifier("banner-needs-approval-count")
                 }
-
-                Image(systemName: isMultiple ? "chevron.up" : "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
             }
-            .padding(.horizontal, 15)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
-            .contentShape(Capsule())
+
+            PocketIonGroupedCard {
+                ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, summary in
+                    Button {
+                        AntigravityHaptics.selection()
+                        triggerOpenConversation(summary.cascadeId)
+                    } label: {
+                        homeNeedsYouRow(summary)
+                    }
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+                    .accessibilityIdentifier(index == 0 ? "banner-needs-approval" : "home-needs-you-\(summary.cascadeId)")
+
+                    if index < visibleItems.count - 1 || overflowCount > 0 {
+                        PocketIonInsetDivider()
+                    }
+                }
+
+                if overflowCount > 0 {
+                    Button {
+                        AntigravityHaptics.selection()
+                        dismissHomeKeyboard()
+                        activeHomeSheet = .pendingApprovals
+                    } label: {
+                        PocketIonListRow(
+                            leading: .statusDot(slot: .amber, diameter: 8),
+                            title: lang.t("\(overflowCount) more waiting", "还有 \(overflowCount) 项待处理"),
+                            titleColor: AntigravityTheme.inkSecondary,
+                            trailingValue: lang.t("See all", "查看全部"),
+                            showsChevron: true
+                        )
+                    }
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+                    .accessibilityIdentifier("btn-see-all-approvals")
+                }
+            }
+
+            if summaries.count >= 2 {
+                Text(
+                    lang.t(
+                        "Each one opens its conversation so you see what you’re approving. There’s no “Approve all”.",
+                        "每条都会打开对应对话，让你先看清内容再批准。没有“全部批准”。"
+                    )
+                )
+                .pocketIonFont(.footnote, maxPointSize: 15)
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .padding(.horizontal, PocketIonSpacing.s4)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("home-needs-you-safety-footnote")
+            }
         }
-        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.975))
-        .accessibilityIdentifier("banner-needs-approval")
     }
 
-    // MARK: - Docked Project/Branch Selector + Composer (`Main.png`)
+    private func homeNeedsYouRow(_ summary: CascadeSummary) -> some View {
+        HStack(spacing: 0) {
+            AntigravityIconBadge(
+                systemName: approvalBadgeSymbol(for: summary),
+                slot: .amber
+            )
+            .frame(
+                width: PocketIonSpacing.rowLeadSlotWidth,
+                height: PocketIonSpacing.rowLeadSlotHeight,
+                alignment: .center
+            )
+            .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
+
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                Text(store.displayTitle(for: summary))
+                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(approvalSubtitleText(for: summary))
+                    .pocketIonFont(.footnote, maxPointSize: 16)
+                    .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkMuted)
+                .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
+                .accessibilityHidden(true)
+        }
+        .padding(.leading, PocketIonSpacing.rowLeadingInset)
+        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
+        .padding(.vertical, PocketIonSpacing.s10)
+        .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
+        .contentShape(Rectangle())
+    }
+
+    private func homeRunningSection(_ summaries: [CascadeSummary]) -> some View {
+        let visibleRunning = Array(summaries.prefix(3))
+        let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
+
+        return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            PocketIonSectionEyebrow(lang.t("Running", "运行中"))
+
+            PocketIonGroupedCard {
+                ForEach(Array(visibleRunning.enumerated()), id: \.element.id) { index, summary in
+                    let isCloud = store.isSummaryCloudRuntime(summary)
+                    let envLabel = isCloud
+                        ? lang.t("Cloud", "云端")
+                        : (summary.originHostName?.isEmpty == false ? summary.originHostName! : lang.t("Local", "本地"))
+                    let subtitle = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? envLabel
+                        : "\(envLabel) · \(summary.statusSubtitle)"
+
+                    Button {
+                        AntigravityHaptics.selection()
+                        triggerOpenConversation(summary.cascadeId)
+                    } label: {
+                        PocketIonListRow(
+                            leading: .spinner(isAnimated: isAnimated),
+                            title: store.displayTitle(for: summary),
+                            subtitle: subtitle,
+                            showsChevron: true
+                        )
+                    }
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+                    .accessibilityIdentifier("home-running-\(summary.cascadeId)")
+
+                    if index < visibleRunning.count - 1 {
+                        PocketIonInsetDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Docked Project/Branch Selector + Composer (Board 018/019)
 
     private var homeComposerContainer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HomeComposerProjectSelectorBarView(
                 store: store,
                 onOpenNewProject: {
@@ -691,11 +874,11 @@ public struct AgentsHomeViewController: View {
                     }
                 }
             )
-            .padding(.horizontal, 2)
+            .padding(.horizontal, PocketIonSpacing.s2)
 
             ChatComposerView(
                 store: store,
-                placeholderOverride: lang.t("Ask anything…", "输入任何问题…"),
+                placeholderOverride: lang.t("Ask anything, @ files, / actions", "输入问题，@ 文件，/ 命令"),
                 isHomeComposer: true,
                 isRemoteSessionOverride: isSelectedProjectCloud,
                 externalDraftText: $homeDraftText,
@@ -1112,37 +1295,33 @@ private struct HomeComposerProjectSelectorBarView: View {
                     Label(lang.t("New Project...", "新建项目..."), systemImage: "folder.badge.plus")
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: PocketIonSpacing.s6) {
                     Image(
                         systemName: selectedProject == nil
                             ? "folder.badge.minus"
                             : (isCloud ? "cloud.fill" : "folder")
                     )
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                     .foregroundStyle(
                         (selectedProject != nil && isCloud)
-                            ? AntigravityTheme.accentPeriwinkle
-                            : AntigravityTheme.textSecondary
+                            ? PocketIonAccentSlot.ionBlue.textColor
+                            : AntigravityTheme.inkSecondary
                     )
                     .fixedSize()
                     Text(resolvedSelectedProjectTitle)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkLabel)
+                        .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(-1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                         .fixedSize()
                 }
-                .padding(.horizontal, 11)
-                .frame(minHeight: 32)
-                .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
-                )
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .frame(height: PocketIonMetrics.FilterPill.height)
+                .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
                 .contentShape(Capsule())
             }
             .accessibilityValue(isCloud ? "cloud" : "local")
@@ -1164,25 +1343,21 @@ private struct HomeComposerProjectSelectorBarView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: PocketIonSpacing.s6) {
                         Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
-                        Text(localizedBranchOptionLabel(currentBranchOption))
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
+                        Text(localizedBranchOptionLabel(currentBranchOption))
+                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.textSecondary)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
                     }
-                    .padding(.horizontal, 11)
-                    .frame(minHeight: 32)
-                    .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 0.75)
-                    )
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .frame(height: PocketIonMetrics.FilterPill.height)
+                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
                     .contentShape(Capsule())
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -1282,23 +1457,23 @@ private struct HomeHostSwitcherMenuView: View {
             && (store.isConnectingToBackend || store.connectionLifecyclePhase == .connecting)
     }
 
-    private var hostSwitcherDotColor: Color {
+    private var hostSwitcherAccentSlot: PocketIonAccentSlot {
         switch selectedHost {
         case .antigravityCloud:
-            return isSelectedHostOnline ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.statusError
+            return isSelectedHostOnline ? .ionBlue : .coral
         case .allHosts:
             if store.hasPairedBackend {
                 if store.isCloudOnlyConnected {
-                    return AntigravityTheme.accentPeriwinkle
+                    return .ionBlue
                 }
-                return isSelectedHostOnline ? AntigravityTheme.statusDone : AntigravityTheme.statusError
+                return isSelectedHostOnline ? .emerald : .coral
             }
-            return AntigravityTheme.statusDone
+            return .emerald
         case .localHost:
             if store.hasPairedBackend {
-                return isSelectedHostOnline ? AntigravityTheme.statusDone : AntigravityTheme.statusError
+                return isSelectedHostOnline ? .emerald : .coral
             }
-            return AntigravityTheme.statusDone
+            return .emerald
         }
     }
 
@@ -1580,40 +1755,43 @@ private struct HomeHostSwitcherMenuView: View {
                 }
             }
         } label: {
-            HStack(spacing: 8) {
+            Group {
                 if isConnectingToHost || store.isSwitchingHost {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(AntigravityTheme.accentPeriwinkle)
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        PocketIonRingSpinner(
+                            isLoading: true,
+                            size: PocketIonMetrics.Progress.inlineRingSize - 2
+                        )
                         .fixedSize()
                         .accessibilityHidden(true)
+
+                        Text(hostSwitcherLabelText)
+                            .pocketIonFont(.chrome, maxPointSize: 17)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(-1)
+
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .fixedSize()
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s14)
+                    .frame(height: 40)
+                    .antigravityLiquidGlass(in: Capsule(), isInteractive: true)
+                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                 } else {
-                    Circle()
-                        .fill(hostSwitcherDotColor)
-                        .frame(width: 8, height: 8)
-                        .fixedSize()
-                        .accessibilityHidden(true)
+                    PocketIonGlassHostPillLabel(
+                        hostName: hostSwitcherLabelText,
+                        statusSlot: hostSwitcherAccentSlot,
+                        showsChevron: true,
+                        height: 40
+                    )
+                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt)
                 }
-                Text(hostSwitcherLabelText)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                    .fixedSize()
-                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 38)
-            .background(Capsule().fill(AntigravityTheme.surfaceCard))
-            .overlay(
-                Capsule()
-                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
-            )
-            .frame(minHeight: AntigravityTheme.minTouchTargetPt)
         }
         .accessibilityIdentifier("host-switcher-pill")
         .accessibilityValue(hostSwitcherAccessibilityValue)
@@ -1693,7 +1871,7 @@ public struct AgentsSidebarDrawerView: View {
         let clampedProgress = min(max(presentationProgress, 0.0), 1.0)
 
         GeometryReader { geo in
-            let drawerWidth = min(334, geo.size.width * 0.83)
+            let drawerWidth = min(PocketIonSpacing.drawerWidthPt, geo.size.width * 0.83)
             let hiddenOffsetX: CGFloat = (layoutDirection == .rightToLeft ? drawerWidth : -drawerWidth) * (1.0 - clampedProgress)
 
             ZStack(alignment: .leading) {
@@ -1777,7 +1955,7 @@ public struct AgentsSidebarDrawerView: View {
         if let onClose {
             onClose()
         } else {
-            withAnimation(.spring(duration: 0.28, bounce: 0.0)) {
+            withAnimation(AntigravityMotion.drawerClose()) {
                 store.isSidebarPresented = false
             }
         }
@@ -2839,9 +3017,6 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     public var body: some View {
-        let topIconFill = colorScheme == .dark
-            ? Color.white.opacity(0.07)
-            : Color.black.opacity(0.045)
         let trailingHairlineWidth = 1.0 / max(displayScale, 1.0)
         // While the keep-alive drawer is hidden offscreen, pause live snapshot observation so
         // background sync ticks never recompute drawer list sections until the drawer becomes visible.
@@ -2855,18 +3030,22 @@ public struct AgentsSidebarDrawerPanelView: View {
             : 0
 
         VStack(alignment: .leading, spacing: 0) {
-            // Drawer Top Bar
-            HStack {
+            // Drawer Top Bar (Board 020: 30×30 brand squircle + "PocketIon" + 40×40 circular glass Search)
+            HStack(spacing: PocketIonSpacing.s10) {
                 Button {
                     dismissDrawer()
                 } label: {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(topIconFill))
-                        .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt)
-                        .contentShape(Rectangle())
+                    HStack(spacing: PocketIonSpacing.s10) {
+                        AntigravityBrandVectorBadge(size: 30, cornerRadius: 8)
+
+                        Text("PocketIon")
+                            .font(.system(size: 18, weight: .bold))
+                            .tracking(-0.2)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                    }
+                    .frame(minHeight: PocketIonMetrics.minTouchTargetPt, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(lang.t("Close sidebar", "关闭侧边栏"))
@@ -2874,54 +3053,50 @@ public struct AgentsSidebarDrawerPanelView: View {
 
                 Spacer()
 
-                Button {
-                    withAnimation(AntigravityMotion.disclosure()) {
+                PocketIonSheetNestedIconButton(
+                    systemImage: "magnifyingglass",
+                    diameter: 40,
+                    iconSize: 16,
+                    iconWeight: .medium,
+                    iconTint: AntigravityTheme.inkReading,
+                    accessibilityLabel: lang.t("Search sidebar", "搜索侧边栏"),
+                    accessibilityIdentifier: "btn-drawer-search"
+                ) {
+                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                         isSearchExpanded.toggle()
                         if !isSearchExpanded { searchQuery = "" }
                     }
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(topIconFill))
-                        .frame(width: AntigravityTheme.minTouchTargetPt, height: AntigravityTheme.minTouchTargetPt)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(lang.t("Search sidebar", "搜索侧边栏"))
-                .accessibilityIdentifier("btn-drawer-search")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s8)
+            .padding(.bottom, PocketIonSpacing.s4)
 
             if isSearchExpanded {
-                HStack(spacing: 8) {
+                HStack(spacing: PocketIonSpacing.s8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14))
-                        .foregroundStyle(AntigravityTheme.textMuted)
-                    TextField(lang.t("Search conversations", "搜索对话"), text: $searchQuery)
-                        .font(.system(size: 15))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
+                        .font(.system(size: PocketIonMetrics.IconSize.inline + 1, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkMuted)
+                    TextField(lang.t("Search chats & projects", "搜索对话与项目"), text: $searchQuery)
+                        .pocketIonFont(.subhead, maxPointSize: 18)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .tint(AntigravityTheme.inkReading)
                         .accessibilityIdentifier("drawer-search-input")
                     if !searchQuery.isEmpty {
                         Button {
                             searchQuery = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(AntigravityTheme.textSecondary)
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, PocketIonSpacing.s14)
                 .frame(height: 38)
-                .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(AntigravityTheme.surfaceElevated)
-                )
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
+                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+                .padding(.horizontal, PocketIonSpacing.s14)
+                .padding(.bottom, PocketIonSpacing.s8)
             }
 
             let persistentEntry = (!pauseSnapshotUpdates && shouldDeferLiveSnapshot)
@@ -3050,94 +3225,76 @@ public struct AgentsSidebarDrawerPanelView: View {
                 effectiveStatusFilter: effectiveStatusFilter
             )
 
-            // Fixed Primary Action & Navigation Section (pinned above the scrollable conversation list
-            // so pull-to-refresh only pulls conversations beneath the divider — matching Android parity).
-            Button {
-                if let onNewConversation {
-                    onNewConversation()
-                } else {
-                    store.discardPendingDraftConversation()
-                    store.discardUnsentEmptyLocalDrafts()
-                    store.isSidebarPresented = false
-                    store.selectedTab = .agents
-                    store.activeRoute = .tabRoot
+            // Fixed Primary Action & Navigation Section (Board 020: uniform 50pt rows, 34×28 tinted capsule badges).
+            VStack(spacing: PocketIonSpacing.s2) {
+                drawerPrimaryNavRow(
+                    icon: "plus",
+                    slot: .neutral,
+                    title: lang.t("New conversation", "新建对话"),
+                    isEmphasized: true,
+                    testId: "btn-new-conversation",
+                    trailing: { EmptyView() }
+                ) {
+                    if let onNewConversation {
+                        onNewConversation()
+                    } else {
+                        store.discardPendingDraftConversation()
+                        store.discardUnsentEmptyLocalDrafts()
+                        store.isSidebarPresented = false
+                        store.selectedTab = .agents
+                        store.activeRoute = .tabRoot
+                    }
                 }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 15.5, weight: .medium))
-                    Text(lang.t("New Conversation", "新建对话"))
-                        .font(.system(size: 15.5, weight: .medium))
-                    Spacer()
-                }
-                .foregroundStyle(AntigravityTheme.textPrimary)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [AntigravityTheme.composerSurfaceTop, AntigravityTheme.composerSurfaceBottom],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [AntigravityTheme.specularRimTop, AntigravityTheme.specularRimBottom],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.9
-                        )
-                )
-            }
-            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.98))
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 12)
-            .accessibilityIdentifier("btn-new-conversation")
 
-            // Primary Navigation Rows (`Automations`, `Customizations`)
-            drawerPrimaryNavRow(
-                icon: "clock",
-                title: lang.t("Automations", "自动化"),
-                testId: "drawer-nav-automations"
-            ) {
-                if let onOpenAutomations {
-                    onOpenAutomations()
-                } else {
-                    store.discardPendingDraftConversation()
-                    store.discardUnsentEmptyLocalDrafts()
-                    store.isSidebarPresented = false
-                    store.selectedTab = .automations
-                    store.activeRoute = .tabRoot
+                drawerPrimaryNavRow(
+                    icon: "clock.fill",
+                    slot: .violet,
+                    title: lang.t("Automations", "自动化"),
+                    isEmphasized: false,
+                    testId: "drawer-nav-automations",
+                    trailing: {
+                        DrawerNavCountBadgeView(store: store, kind: .automations)
+                    }
+                ) {
+                    if let onOpenAutomations {
+                        onOpenAutomations()
+                    } else {
+                        store.discardPendingDraftConversation()
+                        store.discardUnsentEmptyLocalDrafts()
+                        store.isSidebarPresented = false
+                        store.selectedTab = .automations
+                        store.activeRoute = .tabRoot
+                    }
+                }
+
+                drawerPrimaryNavRow(
+                    icon: "puzzlepiece.extension.fill",
+                    slot: .cyan,
+                    title: lang.t("Plugins", "插件"),
+                    isEmphasized: false,
+                    testId: "drawer-nav-customizations",
+                    trailing: {
+                        DrawerNavCountBadgeView(store: store, kind: .plugins)
+                    }
+                ) {
+                    if let onOpenCustomizations {
+                        onOpenCustomizations()
+                    } else {
+                        store.discardPendingDraftConversation()
+                        store.discardUnsentEmptyLocalDrafts()
+                        store.isSidebarPresented = false
+                        store.openGlobalCustomizations()
+                    }
                 }
             }
-            .padding(.bottom, 6)
+            .padding(.horizontal, PocketIonSpacing.s8)
+            .padding(.top, PocketIonSpacing.s2)
+            .padding(.bottom, PocketIonSpacing.s8)
 
-            drawerPrimaryNavRow(
-                icon: "puzzlepiece.extension",
-                title: lang.t("Plugins", "插件"),
-                testId: "drawer-nav-customizations"
-            ) {
-                if let onOpenCustomizations {
-                    onOpenCustomizations()
-                } else {
-                    store.discardPendingDraftConversation()
-                    store.discardUnsentEmptyLocalDrafts()
-                    store.isSidebarPresented = false
-                    store.openGlobalCustomizations()
-                }
-            }
-            .padding(.bottom, 8)
-
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
-                .padding(.horizontal, 14)
+            Rectangle()
+                .fill(AntigravityTheme.subtleDivider)
+                .frame(height: 1)
+                .padding(.horizontal, PocketIonSpacing.s16)
 
             // Reset scroll offset and sticky header state whenever filter/scope/grouping/status-filter
             // changes so shrinking the list (e.g., tapping Running/Needs you/Done or enabling Archived Only
@@ -3337,11 +3494,13 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             }
 
-            // Bottom Pinned Settings Footer (`ios-drawer.png`)
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
+            // Bottom Pinned Settings Footer (Board 020: 50pt row, 34×28 Neutral gear badge + leaf-isolated active host status)
+            Rectangle()
+                .fill(AntigravityTheme.subtleDivider)
+                .frame(height: 1)
 
             Button {
+                AntigravityHaptics.selection()
                 if let onOpenSettings {
                     onOpenSettings()
                 } else {
@@ -3351,20 +3510,24 @@ public struct AgentsSidebarDrawerPanelView: View {
                     store.activeRoute = .pairingSettings
                 }
             } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 17, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
+                HStack(spacing: PocketIonSpacing.s12) {
+                    AntigravityIconBadge(systemName: "gearshape.fill", slot: .neutral)
+
                     Text(lang.t("Settings", "设置"))
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textPrimary)
-                    Spacer()
+                        .pocketIonFont(.callout, maxPointSize: 19)
+                        .fontWeight(.medium)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+
+                    Spacer(minLength: PocketIonSpacing.s8)
+
+                    DrawerFooterHostStatusView(store: store)
                 }
-                .padding(.horizontal, 18)
-                .frame(maxWidth: .infinity, minHeight: 54)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .frame(maxWidth: .infinity, minHeight: 50)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.82))
             .accessibilityIdentifier("drawer-nav-settings")
         }
         .background(AntigravityTheme.surfaceSheet.ignoresSafeArea())
@@ -3757,8 +3920,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             Button(action: toggleAction) {
                 HStack(spacing: 6) {
                     Text(pinnedLabel)
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(AntigravityTheme.textSecondary)
+                        .pocketIonFont(.eyebrow, maxPointSize: 16)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if isPinnedCollapsed {
@@ -3816,8 +3979,8 @@ public struct AgentsSidebarDrawerPanelView: View {
     ) -> some View {
         HStack(spacing: 8) {
             Text(groupBy == .none ? lang.t("Conversations", "对话") : lang.t("Projects", "项目"))
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(AntigravityTheme.textSecondary)
+                .pocketIonFont(.eyebrow, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
                 .accessibilityIdentifier(isSticky ? "sticky-sidebar-section-projects" : "sidebar-section-projects")
 
             DrawerSyncingBadgeView(
@@ -4197,11 +4360,11 @@ public struct AgentsSidebarDrawerPanelView: View {
             if nestedUnderRuntime {
                 return "folder"
             }
-            return group.isCloud ? "cloud" : "laptopcomputer"
+            return group.isCloud ? "cloud" : "folder"
         }()
         let leadingIconTint: Color = group.isCloud
-            ? AntigravityTheme.accentPeriwinkle.opacity(0.88)
-            : AntigravityTheme.textSecondary
+            ? PocketIonAccentSlot.ionBlue.textColor
+            : AntigravityTheme.inkSecondary
         let showSublineHost = !nestedUnderRuntime && !group.isCloud && group.showHostDisambiguation
         let cleanHostSubline = showSublineHost
             ? DeviceGroupingHelper.cleanDeviceLabel(group.hostName, fallback: "")
@@ -4219,33 +4382,33 @@ public struct AgentsSidebarDrawerPanelView: View {
                     store.selectProject(group.id)
                 }
             } label: {
-                HStack(spacing: 9) {
+                HStack(spacing: PocketIonSpacing.s10) {
                     Image(systemName: leadingIconName)
-                        .font(.system(size: 13.5, weight: .regular))
+                        .font(.system(size: PocketIonMetrics.IconSize.row, weight: .regular))
                         .foregroundStyle(leadingIconTint)
-                        .frame(width: 20)
+                        .frame(width: 22)
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(group.displayName)
-                                .font(.system(size: 15.5, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.textSecondary)
+                                .pocketIonFont(.subheadSemibold, maxPointSize: 18)
+                                .foregroundStyle(AntigravityTheme.inkReading)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             if isPinnedGroup {
                                 Image(systemName: "pin.fill")
                                     .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle.opacity(0.88))
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
                                     .accessibilityIdentifier(isSticky ? "sticky-project-pinned-badge-\(group.id)" : "project-pinned-badge-\(group.id)")
                             }
                             if isCollapsed && !group.conversations.isEmpty {
                                 Text("\(group.conversations.count)")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(AntigravityTheme.textMuted)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
+                                    .pocketIonFont(.caption1, maxPointSize: 14)
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                                    .padding(.horizontal, PocketIonSpacing.s6)
+                                    .padding(.vertical, PocketIonSpacing.s2)
                                     .background(
                                         Capsule()
-                                            .fill(AntigravityTheme.surfaceElevated)
+                                            .fill(AntigravityTheme.surfaceWell)
                                     )
                                     .fixedSize()
                                     .accessibilityIdentifier(isSticky ? "sticky-project-collapsed-count-\(group.id)" : "project-collapsed-count-\(group.id)")
@@ -4253,8 +4416,8 @@ public struct AgentsSidebarDrawerPanelView: View {
                         }
                         if !cleanHostSubline.isEmpty {
                             Text(cleanHostSubline)
-                                .font(.system(size: 11.5, weight: .regular))
-                                .foregroundStyle(AntigravityTheme.textMuted)
+                                .pocketIonFont(.caption2, maxPointSize: 14)
+                                .foregroundStyle(AntigravityTheme.inkMuted)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .accessibilityIdentifier(isSticky ? "sticky-project-host-subline-\(group.id)" : "project-host-subline-\(group.id)")
@@ -4269,7 +4432,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                         )
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4369,28 +4532,36 @@ public struct AgentsSidebarDrawerPanelView: View {
         .padding(.vertical, 2)
     }
 
-    private func drawerPrimaryNavRow(
+    private func drawerPrimaryNavRow<Trailing: View>(
         icon: String,
+        slot: PocketIonAccentSlot,
         title: String,
+        isEmphasized: Bool,
         testId: String,
+        @ViewBuilder trailing: () -> Trailing,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textSecondary)
-                    .frame(width: 22)
+        Button {
+            AntigravityHaptics.selection()
+            action()
+        } label: {
+            HStack(spacing: PocketIonSpacing.s12) {
+                AntigravityIconBadge(systemName: icon, slot: slot)
+
                 Text(title)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
-                Spacer()
+                    .pocketIonFont(isEmphasized ? .calloutSemibold : .callout, maxPointSize: 19)
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+
+                Spacer(minLength: PocketIonSpacing.s8)
+
+                trailing()
             }
-            .padding(.horizontal, 18)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
+            .padding(.horizontal, PocketIonSpacing.s10)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.80))
         .accessibilityIdentifier(testId)
     }
 
@@ -4398,16 +4569,64 @@ public struct AgentsSidebarDrawerPanelView: View {
         drawerConversationItem(row, indentLevel: indented ? 1 : 0)
     }
 
+    private func drawerConversationPreviewCard(for row: DrawerConversationRow) -> some View {
+        let summary = store.summaries.first(where: { $0.cascadeId == row.id })
+        let dotColor: Color? = {
+            if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
+                return PocketIonAccentSlot.amber.swatchColor
+            }
+            if row.status == .inProgress || row.status == .pending {
+                return PocketIonAccentSlot.ionBlue.swatchColor
+            }
+            if row.hasFailedSend || row.status == .error {
+                return PocketIonAccentSlot.coral.swatchColor
+            }
+            return row.isUnread ? PocketIonAccentSlot.emerald.swatchColor : nil
+        }()
+        var metaParts: [String] = []
+        if let projectName = row.projectDisplayName, !projectName.isEmpty {
+            metaParts.append(projectName)
+        }
+        if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
+            metaParts.append(lang.t("Needs you", "待你处理"))
+        } else if row.status == .inProgress || row.status == .pending {
+            metaParts.append(lang.t("Running", "运行中"))
+        } else if let model = summary?.modelLabel, !model.isEmpty {
+            metaParts.append(model)
+        }
+        if !row.timestampLabel.isEmpty {
+            metaParts.append(row.timestampLabel)
+        }
+        let excerpt: String? = {
+            if let preview = summary?.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                return preview
+            }
+            if let pending = summary?.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !pending.isEmpty {
+                return pending
+            }
+            let subtitle = summary?.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return subtitle.isEmpty ? nil : subtitle
+        }()
+        return ConversationContextPreviewCardView(
+            title: row.title,
+            metadataLine: metaParts.joined(separator: " · "),
+            excerpt: excerpt,
+            statusDotColor: dotColor
+        )
+        .frame(width: 312)
+    }
+
     private func drawerConversationItem(_ row: DrawerConversationRow, indentLevel: Int) -> some View {
-        let outerLeading: CGFloat = indentLevel >= 2 ? 30 : 10
+        let outerLeading: CGFloat = indentLevel >= 2 ? 28 : PocketIonSpacing.s10
         let innerLeading: CGFloat = {
             switch indentLevel {
             case 2...: return 24
-            case 1: return 28
-            default: return 14
+            case 1: return 36
+            default: return PocketIonSpacing.s14
             }
         }()
         return Button {
+            AntigravityHaptics.selection()
             if let onOpenConversation {
                 onOpenConversation(row.id)
             } else {
@@ -4415,46 +4634,39 @@ public struct AgentsSidebarDrawerPanelView: View {
                 store.selectCascade(row.id)
             }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: PocketIonSpacing.s10) {
                 Text(row.title)
-                    .font(.system(size: 15.5, weight: .regular))
-                    .foregroundStyle(AntigravityTheme.textPrimary)
+                    .pocketIonFont((row.isSelected || row.isUnread) ? .subheadSemibold : .subhead, maxPointSize: 18)
+                    .foregroundStyle((row.isSelected || row.isUnread) ? AntigravityTheme.inkReading : AntigravityTheme.inkLabel)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: PocketIonSpacing.s6)
 
                 trailingIndicator(for: row)
             }
             .padding(.leading, innerLeading)
-            .padding(.trailing, 14)
-            .frame(maxWidth: .infinity, minHeight: 42)
+            .padding(.trailing, PocketIonSpacing.s14)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(row.isSelected ? AntigravityTheme.surfaceElevated : Color.clear)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(row.isSelected ? AntigravityTheme.surfaceBubble : Color.clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.leading, outerLeading)
-        .padding(.trailing, 10)
+        .padding(.trailing, PocketIonSpacing.s10)
         .contextMenu {
             let showProjectPinSplit = row.projectId != nil && store.displayOptions.groupBy == .project
-            Button {
-                renameDraftTitle = row.title
-                renameTargetRow = row
-            } label: {
-                Label(lang.t("Rename", "重命名"), systemImage: "pencil")
-            }
-
             Button {
                 store.togglePinCascade(row.id)
             } label: {
                 let pinTitle: String = {
                     if showProjectPinSplit {
                         return row.isPinned
-                            ? lang.t("Unpin This Conversation", "取消置顶此会话")
-                            : lang.t("Pin This Conversation", "置顶此会话")
+                            ? lang.t("Unpin this conversation", "取消置顶此会话")
+                            : lang.t("Pin this conversation", "置顶此会话")
                     }
                     return row.isPinned ? lang.t("Unpin", "取消置顶") : lang.t("Pin", "置顶")
                 }()
@@ -4464,26 +4676,51 @@ public struct AgentsSidebarDrawerPanelView: View {
             if showProjectPinSplit, let projectId = row.projectId {
                 let isProjectPinned = store.isProjectPinned(projectId)
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) {
+                    withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
                         store.toggleProjectPinnedPersisted(projectId)
                     }
                 } label: {
                     Label(
                         isProjectPinned
-                            ? lang.t("Unpin Project", "取消置顶项目")
-                            : lang.t("Pin Entire Project", "置顶整个项目"),
+                            ? lang.t("Unpin project", "取消置顶项目")
+                            : lang.t("Pin entire project", "置顶整个项目"),
                         systemImage: isProjectPinned ? "pin.slash" : "pin"
                     )
                 }
             }
 
             Button {
+                renameDraftTitle = row.title
+                renameTargetRow = row
+            } label: {
+                Label(lang.t("Rename", "重命名"), systemImage: "pencil")
+            }
+
+            Button {
                 store.toggleUnreadCascade(row.id)
             } label: {
                 Label(
-                    row.isUnread ? lang.t("Mark Read", "标为已读") : lang.t("Mark Unread", "标为未读"),
-                    systemImage: row.isUnread ? "envelope.open" : "envelope.badge"
+                    row.isUnread ? lang.t("Mark as read", "标为已读") : lang.t("Mark as unread", "标为未读"),
+                    systemImage: "circle.inset.filled"
                 )
+            }
+
+            Button {
+                let summary = store.summaries.first(where: { $0.cascadeId == row.id })
+                let markdown = ConversationSummaryExportBuilder.markdown(
+                    for: summary,
+                    fallbackTitle: row.title,
+                    projectName: row.projectDisplayName,
+                    language: lang,
+                    store: store
+                )
+                #if canImport(UIKit)
+                ConversationSummaryExportBuilder.presentShareSheet(markdown: markdown)
+                #else
+                copyTextWithToast(markdown, label: lang.t("summary", "摘要"))
+                #endif
+            } label: {
+                Label(lang.t("Export summary", "导出摘要"), systemImage: "square.and.arrow.up")
             }
 
             Divider()
@@ -4536,6 +4773,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             } label: {
                 Label(lang.t("Delete", "删除"), systemImage: "trash")
             }
+        } preview: {
+            drawerConversationPreviewCard(for: row)
         }
         .accessibilityIdentifier("drawer-conv-\(row.id)")
     }
@@ -4545,42 +4784,43 @@ public struct AgentsSidebarDrawerPanelView: View {
         if row.hasFailedSend {
             ZStack {
                 Circle()
-                    .fill(AntigravityTheme.statusError.opacity(0.22))
+                    .fill(PocketIonAccentSlot.coral.swatchColor.opacity(0.22))
                     .frame(width: 18, height: 18)
                 Circle()
-                    .fill(AntigravityTheme.statusError)
+                    .fill(PocketIonAccentSlot.coral.swatchColor)
                     .frame(width: 8, height: 8)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(lang.t("Send failed", "发送失败"))
             .accessibilityIdentifier("drawer-failed-dot-\(row.id)")
         } else if row.isRetryingSend {
-            AntigravityThinSpinnerView(
+            AntigravityRunningArcIndicatorView(
                 isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
                 size: 14,
-                lineWidth: 2.0,
-                tint: AntigravityTheme.statusWaiting
+                tint: PocketIonAccentSlot.amber.swatchColor
             )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(lang.t("Retrying send", "正在重试发送"))
             .accessibilityIdentifier("drawer-retrying-\(row.id)")
         } else if row.hasPendingInteraction || row.status == .waiting || row.status == .blocked {
             Circle()
-                .fill(AntigravityTheme.statusWaiting)
+                .fill(PocketIonAccentSlot.amber.swatchColor)
                 .frame(width: 8, height: 8)
         } else if row.status == .inProgress || row.status == .pending {
             AntigravityRunningArcIndicatorView(
-                isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected)
+                isAnimated: isVisible && (!store.isVerificationMode || store.isLiveBackendConnected),
+                size: 14
             )
-                .accessibilityIdentifier("loading-four-dots-\(row.id)")
+            .accessibilityIdentifier("loading-four-dots-\(row.id)")
         } else if row.isUnread {
             Circle()
-                .fill(AntigravityTheme.statusDone)
+                .fill(PocketIonAccentSlot.emerald.swatchColor)
                 .frame(width: 8, height: 8)
         } else if !row.timestampLabel.isEmpty {
             Text(row.timestampLabel)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(AntigravityTheme.textMuted)
+                .pocketIonFont(.caption1, maxPointSize: 15)
+                .monospacedDigit()
+                .foregroundStyle(AntigravityTheme.inkMuted)
         }
     }
 
@@ -4630,7 +4870,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         if let onClose {
             onClose()
         } else {
-            withAnimation(.spring(duration: 0.28, bounce: 0.0)) {
+            withAnimation(AntigravityMotion.drawerClose()) {
                 store.isSidebarPresented = false
             }
         }
@@ -4646,13 +4886,14 @@ private struct DrawerSyncingBadgeView: View {
 
     var body: some View {
         if !isSuppressed && store.isDrawerSyncing {
-            HStack(spacing: 5) {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(AntigravityTheme.textSecondary)
+            HStack(spacing: PocketIonSpacing.s4) {
+                PocketIonRingSpinner(
+                    isLoading: true,
+                    size: 12
+                )
                 Text(store.appearancePreferences.language.t("Syncing", "同步中"))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.textMuted)
+                    .pocketIonFont(.caption2, maxPointSize: 13)
+                    .foregroundStyle(AntigravityTheme.inkMuted)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(isSticky ? "sticky-sidebar-syncing-indicator" : "sidebar-syncing-indicator")
@@ -4660,7 +4901,95 @@ private struct DrawerSyncingBadgeView: View {
     }
 }
 
-// MARK: - Home Pending Approvals Sheet (iOS 26 Liquid Glass / iOS 18 Material)
+/// Leaf badge isolating `store.automations` and `store.customizations.plugins` counts from
+/// `AgentsSidebarDrawerPanelView.body` so background catalog refreshes never rebuild the drawer list.
+private struct DrawerNavCountBadgeView: View {
+    enum Kind {
+        case automations
+        case plugins
+    }
+
+    @Bindable var store: AntigravitySessionStore
+    let kind: Kind
+
+    private var count: Int {
+        switch kind {
+        case .automations:
+            return store.automations.count
+        case .plugins:
+            return store.customizations.plugins.filter(\.isInstalled).count
+        }
+    }
+
+    var body: some View {
+        if count > 0 {
+            Text("\(count)")
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .monospacedDigit()
+                .foregroundStyle(AntigravityTheme.inkMuted)
+        }
+    }
+}
+
+/// Leaf status view isolating host connectivity state from `AgentsSidebarDrawerPanelView.body`
+/// so connection heartbeats never re-evaluate the sidebar `LazyVStack` (Board 020).
+private struct DrawerFooterHostStatusView: View {
+    @Bindable var store: AntigravitySessionStore
+
+    private var lang: AppLanguage {
+        store.appearancePreferences.language
+    }
+
+    private var hostDisplayName: String {
+        switch store.selectedHostScope {
+        case .antigravityCloud:
+            return lang.t("Cloud", "云端")
+        case .localHost(let id, let name):
+            return store.resolvedHostName(forInstanceUuid: id, fallback: name)
+        case .allHosts:
+            if store.hasPairedBackend && store.isCloudOnlyConnected {
+                return lang.t("Cloud", "云端")
+            }
+            if !store.activeHost.hostname.isEmpty {
+                return store.activeHost.hostname
+            }
+            return lang.t("Desktop", "桌面设备")
+        }
+    }
+
+    private var statusSlot: PocketIonAccentSlot {
+        if store.hasPairedBackend && !store.isDeviceNetworkReachable {
+            return .coral
+        }
+        switch store.selectedHostScope {
+        case .antigravityCloud:
+            let online = !store.hasPairedBackend || (store.isCloudOnline && !store.isCloudReauthRequired)
+            return online ? .ionBlue : .coral
+        case .localHost(let id, let name):
+            let online = !store.hasPairedBackend || store.isLocalHostOnline(instanceId: id, hostname: name)
+            return online ? .emerald : .coral
+        case .allHosts:
+            if !store.hasPairedBackend { return .emerald }
+            if store.hasAnyOnlineLocalHost { return .emerald }
+            return store.isCloudOnlyConnected ? .ionBlue : .coral
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: PocketIonSpacing.s6) {
+            PocketIonStatusDot(slot: statusSlot, diameter: 7)
+            Text(hostDisplayName)
+                .pocketIonFont(.caption1, maxPointSize: 15)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("drawer-footer-host-status")
+    }
+}
+
+// MARK: - Home Pending Approvals Sheet (Board 026: Safety-first inspect-before-approve list, no "Approve all")
 
 private struct HomePendingApprovalsSheet: View {
     @Bindable var store: AntigravitySessionStore
@@ -4668,137 +4997,83 @@ private struct HomePendingApprovalsSheet: View {
     var onSelectConversation: (String) -> Void
     var onDismiss: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var resolvingCascadeIds: Set<String> = []
-    @State private var isApprovingAll: Bool = false
-
     private var lang: AppLanguage {
         store.appearancePreferences.language
     }
 
-    private var directApprovableConversations: [CascadeSummary] {
-        waitingConversations.filter { !store.isWaitingConversationQuestionOnly($0) }
-    }
-
-    private func approveOrDeny(_ summary: CascadeSummary, allow: Bool) {
-        guard !resolvingCascadeIds.contains(summary.cascadeId), !isApprovingAll else { return }
-        if allow {
-            AntigravityHaptics.lightImpact()
-        } else {
-            AntigravityHaptics.softImpact()
+    private func approvalBadgeSymbol(for summary: CascadeSummary) -> String {
+        if store.isWaitingConversationQuestionOnly(summary) {
+            return "bubble.left.fill"
         }
-        resolvingCascadeIds.insert(summary.cascadeId)
-        Task { @MainActor in
-            let resolved = await store.resolveWaitingApprovalForConversation(summary.cascadeId, allow: allow)
-            resolvingCascadeIds.remove(summary.cascadeId)
-            if !resolved && store.isWaitingConversationQuestionOnly(summary) {
-                onSelectConversation(summary.cascadeId)
-            }
+        let hint = (
+            (summary.pendingInteractionTitle ?? "") + " " + (store.waitingApprovalPreview(for: summary) ?? "")
+        ).lowercased()
+        if hint.contains("browser") || hint.contains("url") || hint.contains("http") || hint.contains("page") {
+            return "globe"
         }
-    }
-
-    private func approveAll() {
-        let targets = directApprovableConversations
-        guard !targets.isEmpty, !isApprovingAll else { return }
-        AntigravityHaptics.lightImpact()
-        isApprovingAll = true
-        Task { @MainActor in
-            for summary in targets {
-                resolvingCascadeIds.insert(summary.cascadeId)
-                _ = await store.resolveWaitingApprovalForConversation(summary.cascadeId, allow: true)
-                resolvingCascadeIds.remove(summary.cascadeId)
-            }
-            isApprovingAll = false
+        if hint.contains("command") || hint.contains("run") || hint.contains("shell") || hint.contains("test") || hint.contains("git") {
+            return "terminal.fill"
         }
+        return "checkmark.shield.fill"
     }
 
     var body: some View {
-        let directCount = directApprovableConversations.count
+        let sortedWaiting = waitingConversations.sorted { $0.updatedAt < $1.updatedAt }
+
         VStack(spacing: 0) {
-            // Header: Title + Count Badge + Approve All + Close
-            HStack(spacing: 8) {
-                Text(lang.t("Needs approval", "待审批"))
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
+            PocketIonSheetHeaderBar(
+                title: lang.t("Needs you", "待你处理"),
+                subtitle: lang.t("\(sortedWaiting.count) waiting", "\(sortedWaiting.count) 项待处理"),
+                closeAccessibilityLabel: lang.t("Close approvals", "关闭待处理列表"),
+                closeAccessibilityIdentifier: "btn-close-approvals-sheet",
+                horizontalPadding: PocketIonSpacing.s16,
+                onClose: onDismiss
+            )
+            .padding(.top, PocketIonSpacing.s14)
+            .padding(.bottom, PocketIonSpacing.s10)
 
-                Text("\(waitingConversations.count)")
-                    .font(.system(size: 12, weight: .bold).monospacedDigit())
-                    .foregroundStyle(AntigravityTheme.statusWaiting)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule()
-                            .fill(AntigravityTheme.statusWaiting.opacity(0.14))
-                    )
-                    .accessibilityIdentifier("approvals-sheet-count")
-
-                Spacer(minLength: 6)
-
-                if directCount > 0 {
-                    Button {
-                        approveAll()
-                    } label: {
-                        HStack(spacing: 5) {
-                            if isApprovingAll {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .tint(AntigravityTheme.inkOnAmberCTA)
-                            } else {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11.5, weight: .bold))
-                            }
-                            Text(lang.t("Approve All", "全部批准"))
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        .foregroundStyle(AntigravityTheme.inkOnAmberCTA)
-                        .padding(.horizontal, 13)
-                        .frame(height: 34)
-                        .background(AntigravityTheme.statusWaiting, in: Capsule())
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
-                    .disabled(isApprovingAll || !resolvingCascadeIds.isEmpty)
-                    .accessibilityIdentifier("btn-approve-all")
-                }
-
-                AntigravityGlassIconButton(
-                    systemImage: "xmark",
-                    diameter: 32,
-                    iconSize: 12.5,
-                    iconWeight: .bold,
-                    iconTint: AntigravityTheme.inkSecondary,
-                    accessibilityLabel: lang.t("Close approvals", "关闭审批列表"),
-                    accessibilityIdentifier: "btn-close-approvals-sheet",
-                    action: onDismiss
-                )
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
-            .padding(.bottom, 12)
-
-            if waitingConversations.isEmpty {
-                VStack(spacing: 10) {
-                    Spacer(minLength: 24)
+            if sortedWaiting.isEmpty {
+                VStack(spacing: PocketIonSpacing.s10) {
+                    Spacer(minLength: PocketIonSpacing.s24)
                     Image(systemName: "checkmark.circle")
                         .font(.system(size: 28, weight: .light))
-                        .foregroundStyle(AntigravityTheme.statusDone)
-                    Text(lang.t("All approvals handled", "已全部审批完成"))
-                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(PocketIonAccentSlot.emerald.swatchColor)
+                    Text(lang.t("All approvals handled", "已全部处理完成"))
+                        .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 10) {
-                        ForEach(waitingConversations) { summary in
-                            approvalItemCard(summary)
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
+                        Text(
+                            lang.t(
+                                "Each one opens its conversation so you see what you’re approving. There’s no “Approve all”.",
+                                "每条都会打开对应对话，让你先看清内容再批准。没有“全部批准”。"
+                            )
+                        )
+                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .padding(.horizontal, PocketIonSpacing.s4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("approvals-sheet-safety-note")
+
+                        PocketIonSheetNestedCard {
+                            LazyVStack(spacing: 0) {
+                                ForEach(Array(sortedWaiting.enumerated()), id: \.element.id) { index, summary in
+                                    approvalItemRow(summary)
+                                    if index < sortedWaiting.count - 1 {
+                                        PocketIonInsetDivider()
+                                    }
+                                }
+                            }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s4)
+                    .padding(.bottom, PocketIonSpacing.s28)
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 .antigravitySoftVerticalScrollEdges()
             }
         }
@@ -4813,146 +5088,70 @@ private struct HomePendingApprovalsSheet: View {
         .accessibilityIdentifier("home-pending-approvals-sheet")
     }
 
-    private func approvalItemCard(_ summary: CascadeSummary) -> some View {
+    private func approvalItemRow(_ summary: CascadeSummary) -> some View {
         let isQuestionOnly = store.isWaitingConversationQuestionOnly(summary)
-        let isResolving = resolvingCascadeIds.contains(summary.cascadeId)
-        let isCloud = store.isSummaryCloudRuntime(summary)
         let projectLabel = AntigravityCloudDetector.displayProjectLabel(
             summary.projectSlug,
             fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
         )
-        let envLabel = isCloud ? lang.t("Cloud", "云端") : lang.t("Local", "本地")
         let actionPreview = store.waitingApprovalPreview(for: summary)
             ?? (isQuestionOnly
-                ? lang.t("Needs your reply", "需要你的回复")
-                : lang.t("Waiting for your approval", "等待你的审批"))
+                ? lang.t("Answer a question", "回答问题")
+                : lang.t("Approve a command", "批准命令"))
+        let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
+        let subtitleLine = [actionPreview, projectLabel, rel]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
 
-        return VStack(alignment: .leading, spacing: 10) {
-            Button {
-                AntigravityHaptics.selection()
-                onSelectConversation(summary.cascadeId)
-            } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(AntigravityTheme.statusWaiting)
-                                .frame(width: 7.5, height: 7.5)
-                            Text(store.displayTitle(for: summary))
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
+        return Button {
+            AntigravityHaptics.selection()
+            onSelectConversation(summary.cascadeId)
+        } label: {
+            HStack(spacing: 0) {
+                AntigravityIconBadge(
+                    systemName: approvalBadgeSymbol(for: summary),
+                    slot: .amber
+                )
+                .frame(
+                    width: PocketIonSpacing.rowLeadSlotWidth,
+                    height: PocketIonSpacing.rowLeadSlotHeight,
+                    alignment: .center
+                )
+                .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
 
-                        Text("\(projectLabel) · \(envLabel)")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(isCloud ? AntigravityTheme.accentPeriwinkle : AntigravityTheme.inkSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(isCloud
-                                        ? AntigravityTheme.accentPeriwinkle.opacity(0.12)
-                                        : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
-                            )
-                    }
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                    Text(store.displayTitle(for: summary))
+                        .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-                    Spacer(minLength: 6)
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .padding(.top, 3)
+                    Text(subtitleLine)
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("approval-item-open-\(summary.cascadeId)")
-
-            Divider()
-                .overlay(AntigravityTheme.subtleDivider)
-
-            HStack(spacing: 8) {
-                Text(actionPreview)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if isQuestionOnly {
-                    Button {
-                        AntigravityHaptics.selection()
-                        onSelectConversation(summary.cascadeId)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(lang.t("Reply", "去回复"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10.5, weight: .bold))
-                        }
-                        .foregroundStyle(AntigravityTheme.inkOnPrimaryCTA)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(AntigravityTheme.accentPeriwinkle, in: Capsule())
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
-                    .accessibilityIdentifier("btn-approval-item-reply-\(summary.cascadeId)")
-                } else {
-                    HStack(spacing: 7) {
-                        Button {
-                            approveOrDeny(summary, allow: false)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .frame(width: 32, height: 32)
-                                .background(
-                                    Circle()
-                                        .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06))
-                                )
-                        }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.94))
-                        .disabled(isResolving || isApprovingAll)
-                        .accessibilityLabel(lang.t("Deny", "拒绝"))
-                        .accessibilityIdentifier("btn-approval-item-deny-\(summary.cascadeId)")
-
-                        Button {
-                            approveOrDeny(summary, allow: true)
-                        } label: {
-                            HStack(spacing: 4) {
-                                if isResolving {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .tint(AntigravityTheme.inkOnAmberCTA)
-                                } else {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .bold))
-                                }
-                                Text(lang.t("Approve", "批准"))
-                                    .font(.system(size: 12.5, weight: .semibold))
-                            }
-                            .foregroundStyle(AntigravityTheme.inkOnAmberCTA)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(AntigravityTheme.statusWaiting, in: Capsule())
-                        }
-                        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96))
-                        .disabled(isResolving || isApprovingAll)
-                        .accessibilityIdentifier("btn-approval-item-approve-\(summary.cascadeId)")
-                    }
-                }
-            }
+            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+            .padding(.trailing, PocketIonSpacing.rowTrailingInset)
+            .padding(.vertical, PocketIonSpacing.s10)
+            .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
+            .contentShape(Rectangle())
         }
-        .padding(14)
-        .antigravityGlassSheetCard(cornerRadius: 18)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("approval-item-card-\(summary.cascadeId)")
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+        .accessibilityIdentifier("approval-item-open-\(summary.cascadeId)")
     }
 }
 
-// MARK: - Global Conversation Search Sheet
+// MARK: - Global Conversation Search Sheet (Board 021)
 
 private struct GlobalConversationSearchSheet: View {
     @Bindable var store: AntigravitySessionStore
@@ -4961,9 +5160,9 @@ private struct GlobalConversationSearchSheet: View {
     var onDismiss: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var isSearchFieldFocused: Bool
     @State private var query: String = ""
     @State private var debouncedMatches: [CascadeSummary] = []
+    @State private var debouncedProjectMatches: [ProjectWorkspace] = []
     @State private var hasComputedInitialMatches: Bool = false
     @State private var searchTask: Task<Void, Never>? = nil
     @State private var preloadCoalescer = DrawerScrollPreloadCoalescer()
@@ -4976,7 +5175,7 @@ private struct GlobalConversationSearchSheet: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func baseSearchPool() -> (summaries: [CascadeSummary], titlesById: [String: String]) {
+    private func baseSearchPool() -> (summaries: [CascadeSummary], titlesById: [String: String], projects: [ProjectWorkspace]) {
         let isLive = !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
         var seenIds = Set<String>()
         var pool: [CascadeSummary] = []
@@ -4993,15 +5192,19 @@ private struct GlobalConversationSearchSheet: View {
             pool.append(s)
             titles[s.cascadeId] = store.displayTitle(for: s)
         }
-        return (pool, titles)
+        let projects = store.projects.filter { proj in
+            !proj.isNoProject && (!isLive || store.projectMatchesHostScope(proj))
+        }
+        return (pool, titles, projects)
     }
 
     private func scheduleOffMainSearch(immediate: Bool) {
         searchTask?.cancel()
         let currentQuery = trimmedQuery
-        let (pool, titlesById) = baseSearchPool()
+        let (pool, titlesById, projects) = baseSearchPool()
         if currentQuery.isEmpty {
             debouncedMatches = Array(pool.prefix(12))
+            debouncedProjectMatches = []
             hasComputedInitialMatches = true
             return
         }
@@ -5013,24 +5216,32 @@ private struct GlobalConversationSearchSheet: View {
                     || s.projectSlug.lowercased().contains(q)
                     || s.statusSubtitle.lowercased().contains(q)
             }
+            debouncedProjectMatches = projects.filter { proj in
+                proj.name.lowercased().contains(q) || proj.pathDisplay.lowercased().contains(q)
+            }
             hasComputedInitialMatches = true
             return
         }
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let matches = await Task.detached(priority: .userInitiated) {
+            let result = await Task.detached(priority: .userInitiated) {
                 let q = currentQuery.lowercased()
-                return pool.filter { s in
+                let chatMatches = pool.filter { s in
                     let title = titlesById[s.cascadeId] ?? s.title
                     return title.lowercased().contains(q)
                         || s.projectSlug.lowercased().contains(q)
                         || s.statusSubtitle.lowercased().contains(q)
                 }
+                let projectMatches = projects.filter { proj in
+                    proj.name.lowercased().contains(q) || proj.pathDisplay.lowercased().contains(q)
+                }
+                return (chatMatches, projectMatches)
             }.value
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                debouncedMatches = matches
+                debouncedMatches = result.0
+                debouncedProjectMatches = result.1
                 hasComputedInitialMatches = true
             }
         }
@@ -5038,19 +5249,21 @@ private struct GlobalConversationSearchSheet: View {
 
     var body: some View {
         let results = hasComputedInitialMatches ? debouncedMatches : Array(baseSearchPool().summaries.prefix(12))
+        let projectResults = trimmedQuery.isEmpty ? [] : debouncedProjectMatches
+
         VStack(spacing: 0) {
             AntigravityLiquidGlassSearchField(
                 text: $query,
-                placeholder: lang.t("Search conversations & projects", "搜索对话与项目"),
+                placeholder: lang.t("Search chats & projects", "搜索对话与项目"),
                 inputAccessibilityIdentifier: "global-search-input",
                 clearAccessibilityLabel: lang.t("Clear search", "清除搜索内容"),
                 dismissAccessibilityLabel: lang.t("Close search", "关闭搜索"),
                 dismissAccessibilityIdentifier: "btn-close-global-search",
                 onDismiss: onDismiss
             )
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 12)
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s16)
+            .padding(.bottom, PocketIonSpacing.s12)
             .onAppear {
                 scheduleOffMainSearch(immediate: true)
             }
@@ -5065,49 +5278,82 @@ private struct GlobalConversationSearchSheet: View {
                 searchTask = nil
             }
 
-            if results.isEmpty {
-                VStack(spacing: 10) {
-                    Spacer(minLength: 28)
+            if results.isEmpty && projectResults.isEmpty {
+                VStack(spacing: PocketIonSpacing.s10) {
+                    Spacer(minLength: PocketIonSpacing.s28)
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 28, weight: .light))
                         .foregroundStyle(AntigravityTheme.inkMuted)
                     Text(
                         trimmedQuery.isEmpty
-                            ? lang.t("No recent conversations", "暂无最近对话")
-                            : lang.t("No results for \"\(trimmedQuery)\"", "未找到与“\(trimmedQuery)”匹配的对话")
+                            ? lang.t("No recent chats", "暂无最近对话")
+                            : lang.t("No results for \"\(trimmedQuery)\"", "未找到与“\(trimmedQuery)”匹配的内容")
                     )
-                    .font(.system(size: 15, weight: .medium))
+                    .pocketIonFont(.subheadSemibold, maxPointSize: 18)
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .multilineTextAlignment(.center)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 28)
+                .padding(.horizontal, PocketIonSpacing.s28)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(
-                            trimmedQuery.isEmpty
-                                ? lang.t("RECENT", "最近")
-                                : lang.t("RESULTS (\(results.count))", "匹配结果（\(results.count)）")
-                        )
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(.horizontal, 6)
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                        if !projectResults.isEmpty {
+                            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                                PocketIonSectionEyebrow(lang.t("Projects", "项目"))
 
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(results.enumerated()), id: \.element.id) { index, summary in
-                                searchResultRow(summary, showsDivider: index < results.count - 1)
+                                PocketIonSheetNestedCard {
+                                    LazyVStack(spacing: 0) {
+                                        ForEach(Array(projectResults.enumerated()), id: \.element.id) { index, proj in
+                                            Button {
+                                                AntigravityHaptics.selection()
+                                                onSelectProject(proj.id)
+                                            } label: {
+                                                PocketIonListRow(
+                                                    leading: .badge(
+                                                        systemName: proj.runtime == .cloud ? "cloud.fill" : "folder.fill",
+                                                        slot: .neutral
+                                                    ),
+                                                    title: proj.name,
+                                                    subtitle: proj.pathDisplay,
+                                                    showsChevron: true
+                                                )
+                                            }
+                                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+                                            .accessibilityIdentifier("search-project-\(proj.id)")
+
+                                            if index < projectResults.count - 1 {
+                                                PocketIonInsetDivider()
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                        .antigravityGlassSheetCard(cornerRadius: 20)
+
+                        if !results.isEmpty {
+                            VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                                PocketIonSectionEyebrow(
+                                    trimmedQuery.isEmpty
+                                        ? lang.t("Recent", "最近")
+                                        : lang.t("Chats (\(results.count))", "对话（\(results.count)）")
+                                )
+
+                                PocketIonSheetNestedCard {
+                                    LazyVStack(spacing: 0) {
+                                        ForEach(Array(results.enumerated()), id: \.element.id) { index, summary in
+                                            searchResultRow(summary, showsDivider: index < results.count - 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 28)
+                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.top, PocketIonSpacing.s4)
+                    .padding(.bottom, PocketIonSpacing.s28)
                 }
-                .scrollBounceBehavior(.basedOnSize)
                 .antigravitySoftVerticalScrollEdges()
                 .onScrollPhaseChange { _, newPhase in
                     preloadCoalescer.setScrolling(newPhase != .idle) { ids in
@@ -5129,38 +5375,46 @@ private struct GlobalConversationSearchSheet: View {
             summary.projectSlug,
             fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
         )
+        let subtitle = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? displayProject
+            : "\(displayProject) · \(summary.statusSubtitle)"
+
         return VStack(spacing: 0) {
             Button {
+                AntigravityHaptics.selection()
                 onSelectConversation(summary.cascadeId)
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: PocketIonSpacing.s12) {
                     searchStatusIndicator(for: summary)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 18, height: 18, alignment: .center)
 
-                    VStack(alignment: .leading, spacing: 2.5) {
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
                         Text(store.displayTitle(for: summary))
-                            .font(.system(size: 15.5, weight: .medium))
+                            .pocketIonFont(.calloutSemibold, maxPointSize: 20)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
-                        Text("\(displayProject) · \(summary.statusSubtitle)")
-                            .font(.system(size: 13))
+                            .truncationMode(.tail)
+
+                        Text(subtitle)
+                            .pocketIonFont(.footnote, maxPointSize: 16)
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
-
-                    Spacer(minLength: 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     Text(AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang))
-                        .font(.system(size: 12.5).monospacedDigit())
+                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .monospacedDigit()
                         .foregroundStyle(AntigravityTheme.inkMuted)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(minHeight: 56)
+                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .frame(minHeight: 62)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
             .onAppear {
                 preloadCoalescer.handleVisible(id: summary.cascadeId) { id in
                     store.requestPreloadForVisibleConversation(id)
@@ -5168,9 +5422,7 @@ private struct GlobalConversationSearchSheet: View {
             }
 
             if showsDivider {
-                Divider()
-                    .overlay(AntigravityTheme.subtleDivider)
-                    .padding(.leading, 40)
+                PocketIonInsetDivider(leadingInset: 46)
             }
         }
     }
@@ -5180,35 +5432,37 @@ private struct GlobalConversationSearchSheet: View {
         if store.hasFailedSend(for: summary.cascadeId) {
             ZStack {
                 Circle()
-                    .fill(AntigravityTheme.statusError.opacity(0.22))
+                    .fill(PocketIonAccentSlot.coral.swatchColor.opacity(0.22))
                     .frame(width: 16, height: 16)
                 Circle()
-                    .fill(AntigravityTheme.statusError)
+                    .fill(PocketIonAccentSlot.coral.swatchColor)
                     .frame(width: 8, height: 8)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(lang.t("Send failed", "发送失败"))
             .accessibilityIdentifier("search-failed-dot-\(summary.cascadeId)")
         } else if store.isRetryingSend(for: summary.cascadeId) {
-            AntigravityThinSpinnerView(
+            AntigravityRunningArcIndicatorView(
                 isAnimated: !store.isVerificationMode || store.isLiveBackendConnected,
-                size: 14,
-                lineWidth: 2.0,
-                tint: AntigravityTheme.statusWaiting
+                size: 15,
+                tint: PocketIonAccentSlot.amber.swatchColor
             )
-        } else if summary.status == .waiting {
+        } else if summary.status == .waiting || summary.status == .blocked {
             Circle()
-                .fill(AntigravityTheme.statusWaiting)
-                .frame(width: 8, height: 8)
+                .fill(PocketIonAccentSlot.amber.swatchColor)
+                .frame(width: 9, height: 9)
         } else if summary.status == .inProgress || summary.status == .pending {
-            AntigravityRunningArcIndicatorView(isAnimated: !store.isVerificationMode || store.isLiveBackendConnected)
+            AntigravityRunningArcIndicatorView(
+                isAnimated: !store.isVerificationMode || store.isLiveBackendConnected,
+                size: 15
+            )
         } else if summary.isUnread {
             Circle()
-                .fill(AntigravityTheme.statusDone)
-                .frame(width: 8, height: 8)
+                .fill(PocketIonAccentSlot.emerald.swatchColor)
+                .frame(width: 9, height: 9)
         } else {
             Image(systemName: summary.isCloud ? "cloud" : "bubble.left")
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(AntigravityTheme.inkMuted)
         }
     }

@@ -12,22 +12,25 @@ import AntigravityData
 ///   and dynamically discovered workspace/global/plugin skills.
 public struct SlashCommandAutocompletePopupView: View {
     public var commands: [SlashCommandItem]
+    public var workspaceName: String?
     public var language: AppLanguage
     public var maxHeight: CGFloat
     public var onSelect: (SlashCommandItem) -> Void
     public var onDismiss: () -> Void
 
-    @State private var measuredChromeHeight: CGFloat = 0
+    @Environment(\.colorScheme) private var colorScheme
     @State private var measuredContentHeight: CGFloat = 0
 
     public init(
         commands: [SlashCommandItem],
+        workspaceName: String? = nil,
         language: AppLanguage,
         maxHeight: CGFloat = 340,
         onSelect: @escaping (SlashCommandItem) -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self.commands = commands
+        self.workspaceName = workspaceName
         self.language = language
         self.maxHeight = maxHeight
         self.onSelect = onSelect
@@ -47,190 +50,187 @@ public struct SlashCommandAutocompletePopupView: View {
     }
 
     private var estimatedContentHeight: CGFloat {
-        var total: CGFloat = 16 // top + bottom padding
+        var total: CGFloat = 14
         if !actionCommands.isEmpty {
-            total += 28 // Actions section header
-            total += CGFloat(actionCommands.count) * 58
+            total += 28
+            total += CGFloat(actionCommands.count) * 52
         }
         if !skillCommands.isEmpty {
-            total += !actionCommands.isEmpty ? 38 : 28 // Divider + Skills section header
-            total += CGFloat(skillCommands.count) * 58
+            total += !actionCommands.isEmpty ? 34 : 28
+            total += CGFloat(skillCommands.count) * 52
         }
         return max(72, total)
     }
 
     private var resolvedScrollHeight: CGFloat {
-        let chromeHeight = measuredChromeHeight > 1 ? measuredChromeHeight : 46
-        let desired = measuredContentHeight > 0 ? measuredContentHeight : estimatedContentHeight
-        let upper = max(64, maxHeight - chromeHeight)
-        return min(desired, upper)
+        let desired = measuredContentHeight > 1 ? measuredContentHeight : estimatedContentHeight
+        return min(desired, max(72, maxHeight))
+    }
+
+    private var skillsSectionTitle: String {
+        if let workspaceName, !workspaceName.isEmpty {
+            return language.t("Skills · \(workspaceName)", "技能 · \(workspaceName)")
+        }
+        return language.t("Skills", "技能")
+    }
+
+    private var highlightedRowFill: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.08)
+            : Color.black.opacity(0.05)
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                // Compact top header bar with live count & explicit dismiss trigger
-                HStack(spacing: 8) {
-                    Image(systemName: "slash.circle")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                    Text(language.t("Commands & Skills", "快捷指令与技能"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                    Text("\(commands.count)")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(AntigravityTheme.surfaceSheetChip, in: Capsule())
-
-                    Spacer(minLength: 4)
-
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .frame(width: 28, height: 28)
-                            .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                            .contentShape(Rectangle())
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                if !actionCommands.isEmpty {
+                    sectionHeader(
+                        language.t("Commands", "快捷指令"),
+                        showsDismiss: true
+                    )
+                    ForEach(actionCommands) { cmd in
+                        commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(language.t("Dismiss slash commands", "关闭快捷指令列表"))
-                    .accessibilityIdentifier("composer-slash-dismiss")
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 7)
 
-                Divider()
-                    .overlay(AntigravityTheme.subtleDivider)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                if newHeight > 1, abs(measuredChromeHeight - newHeight) > 1 {
-                    measuredChromeHeight = newHeight
-                }
-            }
-
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 4) {
+                if !skillCommands.isEmpty {
                     if !actionCommands.isEmpty {
-                        sectionHeader(language.t("Actions", "快捷指令"))
-                        ForEach(actionCommands) { cmd in
-                            commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
-                        }
+                        PocketIonInsetDivider(leadingInset: PocketIonSpacing.s10, trailingInset: PocketIonSpacing.s10)
+                            .padding(.vertical, PocketIonSpacing.s4)
                     }
-
-                    if !skillCommands.isEmpty {
-                        if !actionCommands.isEmpty {
-                            Divider()
-                                .overlay(AntigravityTheme.subtleDivider)
-                                .padding(.vertical, 4)
-                                .padding(.horizontal, 8)
-                        }
-                        sectionHeader(language.t("Skills", "技能"))
-                        ForEach(skillCommands) { cmd in
-                            commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
-                        }
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
-                    if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
-                        measuredContentHeight = newHeight
+                    sectionHeader(
+                        skillsSectionTitle,
+                        showsDismiss: actionCommands.isEmpty
+                    )
+                    ForEach(skillCommands) { cmd in
+                        commandRow(cmd, isHighlighted: cmd.id == firstCommandId)
                     }
                 }
             }
-            .frame(height: resolvedScrollHeight)
-            .antigravitySoftVerticalScrollEdges()
+            .padding(PocketIonSpacing.s6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
+                if newHeight > 1, abs(measuredContentHeight - newHeight) > 1 {
+                    measuredContentHeight = newHeight
+                }
+            }
         }
-        .antigravityLiquidGlassPopover(cornerRadius: 24)
+        .frame(height: resolvedScrollHeight)
+        .antigravitySoftVerticalScrollEdges()
+        .antigravityLiquidGlassPopover(cornerRadius: PocketIonRadii.menu)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-slash-popup")
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(AntigravityTheme.inkMuted)
-            .padding(.horizontal, 10)
-            .padding(.top, 4)
-            .padding(.bottom, 2)
+    private func sectionHeader(_ title: String, showsDismiss: Bool) -> some View {
+        HStack(spacing: PocketIonSpacing.s8) {
+            Text(title)
+                .pocketIonFont(.caption1, maxPointSize: 14)
+                .fontWeight(.semibold)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+
+            Spacer(minLength: PocketIonSpacing.s4)
+
+            if showsDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.t("Dismiss slash commands", "关闭快捷指令列表"))
+                .accessibilityIdentifier("composer-slash-dismiss")
+            }
+        }
+        .padding(.horizontal, PocketIonSpacing.s10)
+        .padding(.top, PocketIonSpacing.s4)
+        .padding(.bottom, PocketIonSpacing.s2)
     }
 
     private func commandRow(_ cmd: SlashCommandItem, isHighlighted: Bool) -> some View {
         Button {
+            AntigravityHaptics.selection()
             onSelect(cmd)
         } label: {
-            HStack(spacing: 11) {
-                Image(systemName: cmd.icon.sfSymbolName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(
-                        isHighlighted
-                            ? AntigravityTheme.accentPeriwinkle
-                            : AntigravityTheme.inkLabel
-                    )
-                    .frame(width: 30, height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(
-                                isHighlighted
-                                    ? AntigravityTheme.surfaceSheetSelectionWash
-                                    : AntigravityTheme.surfaceSheetChip
-                            )
-                    )
-                    .fixedSize()
+            HStack(spacing: PocketIonSpacing.s12) {
+                AntigravityIconBadge(
+                    systemName: cmd.icon.sfSymbolName,
+                    slot: accentSlot(for: cmd)
+                )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                    HStack(spacing: PocketIonSpacing.s6) {
                         Text(cmd.command)
-                            .font(.system(size: 14.5, weight: .semibold, design: .monospaced))
+                            .pocketIonFont(.mono, maxPointSize: 16)
+                            .fontWeight(.semibold)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
 
                         if cmd.requiresPaidPlan {
                             badgePill(
                                 title: "Pro",
-                                foreground: AntigravityTheme.accentPeriwinkle,
-                                background: AntigravityTheme.surfaceSheetSelectionWash
+                                foreground: PocketIonAccentSlot.ionBlue.textColor,
+                                background: PocketIonAccentSlot.ionBlue.softCarrierFill
                             )
                         } else if let scope = cmd.scopeLabel, !scope.isEmpty {
                             badgePill(
                                 title: localizedScope(scope),
                                 foreground: AntigravityTheme.inkSecondary,
-                                background: AntigravityTheme.surfaceSheetChip
+                                background: AntigravityTheme.surfaceWell
                             )
                         }
                     }
 
                     Text(localizedSummary(for: cmd))
-                        .font(.system(size: 12.5))
+                        .pocketIonFont(.caption1, maxPointSize: 14)
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
-                Spacer(minLength: 4)
+                Spacer(minLength: PocketIonSpacing.s4)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(minHeight: 50, alignment: .leading)
+            .padding(.horizontal, PocketIonSpacing.s10)
+            .padding(.vertical, PocketIonSpacing.s6)
+            .frame(minHeight: 48, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isHighlighted ? AntigravityTheme.surfaceSheetChip : Color.clear)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isHighlighted ? highlightedRowFill : Color.clear)
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
         .accessibilityIdentifier("composer-slash-item-\(cmd.command.dropFirst())")
+    }
+
+    private func accentSlot(for cmd: SlashCommandItem) -> PocketIonAccentSlot {
+        switch cmd.command.lowercased() {
+        case "/plan", "/model":
+            return .ionBlue
+        case "/swarm", "/teamwork", "/boost", "/grill-me", "/generative_ui":
+            return .violet
+        case "/compact", "/browser", "/run-workflow", "/btw":
+            return .cyan
+        case "/schedule", "/goal", "/automation":
+            return .amber
+        case "/learn", "/new", "/clear", "/conversations":
+            return .emerald
+        case "/permissions":
+            return .coral
+        default:
+            return cmd.isSkillSection ? .violet : .ionBlue
+        }
     }
 
     private func badgePill(title: String, foreground: Color, background: Color) -> some View {
         Text(title)
-            .font(.system(size: 10.5, weight: .semibold))
+            .pocketIonFont(.caption2, maxPointSize: 13)
+            .fontWeight(.semibold)
             .foregroundStyle(foreground)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1.5)
+            .padding(.horizontal, PocketIonSpacing.s6)
+            .padding(.vertical, PocketIonSpacing.s2)
             .background(background, in: Capsule())
             .fixedSize()
     }
