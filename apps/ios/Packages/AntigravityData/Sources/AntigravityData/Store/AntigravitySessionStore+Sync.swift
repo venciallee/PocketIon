@@ -632,7 +632,7 @@ extension AntigravitySessionStore {
         summaryPollingTask = nil
 
         guard !isVerificationMode, !isNetworkingSuspended else { return }
-        guard rpcClient != nil else { return }
+        guard kmpEngine != nil || rpcClient != nil else { return }
 
         startNetworkPathMonitoringIfNeeded()
         guard isDeviceNetworkReachable else {
@@ -648,9 +648,18 @@ extension AntigravitySessionStore {
         }
 
         let boundGeneration = hostSwitchGeneration
+        summaryPollingToken &+= 1
+        let pollingToken = summaryPollingToken
         summaryPollingTask = Task { [weak self] in
+            defer {
+                if let self, self.summaryPollingToken == pollingToken {
+                    self.summaryPollingTask = nil
+                    self.isSleepingInOnlineHeartbeat = false
+                    self.isInsideSummaryPollingTick = false
+                }
+            }
             while !Task.isCancelled {
-                let sleepSeconds: TimeInterval? = {
+                let sleepPlan: (seconds: TimeInterval, isOnlineSleep: Bool)? = {
                     guard let self,
                           self.hostSwitchGeneration == boundGeneration,
                           !self.isNetworkingSuspended,
@@ -696,7 +705,7 @@ extension AntigravitySessionStore {
                             return isRelay ? self.lastRelayTopologyProbeAt : self.lastBackendActivityAt
                         }()
                         let elapsedSinceActivity = Date().timeIntervalSince(referenceActivity)
-                        return max(2.0, heartbeatInterval - elapsedSinceActivity)
+                        return (max(2.0, heartbeatInterval - elapsedSinceActivity), true)
                     } else {
                         if self.isAnyCloudSignInSheetPresented
                             || (self.activeHost.channel == .cloudRelay && self.isCloudReauthRequired) {
@@ -723,12 +732,18 @@ extension AntigravitySessionStore {
                             attempt: attempt,
                             nextRetrySeconds: delaySeconds
                         )
-                        return delaySeconds
+                        return (delaySeconds, false)
                     }
                 }()
-                guard let sleepSeconds else { break }
+                guard let sleepPlan else { break }
 
-                try? await Task.sleep(nanoseconds: UInt64(sleepSeconds * 1_000_000_000))
+                if let self {
+                    self.isSleepingInOnlineHeartbeat = sleepPlan.isOnlineSleep
+                }
+                try? await Task.sleep(nanoseconds: UInt64(sleepPlan.seconds * 1_000_000_000))
+                if let self {
+                    self.isSleepingInOnlineHeartbeat = false
+                }
                 guard let self,
                       !Task.isCancelled,
                       self.hostSwitchGeneration == boundGeneration,
@@ -791,11 +806,15 @@ extension AntigravitySessionStore {
                         continue
                     }
 
+                    self.isInsideSummaryPollingTick = true
+                    defer { self.isInsideSummaryPollingTick = false }
                     await self.performLightweightHeartbeatTick(
                         allowFullReconciliation: needsFullSync,
                         cloudOnlyReconciliation: needsCloudOnlySync
                     )
                 } else {
+                    self.isInsideSummaryPollingTick = true
+                    defer { self.isInsideSummaryPollingTick = false }
                     let recovered = await self.performOfflineRecoveryProbe()
                     if !recovered {
                         self.reconnectAttemptCount = min(
@@ -805,6 +824,26 @@ extension AntigravitySessionStore {
                     }
                 }
             }
+        }
+    }
+
+    /// Ensures the foreground offline recovery backoff loop is running immediately after a host
+    /// transitions offline outside a heartbeat tick (e.g. KMP stream drop, send/sync failure, or
+    /// cancelled reconnect) instead of remaining asleep on a 15-50s online heartbeat or stalled at `nil`.
+    internal func ensureOfflineRecoveryLoopRunning() {
+        guard !isVerificationMode,
+              !isNetworkingSuspended,
+              isDeviceNetworkReachable,
+              hasPairedBackend,
+              !isAnyCloudSignInSheetPresented,
+              !(activeHost.channel == .cloudRelay && isCloudReauthRequired),
+              (kmpEngine != nil || rpcClient != nil),
+              (!isLiveBackendConnected || !activeHost.isOnline) else {
+            return
+        }
+        guard !isInsideSummaryPollingTick else { return }
+        if summaryPollingTask == nil || summaryPollingTask?.isCancelled == true || isSleepingInOnlineHeartbeat {
+            startSummarySubscriptionStream(preserveKmpStream: true)
         }
     }
 
@@ -924,6 +963,7 @@ extension AntigravitySessionStore {
         }
         if activeHost.channel == .cloudRelay && !activeHost.isOnline && isLiveBackendConnected {
             isLiveBackendConnected = false
+            ensureOfflineRecoveryLoopRunning()
         }
         if isLiveBackendConnected && activeHost.isOnline {
             let nextStatusText: String

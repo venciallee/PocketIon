@@ -3605,7 +3605,7 @@ extension AntigravityRPCClient {
                         throw CancellationError()
                     }
                     if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
-                        if let deadUuid = targetUuid, !isRelayInstanceRecentlyVerified(deadUuid) {
+                        if let deadUuid = targetUuid, !isRelayInstanceKnownLive(deadUuid) {
                             markRelayInstanceDead(deadUuid, reasonIsUnregistered: true)
                         }
                         lastError = error

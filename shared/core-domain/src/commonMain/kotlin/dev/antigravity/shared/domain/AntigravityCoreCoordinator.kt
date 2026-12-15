@@ -174,6 +174,8 @@ public class AntigravityCoreCoordinator(
     private var postConnectSyncJob: Job? = null
     private var cloudBackfillJob: Job? = null
     private var connectivityHeartbeatJob: Job? = null
+    @kotlin.concurrent.Volatile
+    private var isSleepingInOnlineHeartbeat: Boolean = false
     private var proactiveCookieRenewalJob: Job? = null
     private val proactiveCookieRenewalMutex = Mutex()
     private var lastProactiveCookieRenewalAttemptAtMs: Long = 0L
@@ -1821,6 +1823,7 @@ public class AntigravityCoreCoordinator(
                     instanceUuid = effectiveHost.instanceId,
                     errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
                 )
+                wakeOfflineRecoveryLoopIfNeeded()
             } else if (ConnectionDomainStore.isBackendOfflineError(e)) {
                 consecutiveSyncFailures += 1
                 val threshold = ConnectionPowerPolicy.offlineFailureThreshold(effectiveHost.channel, e)
@@ -1830,6 +1833,7 @@ public class AntigravityCoreCoordinator(
                         preserveCloudOnline = effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                             effectiveScope is AgentsHostFilterScope.LocalHost,
                     )
+                    wakeOfflineRecoveryLoopIfNeeded()
                 }
             }
             throw e
@@ -1870,6 +1874,7 @@ public class AntigravityCoreCoordinator(
                         instanceUuid = effectiveHost.instanceId,
                         errorMessage = "${effectiveHost.hostname} is currently offline.",
                     )
+                    wakeOfflineRecoveryLoopIfNeeded()
                 } else {
                     consecutiveSyncFailures += 1
                     val threshold = ConnectionPowerPolicy.offlineFailureThreshold(
@@ -1881,6 +1886,7 @@ public class AntigravityCoreCoordinator(
                             instanceUuid = effectiveHost.instanceId,
                             errorMessage = "${effectiveHost.hostname} is currently offline.",
                         )
+                        wakeOfflineRecoveryLoopIfNeeded()
                     }
                 }
             } else if (result.succeededInstanceUuids.isEmpty() &&
@@ -1891,6 +1897,7 @@ public class AntigravityCoreCoordinator(
                 connectionStore.markAllChannelHostsOffline(
                     errorMessage = "No reachable Antigravity Desktop instances online",
                 )
+                wakeOfflineRecoveryLoopIfNeeded()
             } else {
                 consecutiveSyncFailures = 0
                 val now = currentTimeMillis()
@@ -3230,10 +3237,12 @@ public class AntigravityCoreCoordinator(
                         instanceUuid = targetUuid,
                         errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
                     )
+                    wakeOfflineRecoveryLoopIfNeeded()
                 } else if (connectionStore.state.value.activeHost?.channel == RemoteConnectionChannel.DIRECT_HOST &&
                     ConnectionDomainStore.isBackendOfflineError(e)
                 ) {
                     connectionStore.markAllChannelHostsOffline(error = e)
+                    wakeOfflineRecoveryLoopIfNeeded()
                 }
             }
             throw e
@@ -4621,6 +4630,7 @@ public class AntigravityCoreCoordinator(
                 instanceUuid = instanceUuidOverride ?: existingSummary?.originInstanceUuid,
                 errorMessage = outcome.errorMessage,
             )
+            wakeOfflineRecoveryLoopIfNeeded()
         }
         if (outcome.queuedInOutbox && !isVerificationMode) {
             scheduleOutboxAutoReplay()
@@ -7833,7 +7843,7 @@ public class AntigravityCoreCoordinator(
                         withTimeoutOrNull(250L) { pendingPostSync.join() }
                     }
                     conversationSyncStore.stopSummarySubscriptionStream()
-                    startForegroundConnectivityLoopIfNeeded()
+                    wakeOfflineRecoveryLoopIfNeeded()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -8013,6 +8023,29 @@ public class AntigravityCoreCoordinator(
         }
     }
 
+    /**
+     * Ensures the foreground offline recovery backoff loop wakes immediately when a host transitions
+     * offline outside the heartbeat loop (e.g. send/sync failure or stream drop), instead of staying
+     * asleep for up to 15-50s on the online heartbeat timer or stalling if the loop was inactive.
+     */
+    private fun wakeOfflineRecoveryLoopIfNeeded() {
+        if (isVerificationMode || !enableForegroundHeartbeatLoop) return
+        val conn = connectionStore.state.value
+        if (conn.isNetworkingSuspended ||
+            !conn.isDeviceNetworkReachable ||
+            !conn.hasPairedBackend ||
+            (conn.requiresCloudSignIn && (conn.activeHost == null || conn.activeHost.channel == RemoteConnectionChannel.CLOUD_RELAY))
+        ) {
+            return
+        }
+        if (conn.isConnected && conn.activeHost?.isOnline == true) return
+        if (isSleepingInOnlineHeartbeat) {
+            connectivityHeartbeatJob?.cancel()
+            connectivityHeartbeatJob = null
+        }
+        startForegroundConnectivityLoopIfNeeded()
+    }
+
     private fun startForegroundConnectivityLoopIfNeeded() {
         if (isVerificationMode || !enableForegroundHeartbeatLoop) return
         if (connectivityHeartbeatJob?.isActive == true) return
@@ -8087,7 +8120,12 @@ public class AntigravityCoreCoordinator(
                             heartbeatSec
                         }
                         val sleepSec = (heartbeatSec - elapsedSec).coerceAtLeast(2.0)
-                        delay((sleepSec * 1_000.0).toLong())
+                        isSleepingInOnlineHeartbeat = true
+                        try {
+                            delay((sleepSec * 1_000.0).toLong())
+                        } finally {
+                            isSleepingInOnlineHeartbeat = false
+                        }
                         if (!isActive) break
 
                         val liveConn = connectionStore.state.value
@@ -8443,6 +8481,7 @@ public class AntigravityCoreCoordinator(
                                             instanceUuid = host.instanceId,
                                             errorMessage = "${host.hostname} is currently offline.",
                                         )
+                                        wakeOfflineRecoveryLoopIfNeeded()
                                     }
                                 } else if (synced.succeededInstanceUuids.isEmpty() &&
                                     !synced.cloudSucceeded &&
@@ -8452,6 +8491,7 @@ public class AntigravityCoreCoordinator(
                                     connectionStore.markAllChannelHostsOffline(
                                         errorMessage = "No reachable Antigravity Desktop instances online",
                                     )
+                                    wakeOfflineRecoveryLoopIfNeeded()
                                 }
                             } else if (synced.cloudSucceeded) {
                                 connectionStore.syncRelayInstances(
@@ -8478,6 +8518,7 @@ public class AntigravityCoreCoordinator(
                                     instanceUuid = host.instanceId,
                                     errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
                                 )
+                                wakeOfflineRecoveryLoopIfNeeded()
                             }
                         }
                     }

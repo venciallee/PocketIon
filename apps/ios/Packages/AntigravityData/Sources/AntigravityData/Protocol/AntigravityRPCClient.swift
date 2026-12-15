@@ -58,6 +58,7 @@ public actor AntigravityRPCClient {
     internal var suppressSilentRenewalForHandshake: Bool = false
     internal var preferredCloudInstanceUuid: String? = nil
     internal static let endToEndFreshnessWindowSeconds: TimeInterval = 120.0
+    internal var endToEndFreshnessWindowOverrideSeconds: TimeInterval = AntigravityRPCClient.endToEndFreshnessWindowSeconds
     internal static let livenessProbeTimeoutSeconds: TimeInterval = 10.0
     internal static let transientProbeOfflineThreshold: Int = 2
     internal static let explicitVerifyRetryDelayNanoseconds: UInt64 = 1_000_000_000
@@ -2189,7 +2190,7 @@ public actor AntigravityRPCClient {
             }()
             let error: Error
             if !ignoreCachedOfflineStatus,
-               self.isRelayInstanceRecentlyVerified(initialTargetUuid),
+               self.isRelayInstanceKnownLive(initialTargetUuid),
                (firstIsUnregistered || (!isHeavyInteractiveWrite && firstIsRelay502Or503)) {
                 // Ride out Desktop's ~1.2-1.5s WebChannel drain/reconnect window transparently without
                 // poisoning a live host into dead-instance cooldown or flapping UI to Offline.
@@ -2215,17 +2216,22 @@ public actor AntigravityRPCClient {
                 }
                 return false
             }()
+            let isTransientRelayTransportError: Bool = {
+                if isTransportTimeout || error is URLError {
+                    return true
+                }
+                if case let AntigravityRPCError.httpError(code, _) = error {
+                    return code == 502 || code == 503 || code == 504
+                }
+                return false
+            }()
             let isNonCriticalMetadataRpc = Self.nonCriticalMetadataRpcMethods.contains(method)
             if isInstanceUnregistered {
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: true)
-            } else if isTransportTimeout && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc {
+            } else if isTransientRelayTransportError && !ignoreCachedOfflineStatus && !isHeavyInteractiveWrite && !isNonCriticalMetadataRpc {
+                // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtByUuid`
+                // on a single cellular/edge 502/503/504 blip.
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: false)
-            } else if !isNonCriticalMetadataRpc && (isTransportTimeout || error is URLError) {
-                self.lastEndToEndVerifiedAtByUuid.removeValue(forKey: initialTargetUuid)
-            } else if !isNonCriticalMetadataRpc,
-                      case let AntigravityRPCError.httpError(code, _) = error,
-                      code == 502 || code == 503 || code == 504 {
-                self.lastEndToEndVerifiedAtByUuid.removeValue(forKey: initialTargetUuid)
             }
             if isTransportTimeout && !isNonCriticalMetadataRpc {
                 self.resetTransportConnectionPool(
@@ -4296,7 +4302,6 @@ public actor AntigravityRPCClient {
                             return true
                         }
 
-                        var didMarkHealthy = false
                         for try await chunk in streamHandle.chunks {
                             guard !chunk.isEmpty else { continue }
                             totalNetChunks += 1
@@ -4358,9 +4363,8 @@ public actor AntigravityRPCClient {
                                     }
                                 }
                             }
-                            if yieldedAny && !didMarkHealthy {
-                                didMarkHealthy = true
-                                await self.clearRelayInstanceHealthCooldown(targetUuid)
+                            if yieldedAny {
+                                self.clearRelayInstanceHealthCooldown(targetUuid)
                             }
                         }
 
@@ -4385,9 +4389,10 @@ public actor AntigravityRPCClient {
                     } catch {
                         if let deadTarget = resolvedStreamTargetUuid,
                            ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
-                            // Avoid immediately poisoning a recently-verified host into DISCONNECTED cooldown
-                            // on a single passive stream drop (Desktop's ~1.2-1.5s WebChannel reconnect).
-                            if !self.isRelayInstanceRecentlyVerified(deadTarget) {
+                            // Avoid immediately poisoning a known-live host into DISCONNECTED cooldown
+                            // on a single passive stream drop (Desktop's ~1.2-1.5s WebChannel reconnect,
+                            // even after > 2 min idle).
+                            if !self.isRelayInstanceKnownLive(deadTarget) {
                                 self.markRelayInstanceDead(deadTarget, reasonIsUnregistered: true)
                             }
                         }

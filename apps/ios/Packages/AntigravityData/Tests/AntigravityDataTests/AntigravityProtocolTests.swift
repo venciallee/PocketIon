@@ -8620,5 +8620,201 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         let recoveredWs = try await client.getWorkspaceInfos()
         XCTAssertEqual(recoveredWs.count, 1)
     }
+
+    func testSwiftIdleKnownLiveHostBeyondFreshnessWindowRetainsGraceRetryAndStreamProtection() async throws {
+        let hostUuid = "demo-mac-swift-idle-grace-v2"
+        let validKey = "AI" + "zaSySWIFTIDLEGRACE000000000000000000"
+        let boqUnregistered = #"[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"#
+        let wsB64 = Data(#"{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"#.utf8).base64EncodedString()
+        let wsResp = ")]}'\n[\"\(wsB64)\",[[\"content-type\",\"application/json\"]]]"
+
+        final class CounterBox: @unchecked Sendable {
+            let lock = NSLock()
+            var proxyMode: String = "ok"
+            var failedOnce: Bool = false
+            var proxyCalls: Int = 0
+        }
+        let box = CounterBox()
+
+        MockRelayURLProtocol.state.setResponder { urlString, _, _ in
+            if urlString.contains("/ListInstances") {
+                let payload = ")]}'\n[[[\"\(hostUuid)\",[\"demo-mac\",\"2.40.0\",1],1,[1740000000,0]]],5]"
+                return (200, ["Content-Type": "application/json+protobuf"], Data(payload.utf8))
+            }
+            if urlString.contains("/StreamProxyCommand") {
+                return (400, ["Content-Type": "application/json+protobuf"], Data(boqUnregistered.utf8))
+            }
+            if urlString.contains("/ProxyCommand") {
+                let mode: String = box.lock.withLock {
+                    box.proxyCalls += 1
+                    if box.proxyMode == "unreg_once" && !box.failedOnce {
+                        box.failedOnce = true
+                        return "unreg"
+                    }
+                    if box.proxyMode == "unreg_once" {
+                        return "ok"
+                    }
+                    return box.proxyMode
+                }
+                if mode == "unreg" {
+                    return (400, ["Content-Type": "application/json+protobuf"], Data(boqUnregistered.utf8))
+                }
+                if mode == "502" {
+                    return (502, ["Content-Type": "text/plain"], Data("Bad Gateway".utf8))
+                }
+                return (200, ["Content-Type": "application/json+protobuf"], Data(wsResp.utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [MockRelayURLProtocol.self]
+        let mockSession = URLSession(configuration: sessionConfig)
+        defer {
+            MockRelayURLProtocol.state.setResponder(nil)
+            mockSession.invalidateAndCancel()
+        }
+
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: validKey,
+            urlSession: mockSession
+        )
+        await client.setEndToEndFreshnessWindowForTesting(0.001)
+
+        // 1. Prime liveness end-to-end, then let the 120s freshness window elapse
+        let initialWs = try await client.getWorkspaceInfos()
+        XCTAssertEqual(initialWs.count, 1)
+        try await Task.sleep(nanoseconds: 10_000_000)
+
+        // 2. Passive StreamProxyCommand drop past freshness window must NOT poison cachedRelayInstances
+        let stream = try await client.subscribeEnvelopeStream(
+            method: "JetboxSubscribeToSummaries",
+            instanceUuidOverride: hostUuid,
+            allowCrossHostFailover: false
+        )
+        do {
+            for try await _ in stream {}
+            XCTFail("Expected stream error")
+        } catch {
+            XCTAssertTrue(ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error))
+        }
+        let cachedAfterDrop = await client.currentCachedRelayInstances()
+        XCTAssertEqual(cachedAfterDrop.first(where: { $0.uuid == hostUuid })?.status, .connected)
+
+        // 3. Heartbeat probe (verifyEndToEnd: false) past freshness window absorbs 1-shot WebChannel reconnect
+        box.lock.withLock {
+            box.proxyMode = "unreg_once"
+            box.failedOnce = false
+            box.proxyCalls = 0
+        }
+        let probe = try await client.probeHostReachability(allowCrossHostFallback: false, verifyEndToEnd: false)
+        XCTAssertTrue(probe.isSelectedHostOnline)
+        XCTAssertEqual(box.lock.withLock { box.proxyCalls }, 2)
+
+        // 4. Single transient 502 + idle window retains grace retry for subsequent unary RPC
+        try await Task.sleep(nanoseconds: 10_000_000)
+        box.lock.withLock {
+            box.proxyMode = "502"
+            box.proxyCalls = 0
+        }
+        do {
+            _ = try await client.getWorkspaceInfos()
+            XCTFail("Expected 502 error")
+        } catch {}
+        box.lock.withLock {
+            box.proxyMode = "unreg_once"
+            box.failedOnce = false
+            box.proxyCalls = 0
+        }
+        let recoveredWs = try await client.getWorkspaceInfos()
+        XCTAssertEqual(recoveredWs.count, 1)
+        XCTAssertEqual(box.lock.withLock { box.proxyCalls }, 2)
+    }
+
+    @MainActor
+    func testOfflineTransitionWakesOrStartsSummaryPollingRecoveryLoop() async {
+        let host = RemoteHostInstance(
+            instanceId: "demo-mac-wake-loop-v2",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-mac-wake-loop-v2")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(hosts: [host], activeHost: host, createInitialRPCClient: false)
+        store.isVerificationMode = false
+        store.isNetworkingSuspended = false
+        store.isDeviceNetworkReachable = true
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.rpcClient = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: host.instanceId
+        )
+        store.summaryPollingTask?.cancel()
+        store.summaryPollingTask = nil
+
+        // Transition offline while `summaryPollingTask == nil`: recovery loop MUST start immediately
+        store.markBackendOffline(
+            error: AntigravityRPCError.httpError(statusCode: 503, body: "demo-mac is offline")
+        )
+        XCTAssertFalse(store.isLiveBackendConnected)
+        XCTAssertFalse(store.activeHost.isOnline)
+        XCTAssertNotNil(
+            store.summaryPollingTask,
+            "markBackendOffline must start offline recovery polling loop when summaryPollingTask is nil"
+        )
+        let firstToken = store.summaryPollingToken
+
+        // Transition back online and simulate sleeping in long online heartbeat, then KMP snapshot flips offline:
+        // recovery loop MUST restart immediately out of the online sleep.
+        store.isLiveBackendConnected = true
+        store.activeHost.isOnline = true
+        store.isSleepingInOnlineHeartbeat = true
+        let offlineInst = RelayInstanceInfo(
+            uuid: host.instanceId,
+            name: host.hostname,
+            version: "2.40.0",
+            status: .disconnected
+        )
+        store.applyKmpConnectionStateSnapshot(
+            KmpConnectionStateSnapshot(
+                hasPairedBackend: true,
+                isConnected: false,
+                isCloudOnline: false,
+                isConnecting: false,
+                requiresCloudSignIn: false,
+                statusText: "Offline · demo-mac",
+                errorText: "demo-mac is offline",
+                activeHostInstanceId: host.instanceId,
+                activeHostName: host.hostname,
+                activeHostIsOnline: false,
+                isCloudRelay: true,
+                availableRelayInstances: [offlineInst],
+                lastPingLatencyMs: nil
+            )
+        )
+        XCTAssertFalse(store.isLiveBackendConnected)
+        XCTAssertNotNil(store.summaryPollingTask)
+        XCTAssertGreaterThan(
+            store.summaryPollingToken,
+            firstToken,
+            "applyKmpConnectionStateSnapshot offline flip during online heartbeat sleep must restart loop into offline backoff"
+        )
+        store.summaryPollingTask?.cancel()
+        store.summaryPollingTask = nil
+    }
 }
 

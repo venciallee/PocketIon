@@ -10736,6 +10736,171 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testTransientSend502KeepsOnlineHostConnectedAndOfflineTransitionWakesRecoveryLoop() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-send502-wake-v2"
+            val validKey = "AI" + "zaSySEND502WAKE000000000000000000000"
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val boqUnregistered =
+                """[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"""
+
+            val stateMutex = Mutex()
+            var sendReturns502 = true
+            var stepsFailUnregistered = false
+            var listStatusCode = 1
+            var listCallsAfterOffline = 0
+            var isOfflinePhase = false
+
+            val engine = MockEngine { req ->
+                val url = req.url.toString()
+                when {
+                    url.contains("ApiService/ListInstances") -> {
+                        val code = stateMutex.withLock {
+                            if (isOfflinePhase) listCallsAfterOffline += 1
+                            listStatusCode
+                        }
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.40.0",true],$code,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    url.contains("ProxyCommand") || url.contains("StreamProxyCommand") -> {
+                        val (failUnreg, fail502) = stateMutex.withLock {
+                            stepsFailUnregistered to sendReturns502
+                        }
+                        when {
+                            failUnreg -> respond(
+                                boqUnregistered,
+                                HttpStatusCode.BadRequest,
+                                headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            url.contains("SendUserCascadeMessage") && fail502 -> respond(
+                                "Bad Gateway",
+                                HttpStatusCode.BadGateway,
+                                headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                            url.contains("GetWorkspaceInfos") -> respond(
+                                wsResp,
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            else -> respond(
+                                """["e30=",[["content-type","application/json"]]]""",
+                                HttpStatusCode.OK,
+                                headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("""["e30=",[["content-type","application/json"]]]""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = true,
+                enablePostConnectHydration = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                    resolvedInstanceUuid = hostUuid,
+                    relayApiKey = validKey,
+                    hostName = "demo-mac",
+                    startSummaryStream = false,
+                )
+                assertTrue(coordinator.connectionState.value.isConnected)
+                assertTrue(coordinator.connectionState.value.activeHost?.isOnline == true)
+
+                // 1. A single transient HTTP 502 on SendUserCascadeMessage queues the turn in Durable Outbox
+                //    WITHOUT falsely flipping the online Desktop host offline on Strike 1.
+                val outcome = coordinator.sendMessage(
+                    cascadeId = "cas-existing-502-test",
+                    message = "Test transient 502",
+                    workspaceUri = "file:///Users/dev/demo-app",
+                    isOptimisticDraft = false,
+                    instanceUuidOverride = hostUuid,
+                )
+                assertFalse(outcome.dispatchedLive)
+                assertTrue(outcome.queuedInOutbox)
+                assertFalse(
+                    outcome.hostOfflineDetected,
+                    "Transient HTTP 502 during send must not set hostOfflineDetected=true on Strike 1",
+                )
+                assertTrue(
+                    coordinator.connectionState.value.isConnected &&
+                        coordinator.connectionState.value.activeHost?.isOnline == true,
+                    "Host must remain online after a single transient send 502",
+                )
+
+                // 2. When a host genuinely flips offline outside the heartbeat loop (while heartbeat is asleep
+                //    on its 15s online interval), wakeOfflineRecoveryLoopIfNeeded immediately switches to the
+                //    2s offline backoff loop and recovers automatically once the host is reachable.
+                // Give the foreground heartbeat loop a moment to park in its 15s online sleep, then
+                // simulate an explicit offline flip outside the heartbeat loop.
+                delay(50L)
+                stateMutex.withLock {
+                    stepsFailUnregistered = true
+                    listStatusCode = 1
+                    isOfflinePhase = true
+                    listCallsAfterOffline = 0
+                }
+                assertFailsWith<Throwable> {
+                    coordinator.syncSteps(
+                        cascadeId = "cas-existing-502-test",
+                        knownStepCount = 1,
+                        isCloud = false,
+                        instanceUuidOverride = hostUuid,
+                    )
+                }
+                assertFalse(
+                    coordinator.connectionState.value.isConnected &&
+                        coordinator.connectionState.value.activeHost?.isOnline == true,
+                    "Confirmed INSTANCE_NOT_REGISTERED on step sync should mark instance offline",
+                )
+                // Allow recovery loop to wake immediately and probe (< 6s, far shorter than the 15s online heartbeat).
+                stateMutex.withLock { stepsFailUnregistered = false }
+                for (i in 0 until 120) {
+                    if (coordinator.connectionState.value.isConnected &&
+                        coordinator.connectionState.value.activeHost?.isOnline == true
+                    ) {
+                        break
+                    }
+                    delay(50L)
+                }
+                assertTrue(
+                    coordinator.connectionState.value.isConnected &&
+                        coordinator.connectionState.value.activeHost?.isOnline == true,
+                    "Offline recovery loop must wake promptly from online heartbeat sleep and auto-recover host",
+                )
+                assertTrue(
+                    stateMutex.withLock { listCallsAfterOffline } >= 1,
+                    "Expected offline recovery probe to run promptly",
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 

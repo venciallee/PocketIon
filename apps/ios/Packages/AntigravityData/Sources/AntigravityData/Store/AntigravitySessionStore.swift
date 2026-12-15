@@ -1213,6 +1213,9 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var hasReceivedLocalStreamEvent: Bool = false
     internal var hasReceivedCloudStreamEvent: Bool = false
     internal var summaryPollingTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var summaryPollingToken: UInt64 = 0
+    @ObservationIgnored internal var isInsideSummaryPollingTick: Bool = false
+    @ObservationIgnored internal var isSleepingInOnlineHeartbeat: Bool = false
     internal var stepPollingTask: Task<Void, Never>? = nil {
         didSet {
             if stepPollingTask == nil, inFlightStepSyncCascadeId != nil {
@@ -1985,7 +1988,7 @@ public final class AntigravitySessionStore {
             let shouldMarkLocalOffline = (!snapshot.isCloudRelay
                 || snapshot.activeHostInstanceId == activeHost.instanceId
                 || !snapshot.availableRelayInstances.contains(where: \.status.isReachable))
-                && (isLiveBackendConnected || activeHost.isOnline)
+                && (!wasOffline || isLiveBackendConnected || activeHost.isOnline || !connectionLifecyclePhase.isOfflineBackoff)
             if shouldMarkLocalOffline {
                 isLiveBackendConnected = false
                 var offlineHost = activeHost
@@ -2005,9 +2008,13 @@ public final class AntigravitySessionStore {
                     isLowPowerMode: isLowPowerModeEnabled
                 )
                 connectionLifecyclePhase = .offlineBackoff(attempt: reconnectAttemptCount, nextRetrySeconds: nextDelay)
+                ensureOfflineRecoveryLoopRunning()
             } else if nextCloudOnline && !isLocalHostScope && !hasAnyOnlineLocalHost {
                 connectionStatusText = "Cloud Online · Local hosts offline"
                 connectionErrorText = nil
+                ensureOfflineRecoveryLoopRunning()
+            } else {
+                ensureOfflineRecoveryLoopRunning()
             }
             if !wasActiveChatHostOnline && isActiveChatHostOnlineNow {
                 if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty {

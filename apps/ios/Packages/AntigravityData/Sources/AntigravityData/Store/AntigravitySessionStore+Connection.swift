@@ -2752,6 +2752,7 @@ extension AntigravitySessionStore {
                 isLowPowerMode: isLowPowerModeEnabled
             )
             connectionLifecyclePhase = .offlineBackoff(attempt: reconnectAttemptCount, nextRetrySeconds: nextDelay)
+            ensureOfflineRecoveryLoopRunning()
         }
     }
 

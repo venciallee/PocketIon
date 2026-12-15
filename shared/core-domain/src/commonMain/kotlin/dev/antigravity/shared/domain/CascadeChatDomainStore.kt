@@ -2608,8 +2608,7 @@ public class CascadeChatDomainStore(
                     dispatchedLive = false,
                     queuedInOutbox = true,
                     errorMessage = formattedError,
-                    hostOfflineDetected = isInstanceUnregistered ||
-                        (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504)),
+                    hostOfflineDetected = isInstanceUnregistered || isLocalHostOfflineSyncError(e),
                 )
             } else {
                 projectionStorage.removeOutbox(currentOutboxEntry.id)

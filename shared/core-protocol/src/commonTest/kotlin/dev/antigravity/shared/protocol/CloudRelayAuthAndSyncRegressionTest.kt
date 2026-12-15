@@ -3316,4 +3316,140 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testIdleKnownLiveHostBeyondFreshnessWindowRetainsGraceRetryAndStreamProtection() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-mac-idle-grace-v2"
+            val validKey = "AI" + "zaSyIDLEGRACE000000000000000000000000"
+            val boqUnregistered =
+                """[9,"instance not registered",[["type.googleapis.com/google.rpc.ErrorInfo","INSTANCE_NOT_REGISTERED","antigravity.googleapis.com"]]]"""
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/demo-app","displayName":"demo-app"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+
+            val stateMutex = Mutex()
+            var proxyMode = "ok"
+            var failedOnce = false
+            var proxyCalls = 0
+
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> {
+                        respond(
+                            content = """[[["$hostUuid",["demo-mac","2.40.0",true],1,[1740000000,0]]],5]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/StreamProxyCommand") -> {
+                        respond(
+                            content = boqUnregistered,
+                            status = HttpStatusCode.BadRequest,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") -> {
+                        val mode = stateMutex.withLock {
+                            proxyCalls += 1
+                            if (proxyMode == "unreg_once" && !failedOnce) {
+                                failedOnce = true
+                                "unreg"
+                            } else if (proxyMode == "unreg_once") {
+                                "ok"
+                            } else {
+                                proxyMode
+                            }
+                        }
+                        when (mode) {
+                            "unreg" -> respond(
+                                content = boqUnregistered,
+                                status = HttpStatusCode.BadRequest,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            "502" -> respond(
+                                content = "Bad Gateway",
+                                status = HttpStatusCode.BadGateway,
+                                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                            else -> respond(
+                                content = wsResp,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            client.transientTunnelRetryDelayMs = 15L
+            client.endToEndFreshnessWindowMs = 1L
+
+            // 1. Prime liveness end-to-end, then let the freshness window expire (simulating > 2 min idle on Home)
+            assertEquals(1, client.getWorkspaceInfos().size)
+            delay(10L)
+
+            // 2. Passive StreamProxyCommand drop after > 2 min idle must NOT poison cachedRelayInstances
+            assertFailsWith<AntigravityRpcError.HttpError> {
+                client.subscribeEnvelopeStream(
+                    method = "JetboxSubscribeToSummaries",
+                    instanceUuidOverride = hostUuid,
+                    allowCrossHostFailover = false,
+                ).collect { }
+            }
+            assertEquals(
+                RelayInstanceStatus.CONNECTED,
+                client.currentCachedRelayInstances().firstOrNull { it.uuid == hostUuid }?.status,
+                "Passive stream drop on an idle known-live host must not poison cachedRelayInstances",
+            )
+
+            // 3. Heartbeat probe (verifyEndToEnd=false) past freshness window runs liveness probe AND absorbs
+            //    a 1-shot WebChannel reconnect blip via grace retry instead of flipping offline.
+            stateMutex.withLock {
+                proxyMode = "unreg_once"
+                failedOnce = false
+                proxyCalls = 0
+            }
+            val heartbeatProbe = client.probeHostReachability(allowCrossHostFallback = false, verifyEndToEnd = false)
+            assertTrue(
+                heartbeatProbe.isSelectedHostOnline,
+                "Heartbeat probe past freshness window must grant WebChannel reconnect grace retry to known-live host",
+            )
+            assertEquals(2, stateMutex.withLock { proxyCalls }, "Expected initial probe + 1 grace retry")
+
+            // 4. Post-idle unary RPC hitting 1-shot INSTANCE_NOT_REGISTERED (even after a prior single 502)
+            //    retains known-live grace retry and recovers seamlessly.
+            delay(10L)
+            stateMutex.withLock {
+                proxyMode = "502"
+                proxyCalls = 0
+            }
+            assertFailsWith<AntigravityRpcError.HttpError> {
+                client.getWorkspaceInfos()
+            }
+            stateMutex.withLock {
+                proxyMode = "unreg_once"
+                failedOnce = false
+                proxyCalls = 0
+            }
+            assertEquals(1, client.getWorkspaceInfos().size)
+            assertEquals(2, stateMutex.withLock { proxyCalls }, "Expected single grace retry after transient 502 + idle window")
+
+            client.close()
+        }
+    }
 }

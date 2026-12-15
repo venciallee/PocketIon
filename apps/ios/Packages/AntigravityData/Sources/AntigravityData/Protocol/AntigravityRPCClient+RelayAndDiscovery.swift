@@ -547,10 +547,18 @@ extension AntigravityRPCClient {
         )
     }
 
+    internal func setEndToEndFreshnessWindowForTesting(_ seconds: TimeInterval) {
+        endToEndFreshnessWindowOverrideSeconds = seconds
+    }
+
     internal func isRelayInstanceRecentlyVerified(_ uuid: String, now: Date = Date()) -> Bool {
         guard let verifiedAt = lastEndToEndVerifiedAtByUuid[uuid] else { return false }
         let elapsed = now.timeIntervalSince(verifiedAt)
-        return elapsed >= 0 && elapsed < Self.endToEndFreshnessWindowSeconds
+        return elapsed >= 0 && elapsed < endToEndFreshnessWindowOverrideSeconds
+    }
+
+    internal func isRelayInstanceKnownLive(_ uuid: String, now: Date = Date()) -> Bool {
+        lastEndToEndVerifiedAtByUuid[uuid] != nil && !isRelayInstanceInDeadCooldown(uuid, now: now)
     }
 
     private static func extractLeadingBoqStatusCode(from body: String) -> Int? {
@@ -1191,6 +1199,9 @@ extension AntigravityRPCClient {
             let recentlyVerifiedIds = Set(
                 reachableNowIds.filter { isRelayInstanceRecentlyVerified($0, now: start) }
             )
+            let knownLiveIds = Set(
+                reachableNowIds.filter { lastEndToEndVerifiedAtByUuid[$0] != nil }
+            )
             let instancesToVerify: [RelayInstanceInfo] = {
                 guard !instances.isEmpty else { return [] }
                 let candidateReachable = instances.filter(\.status.isReachable)
@@ -1209,8 +1220,8 @@ extension AntigravityRPCClient {
                     of: (String, RelayLivenessOutcome).self
                 ) { group in
                     for inst in instancesToVerify {
-                        let wasRecentlyVerified = recentlyVerifiedIds.contains(inst.uuid)
-                        let allowUnregisteredGraceRetry = wasRecentlyVerified
+                        let isKnownLive = knownLiveIds.contains(inst.uuid)
+                        let allowUnregisteredGraceRetry = isKnownLive
                             || (verifyEndToEnd && !prevDisconnectedIds.contains(inst.uuid))
                         group.addTask {
                             var outcome = try await self.probeRelayInstanceLiveness(
@@ -1219,7 +1230,7 @@ extension AntigravityRPCClient {
                             )
                             if outcome == .definitelyOffline && allowUnregisteredGraceRetry {
                                 // Ride out Desktop's ~1.2-1.5s WebChannel drain/reconnect window before
-                                // downgrading a host that was just verified online or previously online.
+                                // downgrading a host that was previously verified online (even if idle > 2 min).
                                 try await Task.sleep(nanoseconds: self.transientTunnelRetryDelayNanoseconds)
                                 outcome = try await self.probeRelayInstanceLiveness(
                                     instanceUuid: inst.uuid,
@@ -1255,8 +1266,8 @@ extension AntigravityRPCClient {
                     case .transientFailure:
                         if prevDisconnectedIds.contains(uuid) {
                             failedUuids.insert(uuid)
-                        } else if verifyEndToEnd && !recentlyVerifiedIds.contains(uuid) {
-                            // Explicit end-to-end verification of an unverified host failed both initial probe and retry.
+                        } else if verifyEndToEnd && !knownLiveIds.contains(uuid) {
+                            // Explicit end-to-end verification of a never-verified host failed both initial probe and retry.
                             consecutiveTransientProbeFailuresByUuid.removeValue(forKey: uuid)
                             lastEndToEndVerifiedAtByUuid.removeValue(forKey: uuid)
                             failedUuids.insert(uuid)

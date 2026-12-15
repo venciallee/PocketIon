@@ -1024,7 +1024,7 @@ extension AntigravitySessionStore {
                         }
                         if self.activeHost.channel != .cloudRelay {
                             self.markBackendOffline(error: error)
-                        } else if !summaryIsCloud {
+                        } else if !summaryIsCloud && Self.isLocalHostOfflineSyncError(error) {
                             self.markLocalHostOffline(
                                 instanceUuid: summaryOriginUuid,
                                 hostname: currentSummary?.originHostName,
