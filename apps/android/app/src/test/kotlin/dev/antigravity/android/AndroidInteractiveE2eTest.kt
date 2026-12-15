@@ -4762,6 +4762,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("Antigravity Cloud", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Connected: Antigravity Cloud", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Reconnect Local", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-reconnect-host").assertIsDisplayed()
@@ -4953,6 +4956,9 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("btn-sidebar").performClick()
         composeRule.onNodeWithTag("drawer-settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("banner-settings-connection-alert").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Host Offline: devmac01a2-dark-ray", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText(
@@ -5276,7 +5282,12 @@ class AndroidInteractiveE2eTest {
 
         composeRule.onNodeWithTag("settings-customizations-screen").assertIsDisplayed()
         composeRule.onNodeWithText("Not Connected").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-scan-new-qr").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-hosts").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Pair via QR Code").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("btn-settings-back").performClick()
         composeRule.waitForIdle()
