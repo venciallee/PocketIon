@@ -1273,6 +1273,9 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var summaryStreamSilenceRecycleCount: Int = 0
     @ObservationIgnored internal var summaryStreamFirstFrameTimeoutCount: Int = 0
     @ObservationIgnored internal var summaryStreamFastRecoveryCount: Int = 0
+    @ObservationIgnored internal var needsActiveChatCatchUpOnNextStreamFrame: Bool = false
+    @ObservationIgnored internal var lastStreamReconnectCatchUpAt: Date = .distantPast
+    @ObservationIgnored internal var streamReconnectCatchUpCount: Int = 0
     internal var hasReceivedCloudStreamEvent: Bool = false
     internal var summaryPollingTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var summaryPollingToken: UInt64 = 0

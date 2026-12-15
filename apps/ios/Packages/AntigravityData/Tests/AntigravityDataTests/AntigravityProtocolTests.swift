@@ -9115,6 +9115,15 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                     if let injectedError {
                         throw URLError(injectedError)
                     }
+                    let startB64 = Data(#"{"cascadeId":"cas-preconnect-swift"}"#.utf8).base64EncodedString()
+                    let startResp = ")]}'\n[\"\(startB64)\",[[\"content-type\",\"application/json\"]]]"
+                    let http = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Type": "application/json+protobuf"]
+                    )!
+                    return (http, Data(startResp.utf8))
                 }
             }
             let http = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: [:])!
@@ -9173,20 +9182,53 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         let unaryResets2 = await client.unaryPoolResetCount
         XCTAssertEqual(unaryResets2, 2)
 
-        // 4. Non-idempotent StartCascade MUST NOT retry on DNS error (prevents duplicate Untitled Conversations)
+        // 4. Pre-Connect vs Post-Send write retry stratification:
+        //    - Pre-Connect (.cannotFindHost / .dnsLookupFailed / .cannotConnectToHost): 0 bytes left device -> safe 1-shot retry
+        //    - Post-Send (.networkConnectionLost / .timedOut): server may have created chat -> strictly NEVER retries
+        XCTAssertTrue(AntigravityRPCClient.isPreConnectTransportError(URLError(.cannotFindHost)))
+        XCTAssertTrue(AntigravityRPCClient.isPreConnectTransportError(URLError(.dnsLookupFailed)))
+        XCTAssertTrue(AntigravityRPCClient.isPreConnectTransportError(URLError(.cannotConnectToHost)))
+        XCTAssertFalse(AntigravityRPCClient.isPreConnectTransportError(URLError(.networkConnectionLost)))
+        XCTAssertFalse(AntigravityRPCClient.isPreConnectTransportError(URLError(.timedOut)))
+        XCTAssertFalse(AntigravityRPCClient.isPreConnectTransportError(URLError(.cancelled)))
+
         box.lock.withLock {
             box.startCascadeCalls = 0
             box.nextError = .cannotFindHost
         }
+        let createdId = try await client.startCascade(workspaceUri: "file:///Users/dev/sample-svc")
+        XCTAssertEqual(createdId, "cas-preconnect-swift")
+        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 2, "Pre-connect DNS error on StartCascade safely retries once")
+        let unaryResets3 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets3, 3)
+
+        box.lock.withLock {
+            box.startCascadeCalls = 0
+            box.nextError = .networkConnectionLost
+        }
         do {
             _ = try await client.startCascade(workspaceUri: "file:///Users/dev/sample-svc")
-            XCTFail("Expected URLError(.cannotFindHost) for StartCascade without retry")
+            XCTFail("Expected URLError(.networkConnectionLost) for StartCascade without retry")
         } catch let err as URLError {
-            XCTAssertEqual(err.code, .cannotFindHost)
+            XCTAssertEqual(err.code, .networkConnectionLost)
         }
-        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 1)
-        let unaryResets3 = await client.unaryPoolResetCount
-        XCTAssertEqual(unaryResets3, 2, "StartCascade must never trigger transport pool-reset auto-retry")
+        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 1, "Post-send networkConnectionLost must never auto-retry StartCascade")
+        let unaryResets4 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets4, 3)
+
+        box.lock.withLock {
+            box.startCascadeCalls = 0
+            box.nextError = .timedOut
+        }
+        do {
+            _ = try await client.startCascade(workspaceUri: "file:///Users/dev/sample-svc")
+            XCTFail("Expected URLError(.timedOut) for StartCascade without retry")
+        } catch let err as URLError {
+            XCTAssertEqual(err.code, .timedOut)
+        }
+        XCTAssertEqual(box.lock.withLock { box.startCascadeCalls }, 1, "Post-send timedOut must never auto-retry StartCascade")
+        let unaryResets5 = await client.unaryPoolResetCount
+        XCTAssertEqual(unaryResets5, 3)
     }
 
     func testSingleFlightReadCoalescingAndWeakNetworkMetadataShedding() async throws {
@@ -9594,6 +9636,52 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         _ = try await client.callCloudRelayProxyCommand(method: "StartCascade", payload: Data("{}".utf8), contentType: "application/json")
         _ = try await client.getWorkspaceInfos()
         XCTAssertEqual(box.lock.withLock { box.wsCalls }, 3, "Mutating write must invalidate read micro-cache")
+    }
+
+    @MainActor
+    func testStreamReconnectSilentCatchUpGuardsDraftsAndDebouncesActiveChat() {
+        let host = RemoteHostInstance(
+            instanceId: "demo-mac-catchup-v1",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-mac-catchup-v1")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(hosts: [host], activeHost: host, createInitialRPCClient: false)
+        store.isVerificationMode = false
+        store.isNetworkingSuspended = false
+        store.isDeviceNetworkReachable = true
+        store.isLiveBackendConnected = true
+
+        // 1. Unsent local cas-* draft must never trigger remote catch-up
+        store.activeCascadeId = "cas-local-draft-1"
+        store.triggerActiveConversationSilentCatchUpIfNeeded(reason: "stream-reconnect", targetUuid: host.instanceId)
+        XCTAssertEqual(store.streamReconnectCatchUpCount, 0)
+
+        // 2. Active server conversation triggers silent delta catch-up once and debounces immediate repeats
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "srv-active-chat-1",
+                title: "Active Chat",
+                projectSlug: "sample-svc",
+                workspaceUri: "file:///Users/dev/sample-svc",
+                branchName: "main",
+                status: .inProgress,
+                stepCount: 4,
+                updatedAt: Date(),
+                isCloud: false,
+                originInstanceUuid: host.instanceId,
+                originHostName: host.hostname,
+                hasResolvedTitle: true
+            )
+        ]
+        store.activeCascadeId = "srv-active-chat-1"
+        store.triggerActiveConversationSilentCatchUpIfNeeded(reason: "stream-reconnect", targetUuid: host.instanceId)
+        XCTAssertEqual(store.streamReconnectCatchUpCount, 1)
+
+        // Immediate repeat within 3s debounce window is suppressed
+        store.triggerActiveConversationSilentCatchUpIfNeeded(reason: "stream-reconnect", targetUuid: host.instanceId)
+        XCTAssertEqual(store.streamReconnectCatchUpCount, 1)
     }
 }
 

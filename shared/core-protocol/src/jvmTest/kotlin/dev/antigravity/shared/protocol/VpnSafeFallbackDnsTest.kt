@@ -1,7 +1,26 @@
 package dev.antigravity.shared.protocol
 
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import dev.antigravity.shared.model.RemoteHostInstance
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.Dns
+import okio.ByteString
+import java.io.EOFException
+import java.io.IOException
+import java.net.ConnectException
 import java.net.InetAddress
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -123,6 +142,120 @@ class VpnSafeFallbackDnsTest {
         answers = null
         assertFailsWith<UnknownHostException> {
             dns.lookup("relay.example.test")
+        }
+    }
+
+    @Test
+    fun preConnectClassifierAndStratifiedWriteRetryPreventDuplicateConversations() = runTest {
+        withContext(Dispatchers.Default) {
+            // 1. Pre-Connect vs Post-Send classifier unit contract
+            assertTrue(isPreConnectTransportError(UnknownHostException("dns blip")))
+            assertTrue(isPreConnectTransportError(ConnectException("refused")))
+            assertTrue(isPreConnectTransportError(NoRouteToHostException("no route")))
+            assertTrue(isPreConnectTransportError(RuntimeException("wrapped", ConnectException("refused"))))
+            assertFalse(isPreConnectTransportError(SocketTimeoutException("read timed out")))
+            assertFalse(isPreConnectTransportError(EOFException("eof after write")))
+            assertFalse(isPreConnectTransportError(IOException("connection reset by peer")))
+            assertFalse(isPreConnectTransportError(AntigravityRpcError.HttpError(504, "Gateway Timeout")))
+
+            val hostUuid = "demo-mac-preconnect-write-v1"
+            val validKey = "AI" + "zaSyPRECONNECTWRITE00000000000000000"
+            val listPayload = """[[["$hostUuid",["demo-mac","2.40.0",true],1,[1740000000,0]]],5]"""
+            val wsResp = """["${ByteString.of(*"""{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc"}]}""".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+            val startResp = """["${ByteString.of(*"""{"cascadeId":"cas-preconnect-ok"}""".encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+
+            val lock = Mutex()
+            var nextStartError: Throwable? = null
+            var startCalls = 0
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = listPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val unique = request.url.parameters["\$unique"].orEmpty()
+                        when (unique) {
+                            "GetWorkspaceInfos" -> respond(
+                                content = wsResp,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            "StartCascade" -> {
+                                val injected = lock.withLock {
+                                    startCalls += 1
+                                    val err = nextStartError
+                                    nextStartError = null
+                                    err
+                                }
+                                if (injected != null) throw injected
+                                respond(
+                                    content = startResp,
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            else -> respond("", HttpStatusCode.NotFound)
+                        }
+                    }
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sap; SID=test_sid",
+                authUser = "0",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            client.transportRetryDelayMs = 0L
+
+            // Prime cached instances
+            assertEquals(1, client.getWorkspaceInfos().size)
+
+            // 2. Pre-Connect UnknownHostException on StartCascade safely retries once (0 bytes reached server)
+            lock.withLock {
+                startCalls = 0
+                nextStartError = UnknownHostException("VPN DNS switching")
+            }
+            val started1 = client.callUnaryJson("StartCascade")
+            assertEquals("cas-preconnect-ok", started1["cascadeId"]?.toString()?.trim('"'))
+            assertEquals(2, lock.withLock { startCalls })
+            assertEquals(1, client.unaryPoolResetCount)
+
+            // 3. Pre-Connect ConnectException on StartCascade safely retries once
+            lock.withLock {
+                startCalls = 0
+                nextStartError = ConnectException("VPN tunnel restarting")
+            }
+            val started2 = client.callUnaryJson("StartCascade")
+            assertEquals("cas-preconnect-ok", started2["cascadeId"]?.toString()?.trim('"'))
+            assertEquals(2, lock.withLock { startCalls })
+            assertEquals(2, client.unaryPoolResetCount)
+
+            // 4. Post-Send IOException / SocketTimeoutException on StartCascade MUST NEVER retry
+            lock.withLock {
+                startCalls = 0
+                nextStartError = IOException("connection reset after request sent")
+            }
+            assertFailsWith<IOException> {
+                client.callUnaryJson("StartCascade")
+            }
+            assertEquals(1, lock.withLock { startCalls }, "Post-send IOException must never auto-retry StartCascade")
+            assertEquals(2, client.unaryPoolResetCount)
+
+            client.close()
         }
     }
 }

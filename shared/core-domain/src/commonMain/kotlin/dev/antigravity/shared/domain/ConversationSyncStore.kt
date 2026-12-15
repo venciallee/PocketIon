@@ -104,6 +104,9 @@ public class ConversationSyncStore(
     @kotlin.concurrent.Volatile
     internal var summaryStreamFastRecoveryCount: Int = 0
         private set
+    @kotlin.concurrent.Volatile
+    internal var summaryStreamReconnectCatchUpCount: Int = 0
+        private set
     private val refreshTracker = MutableStateFlow(RefreshConcurrencyTracker())
     private val protectedSummaryExpiryMs = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val pendingPinOverrides = MutableStateFlow<Map<String, PendingPinOverride>>(emptyMap())
@@ -457,6 +460,7 @@ public class ConversationSyncStore(
         onStreamActivity: (() -> Unit)? = null,
         onStreamError: ((Throwable) -> Unit)? = null,
         onShortPollingFallbackChanged: ((Boolean) -> Unit)? = null,
+        onStreamReconnected: ((targetUuid: String?) -> Unit)? = null,
     ) {
         stopSummarySubscriptionStream()
         val isRelay = host.channel == RemoteConnectionChannel.CLOUD_RELAY
@@ -481,6 +485,7 @@ public class ConversationSyncStore(
                         launch {
                             var consecutiveErrors = 0
                             var wasDegraded = false
+                            var needsReconnectCatchUp = false
                             while (isActive) {
                                 var receivedFrame = false
                                 val streamOpenedAtMs = currentTimeMillis()
@@ -497,10 +502,16 @@ public class ConversationSyncStore(
                                                     instanceUuidOverride = targetUuid,
                                                     allowCrossHostFailover = false,
                                                 ).collect { jsonObj ->
+                                                    val isFirstFrameOfAttempt = !receivedFrame
                                                     receivedFrame = true
                                                     lastFrameAtMs = currentTimeMillis()
                                                     consecutiveErrors = 0
                                                     onStreamActivity?.invoke()
+                                                    if (isFirstFrameOfAttempt && needsReconnectCatchUp) {
+                                                        needsReconnectCatchUp = false
+                                                        summaryStreamReconnectCatchUpCount += 1
+                                                        onStreamReconnected?.invoke(targetUuid)
+                                                    }
                                                     val (anyHealthy, anyDegraded, exitedFallback) = healthMutex.withLock {
                                                         healthyTargetKeys.add(targetKey)
                                                         val removed = degradedTargetKeys.remove(targetKey)
@@ -651,6 +662,7 @@ public class ConversationSyncStore(
                                     collectorFailure?.let { throw it }
                                     if (!isActive) break
                                     if (recycledByWatchdog) {
+                                        needsReconnectCatchUp = true
                                         val (anyHealthy, anyDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
                                             healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
@@ -665,6 +677,7 @@ public class ConversationSyncStore(
                                         continue
                                     }
                                     if (!receivedFrame) {
+                                        needsReconnectCatchUp = true
                                         val (anyHealthy, anyDegraded) = healthMutex.withLock {
                                             healthyTargetKeys.remove(targetKey)
                                             healthyTargetKeys.isNotEmpty() to (degradedTargetKeys.isNotEmpty() && healthyTargetKeys.isEmpty())
@@ -690,6 +703,7 @@ public class ConversationSyncStore(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Throwable) {
+                                    needsReconnectCatchUp = true
                                     val isDefiniteFatal = (e is AntigravityRpcError.Unauthorized) ||
                                         ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                                     consecutiveErrors += 1

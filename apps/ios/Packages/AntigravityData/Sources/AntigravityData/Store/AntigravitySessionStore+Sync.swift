@@ -472,7 +472,8 @@ extension AntigravitySessionStore {
                                   !Task.isCancelled,
                                   self.summaryStreamGeneration == generation,
                                   self.hostSwitchGeneration == boundHostGen else { return false }
-                            if !self.hasReceivedLocalStreamEvent {
+                            let isFirstLocalFrame = !self.hasReceivedLocalStreamEvent
+                            if isFirstLocalFrame {
                                 self.hasReceivedLocalStreamEvent = true
                             }
                             if self.consecutiveSwiftSummaryStreamErrors != 0 {
@@ -495,6 +496,13 @@ extension AntigravitySessionStore {
                                 originInstanceUuid: targetUuid,
                                 originHostName: targetHostName
                             )
+                            if isFirstLocalFrame && self.needsActiveChatCatchUpOnNextStreamFrame {
+                                self.needsActiveChatCatchUpOnNextStreamFrame = false
+                                self.triggerActiveConversationSilentCatchUpIfNeeded(
+                                    reason: "stream-reconnect",
+                                    targetUuid: targetUuid
+                                )
+                            }
                             return true
                         }
                         if !shouldContinue { break }
@@ -610,6 +618,7 @@ extension AntigravitySessionStore {
                                 self.hasReceivedLocalStreamEvent = false
                             }
                             if wasWatchdogRecycled {
+                                self.needsActiveChatCatchUpOnNextStreamFrame = true
                                 self.summaryStreamSilenceRecycleCount += 1
                                 self.recordConnectionDiagnostic(
                                     code: "stream-silence-recycle",
@@ -627,6 +636,7 @@ extension AntigravitySessionStore {
                             if self.localSummaryStreamTasks.isEmpty {
                                 self.hasReceivedLocalStreamEvent = false
                             }
+                            self.needsActiveChatCatchUpOnNextStreamFrame = true
                             self.summaryStreamSilenceRecycleCount += 1
                             self.recordConnectionDiagnostic(
                                 code: "stream-silence-recycle",
@@ -641,6 +651,7 @@ extension AntigravitySessionStore {
                         guard let self,
                               self.summaryStreamGeneration == generation,
                               self.hostSwitchGeneration == boundHostGen else { return }
+                        self.needsActiveChatCatchUpOnNextStreamFrame = true
                         self.summaryStreamFirstFrameTimeoutCount += 1
                         self.localSummaryStreamTasks.removeValue(forKey: targetKey)
                         if self.localSummaryStreamTasks.isEmpty {
@@ -675,6 +686,7 @@ extension AntigravitySessionStore {
                               self.summaryStreamGeneration == generation,
                               self.hostSwitchGeneration == boundHostGen else { return false }
                         self.localSummaryStreamTasks.removeValue(forKey: targetKey)
+                        self.needsActiveChatCatchUpOnNextStreamFrame = true
                         if self.localSummaryStreamTasks.isEmpty {
                             self.hasReceivedLocalStreamEvent = false
                         }
@@ -2421,6 +2433,48 @@ extension AntigravitySessionStore {
     /// Returns `true` when an in-flight foreground step synchronization task is already running for `cascadeId`.
     public func hasActiveStepSync(for cascadeId: String) -> Bool {
         !cascadeId.isEmpty && stepPollingTask != nil && activeStepSyncCascadeId == cascadeId
+    }
+
+    /// Runs a silent incremental `stepOffset` catch-up for the currently open conversation
+    /// right after a push stream reconnects (or recovers from watchdog/TTFB/short-poll fallback),
+    /// eliminating missed steps during transient VPN drops without flashing loading spinners.
+    @MainActor
+    internal func triggerActiveConversationSilentCatchUpIfNeeded(
+        reason: String,
+        targetUuid: String?
+    ) {
+        guard !isVerificationMode,
+              !isNetworkingSuspended,
+              isDeviceNetworkReachable,
+              isLiveBackendConnected else {
+            return
+        }
+        let activeId = activeCascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !activeId.isEmpty, !activeId.hasPrefix("cas-") else { return }
+        guard !hasActiveStepSync(for: activeId) else { return }
+        let summary = summaries.first(where: { $0.cascadeId == activeId })
+        if let targetUuid,
+           let originUuid = summary?.originInstanceUuid,
+           !originUuid.isEmpty,
+           originUuid != targetUuid {
+            return
+        }
+        let now = Date()
+        guard now.timeIntervalSince(lastStreamReconnectCatchUpAt) >= 3.0 else { return }
+        lastStreamReconnectCatchUpAt = now
+        streamReconnectCatchUpCount += 1
+        recordConnectionDiagnostic(
+            code: "stream-reconnect-catchup",
+            detail: "Silent delta catch-up for active conversation after \(reason)"
+        )
+        syncStepsForCascade(
+            activeId,
+            pollUntilIdle: false,
+            forceRefresh: false,
+            bypassIdleCache: true,
+            cancelInFlight: false,
+            showLatestSyncIndicator: false
+        )
     }
 
     /// Runs a single forced step synchronization pass for `cascadeId` and awaits its completion.

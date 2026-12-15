@@ -4060,9 +4060,14 @@ public class AntigravityKmpRpcClient(
             } catch (e: AntigravityRpcError) {
                 throw e
             } catch (e: Throwable) {
-                if (method in IDEMPOTENT_READ_ONLY_PROXY_METHODS) {
+                val isPreConnect = isPreConnectTransportError(e)
+                if (method in IDEMPOTENT_READ_ONLY_PROXY_METHODS || isPreConnect) {
                     resetTransportConnectionPool(
-                        reason = "proxy_transport_retry_$method",
+                        reason = if (isPreConnect && method !in IDEMPOTENT_READ_ONLY_PROXY_METHODS) {
+                            "proxy_preconnect_write_retry_$method"
+                        } else {
+                            "proxy_transport_retry_$method"
+                        },
                         force = true,
                         includeStreaming = false,
                     )

@@ -872,6 +872,20 @@ public actor AntigravityRPCClient {
         return ConnectionPowerPolicy.parseRetryAfterDelaySeconds(raw)
     }
 
+    /// Returns `true` ONLY when `error` failed strictly BEFORE a TCP connection was established
+    /// (DNS failure or TCP connect refusal — 0 bytes of the request body ever left the device).
+    /// Strictly returns `false` for post-send / ambiguous failures (`.networkConnectionLost`,
+    /// `.timedOut`, HTTP 5xx) where the server may already have processed a non-idempotent write.
+    internal static func isPreConnectTransportError(_ error: Error) -> Bool {
+        guard let urlErr = error as? URLError else { return false }
+        switch urlErr.code {
+        case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost:
+            return true
+        default:
+            return false
+        }
+    }
+
     internal func isMetadataSheddingActive(now: Date = Date()) -> Bool {
         guard let until = metadataSheddingUntil else { return false }
         return now < until
@@ -2395,16 +2409,16 @@ public actor AntigravityRPCClient {
             } catch let urlErr as URLError
                 where !didRetryTransportReset
                     && ((isTimeoutRetryableMethod && urlErr.code == .timedOut)
-                        || (isIdempotentReadMethod
-                            && (urlErr.code == .networkConnectionLost
-                                || urlErr.code == .cannotConnectToHost
-                                || urlErr.code == .cannotFindHost
-                                || urlErr.code == .dnsLookupFailed))) {
+                        || (isIdempotentReadMethod && urlErr.code == .networkConnectionLost)
+                        || Self.isPreConnectTransportError(urlErr)) {
                 let isDnsGlitch = urlErr.code == .cannotFindHost || urlErr.code == .dnsLookupFailed
+                let isPreConnectWriteRetry = !isIdempotentReadMethod && Self.isPreConnectTransportError(urlErr)
                 self.resetTransportConnectionPool(
                     reason: urlErr.code == .timedOut
                         ? "proxy_timeout_retry_\(method)"
-                        : (isDnsGlitch ? "proxy_dns_retry_\(method)" : "proxy_transport_retry_\(method)"),
+                        : (isPreConnectWriteRetry
+                            ? "proxy_preconnect_write_retry_\(method)"
+                            : (isDnsGlitch ? "proxy_dns_retry_\(method)" : "proxy_transport_retry_\(method)")),
                     force: true,
                     includeStreaming: false
                 )

@@ -7941,7 +7941,57 @@ public class AntigravityCoreCoordinator(
                     )
                 }
             },
+            onStreamReconnected = { targetUuid ->
+                triggerActiveConversationSilentCatchUp(
+                    reason = "stream-reconnect",
+                    targetUuid = targetUuid,
+                )
+            },
         )
+    }
+
+    @kotlin.concurrent.Volatile
+    private var lastStreamReconnectCatchUpAtMs: Long = 0L
+
+    private fun triggerActiveConversationSilentCatchUp(
+        reason: String,
+        targetUuid: String?,
+    ) {
+        if (isVerificationMode) return
+        val conn = connectionStore.state.value
+        if (conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable || !conn.isConnected) return
+        val activeId = chatStore.state.value.activeCascadeId.trim()
+        if (activeId.isEmpty() || activeId.startsWith("cas-")) return
+        if (activeId in chatStore.state.value.inFlightForegroundSyncCascadeIds) return
+        val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == activeId }
+        if (targetUuid != null && summary?.originInstanceUuid != null && summary.originInstanceUuid != targetUuid) {
+            return
+        }
+        val nowMs = currentTimeMillis()
+        if ((nowMs - lastStreamReconnectCatchUpAtMs) < 3_000L) return
+        lastStreamReconnectCatchUpAtMs = nowMs
+        connectionStore.recordDiagnosticEvent(
+            code = "stream-reconnect-catchup",
+            detail = "Silent delta catch-up for active conversation after $reason",
+        )
+        scope.launch {
+            try {
+                syncStepsInternal(
+                    cascadeId = activeId,
+                    knownStepCount = summary?.stepCount ?: 0,
+                    isCloud = summary?.isCloud ?: false,
+                    instanceUuidOverride = summary?.originInstanceUuid ?: targetUuid,
+                    forceRefresh = false,
+                    bypassIdleCache = true,
+                    preferTailOnly = true,
+                    showLatestSyncIndicator = false,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Silent best-effort catch-up must never flash an error banner.
+            }
+        }
     }
 
     private fun handleSummaryStreamError(error: Throwable) {
