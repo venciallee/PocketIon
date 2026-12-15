@@ -258,6 +258,7 @@ import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.StepPlanOverallStatus
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
+import dev.antigravity.shared.model.ConversationActivitySnapshot
 import dev.antigravity.shared.model.SubagentPayload
 import dev.antigravity.shared.model.SwarmBoardPayload
 import dev.antigravity.shared.model.TaskBoundaryPayload
@@ -588,6 +589,7 @@ fun CascadeChatScreen(
     onOpenOverview: () -> Unit,
     onOpenSideQuestion: () -> Unit,
     onOpenSwarmBoard: () -> Unit,
+    onOpenActivityCenter: () -> Unit = {},
     onOpenVoiceMode: () -> Unit = {},
     onOpenCustomizations: () -> Unit = {},
     onOpenConversation: (String) -> Unit = {},
@@ -1768,6 +1770,29 @@ fun CascadeChatScreen(
                 val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
                 val isPinned = activeSummary?.isPinned == true
                 val isArchived = activeSummary?.isArchived == true
+                val headerActivitySnapshot = remember(
+                    activePendingDraft,
+                    chatState.activeSteps,
+                    orchState.overview,
+                    orchState.swarmBoard,
+                ) {
+                    if (activePendingDraft != null) {
+                        ConversationActivitySnapshot.empty
+                    } else {
+                        ConversationActivitySnapshot.build(
+                            steps = chatState.activeSteps,
+                            overview = orchState.overview,
+                            fallbackSwarmBoard = orchState.swarmBoard,
+                        )
+                    }
+                }
+
+                if (headerActivitySnapshot.hasAnyActivity) {
+                    ChatHeaderActivityCapsuleButton(
+                        snapshot = headerActivitySnapshot,
+                        onClick = onOpenActivityCenter,
+                    )
+                }
 
                 ChatHeaderArtifactsButton(
                     coordinator = coordinator,
@@ -1777,7 +1802,7 @@ fun CascadeChatScreen(
                     },
                 )
 
-                if (hasPersistedConversation) {
+                if (activePendingDraft == null || hasPersistedConversation) {
                     Box {
                         IconButton(
                             onClick = { isHeaderMoreMenuExpanded = true },
@@ -1812,103 +1837,134 @@ fun CascadeChatScreen(
                             shape = RoundedCornerShape(18.dp),
                             modifier = Modifier.testTag("chat-more-menu"),
                         ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = tr("Rename", "重命名"),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    isHeaderMoreMenuExpanded = false
-                                    renameDraftTitle = rawTitle
-                                    isRenameDialogVisible = true
-                                },
-                                modifier = Modifier.testTag("chat-menu-rename"),
-                            )
+                            if (activePendingDraft == null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Background Tasks & Swarm", "后台任务与协作"),
+                                            color = colors.inkReading,
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        isHeaderMoreMenuExpanded = false
+                                        onOpenActivityCenter()
+                                    },
+                                    modifier = Modifier.testTag("chat-menu-activity"),
+                                )
+                            }
 
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isPinned) tr("Unpin", "取消置顶") else tr("Pin", "置顶"),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PushPin,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    isHeaderMoreMenuExpanded = false
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.toggleConversationPinned(activeCascadeId)
-                                },
-                                modifier = Modifier.testTag("chat-menu-pin"),
-                            )
+                            if (hasPersistedConversation) {
+                                if (activePendingDraft == null) {
+                                    HorizontalDivider(color = colors.subtleDivider)
+                                }
 
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档"),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    isHeaderMoreMenuExpanded = false
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
-                                },
-                                modifier = Modifier.testTag("chat-menu-archive"),
-                            )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Rename", "重命名"),
+                                            color = colors.inkReading,
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        isHeaderMoreMenuExpanded = false
+                                        renameDraftTitle = rawTitle
+                                        isRenameDialogVisible = true
+                                    },
+                                    modifier = Modifier.testTag("chat-menu-rename"),
+                                )
 
-                            HorizontalDivider(color = colors.subtleDivider)
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isPinned) tr("Unpin", "取消置顶") else tr("Pin", "置顶"),
+                                            color = colors.inkReading,
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        isHeaderMoreMenuExpanded = false
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.toggleConversationPinned(activeCascadeId)
+                                    },
+                                    modifier = Modifier.testTag("chat-menu-pin"),
+                                )
 
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = tr("Copy ID", "复制 ID"),
-                                        color = colors.inkReading,
-                                        maxLines = 1,
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                onClick = {
-                                    isHeaderMoreMenuExpanded = false
-                                    clipboardManager.setText(AnnotatedString(activeCascadeId))
-                                    headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                modifier = Modifier.testTag("chat-menu-copy-id"),
-                            )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isArchived) tr("Unarchive", "取消归档") else tr("Archive", "归档"),
+                                            color = colors.inkReading,
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        isHeaderMoreMenuExpanded = false
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coordinator.setConversationArchived(activeCascadeId, isArchived = !isArchived)
+                                    },
+                                    modifier = Modifier.testTag("chat-menu-archive"),
+                                )
+
+                                HorizontalDivider(color = colors.subtleDivider)
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = tr("Copy ID", "复制 ID"),
+                                            color = colors.inkReading,
+                                            maxLines = 1,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        isHeaderMoreMenuExpanded = false
+                                        clipboardManager.setText(AnnotatedString(activeCascadeId))
+                                        headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    modifier = Modifier.testTag("chat-menu-copy-id"),
+                                )
+                            }
                         }
                     }
                 }

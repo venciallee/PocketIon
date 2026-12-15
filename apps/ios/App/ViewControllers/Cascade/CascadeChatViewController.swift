@@ -2057,6 +2057,13 @@ public struct CascadeChatViewController: View {
                 }
                 .antigravityDuoToolbarVisibilityPriority(.automatic)
 
+                if activePendingDraft == nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        ChatHeaderActivityToolbarButton(store: store)
+                    }
+                    .antigravityDuoToolbarVisibilityPriority(.automatic)
+                }
+
                 if activePendingDraft == nil && !store.activeCascadeId.isEmpty {
                     #if ANTIGRAVITY_IOS27_SDK && os(iOS)
                     if #available(iOS 27.0, *) {
@@ -3090,24 +3097,33 @@ public struct CascadeChatViewController: View {
                     HStack(spacing: 4) {
                         ChatHeaderArtifactsButton(store: store, lang: lang)
 
-                        if hasPersistedConversation {
-                            // `•••` Overflow Menu (concise single-line conversation actions)
-                            Menu {
-                                chatOverflowMenuActions
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .frame(width: 38, height: 38)
-                                    .antigravityLiquidGlass(in: Circle(), isInteractive: true)
-                                    .frame(
-                                        minWidth: AntigravityTheme.minTouchTargetPt,
-                                        minHeight: AntigravityTheme.minTouchTargetPt
-                                    )
-                                    .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel(lang.t("More options", "更多操作"))
-                            .accessibilityIdentifier("btn-chat-more")
+                        if activePendingDraft == nil || hasPersistedConversation {
+                            // Top-Right Liquid Glass Capsule unifying Activity Ring + concise `•••` Overflow Menu
+                            ChatHeaderActivityMenuCluster(
+                                store: store,
+                                hasPersistedConversation: hasPersistedConversation,
+                                showActivityRing: activePendingDraft == nil,
+                                menuContent: {
+                                    if activePendingDraft == nil {
+                                        Button {
+                                            Task { @MainActor in
+                                                try? await Task.sleep(for: .milliseconds(140))
+                                                store.presentedSheet = .activityCenter(initialTab: nil, initialTaskId: nil)
+                                            }
+                                        } label: {
+                                            Label(lang.t("Background Tasks & Swarm", "后台任务与协作"), systemImage: "terminal")
+                                        }
+                                        .accessibilityIdentifier("chat-menu-activity")
+                                    }
+
+                                    if hasPersistedConversation {
+                                        if activePendingDraft == nil {
+                                            Divider()
+                                        }
+                                        chatOverflowMenuActions
+                                    }
+                                }
+                            )
                         }
                     }
                 }

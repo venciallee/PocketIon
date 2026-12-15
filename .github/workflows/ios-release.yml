@@ -229,6 +229,9 @@ jobs:
     timeout-minutes: 50
     permissions:
       contents: read
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      build_number: ${{ steps.meta.outputs.build_number }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -365,3 +368,44 @@ jobs:
         if: always()
         run: |
           rm -rf "${HOME}/.appstoreconnect/private_keys" "${RUNNER_TEMP}/ExportOptions.plist"
+
+  # GitHub's Releases page only lists tags/Release objects, so a TestFlight-only upload never shows up there.
+  # Publish one pre-release per uploaded build. Skipped when the E2E gate was bypassed (AGENTS.md Pre-Release
+  # Hard Gate) and for v* tags, whose GitHub Release release.yml already publishes.
+  # Tag prefix `ios-` stays clear of this workflow's `v*` / `release-ios-v*` triggers.
+  publish-github-prerelease:
+    name: Publish GitHub Pre-Release for TestFlight Build
+    needs: build-and-upload-testflight
+    if: inputs.skip_e2e_gate != true && !startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create ios-<version>-build<N> tag & GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.build-and-upload-testflight.outputs.version_name }}
+          BUILD_NUM: ${{ needs.build-and-upload-testflight.outputs.build_number }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TAG="ios-${VERSION_NAME}-build${BUILD_NUM}"
+          if gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists; nothing to do."
+            exit 0
+          fi
+
+          PREV_TAG="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" \
+            --jq '[.[] | select(.tag_name | startswith("ios-")) | .tag_name][0] // empty')"
+          START_ARGS=()
+          if [ -n "${PREV_TAG}" ]; then
+            START_ARGS=(--notes-start-tag "${PREV_TAG}")
+          fi
+
+          gh release create "${TAG}" -R "${GITHUB_REPOSITORY}" \
+            --target "${TARGET_SHA}" \
+            --title "iOS ${VERSION_NAME} (${BUILD_NUM})" \
+            --generate-notes "${START_ARGS[@]}" \
+            --prerelease
+          echo "Published GitHub pre-release ${TAG} for TestFlight build ${VERSION_NAME} (${BUILD_NUM})."

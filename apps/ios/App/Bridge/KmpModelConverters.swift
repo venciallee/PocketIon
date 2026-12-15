@@ -407,11 +407,17 @@ enum KmpModelConverters {
                     AntigravityData.SwarmMemberItem(
                         name: m.name,
                         role: m.role,
-                        status: AntigravityData.CortexStepStatus(rawValue: Int(m.status.rawValue)) ?? .inProgress
+                        status: AntigravityData.CortexStepStatus(rawValue: Int(m.status.rawValue)) ?? .inProgress,
+                        currentTask: m.currentTask
                     )
                 },
                 posts: sw.posts.map { p in
-                    AntigravityData.SwarmBoardPost(id: p.id, authorName: p.author, bodyMarkdown: p.body)
+                    AntigravityData.SwarmBoardPost(
+                        id: p.id,
+                        authorName: p.author,
+                        mentions: AntigravityData.ConversationActivitySnapshot.extractMentions(from: p.body),
+                        bodyMarkdown: p.body
+                    )
                 }
             )
         }

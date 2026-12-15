@@ -52,6 +52,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
     case conversationOverview
     case sideQuestion
     case swarmBoard(stepIndex: Int)
+    case activityCenter(initialTab: ConversationActivityTab?, initialTaskId: String?)
     case richArtifactViewer(artifactPath: String)
     case fileDiffPreview(filePath: String, stepIndex: Int?)
     case customizationsSettings
@@ -74,6 +75,8 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
         case .conversationOverview: return "conversation-overview"
         case .sideQuestion: return "side-question"
         case .swarmBoard(let idx): return "swarm-board-\(idx)"
+        case .activityCenter(let tab, let taskId):
+            return "activity-center-\(tab?.rawValue ?? "auto")-\(taskId ?? "list")"
         case .richArtifactViewer(let path): return "rich-artifact-\(path)"
         case .fileDiffPreview(let path, let stepIndex): return "file-diff-\(path)-\(stepIndex ?? -1)"
         case .customizationsSettings: return "customizations-settings"
