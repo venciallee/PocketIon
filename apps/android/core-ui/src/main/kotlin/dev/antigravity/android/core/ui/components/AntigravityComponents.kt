@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -2261,6 +2262,107 @@ fun AntigravityTopNoticeBanner(
                 )
             }
         }
+    }
+}
+
+/**
+ * Closed 7-slot semantic tone set for PocketIon's standard `34×28dp` Liquid Glass Tinted Capsule icon badges.
+ * Mirrors iOS `AntigravityIconTone` under the 85/8/7 Neutral + Ion Blue + 6-Hue Point-Accent Palette.
+ */
+enum class AntigravityIconTone {
+    EMERALD,
+    INDIGO,
+    TEAL,
+    AMBER,
+    CORAL,
+    ION_BLUE,
+    OBSIDIAN,
+    ;
+
+    fun tintColor(colors: AntigravityExtendedColors): Color = when (this) {
+        EMERALD -> colors.statusDone
+        INDIGO -> colors.capsuleIndigo
+        TEAL -> colors.capsuleTeal
+        AMBER -> colors.statusWaiting
+        CORAL -> colors.statusError
+        ION_BLUE -> colors.accentPeriwinkle
+        OBSIDIAN -> colors.inkReading
+    }
+}
+
+/**
+ * PocketIon standard `34×28dp` Liquid Glass Tinted Capsule icon carrier (custom glyph content overload).
+ * Renders a vertical translucent semantic tint, crystal hairline rim, and subtle top specular highlight
+ * with zero offscreen shadow overhead.
+ */
+@Composable
+fun AntigravityIconBadge(
+    tone: AntigravityIconTone,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = LocalAntigravityColors.current
+    val isDark = colors.isDark
+    val hue = tone.tintColor(colors)
+    val capsuleShape = RoundedCornerShape(100.dp)
+
+    val topFill = if (tone == AntigravityIconTone.OBSIDIAN) {
+        if (isDark) Color.White.copy(alpha = 0.15f) else colors.inkReading.copy(alpha = 0.11f)
+    } else {
+        hue.copy(alpha = if (isDark) 0.24f else 0.22f)
+    }
+    val bottomFill = if (tone == AntigravityIconTone.OBSIDIAN) {
+        if (isDark) Color.White.copy(alpha = 0.07f) else colors.inkReading.copy(alpha = 0.06f)
+    } else {
+        hue.copy(alpha = if (isDark) 0.13f else 0.14f)
+    }
+    val rimColor = if (tone == AntigravityIconTone.OBSIDIAN) {
+        if (isDark) Color.White.copy(alpha = 0.16f) else colors.inkReading.copy(alpha = 0.12f)
+    } else {
+        hue.copy(alpha = if (isDark) 0.28f else 0.24f)
+    }
+    val specularBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isDark) 0.20f else 0.72f),
+            Color.Transparent,
+        ),
+    )
+
+    Box(
+        modifier = modifier
+            .size(width = 34.dp, height = 28.dp)
+            .clip(capsuleShape)
+            .background(Brush.verticalGradient(listOf(topFill, bottomFill)))
+            .border(width = 1.dp, color = rimColor, shape = capsuleShape)
+            .padding(0.75.dp)
+            .border(width = 0.75.dp, brush = specularBrush, shape = capsuleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+/**
+ * Standard single-glyph Material Rounded badge inside the `34×28dp` Liquid Glass Tinted Capsule (`16dp` optical safe zone).
+ */
+@Composable
+fun AntigravityIconBadge(
+    icon: ImageVector,
+    tone: AntigravityIconTone,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 16.dp,
+) {
+    val colors = LocalAntigravityColors.current
+    AntigravityIconBadge(
+        tone = tone,
+        modifier = modifier,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tone.tintColor(colors),
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -35,16 +36,19 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FrontHand
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
@@ -81,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -95,6 +100,8 @@ import dev.antigravity.android.BuildConfig
 import dev.antigravity.android.core.platform.R as PlatformR
 import dev.antigravity.android.core.ui.components.AntigravityBackButton
 import dev.antigravity.android.core.ui.components.AntigravityBrandStatusGlyph
+import dev.antigravity.android.core.ui.components.AntigravityIconBadge
+import dev.antigravity.android.core.ui.components.AntigravityIconTone
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.motion.antigravityTactilePress
 import dev.antigravity.android.core.ui.theme.AntigravityDesignTokens
@@ -107,6 +114,7 @@ import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.MessageDeliveryStrategy
+import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.localizedSummaryDescription
@@ -252,15 +260,17 @@ fun SettingsAndCustomizationsScreen(
         !connectionState.hasPairedBackend &&
         !isDemoMode &&
         !isConnectingHero
-    val heroTint = when {
-        isDemoMode -> colors.accentPeriwinkle
-        isUnpaired -> colors.accentPeriwinkle
-        isOnlineConnected -> colors.statusDone
-        isCloudOnlyOnline -> colors.accentPeriwinkle
-        isConnectingHero -> colors.accentPeriwinkle
-        isGoogleAuthExpired -> colors.statusWaiting
-        else -> colors.statusError
+    val heroTone = when {
+        isDemoMode -> AntigravityIconTone.ION_BLUE
+        isUnpaired -> AntigravityIconTone.ION_BLUE
+        isOnlineConnected -> AntigravityIconTone.EMERALD
+        isCloudOnlyOnline -> AntigravityIconTone.ION_BLUE
+        isConnectingHero -> AntigravityIconTone.ION_BLUE
+        isGoogleAuthExpired -> AntigravityIconTone.AMBER
+        else -> AntigravityIconTone.CORAL
     }
+    val heroTint = heroTone.tintColor(colors)
+    val uriHandler = LocalUriHandler.current
 
     BackHandler(enabled = activeSubpage != AndroidSettingsSubpage.NONE) {
         activeSubpage = AndroidSettingsSubpage.NONE
@@ -498,7 +508,7 @@ fun SettingsAndCustomizationsScreen(
                             statusDotColor = heroTint,
                             testTag = "row-settings-hosts",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = hostIcon, tint = heroTint)
+                                AntigravityIconBadge(icon = hostIcon, tone = heroTone)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.HOSTS },
                         )
@@ -512,7 +522,7 @@ fun SettingsAndCustomizationsScreen(
                             value = appearance.appearanceMode.localizedTitle(lang),
                             testTag = "row-settings-appearance",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = Icons.Rounded.Contrast, tint = colors.capsuleIndigo)
+                                AntigravityIconBadge(icon = Icons.Rounded.Contrast, tone = AntigravityIconTone.INDIGO)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.APPEARANCE },
                         )
@@ -526,7 +536,7 @@ fun SettingsAndCustomizationsScreen(
                                 value = appearance.language.displayTitle,
                                 testTag = "row-settings-language",
                                 leadingIcon = {
-                                    SettingsCapsuleIcon(icon = Icons.Rounded.Language, tint = colors.capsuleTeal)
+                                    AntigravityIconBadge(icon = Icons.Rounded.Language, tone = AntigravityIconTone.TEAL)
                                 },
                                 onClick = { languageMenuExpanded = true },
                             )
@@ -562,7 +572,7 @@ fun SettingsAndCustomizationsScreen(
                             value = activePermissionSummary,
                             testTag = "row-settings-permissions",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = Icons.Rounded.VerifiedUser, tint = colors.statusWaiting)
+                                AntigravityIconBadge(icon = Icons.Rounded.VerifiedUser, tone = AntigravityIconTone.AMBER)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.PERMISSIONS },
                         )
@@ -575,7 +585,7 @@ fun SettingsAndCustomizationsScreen(
                             value = notificationsSummary,
                             testTag = "row-settings-notifications",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = Icons.Rounded.Notifications, tint = colors.statusError)
+                                AntigravityIconBadge(icon = Icons.Rounded.Notifications, tone = AntigravityIconTone.CORAL)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.NOTIFICATIONS },
                         )
@@ -588,32 +598,77 @@ fun SettingsAndCustomizationsScreen(
                             value = midTurnSummary,
                             testTag = "row-settings-midturn",
                             leadingIcon = {
-                                SettingsCapsuleIcon(icon = Icons.Rounded.History, tint = colors.accentPeriwinkle)
+                                AntigravityIconBadge(icon = Icons.Rounded.History, tone = AntigravityIconTone.ION_BLUE)
                             },
                             onClick = { activeSubpage = AndroidSettingsSubpage.MID_TURN },
                         )
                     }
 
-                    // 4. ABOUT
-                    SettingsGroupHeader(tr("ABOUT", "关于"))
+                    // 4. HELP & ABOUT
+                    SettingsGroupHeader(tr("HELP & ABOUT", "帮助与关于"))
                     SettingsGroupedCard {
+                        SettingsExternalLinkRow(
+                            title = tr("Support", "帮助与支持"),
+                            testTag = "row-settings-support",
+                            leadingIcon = {
+                                AntigravityIconBadge(
+                                    icon = Icons.AutoMirrored.Rounded.Help,
+                                    tone = AntigravityIconTone.TEAL,
+                                )
+                            },
+                            onClick = {
+                                runCatching { uriHandler.openUri(PocketIonAppMetadata.SUPPORT_URL) }
+                            },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 59.dp),
+                            color = colors.subtleDivider,
+                        )
+                        SettingsExternalLinkRow(
+                            title = tr("Feedback", "问题反馈"),
+                            testTag = "row-settings-feedback",
+                            leadingIcon = {
+                                AntigravityIconBadge(
+                                    icon = Icons.Rounded.Sms,
+                                    tone = AntigravityIconTone.AMBER,
+                                )
+                            },
+                            onClick = {
+                                runCatching { uriHandler.openUri(PocketIonAppMetadata.FEEDBACK_URL) }
+                            },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 59.dp),
+                            color = colors.subtleDivider,
+                        )
+                        SettingsExternalLinkRow(
+                            title = tr("Privacy", "隐私政策"),
+                            testTag = "row-settings-privacy",
+                            leadingIcon = {
+                                AntigravityIconBadge(
+                                    icon = Icons.Rounded.FrontHand,
+                                    tone = AntigravityIconTone.EMERALD,
+                                )
+                            },
+                            onClick = {
+                                runCatching { uriHandler.openUri(PocketIonAppMetadata.PRIVACY_POLICY_URL) }
+                            },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 59.dp),
+                            color = colors.subtleDivider,
+                        )
                         SettingsNavigationRow(
                             title = tr("About PocketIon", "关于 PocketIon"),
                             value = tr("Version ${BuildConfig.VERSION_NAME}", "版本 ${BuildConfig.VERSION_NAME}"),
                             statusDotColor = if (latestAppUpdate?.isUpdateAvailable == true) colors.accentPeriwinkle else null,
                             testTag = "row-settings-about",
                             leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 34.dp, height = 28.dp)
-                                        .clip(RoundedCornerShape(100.dp))
-                                        .background(colors.surfaceElevated),
-                                    contentAlignment = Alignment.Center,
-                                ) {
+                                AntigravityIconBadge(tone = AntigravityIconTone.OBSIDIAN) {
                                     AntigravityBrandStatusGlyph(
                                         iconResId = PlatformR.drawable.ic_stat_brand,
                                         tint = colors.inkReading,
-                                        size = 17.dp,
+                                        size = 16.5.dp,
                                     )
                                 }
                             },
@@ -1372,22 +1427,40 @@ private fun SettingsGroupedCard(
 }
 
 @Composable
-private fun SettingsCapsuleIcon(
-    icon: ImageVector,
-    tint: Color,
+private fun SettingsExternalLinkRow(
+    title: String,
+    testTag: String,
+    leadingIcon: @Composable () -> Unit,
+    onClick: () -> Unit,
 ) {
-    Box(
+    val colors = MaterialTheme.antigravityColors
+    Row(
         modifier = Modifier
-            .size(width = 34.dp, height = 28.dp)
-            .clip(RoundedCornerShape(100.dp))
-            .background(tint.copy(alpha = 0.13f)),
-        contentAlignment = Alignment.Center,
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 54.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
+        leadingIcon()
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = colors.inkReading,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         Icon(
-            imageVector = icon,
+            imageVector = Icons.Rounded.NorthEast,
             contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(16.dp),
+            tint = colors.inkMuted,
+            modifier = Modifier.size(17.dp),
         )
     }
 }
@@ -1800,13 +1873,14 @@ private fun SettingsPermissionsSubpage(
             presets.forEach { (preset, desc) ->
                 val selected = activePermissionPreset == preset
                 val isRuntimeDefault = preset == defaultPresetForScope
-                val presetTint = when (preset) {
-                    AgentPermissionPreset.REQUEST_REVIEW -> colors.capsuleTeal
-                    AgentPermissionPreset.DEFAULT_POLICY -> colors.capsuleIndigo
-                    AgentPermissionPreset.AUTO -> colors.accentPeriwinkle
-                    AgentPermissionPreset.TURBO -> colors.statusWaiting
-                    AgentPermissionPreset.INHERIT_GLOBAL -> colors.inkSecondary
+                val presetTone = when (preset) {
+                    AgentPermissionPreset.REQUEST_REVIEW -> AntigravityIconTone.TEAL
+                    AgentPermissionPreset.DEFAULT_POLICY -> AntigravityIconTone.INDIGO
+                    AgentPermissionPreset.AUTO -> AntigravityIconTone.ION_BLUE
+                    AgentPermissionPreset.TURBO -> AntigravityIconTone.AMBER
+                    AgentPermissionPreset.INHERIT_GLOBAL -> AntigravityIconTone.OBSIDIAN
                 }
+                val presetTint = presetTone.tintColor(colors)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1838,9 +1912,9 @@ private fun SettingsPermissionsSubpage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    SettingsCapsuleIcon(
+                    AntigravityIconBadge(
                         icon = preset.semanticIcon.toMaterialIcon(),
-                        tint = presetTint,
+                        tone = presetTone,
                     )
                     Column(
                         modifier = Modifier.weight(1f),

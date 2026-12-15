@@ -65,6 +65,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
+import dev.antigravity.android.core.ui.components.AntigravityIconBadge
+import dev.antigravity.android.core.ui.components.AntigravityIconTone
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
@@ -180,13 +182,14 @@ fun PermissionsPresetOverlayScreen(
                 presets.forEach { (preset, title, subtitle) ->
                     val selected = activePreset == preset
                     val isFromSettings = preset == globalPreset
-                    val presetTint = when (preset) {
-                        AgentPermissionPreset.REQUEST_REVIEW -> colors.capsuleTeal
-                        AgentPermissionPreset.DEFAULT_POLICY -> colors.capsuleIndigo
-                        AgentPermissionPreset.AUTO -> colors.accentPeriwinkle
-                        AgentPermissionPreset.TURBO -> colors.statusWaiting
-                        AgentPermissionPreset.INHERIT_GLOBAL -> colors.inkSecondary
+                    val presetTone = when (preset) {
+                        AgentPermissionPreset.REQUEST_REVIEW -> AntigravityIconTone.TEAL
+                        AgentPermissionPreset.DEFAULT_POLICY -> AntigravityIconTone.INDIGO
+                        AgentPermissionPreset.AUTO -> AntigravityIconTone.ION_BLUE
+                        AgentPermissionPreset.TURBO -> AntigravityIconTone.AMBER
+                        AgentPermissionPreset.INHERIT_GLOBAL -> AntigravityIconTone.OBSIDIAN
                     }
+                    val presetTint = presetTone.tintColor(colors)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -220,20 +223,10 @@ fun PermissionsPresetOverlayScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 34.dp, height = 28.dp)
-                                .clip(RoundedCornerShape(100.dp))
-                                .background(presetTint.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = preset.semanticIcon.toMaterialIcon(),
-                                contentDescription = null,
-                                tint = presetTint,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
+                        AntigravityIconBadge(
+                            icon = preset.semanticIcon.toMaterialIcon(),
+                            tone = presetTone,
+                        )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

@@ -21,6 +21,12 @@ final class AppAboutModelsTests: XCTestCase {
         )
     }
 
+    func testHelpAndComplianceURLsMatchOfficialEndpoints() {
+        XCTAssertEqual(PocketIonAppMetadata.privacyPolicyURLString, "https://pocketion.com/privacy")
+        XCTAssertEqual(PocketIonAppMetadata.supportURLString, "https://pocketion.com/support")
+        XCTAssertEqual(PocketIonAppMetadata.feedbackURLString, "https://github.com/venciallee/PocketIon/issues")
+    }
+
     func testReleaseHighlightsExtraction() {
         let notes = """
         ### What's New

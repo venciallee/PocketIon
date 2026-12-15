@@ -44,6 +44,7 @@ public struct RemotePairingViewController: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
+    @Environment(\.openURL) private var openURL
     @State private var pendingRelayURL: String = ""
     @State private var pendingScannedQRCode: String? = nil
     @State private var pendingCloudSignInPayload: PendingCloudSignInPayload? = nil
@@ -109,7 +110,8 @@ public struct RemotePairingViewController: View {
         isOfflinePaired: Bool,
         isGoogleAuthExpired: Bool,
         isUnpaired: Bool,
-        heroTint: Color
+        heroTint: Color,
+        heroTone: AntigravityIconTone
     ) {
         let isDemoMode = store.isInteractiveDemoMode
         let isNoInternet = !isDemoMode && store.hasPairedBackend && !store.isDeviceNetworkReachable
@@ -130,18 +132,19 @@ public struct RemotePairingViewController: View {
             && !isOnlineConnected
             && !isCloudOnlyOnline
             && !isOfflinePaired
-        let heroTint: Color = {
+        let heroTone: AntigravityIconTone = {
             if isDemoMode || isUnpaired || isCloudOnlyOnline || store.isConnectingToBackend || store.isSwitchingHost {
-                return AntigravityTheme.accentPeriwinkle
+                return .ionBlue
             }
             if isOnlineConnected {
-                return AntigravityTheme.statusDone
+                return .emerald
             }
             if isGoogleAuthExpired {
-                return AntigravityTheme.statusWaiting
+                return .amber
             }
-            return AntigravityTheme.statusError
+            return .coral
         }()
+        let heroTint: Color = heroTone.tintColor
         return (
             isDemoMode,
             isNoInternet,
@@ -150,7 +153,8 @@ public struct RemotePairingViewController: View {
             isOfflinePaired,
             isGoogleAuthExpired,
             isUnpaired,
-            heroTint
+            heroTint,
+            heroTone
         )
     }
 
@@ -269,7 +273,7 @@ public struct RemotePairingViewController: View {
                         statusDotColor: conn.heroTint,
                         accessibilityId: "row-settings-hosts"
                     ) {
-                        settingsCapsuleIcon(systemName: hostLeadingSymbol, tint: conn.heroTint)
+                        AntigravityIconBadge(systemName: hostLeadingSymbol, tone: conn.heroTone)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .hosts
@@ -284,7 +288,7 @@ public struct RemotePairingViewController: View {
                         value: store.appearancePreferences.appearanceMode.localizedTitle(for: lang),
                         accessibilityId: "row-settings-appearance"
                     ) {
-                        settingsCapsuleIcon(systemName: "circle.lefthalf.filled", tint: AntigravityTheme.capsuleIndigo)
+                        AntigravityIconBadge(systemName: "circle.lefthalf.filled", tone: .indigo)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .appearance
@@ -297,7 +301,7 @@ public struct RemotePairingViewController: View {
                         value: lang.displayLabel,
                         accessibilityId: "row-settings-language"
                     ) {
-                        settingsCapsuleIcon(systemName: "globe", tint: AntigravityTheme.capsuleTeal)
+                        AntigravityIconBadge(systemName: "globe", tone: .teal)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .language
@@ -312,7 +316,7 @@ public struct RemotePairingViewController: View {
                         value: activePermissionSummary,
                         accessibilityId: "row-settings-permissions"
                     ) {
-                        settingsCapsuleIcon(systemName: "checkmark.shield", tint: AntigravityTheme.statusWaiting)
+                        AntigravityIconBadge(systemName: "checkmark.shield.fill", tone: .amber)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .permissions
@@ -325,7 +329,7 @@ public struct RemotePairingViewController: View {
                         value: notificationsSummary,
                         accessibilityId: "row-settings-notifications"
                     ) {
-                        settingsCapsuleIcon(systemName: "bell", tint: AntigravityTheme.statusError)
+                        AntigravityIconBadge(systemName: "bell.fill", tone: .coral)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .notifications
@@ -338,7 +342,7 @@ public struct RemotePairingViewController: View {
                         value: midTurnSummary,
                         accessibilityId: "row-settings-midturn"
                     ) {
-                        settingsCapsuleIcon(systemName: "clock.arrow.circlepath", tint: AntigravityTheme.accentPeriwinkle)
+                        AntigravityIconBadge(systemName: "clock.arrow.circlepath", tone: .ionBlue)
                     } action: {
                         AntigravityHaptics.selection()
                         activeSubpage = .midTurn
@@ -598,15 +602,38 @@ public struct RemotePairingViewController: View {
             .padding(.leading, 59)
     }
 
-    private func settingsCapsuleIcon(systemName: String, tint: Color) -> some View {
-        ZStack {
-            Capsule()
-                .fill(tint.opacity(0.13))
-                .frame(width: 34, height: 28)
-            Image(systemName: systemName)
-                .font(.system(size: 14.5, weight: .semibold))
-                .foregroundStyle(tint)
+    private func settingsExternalLinkRow<LeadingIcon: View>(
+        title: String,
+        urlString: String,
+        accessibilityId: String,
+        @ViewBuilder icon: () -> LeadingIcon
+    ) -> some View {
+        Button {
+            AntigravityHaptics.selection()
+            if let url = URL(string: urlString) {
+                openURL(url)
+            }
+        } label: {
+            HStack(spacing: 11) {
+                icon()
+
+                Text(title)
+                    .font(.system(size: 15.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.textPrimary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.textMuted)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityId)
     }
 
     private func settingsNavigationRow<LeadingIcon: View>(
@@ -1943,22 +1970,49 @@ public struct RemotePairingViewController: View {
     private var aboutPocketIonEntryCard: some View {
         let hasUpdate = store.latestAppUpdateResult?.isUpdateAvailable == true
         return VStack(alignment: .leading, spacing: 10) {
-            settingsSectionHeader(lang.t("ABOUT", "关于"))
+            settingsSectionHeader(lang.t("HELP & ABOUT", "帮助与关于"))
 
             settingsGroupedCard {
+                settingsExternalLinkRow(
+                    title: lang.t("Support", "帮助与支持"),
+                    urlString: PocketIonAppMetadata.supportURLString,
+                    accessibilityId: "row-settings-support"
+                ) {
+                    AntigravityIconBadge(systemName: "questionmark.circle.fill", tone: .teal)
+                }
+
+                settingsRowDivider
+
+                settingsExternalLinkRow(
+                    title: lang.t("Feedback", "问题反馈"),
+                    urlString: PocketIonAppMetadata.feedbackURLString,
+                    accessibilityId: "row-settings-feedback"
+                ) {
+                    AntigravityIconBadge(systemName: "ellipsis.message.fill", tone: .amber)
+                }
+
+                settingsRowDivider
+
+                settingsExternalLinkRow(
+                    title: lang.t("Privacy", "隐私政策"),
+                    urlString: PocketIonAppMetadata.privacyPolicyURLString,
+                    accessibilityId: "row-settings-privacy"
+                ) {
+                    AntigravityIconBadge(systemName: "hand.raised.fill", tone: .emerald)
+                }
+
+                settingsRowDivider
+
                 settingsNavigationRow(
                     title: lang.t("About PocketIon", "关于 PocketIon"),
                     value: lang.t("Version \(appShortVersion)", "版本 \(appShortVersion)"),
                     statusDotColor: hasUpdate ? AntigravityTheme.accentPeriwinkle : nil,
                     accessibilityId: "row-settings-about"
                 ) {
-                    ZStack {
-                        Capsule()
-                            .fill(AntigravityTheme.surfaceElevated)
-                            .frame(width: 34, height: 28)
+                    AntigravityIconBadge(tone: .obsidian) {
                         AntigravityBrandMonochromeMark(
                             tint: AntigravityTheme.textPrimary,
-                            size: 17
+                            size: 16.5
                         )
                     }
                 } action: {

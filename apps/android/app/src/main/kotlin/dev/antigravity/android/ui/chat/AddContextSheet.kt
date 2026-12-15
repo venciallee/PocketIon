@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
+import dev.antigravity.android.core.ui.components.AntigravityIconBadge
+import dev.antigravity.android.core.ui.components.AntigravityIconTone
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
@@ -334,7 +336,7 @@ fun AddContextSheetScreen(
                     if (!coordinator.isVerificationMode) {
                         AddContextMenuRow(
                             icon = Icons.Rounded.PhotoLibrary,
-                            tint = colors.statusError,
+                            tone = AntigravityIconTone.CORAL,
                             label = tr("Photos", "相册照片"),
                             onClick = {
                                 photoPickerLauncher.launch(
@@ -345,7 +347,7 @@ fun AddContextSheetScreen(
                         )
                         AddContextMenuRow(
                             icon = Icons.Rounded.AttachFile,
-                            tint = colors.capsuleTeal,
+                            tone = AntigravityIconTone.TEAL,
                             label = tr("Device Files", "本地文件"),
                             onClick = {
                                 deviceFilePickerLauncher.launch(arrayOf("image/*", "application/pdf", "*/*"))
@@ -361,7 +363,7 @@ fun AddContextSheetScreen(
                     if (coordinator.isVerificationMode || !isCloudSession) {
                         AddContextMenuRow(
                             icon = Icons.Rounded.Description,
-                            tint = colors.capsuleIndigo,
+                            tone = AntigravityIconTone.INDIGO,
                             label = tr("Files", "文件"),
                             onClick = {
                                 searchQuery = ""
@@ -371,7 +373,7 @@ fun AddContextSheetScreen(
                         )
                         AddContextMenuRow(
                             icon = Icons.Rounded.Folder,
-                            tint = colors.statusWaiting,
+                            tone = AntigravityIconTone.AMBER,
                             label = tr("Folder", "文件夹"),
                             onClick = {
                                 searchQuery = ""
@@ -383,7 +385,7 @@ fun AddContextSheetScreen(
 
                     AddContextMenuRow(
                         icon = Icons.Rounded.AlternateEmail,
-                        tint = colors.accentPeriwinkle,
+                        tone = AntigravityIconTone.ION_BLUE,
                         label = tr("Mentions", "引用"),
                         onClick = {
                             if (coordinator.isVerificationMode) {
@@ -406,7 +408,7 @@ fun AddContextSheetScreen(
                     )
                     AddContextMenuRow(
                         icon = Icons.Rounded.Terminal,
-                        tint = colors.capsuleTeal,
+                        tone = AntigravityIconTone.TEAL,
                         label = tr("Actions", "操作"),
                         onClick = {
                             if (coordinator.isVerificationMode) {
@@ -431,7 +433,7 @@ fun AddContextSheetScreen(
                     if (!coordinator.isVerificationMode) {
                         AddContextMenuRow(
                             icon = Icons.Rounded.Public,
-                            tint = colors.statusDone,
+                            tone = AntigravityIconTone.EMERALD,
                             label = tr("Browser", "浏览器"),
                             showsChevron = false,
                             trailingPill = if (isBrowserWorkflowAttached) {
@@ -461,7 +463,7 @@ fun AddContextSheetScreen(
                         // Drive row: verification parity or live `@drive:` shortcut when the Google Drive plugin is enabled
                         AddContextMenuRow(
                             icon = Icons.Rounded.CloudQueue,
-                            tint = colors.capsuleIndigo,
+                            tone = AntigravityIconTone.INDIGO,
                             label = tr("Drive", "云端硬盘"),
                             showsChevron = !coordinator.isVerificationMode,
                             trailingPill = if (coordinator.isVerificationMode) tr("Set up", "去配置") else null,
@@ -818,7 +820,7 @@ fun AddContextSheetScreen(
 @Composable
 private fun AddContextMenuRow(
     icon: ImageVector,
-    tint: Color,
+    tone: AntigravityIconTone,
     label: String,
     onClick: () -> Unit,
     showsChevron: Boolean = true,
@@ -835,20 +837,7 @@ private fun AddContextMenuRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(width = 34.dp, height = 28.dp)
-                .clip(RoundedCornerShape(100.dp))
-                .background(tint.copy(alpha = 0.13f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(16.dp),
-            )
-        }
+        AntigravityIconBadge(icon = icon, tone = tone)
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge.copy(

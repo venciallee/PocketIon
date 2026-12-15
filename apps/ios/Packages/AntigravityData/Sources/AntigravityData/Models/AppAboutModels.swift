@@ -7,7 +7,9 @@ public enum PocketIonAppMetadata {
     public static let githubRepo = "PocketIon"
     public static let githubRepoURLString = "https://github.com/venciallee/PocketIon"
     public static let githubReleasesURLString = "https://github.com/venciallee/PocketIon/releases"
-    public static let privacyPolicyURLString = "https://github.com/venciallee/PocketIon/blob/main/PRIVACY.md"
+    public static let privacyPolicyURLString = "https://pocketion.com/privacy"
+    public static let supportURLString = "https://pocketion.com/support"
+    public static let feedbackURLString = "https://github.com/venciallee/PocketIon/issues"
     public static let iosBundleId = "com.thousandtimes.pocketion"
     public static let copyrightNotice = "Copyright © 2026 PocketIon Contributors"
 

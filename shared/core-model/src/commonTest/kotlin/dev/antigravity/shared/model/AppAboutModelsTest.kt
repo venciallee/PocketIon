@@ -37,6 +37,13 @@ class AppAboutModelsTest {
     }
 
     @Test
+    fun helpAndComplianceUrlsMatchOfficialEndpoints() {
+        assertEquals("https://pocketion.com/privacy", PocketIonAppMetadata.PRIVACY_POLICY_URL)
+        assertEquals("https://pocketion.com/support", PocketIonAppMetadata.SUPPORT_URL)
+        assertEquals("https://github.com/venciallee/PocketIon/issues", PocketIonAppMetadata.FEEDBACK_URL)
+    }
+
+    @Test
     fun offlineFeatureCatalogHasBilingualContent() {
         assertTrue(PocketIonFeatureCatalog.latestReleases.isNotEmpty())
         assertTrue(PocketIonFeatureCatalog.coreCapabilities.size >= 4)

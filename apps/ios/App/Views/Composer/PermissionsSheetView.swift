@@ -149,7 +149,8 @@ public struct PermissionsPresetListCard: View {
         let isSelected = (selectedPreset == preset)
         let isFromSettings = !isGlobalSettings && (preset == globalSettingsPreset)
         let isRuntimeDefaultBadge = isGlobalSettings && (preset == defaultPreset)
-        let semanticTint = Self.semanticTint(for: preset)
+        let semanticTone = Self.semanticTone(for: preset)
+        let semanticTint = semanticTone.tintColor
 
         return Button {
             withAnimation(.snappy(duration: 0.2)) {
@@ -170,14 +171,10 @@ public struct PermissionsPresetListCard: View {
             onSelectPreset?(preset)
         } label: {
             HStack(spacing: 12) {
-                ZStack {
-                    Capsule()
-                        .fill(semanticTint.opacity(0.14))
-                        .frame(width: 34, height: 28)
-                    Image(systemName: preset.semanticIcon.sfSymbolName)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(semanticTint)
-                }
+                AntigravityIconBadge(
+                    systemName: preset.semanticIcon.sfSymbolName,
+                    tone: semanticTone
+                )
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -256,19 +253,23 @@ public struct PermissionsPresetListCard: View {
         .accessibilityValue(isSelected ? "selected" : "unselected")
     }
 
-    static func semanticTint(for preset: AgentPermissionPreset) -> Color {
+    static func semanticTone(for preset: AgentPermissionPreset) -> AntigravityIconTone {
         switch preset {
         case .requestReview:
-            return AntigravityTheme.capsuleTeal
+            return .teal
         case .defaultPolicy:
-            return AntigravityTheme.capsuleIndigo
+            return .indigo
         case .auto:
-            return AntigravityTheme.accentPeriwinkle
+            return .ionBlue
         case .turbo:
-            return AntigravityTheme.statusWaiting
+            return .amber
         case .inheritGlobal:
-            return AntigravityTheme.inkSecondary
+            return .obsidian
         }
+    }
+
+    static func semanticTint(for preset: AgentPermissionPreset) -> Color {
+        semanticTone(for: preset).tintColor
     }
 }
 
@@ -453,7 +454,8 @@ public struct PermissionsPresetPopoverView: View {
                     ForEach(presets) { preset in
                         let isSelected = (selectedPreset == preset)
                         let isFromSettings = (preset == globalPreset)
-                        let semanticTint = PermissionsPresetListCard.semanticTint(for: preset)
+                        let semanticTone = PermissionsPresetListCard.semanticTone(for: preset)
+                        let semanticTint = semanticTone.tintColor
                         Button {
                             Task {
                                 _ = await store.updateConversationPermissionPreset(
@@ -465,14 +467,10 @@ public struct PermissionsPresetPopoverView: View {
                             onDismiss?()
                         } label: {
                             HStack(alignment: .center, spacing: 12) {
-                                ZStack {
-                                    Capsule()
-                                        .fill(semanticTint.opacity(0.14))
-                                        .frame(width: 34, height: 28)
-                                    Image(systemName: preset.semanticIcon.sfSymbolName)
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                        .foregroundStyle(semanticTint)
-                                }
+                                AntigravityIconBadge(
+                                    systemName: preset.semanticIcon.sfSymbolName,
+                                    tone: semanticTone
+                                )
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
