@@ -1479,32 +1479,6 @@ private struct StepPlanChipButtonView: View {
     }
 }
 
-/// Isolated 1 Hz leaf text view for live active work-group elapsed duration so timer ticks
-/// never invalidate parent timeline headers or sibling step rows, and run in O(1) time.
-private struct LiveWorkedDurationText: View {
-    let baseDurationSeconds: Int
-    let startedAt: Date?
-    let isAnimated: Bool
-
-    var body: some View {
-        if isAnimated, let startedAt, startedAt.timeIntervalSince1970 > 1_000_000_000 {
-            TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                let delta = Int(context.date.timeIntervalSince(startedAt))
-                let seconds = (delta >= 0 && delta <= 86_400)
-                    ? max(baseDurationSeconds, delta)
-                    : baseDurationSeconds
-                Text(CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(seconds))
-                    .font(.system(size: 13, weight: .regular).monospacedDigit())
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-        } else {
-            Text(CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(baseDurationSeconds))
-                .font(.system(size: 13, weight: .regular).monospacedDigit())
-                .foregroundStyle(AntigravityTheme.inkMuted)
-        }
-    }
-}
-
 /// Pure value-type header for an evidence/work group rendered as its own top-level `LazyVStack` item.
 /// Conforms to `Equatable` (excluding callbacks) and never captures `@Bindable store` or the full
 /// `[CascadeStep]` array so scrolling and streaming never re-diff untouched group headers.
@@ -1584,15 +1558,32 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         onToggleExpanded()
     }
 
+    private var trimmedActiveFocus: String? {
+        guard hasActiveStep,
+              let raw = metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private var showsActiveHeaderRow: Bool {
+        canExpandActions || trimmedActiveFocus != nil
+    }
+
     public var body: some View {
         let plan = metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 8) {
             if isActivelyRunning {
-                // Active turn: TODO checklist card renders expanded inline above the single live focus row.
+                // Active turn: TODO checklist card renders expanded inline above any concrete work row.
+                // Never render an empty "Working…" card or second spinner/timer here — the top
+                // floating status strip already renders the single run-level spinner and timer.
                 if let plan {
                     StepPlanCardView(plan: plan, isLive: shouldAnimateLive, groupId: groupId)
                 }
-                liveFocusHeaderRow
+                if showsActiveHeaderRow {
+                    liveFocusHeaderRow
+                }
             } else {
                 // Completed turn: single compact row (`Worked for X ›` + optional inline `◔ N/M steps` chip).
                 HStack(spacing: 10) {
@@ -1622,40 +1613,33 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
     @ViewBuilder
     private var liveFocusHeaderRow: some View {
-        let focusText = hasActiveStep
-            ? metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines)
-            : nil
-        let primaryLabel = (focusText?.isEmpty == false)
-            ? focusText!
-            : lang.t("Working…", "处理中…")
+        let focusText = trimmedActiveFocus
+        let stepCountLabel = stepCount == 1
+            ? lang.t("1 step", "1 个步骤")
+            : lang.t("\(stepCount) steps", "\(stepCount) 个步骤")
+        let primaryLabel = focusText ?? stepCountLabel
+        let showStepCountSubtitle = focusText != nil && stepCount > 0
         let rowContent = PocketIonGroupedCard {
             HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-                PocketIonRingSpinner(
-                    size: 14,
-                    tint: AntigravityTheme.inkReading,
-                    respectsShowDelay: false
-                )
-                .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(primaryLabel)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
-                    if stepCount > 0 {
-                        Text(lang.t("\(stepCount) steps", "\(stepCount) 个步骤"))
+                    if showStepCountSubtitle {
+                        Text(stepCountLabel)
                             .font(.system(size: 12))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
                     }
                 }
 
                 Spacer(minLength: PocketIonSpacing.s8)
-
-                LiveWorkedDurationText(
-                    baseDurationSeconds: baseDurationSeconds,
-                    startedAt: metadata.startedAt,
-                    isAnimated: shouldAnimateLive
-                )
 
                 if canExpandActions {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")

@@ -160,7 +160,6 @@ import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndica
 import dev.antigravity.android.core.ui.components.AntigravityScrollOcclusionMetrics
 import dev.antigravity.android.core.ui.components.AntigravityScrollToBottomOverlay
 import dev.antigravity.android.core.ui.components.AntigravitySurfaceCard
-import dev.antigravity.android.core.ui.components.AntigravityWorkingIndicator
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
@@ -233,13 +232,11 @@ private data class ChatTimelineScrollCounts(
     val hiddenPrefixCount: Int,
     val hasTopLoadEarlierItem: Boolean = hiddenPrefixCount > 0,
     val subagentWaitingItemCount: Int,
-    val hasWorkingFooter: Boolean,
 ) {
     val expectedLastIndex: Int
         get() = (renderedRowCount - 1) +
             (if (hasTopLoadEarlierItem) 1 else 0) +
-            subagentWaitingItemCount +
-            (if (hasWorkingFooter) 1 else 0)
+            subagentWaitingItemCount
 }
 
 /**
@@ -2109,6 +2106,11 @@ fun CascadeChatScreen(
 
                 // Persistent Top Status / Progress / Offline Strip (Boards 051, 052, 053, 065)
                 if (activePendingDraft == null) {
+                    val isUnsentDraftTopBar = coordinator.isUnsentLocalNewConversation(activeCascadeId)
+                    val isSyncingOrConnectingTopBar = !coordinator.isVerificationMode &&
+                        !isUnsentDraftTopBar &&
+                        (connectionState.hasPairedBackend || connectionState.isConnected) &&
+                        (chatState.isSyncingLatestSteps || (!connectionState.isConnected && connectionState.isConnecting))
                     val latestStepPlan = remember(chatState.activeSteps) {
                         chatState.activeSteps.lastOrNull { it.stepPlan != null }?.stepPlan
                     }
@@ -2116,12 +2118,36 @@ fun CascadeChatScreen(
                         chatState.activeSteps.lastOrNull { it.taskBoundary != null }?.taskBoundary
                     }
                     val activeStepHint = remember(chatState.activeSteps, latestStepPlan, latestTaskBoundary) {
-                        latestStepPlan?.steps
-                            ?.firstOrNull { it.status == StepPlanStatus.IN_PROGRESS }
-                            ?.title
-                            ?.takeIf { it.isNotBlank() }
+                        val turnStartIdx = chatState.activeSteps.indexOfLast {
+                            it.type == CortexStepType.USER_INPUT && !it.isQueuedInOutbox
+                        }
+                        val turnSteps = if (turnStartIdx + 1 < chatState.activeSteps.size) {
+                            chatState.activeSteps.subList(turnStartIdx + 1, chatState.activeSteps.size)
+                        } else {
+                            emptyList()
+                        }
+                        var hint: String? = null
+                        for (i in turnSteps.lastIndex downTo 0) {
+                            val step = turnSteps[i]
+                            val candidate = step.stepPlan?.steps
+                                ?.firstOrNull { it.status == StepPlanStatus.IN_PROGRESS }
+                                ?.title
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                                ?: step.focusUpdate?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: step.taskBoundary?.taskStatus?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }
+                            if (candidate != null) {
+                                hint = candidate
+                                break
+                            }
+                        }
+                        hint
+                            ?: latestStepPlan?.steps
+                                ?.firstOrNull { it.status == StepPlanStatus.IN_PROGRESS }
+                                ?.title
+                                ?.takeIf { it.isNotBlank() }
                             ?: latestTaskBoundary?.taskStatus?.takeIf { it.isNotBlank() }
-                            ?: chatState.activeSteps.lastOrNull()?.displayToolSummary?.takeIf { it.isNotBlank() }
                     }
                     val planCompleted = latestStepPlan?.completedCount ?: latestTaskBoundary?.completedCount ?: 0
                     val planTotal = latestStepPlan?.totalCount ?: latestTaskBoundary?.totalCount ?: 0
@@ -2132,7 +2158,7 @@ fun CascadeChatScreen(
                         isNoInternet = isNoInternetTopLevel,
                         hostLabel = cleanHostLabel,
                         isWaitingApproval = pendingWaitingStep != null,
-                        isRunning = isCascadeStreaming,
+                        isRunning = isCascadeStreaming && !isSyncingOrConnectingTopBar,
                         completedCount = planCompleted,
                         totalCount = planTotal,
                         currentStepLabel = activeStepHint,
@@ -2838,13 +2864,18 @@ fun CascadeChatScreen(
                 (displayItems.isEmpty() && !isUnsentLocalDraft && (connectionState.isConnecting || chatState.isLoadingSteps || isCascadeStreaming)) ||
                 (displayItems.isNotEmpty() && chatState.isLoadingSteps && !isLoadingEarlierServerHistory && (!isCascadeStreaming || isAwaitingHistoricalPrefix))
             )
+        val isTopStripOffline = activePendingDraft == null &&
+            isHeaderHostOffline &&
+            (isNoInternetTopLevel || isOfflinePairedTopLevel)
         val activeFloatingPillTitle: String? = when {
             isPullRefreshing -> null
+            isTopStripOffline -> null
             isLoadingOlderMessages -> tr("Loading older messages...", "正在加载更早消息...")
             isActivelyConnectingForChat ->
                 tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
             isShowingSyncingLatestPill ->
                 tr("Syncing latest messages...", "正在同步最新消息...")
+            isCascadeStreaming || pendingWaitingStep != null -> null
             isShowingHistoryLoadPill && !connectionState.isConnected && connectionState.isConnecting ->
                 tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
             isShowingHistoryLoadPill && (displayItems.isEmpty() || CascadeStep.hasUnansweredLatestUserTurn(chatState.activeSteps)) ->
@@ -3358,23 +3389,9 @@ fun CascadeChatScreen(
                 }
             } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
                 if (isShowingHistoryLoadPill) {
-                    if (isCascadeStreaming) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp, vertical = 56.dp),
-                            contentAlignment = Alignment.TopStart,
-                        ) {
-                            AntigravityWorkingIndicator(
-                                text = tr("Working…", "处理中…"),
-                                animated = !coordinator.isVerificationMode,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 2.dp, vertical = 4.dp)
-                                    .testTag("chat-inline-working-indicator"),
-                            )
-                        }
-                    }
+                    // Single loader policy: ChatTopStatusStrip (Working…) or AntigravityFloatingLoadingPill
+                    // already presents loading/streaming state above the empty canvas.
+                    Box(modifier = Modifier.fillMaxSize())
                 } else {
                     val knownStepCount = activeSummary?.stepCount ?: 0
                     Box(
@@ -3649,13 +3666,22 @@ fun CascadeChatScreen(
                         )
                     }
                 }
-                val renderedRows = syncFlattenedRows ?: asyncFlattenedRows
+                val rawRenderedRows = syncFlattenedRows ?: asyncFlattenedRows
+                val isEffectiveSessionStreaming = isCascadeStreaming || coordinator.isVerificationMode
+                val renderedRows = remember(rawRenderedRows, isEffectiveSessionStreaming) {
+                    if (!isEffectiveSessionStreaming) {
+                        rawRenderedRows
+                    } else {
+                        rawRenderedRows.filterNot { row ->
+                            row is CascadeTimelineRow.EvidenceGroupHeader &&
+                                row.isTrailingItem &&
+                                row.group.steps.isEmpty() &&
+                                row.group.stepPlan?.steps.isNullOrEmpty() &&
+                                (!row.group.isRunningWork || row.group.latestFocus.isNullOrBlank())
+                        }
+                    }
+                }
                 val firstRenderedRowId = renderedRows.firstOrNull()?.id
-                val lastItemShowsActiveProgress = renderedItems.lastOrNull()
-                    ?.isActivelyShowingInlineProgress(
-                        isTrailingItem = true,
-                        isSessionStreaming = isCascadeStreaming,
-                    ) == true
                 val inlineSubagentWaitings = remember(
                     pendingSubagentWaitingSteps,
                     pendingWaitingStep?.waitingInteractionKey,
@@ -3679,7 +3705,6 @@ fun CascadeChatScreen(
                 } else {
                     0
                 }
-                val hasWorkingFooter = isCascadeStreaming && !coordinator.isVerificationMode && !lastItemShowsActiveProgress
                 val hasRenderedRows = renderedRows.isNotEmpty()
                 val lastRenderedRowId = renderedRows.lastOrNull()?.id
                 val tailFollowSignature = remember(
@@ -3698,7 +3723,6 @@ fun CascadeChatScreen(
                     hasRenderedRows,
                     hiddenPrefixCount > 0,
                     subagentWaitingItemCount,
-                    hasWorkingFooter,
                     isCascadeStreaming,
                 ) {
                     var h = chatState.activeSteps.size * 31 + displayItems.size
@@ -3715,7 +3739,6 @@ fun CascadeChatScreen(
                     h = h * 31 + if (hasRenderedRows) 1 else 0
                     h = h * 31 + if (hiddenPrefixCount > 0) 1 else 0
                     h = h * 31 + subagentWaitingItemCount
-                    h = h * 31 + if (hasWorkingFooter) 1 else 0
                     h = h * 31 + if (isCascadeStreaming) 1 else 0
                     h
                 }
@@ -3726,7 +3749,6 @@ fun CascadeChatScreen(
                         hiddenPrefixCount = hiddenPrefixCount,
                         hasTopLoadEarlierItem = hiddenPrefixCount > 0 || hasUnloadedServerHistoryPrefix,
                         subagentWaitingItemCount = subagentWaitingItemCount,
-                        hasWorkingFooter = hasWorkingFooter,
                     ),
                 )
 
@@ -4612,20 +4634,6 @@ fun CascadeChatScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    if (hasWorkingFooter) {
-                        item(key = "chat-inline-working-indicator") {
-                            AntigravityWorkingIndicator(
-                                text = tr("Working…", "处理中…"),
-                                animated = !coordinator.isVerificationMode,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = if (renderedRows.isEmpty()) 0.dp else 8.dp)
-                                    .padding(horizontal = 2.dp, vertical = 4.dp)
-                                    .testTag("chat-inline-working-indicator"),
-                            )
                         }
                     }
                 }

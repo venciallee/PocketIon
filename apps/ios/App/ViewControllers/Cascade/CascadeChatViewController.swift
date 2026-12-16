@@ -411,22 +411,19 @@ public struct CascadeChatViewController: View {
             return "chat-bottom-anchor"
         }
         if let lastItem = store.displayItems.last {
-            let lastItemShowsActiveProgress = lastItem.isActivelyShowingInlineProgress(
-                isTrailingItem: true,
-                isSessionStreaming: store.isCascadeStreaming
-            )
-            if store.isCascadeStreaming && !lastItemShowsActiveProgress {
-                return "chat-inline-working-indicator"
-            }
-            if case .evidenceGroup(let groupId, let steps, _) = lastItem,
-               store.expandedEvidenceGroupIds.contains(groupId),
-               let lastVisibleStep = steps.last(where: \.hasVisibleEvidenceRowContent) {
-                return "\(groupId)-step-\(lastVisibleStep.id)"
+            if case .evidenceGroup(let groupId, let steps, let metadata) = lastItem {
+                if store.expandedEvidenceGroupIds.contains(groupId),
+                   let lastVisibleStep = steps.last(where: \.hasVisibleEvidenceRowContent) {
+                    return "\(groupId)-step-\(lastVisibleStep.id)"
+                }
+                let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
+                let hasActiveFocus = metadata.hasActiveWork
+                    && !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if store.isCascadeStreaming && steps.isEmpty && !hasPlan && !hasActiveFocus {
+                    return store.displayItems.dropLast().last?.id ?? "chat-bottom-anchor"
+                }
             }
             return lastItem.id
-        }
-        if store.isCascadeStreaming {
-            return "chat-inline-working-indicator"
         }
         return "chat-bottom-anchor"
     }
@@ -934,15 +931,6 @@ public struct CascadeChatViewController: View {
             )
             .equatable()
             .padding(.top, (position == .first || position == .only) ? 8 : 0)
-        case .workingIndicator(let isFirstRow, let isAnimated):
-            AntigravityWorkingIndicatorView(
-                title: lang.t("Working…", "处理中…"),
-                isAnimated: isAnimated
-            )
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .padding(.vertical, 2)
-            .padding(.top, isFirstRow ? 0 : 9)
-            .accessibilityIdentifier("chat-inline-working-indicator")
         case .subagentBlockedHeader(let count):
             HStack(spacing: 6) {
                 Circle()
@@ -1010,7 +998,6 @@ public struct CascadeChatViewController: View {
         latestConversationalStepIndex: Int,
         lastUserStepIndex: Int?,
         assistantFooterEligibleStepIds: Set<String>,
-        lastItemShowsActiveProgress: Bool,
         subagentWaitings: [CascadeStep],
         inlineSubagentWaitings: [CascadeStep]
     ) -> [ChatTimelineEntry] {
@@ -1058,6 +1045,13 @@ public struct CascadeChatViewController: View {
                 let isExpanded,
                 let isTrailingItem
             ):
+                let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
+                let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
+                let hasActiveFocus = hasActiveStep
+                    && !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan && !hasActiveFocus {
+                    continue
+                }
                 entries.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
@@ -1068,7 +1062,7 @@ public struct CascadeChatViewController: View {
                         isTrailingItem: isTrailingItem,
                         isFirstRow: isFirstRow,
                         isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
-                        isActivelyStreamingTrailing: isTrailingItem && store.isCascadeStreaming
+                        isActivelyStreamingTrailing: isActivelyStreamingTrailing
                     )
                 )
             case .evidenceStepRow(let groupId, let step, let position):
@@ -1081,9 +1075,6 @@ public struct CascadeChatViewController: View {
                     )
                 )
             }
-        }
-        if store.isCascadeStreaming && !lastItemShowsActiveProgress {
-            entries.append(.workingIndicator(isFirstRow: renderedRows.isEmpty, isAnimated: shouldAnimateLive))
         }
         if !subagentWaitings.isEmpty {
             entries.append(.subagentBlockedHeader(count: subagentWaitings.count))
@@ -1146,10 +1137,6 @@ public struct CascadeChatViewController: View {
         assistantFooterEligibleStepIds: Set<String>,
         isPullToRefreshEnabled: Bool
     ) -> some View {
-        let lastItemShowsActiveProgress = renderedItems.last?.isActivelyShowingInlineProgress(
-            isTrailingItem: renderedItems.last?.id == trailingDisplayItemId,
-            isSessionStreaming: store.isCascadeStreaming
-        ) ?? false
         let subagentWaitings = store.activeSubagentWaitingSteps
         let dockedWaitingKey: String? = {
             guard !isTurnStopped,
@@ -1169,7 +1156,6 @@ public struct CascadeChatViewController: View {
             latestConversationalStepIndex: latestConversationalStepIndex,
             lastUserStepIndex: lastUserStepIndex,
             assistantFooterEligibleStepIds: assistantFooterEligibleStepIds,
-            lastItemShowsActiveProgress: lastItemShowsActiveProgress,
             subagentWaitings: subagentWaitings,
             inlineSubagentWaitings: inlineSubagentWaitings
         )
@@ -2060,10 +2046,6 @@ public struct CascadeChatViewController: View {
                         Group {
                             #if canImport(UIKit)
                             if !isStaticESDDFixtureView {
-                                let lastItemShowsActiveProgress = renderedItems.last?.isActivelyShowingInlineProgress(
-                                    isTrailingItem: renderedItems.last?.id == trailingDisplayItemId,
-                                    isSessionStreaming: store.isCascadeStreaming
-                                ) ?? false
                                 let subagentWaitings = store.activeSubagentWaitingSteps
                                 let dockedWaitingKey: String? = {
                                     guard !isTurnStopped,
@@ -2119,6 +2101,13 @@ public struct CascadeChatViewController: View {
                                             let isExpanded,
                                             let isTrailingItem
                                         ):
+                                            let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
+                                            let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
+                                            let hasActiveFocus = hasActiveStep
+                                                && !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                                            if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan && !hasActiveFocus {
+                                                continue
+                                            }
                                             entries.append(
                                                 .evidenceGroupHeader(
                                                     groupId: groupId,
@@ -2129,7 +2118,7 @@ public struct CascadeChatViewController: View {
                                                     isTrailingItem: isTrailingItem,
                                                     isFirstRow: isFirstRow,
                                                     isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
-                                                    isActivelyStreamingTrailing: isTrailingItem && store.isCascadeStreaming
+                                                    isActivelyStreamingTrailing: isActivelyStreamingTrailing
                                                 )
                                             )
                                         case .evidenceStepRow(let groupId, let step, let position):
@@ -2142,9 +2131,6 @@ public struct CascadeChatViewController: View {
                                                 )
                                             )
                                         }
-                                    }
-                                    if store.isCascadeStreaming && !lastItemShowsActiveProgress {
-                                        entries.append(.workingIndicator(isFirstRow: renderedRows.isEmpty, isAnimated: shouldAnimateLive))
                                     }
                                     if !subagentWaitings.isEmpty {
                                         entries.append(.subagentBlockedHeader(count: subagentWaitings.count))
@@ -2812,6 +2798,7 @@ public struct CascadeChatViewController: View {
                     hostDisplayName: activeHostDisplayName,
                     hasDockedApproval: bottomDockedApproval != nil,
                     floatingLoadingPill: floatingPill,
+                    isPrioritizedLoadingPill: isLoadingOlderMessages || isActivelyConnectingForChat || store.isSyncingLatestSteps,
                     shouldAnimateLive: shouldAnimateLive,
                     lang: lang,
                     onRetryOffline: { triggerRetryOrReconnect() },
@@ -3280,17 +3267,7 @@ public struct CascadeChatViewController: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-pending-draft-card")
         } else if isShowingHistoryLoadPill {
-            if store.isCascadeStreaming {
-                AntigravityWorkingIndicatorView(
-                    title: lang.t("Working…", "处理中…"),
-                    isAnimated: shouldAnimateLive
-                )
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .padding(.top, 52)
-                .accessibilityIdentifier("chat-inline-working-indicator")
-            } else {
-                EmptyView()
-            }
+            EmptyView()
         } else if let failed = store.activeFailedSend {
             let trimmedReason = failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
             let retrySuffix = failed.attemptCount > 0
@@ -5411,7 +5388,6 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         position: EvidenceRowPosition,
         isTerminalExpanded: Bool
     )
-    case workingIndicator(isFirstRow: Bool, isAnimated: Bool)
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
     case waitingApprovalDivider
@@ -5428,8 +5404,6 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return groupId
         case .evidenceStepRow(let groupId, let step, _, _):
             return "\(groupId)-step-\(step.id)"
-        case .workingIndicator:
-            return "chat-inline-working-indicator"
         case .subagentBlockedHeader:
             return "chat-subagent-blocked-header"
         case .subagentWaiting(let step):
@@ -5459,7 +5433,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var reuseKind: CellReuseKind {
         switch self {
-        case .loadEarlier, .loadEarlierServerHistory, .workingIndicator, .subagentBlockedHeader, .waitingApprovalDivider:
+        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .waitingApprovalDivider:
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
@@ -6244,6 +6218,7 @@ private struct ChatFloatingTopStatusStrip: View {
     let hostDisplayName: String
     let hasDockedApproval: Bool
     let floatingLoadingPill: (title: String, accessibilityId: String)?
+    let isPrioritizedLoadingPill: Bool
     let shouldAnimateLive: Bool
     let lang: AppLanguage
     let onRetryOffline: () -> Void
@@ -6261,12 +6236,25 @@ private struct ChatFloatingTopStatusStrip: View {
     }
 
     private var currentActiveStepBrief: String? {
-        guard let last = store.activeSteps.last else { return nil }
-        if let summary = last.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-            return summary
-        }
-        if let tb = last.taskBoundary?.taskStatus.trimmingCharacters(in: .whitespacesAndNewlines), !tb.isEmpty {
-            return tb
+        let steps = store.activeSteps
+        let turnStartIndex = steps.lastIndex(where: { $0.type == .userInput && !$0.isQueuedInOutbox }) ?? -1
+        let firstIndex = turnStartIndex + 1
+        guard firstIndex < steps.count else { return nil }
+        for step in steps[firstIndex...].reversed() {
+            if let inProgressTitle = step.stepPlan?.steps.first(where: { $0.status == .inProgress })?
+                .title.trimmingCharacters(in: .whitespacesAndNewlines),
+               !inProgressTitle.isEmpty {
+                return inProgressTitle
+            }
+            if let focus = step.focusUpdate?.trimmingCharacters(in: .whitespacesAndNewlines), !focus.isEmpty {
+                return focus
+            }
+            if let tb = step.taskBoundary?.taskStatus.trimmingCharacters(in: .whitespacesAndNewlines), !tb.isEmpty {
+                return tb
+            }
+            if let summary = step.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+                return summary
+            }
         }
         return nil
     }
@@ -6308,6 +6296,14 @@ private struct ChatFloatingTopStatusStrip: View {
                     onTap: onOpenActivity
                 )
                 .accessibilityIdentifier("chat-floating-progress-strip")
+            } else if !isPendingDraft, isPrioritizedLoadingPill, let floatingLoadingPill {
+                AntigravityFloatingLoadingPill(
+                    title: floatingLoadingPill.title,
+                    isAnimated: shouldAnimateLive
+                )
+                .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier(floatingLoadingPill.accessibilityId)
             } else if !isPendingDraft,
                       let tb = store.activeTaskBoundary,
                       (store.isCascadeStreaming || hasDockedApproval) {

@@ -1959,8 +1959,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Create with Prompt must NOT immediately start streaming before user taps Send"
         )
         XCTAssertFalse(
-            app.descendants(matching: .any)["chat-inline-working-indicator"].firstMatch.exists,
+            app.descendants(matching: .any)["chat-floating-progress-strip"].firstMatch.exists,
             "Create with Prompt must NOT immediately start agent execution"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any)["chat-inline-working-indicator"].firstMatch.exists,
+            "Create with Prompt must NOT render legacy duplicate inline working indicator"
         )
         attachScreenshot(named: "03d_Automations_CreateWithPrompt_Draft")
 

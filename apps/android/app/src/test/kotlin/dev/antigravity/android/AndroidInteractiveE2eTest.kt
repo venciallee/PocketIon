@@ -4483,9 +4483,10 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Borderless Working… indicator replaces old boxed loading card while streaming
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Working…", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        // 1. Single top-bar Working… status strip renders while streaming (never a duplicate inline Working footer)
+        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         // 2. Adaptive v2 3-part Chat composer keeps Stop & `+` Add Context reachable immediately
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
@@ -4544,10 +4545,12 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
 
-        // 5. Tapping Stop cancels active turn, dismisses Working indicator, and restores disabled Send button
+        // 5. Tapping Stop cancels active turn, dismisses Working top strip, and restores disabled Send button
         composeRule.onNodeWithTag("composer-btn-stop").performClick()
         composeRule.waitForIdle()
         assertFalse(coordinator.isCascadeActivelyStreaming(cascadeId))
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
+        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsDisplayed()
     }
@@ -7015,12 +7018,13 @@ class AndroidInteractiveE2eTest {
         // Collapsed by default: individual summaries stay hidden until user taps the Working evidence row
         composeRule.onNodeWithText("Kotlin multiplatform coroutine cancellation guide", useUnmergedTree = true).assertDoesNotExist()
 
-        // Scroll to the trailing Working evidence row and expand it
+        // Scroll to the trailing evidence group row and expand it (no redundant inline Working… label/spinner)
         val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
         if (listExists) {
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Working…", substring = true))
+            composeRule.onNodeWithTag("chat-steps-list")
+                .performScrollToNode(hasTestTag("row-worked-for-cas-rate-limiter-group-199"))
         }
-        composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true)
+        composeRule.onNodeWithTag("row-worked-for-cas-rate-limiter-group-199", useUnmergedTree = true)
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
@@ -7119,38 +7123,68 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         // 1. Historical IN_PROGRESS group BEFORE completed replies renders "Worked for 27s",
-        //    while the active background run shows ONLY the single bottom "Working…" footer.
+        //    while the active background run shows ONLY the single top-bar "Working…" strip (never a second inline loader).
         composeRule.onNodeWithText("Worked for 27s", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("chat-inline-working-indicator").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
-        // 2. When a live tool group IS at the tail, it renders "Working…" inline and suppresses the duplicate bottom footer.
-        val activeTailStep = CascadeStep(
+        // 1b. Pure thinking-only streaming planner step (0 tool steps, no plan, no focus) must NEVER
+        //     render a second inline "Working…" card or morphing boxed loader underneath the top strip.
+        val thinkingOnlyStep = CascadeStep(
             cascadeId = cid,
             stepIndex = 4,
+            type = CortexStepType.PLANNER_RESPONSE,
+            status = CortexStepStatus.IN_PROGRESS,
+            createdAtEpochMs = nowMs,
+            plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(
+                response = "",
+                thinking = "Analyzing plugin error root cause...",
+            ),
+        )
+        composeRule.runOnIdle {
+            coordinator.chatStore.applyLiveSteps(cid, initialSteps + thinkingOnlyStep)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-worked-for-$cid-group-4", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+
+        // 2. When a live tool step arrives at the tail, the top strip stays the SINGLE "Working…" loader
+        //    and the inline evidence row renders a clean collapsible "1 step" row (no second "Working…" or spinner).
+        val activeTailStep = CascadeStep(
+            cascadeId = cid,
+            stepIndex = 5,
             type = CortexStepType.GENERIC,
             status = CortexStepStatus.IN_PROGRESS,
             createdAtEpochMs = nowMs,
             fallbackSummary = "Polling CI job status",
         )
-        val activeTailSteps = initialSteps + activeTailStep
+        val activeTailSteps = initialSteps + thinkingOnlyStep + activeTailStep
         composeRule.runOnIdle {
             coordinator.chatStore.applyLiveSteps(cid, activeTailSteps)
         }
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-worked-for-$cid-group-4", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1 step", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         // 3. Inter-step gap: once the trailing tool finishes DONE while the session is still streaming,
-        //    the trailing group stays merged as "Working…" (never splits into "Worked for" + separate footer).
-        val gapTailSteps = initialSteps + activeTailStep.copy(status = CortexStepStatus.DONE)
+        //    the top strip stays the single "Working…" loader and the trailing group stays "1 step" (never splits).
+        val gapTailSteps = initialSteps + thinkingOnlyStep + activeTailStep.copy(status = CortexStepStatus.DONE)
         composeRule.runOnIdle {
             coordinator.chatStore.applyLiveSteps(cid, gapTailSteps)
         }
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1 step", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
-        // 4. Once the session completes, the trailing group settles cleanly into "Worked for".
+        // 4. Once the session completes, the top strip dismisses and the trailing group settles cleanly into "Worked for".
         composeRule.runOnIdle {
             coordinator.conversationSyncStore.reconcileLiveRunStatus(
                 cascadeId = cid,
@@ -7160,6 +7194,7 @@ class AndroidInteractiveE2eTest {
             coordinator.chatStore.applyLiveSteps(cid, gapTailSteps)
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
         composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
@@ -7996,7 +8031,10 @@ class AndroidInteractiveE2eTest {
                 }
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("chat-inline-working-indicator").assertIsDisplayed()
+            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+            composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+            assertEquals(0, composeRule.onAllNodesWithTag("chat-loading-steps").fetchSemanticsNodes().size)
             assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         } finally {
             kotlinx.coroutines.runBlocking {
@@ -10336,21 +10374,23 @@ class AndroidInteractiveE2eTest {
 
             composeRule.onNodeWithText("END-OF-TALL-PROMPT", substring = true, useUnmergedTree = true)
                 .assertIsDisplayed()
-            composeRule.onNodeWithTag("chat-inline-working-indicator").assertIsDisplayed()
+            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+            composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
             assertEquals(
-                "Tall multi-line sent message + Working footer must settle flush at bottom",
+                "Tall multi-line sent message must settle flush at bottom",
                 0,
                 composeRule.onAllNodesWithTag("btn-scroll-to-bottom").fetchSemanticsNodes().size,
             )
 
-            // Verify Working footer bottom edge is not clipped beneath the list viewport (<= 1px tolerance).
+            // Verify tall prompt bottom edge is not clipped beneath the list viewport (<= 1px tolerance).
             val listBottom = composeRule.onNodeWithTag("chat-steps-list")
                 .fetchSemanticsNode().boundsInRoot.bottom
-            val workingBottom = composeRule.onNodeWithTag("chat-inline-working-indicator")
+            val promptBottom = composeRule.onNodeWithText("END-OF-TALL-PROMPT", substring = true, useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot.bottom
             assertTrue(
-                "Expected Working footer bottom ($workingBottom) <= list viewport bottom ($listBottom + 1f)",
-                workingBottom <= listBottom + 1f,
+                "Expected sent prompt bottom ($promptBottom) <= list viewport bottom ($listBottom + 1f)",
+                promptBottom <= listBottom + 1f,
             )
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }

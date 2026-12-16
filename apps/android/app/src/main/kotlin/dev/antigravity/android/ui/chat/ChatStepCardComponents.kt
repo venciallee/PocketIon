@@ -79,7 +79,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -116,7 +115,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
-import dev.antigravity.android.core.ui.components.AntigravityWorkingIndicator
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
@@ -1056,41 +1054,60 @@ internal fun EvidenceGroupHeaderRow(
             } else {
                 null
             }
-            val primaryLabel = focusLabel ?: tr("Working…", "处理中…")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .then(if (canExpandActions) Modifier.clickable(onClick = onToggle) else Modifier)
-                    .padding(vertical = 4.dp, horizontal = 2.dp)
-                    .testTag("row-worked-for-${item.id}"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                AntigravityWorkingIndicator(
-                    text = primaryLabel,
-                    animated = !isVerificationMode,
-                    showsLeadingIndicator = true,
-                    fontSize = 13.5.sp,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                LiveWorkedDurationText(
-                    groupId = item.id,
-                    baseDurationSeconds = baseDurationSeconds,
-                    startedAtEpochMs = item.startedAtEpochMs,
-                    isAnimated = !isVerificationMode,
-                    style = style.typography.mono.copy(fontSize = 12.5.sp, fontFeatureSettings = "tnum"),
-                    color = colors.inkMuted,
-                )
-                if (canExpandActions) {
+            val showsActiveHeaderRow = canExpandActions || focusLabel != null
+            if (showsActiveHeaderRow) {
+                val stepCountLabel = if (item.steps.size == 1) {
+                    tr("1 step", "1 个步骤")
+                } else {
+                    tr("${item.steps.size} steps", "${item.steps.size} 个步骤")
+                }
+                val primaryLabel = focusLabel ?: stepCountLabel
+                val secondaryLabel = if (focusLabel != null && item.steps.isNotEmpty()) stepCountLabel else null
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .then(if (canExpandActions) Modifier.clickable(onClick = onToggle) else Modifier)
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                        .testTag("row-worked-for-${item.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = Icons.Rounded.Search,
                         contentDescription = null,
                         tint = colors.inkMuted,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .rotate(chevronRotation),
+                        modifier = Modifier.size(15.dp),
                     )
+                    Text(
+                        text = primaryLabel,
+                        style = style.typography.secondary.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = colors.inkReading,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (secondaryLabel != null) {
+                        Text(
+                            text = "· $secondaryLabel",
+                            style = style.typography.secondary.copy(fontSize = 12.5.sp),
+                            color = colors.inkMuted,
+                            maxLines = 1,
+                        )
+                    }
+                    if (canExpandActions) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.inkMuted,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(chevronRotation),
+                        )
+                    }
                 }
             }
         } else {
@@ -1685,33 +1702,6 @@ private fun boundInlineEvidenceTerminalOutput(raw: String, truncatedLabel: Strin
         raw.trimEnd('\n')
     }
     return if (sliced.length > maxChars) sliced.takeLast(maxChars) else sliced
-}
-
-@Composable
-private fun LiveWorkedDurationText(
-    groupId: String,
-    baseDurationSeconds: Int,
-    startedAtEpochMs: Long,
-    isAnimated: Boolean,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier,
-) {
-    var nowMs by remember(groupId) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(groupId, isAnimated, startedAtEpochMs) {
-        if (!isAnimated || startedAtEpochMs <= 1_000_000_000_000L) return@LaunchedEffect
-        while (true) {
-            delay(1_000L)
-            nowMs = System.currentTimeMillis()
-        }
-    }
-    val effectiveSeconds = if (isAnimated && startedAtEpochMs > 1_000_000_000_000L) {
-        maxOf(baseDurationSeconds, ((nowMs - startedAtEpochMs) / 1000L).toInt().coerceAtLeast(0))
-    } else {
-        baseDurationSeconds
-    }
-    val label = CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(effectiveSeconds)
-    Text(text = label, style = style, color = color, modifier = modifier)
 }
 
 // ---------------------------------------------------------------------------
