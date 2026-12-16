@@ -28,11 +28,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -122,7 +122,7 @@ internal fun detectAndroidDistributionChannel(context: Context): AppDistribution
     }
 }
 
-private fun openPlayStoreListing(context: Context, openWebFallback: (String) -> Unit) {
+internal fun openPlayStoreListing(context: Context, openWebFallback: (String) -> Unit) {
     val marketIntent = Intent(
         Intent.ACTION_VIEW,
         Uri.parse(PocketIonAppMetadata.GOOGLE_PLAY_MARKET_URI),
@@ -208,7 +208,6 @@ fun PocketIonWordmark(
 private enum class AboutActiveSheet {
     NONE,
     UPDATE_AVAILABLE,
-    RATE_FALLBACK,
     ACKNOWLEDGEMENTS,
 }
 
@@ -217,8 +216,8 @@ private enum class AboutActiveSheet {
  * - Standard 64dp TopAppBar (`About` / `关于`)
  * - Centered 72×72 r16 brand icon tile, PocketIon wordmark, and dynamic Android OS version line
  * - Android 16 M3 Expressive segmented cards (`2dp` gap, `20/4dp` corners, `40×40dp r12` neutral icon boxes)
- *   for Acknowledgements (MIT Material Icon Theme), Privacy policy, Source on GitHub, Send feedback,
- *   plus channel-aware Check for Updates, Features & What's New, and Rate PocketIon
+ *   for Acknowledgements (MIT Material Icon Theme), Privacy policy, Source on GitHub, Help & support,
+ *   plus channel-aware Check for Updates and Features & What's New
  * - App Store 5.2.2 trademark & independence compliance footer (`card-about-copyright`).
  */
 @Composable
@@ -418,23 +417,23 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier.testTag("btn-github-repo"),
                                 )
                                 PocketIonListRow(
-                                    title = tr("Send feedback", "问题反馈"),
+                                    title = tr("Help & support", "帮助与支持"),
                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Notifications,
+                                            icon = Icons.AutoMirrored.Rounded.Help,
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
                                     onClick = {
-                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.FEEDBACK_URL) }
+                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.SUPPORT_URL) }
                                     },
-                                    modifier = Modifier.testTag("btn-about-feedback"),
+                                    modifier = Modifier.testTag("row-about-support"),
                                 )
                             }
 
-                            // 3. App Updates, Features & Rating (preserves channel-aware update flow & E2E tags)
+                            // 3. App Updates & Features (preserves channel-aware update flow & E2E tags)
                             PocketIonSegmentedGroup {
                                 PocketIonListRow(
                                     title = tr("Check for Updates", "版本更新"),
@@ -543,7 +542,7 @@ fun AboutPocketIonScreen(
                                 )
                                 PocketIonListRow(
                                     title = tr("Features & What's New", "功能介绍"),
-                                    segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
@@ -553,27 +552,6 @@ fun AboutPocketIonScreen(
                                     },
                                     onClick = { showFeaturesSubpage = true },
                                     modifier = Modifier.testTag("row-about-features"),
-                                )
-                                PocketIonListRow(
-                                    title = tr("Rate PocketIon", "去评分"),
-                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                    showChevron = true,
-                                    leadingContent = {
-                                        PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Star,
-                                            slot = PocketIonAccentSlot.NEUTRAL,
-                                        )
-                                    },
-                                    onClick = {
-                                        if (distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY) {
-                                            openPlayStoreListing(context) { url ->
-                                                runCatching { uriHandler.openUri(url) }
-                                            }
-                                        } else {
-                                            activeSheet = AboutActiveSheet.RATE_FALLBACK
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("row-about-rate"),
                                 )
                             }
                         }
@@ -734,44 +712,6 @@ fun AboutPocketIonScreen(
                             .testTag("btn-about-dismiss-update"),
                     )
                 }
-            }
-        }
-
-        // Bottom Sheet: Rate Fallback for Sideload APK builds
-        if (activeSheet == AboutActiveSheet.RATE_FALLBACK) {
-            PocketIonModalSheet(
-                title = tr("Enjoying PocketIon?", "喜欢 PocketIon 吗？"),
-                subtitle = tr(
-                    "Installed outside Google Play. Star PocketIon on GitHub or open the Play listing.",
-                    "当前安装包来自开源渠道（非 Google Play）。欢迎前往 GitHub 点亮 Star，或打开 Google Play 页面。",
-                ),
-                onDismiss = { activeSheet = AboutActiveSheet.NONE },
-            ) {
-                PocketIonPrimaryButton(
-                    text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                    leadingIcon = Icons.Rounded.Star,
-                    onClick = {
-                        activeSheet = AboutActiveSheet.NONE
-                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
-                    },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-about-rate-github"),
-                )
-                PocketIonSecondaryButton(
-                    text = tr("Open Google Play Listing", "打开 Google Play 商店"),
-                    onClick = {
-                        activeSheet = AboutActiveSheet.NONE
-                        openPlayStoreListing(context) { url ->
-                            runCatching { uriHandler.openUri(url) }
-                        }
-                    },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-about-rate-play"),
-                )
             }
         }
     }

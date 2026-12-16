@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 import AntigravityData
 #if canImport(UIKit)
 import UIKit
@@ -41,6 +42,7 @@ public struct RemotePairingViewController: View {
     private enum PairingModalSheet: String, Identifiable {
         case qrScanner
         case googleSignIn
+        case rateFallback
 
         var id: String { rawValue }
     }
@@ -80,6 +82,7 @@ public struct RemotePairingViewController: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @Environment(\.openURL) private var openURL
+    @Environment(\.requestReview) private var requestReview
     @State private var pendingRelayURL: String = ""
     @State private var pendingScannedQRCode: String? = nil
     @State private var pendingCloudSignInPayload: PendingCloudSignInPayload? = nil
@@ -142,6 +145,10 @@ public struct RemotePairingViewController: View {
 
     private var appShortVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+    }
+
+    private var distributionChannel: AppDistributionChannel {
+        PocketIonAppMetadata.detectDistributionChannel()
     }
 
     private var currentConnectionSnapshot: (
@@ -328,7 +335,7 @@ public struct RemotePairingViewController: View {
                     }
                 }
 
-                // 4. Help & about (`Help & support`, `Feedback`, `Privacy`, `About PocketIon`)
+                // 4. Help & about (`Feedback`, `Rate PocketIon`, `About PocketIon`)
                 aboutPocketIonEntryCard
                     .padding(.top, PocketIonSpacing.s2)
 
@@ -501,6 +508,9 @@ public struct RemotePairingViewController: View {
                         activeModalSheet = nil
                     }
                 )
+            case .rateFallback:
+                rateFallbackSheet
+                    .pocketIonModalSheetPresentation(preset: .compactLarge)
             }
         }
     }
@@ -1782,29 +1792,27 @@ public struct RemotePairingViewController: View {
 
             PocketIonGroupedCard {
                 settingsExternalLinkRow(
-                    title: lang.t("Help & support", "帮助与支持"),
-                    urlString: PocketIonAppMetadata.supportURLString,
-                    leading: .badge(systemName: "questionmark.circle.fill", slot: .cyan),
-                    accessibilityId: "row-settings-support"
-                )
-
-                PocketIonInsetDivider()
-
-                settingsExternalLinkRow(
                     title: lang.t("Feedback", "问题反馈"),
                     urlString: PocketIonAppMetadata.feedbackURLString,
-                    leading: .badge(systemName: "ellipsis.message.fill", slot: .amber),
+                    leading: .badge(systemName: "ellipsis.message.fill", slot: .cyan),
                     accessibilityId: "row-settings-feedback"
                 )
 
                 PocketIonInsetDivider()
 
-                settingsExternalLinkRow(
-                    title: lang.t("Privacy", "隐私政策"),
-                    urlString: PocketIonAppMetadata.privacyPolicyURLString,
-                    leading: .badge(systemName: "hand.raised.fill", slot: .emerald),
-                    accessibilityId: "row-settings-privacy"
-                )
+                Button {
+                    AntigravityHaptics.selection()
+                    handleRateTap()
+                } label: {
+                    PocketIonListRow(
+                        leading: .badge(systemName: "star.fill", slot: .amber),
+                        title: lang.t("Rate PocketIon", "去评分"),
+                        showsChevron: true,
+                        minHeight: PocketIonSpacing.streamCardMinHeight
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("row-settings-rate")
 
                 PocketIonInsetDivider()
 
@@ -1829,6 +1837,65 @@ public struct RemotePairingViewController: View {
                     } else {
                         isShowingAboutLocal = true
                     }
+                }
+            }
+        }
+    }
+
+    private func handleRateTap() {
+        let appStoreId = PocketIonAppMetadata.configuredAppStoreId()
+        if let reviewURLString = PocketIonAppMetadata.appStoreReviewURLString(appStoreId: appStoreId),
+           let url = URL(string: reviewURLString) {
+            openURL(url)
+            return
+        }
+        if distributionChannel == .iosAppStore {
+            requestReview()
+            return
+        }
+        presentModalSheet(.rateFallback)
+    }
+
+    private var rateFallbackSheet: some View {
+        PocketIonModalSheet(
+            title: lang.t("Rate PocketIon", "喜欢 PocketIon 吗？"),
+            onClose: { activeModalSheet = nil }
+        ) {
+            VStack(spacing: PocketIonSpacing.s14) {
+                AntigravityBrandAppIconView(size: 56, cornerRadius: 14)
+
+                Text(lang.t(
+                    "PocketIon is currently in pre-release / TestFlight. You can support the open-source project with a Star on GitHub or try the system rating prompt.",
+                    "PocketIon 目前处于预览 / TestFlight 阶段。欢迎在 GitHub 点亮 Star 支持开源项目，或唤起系统内评分窗口。"
+                ))
+                .pocketIonFont(.footnote, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+                PocketIonCapsuleButton(
+                    lang.t("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
+                    systemImage: "star.fill",
+                    role: .prominent,
+                    size: .large,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-about-rate-github"
+                ) {
+                    activeModalSheet = nil
+                    if let url = URL(string: PocketIonAppMetadata.githubRepoURLString) {
+                        openURL(url)
+                    }
+                }
+
+                PocketIonCapsuleButton(
+                    lang.t("In-App Rating Prompt", "唤起系统评分"),
+                    role: .secondary,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-about-rate-storekit"
+                ) {
+                    activeModalSheet = nil
+                    requestReview()
                 }
             }
         }

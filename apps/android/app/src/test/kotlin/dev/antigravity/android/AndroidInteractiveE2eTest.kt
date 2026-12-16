@@ -1158,13 +1158,28 @@ class AndroidInteractiveE2eTest {
         )
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
-        // Open About PocketIon subpage (WeChat-inspired: Rate, Features, Check for Updates)
+        // Verify top-level Help & about entries (Feedback + Rate PocketIon + About PocketIon; Support & Privacy live in About)
+        composeRule.onNodeWithTag("row-settings-feedback").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-rate").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-support").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-settings-privacy").assertDoesNotExist()
+
+        // Tapping Rate PocketIon on Settings page 1 opens rate fallback sheet and dismisses cleanly
+        composeRule.onNodeWithTag("row-settings-rate").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn-about-rate-github").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-close-rate-sheet").performClick()
+        composeRule.onNodeWithTag("btn-about-rate-github").assertDoesNotExist()
+
+        // Open About PocketIon subpage (Help & support, Privacy policy, Features, Check for Updates)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
         composeRule.onNodeWithText("PocketIon").assertIsDisplayed()
-        composeRule.onNodeWithTag("row-about-rate").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-privacy-policy").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-support").assertIsDisplayed()
         composeRule.onNodeWithTag("row-about-features").assertIsDisplayed()
         composeRule.onNodeWithTag("row-about-check-update").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-rate").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-about-feedback").assertDoesNotExist()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
 
         // Navigate into Features & What's New and back
@@ -2372,12 +2387,22 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("权限").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-settings-subpage-back").assertIsDisplayed().performClick()
 
-        // 3b. Navigate into About PocketIon -> Chinese rows + Google LLC trademark attribution preserved
+        // 3b. Verify top-level Chinese Help & about entries, then navigate into About PocketIon
+        composeRule.onNodeWithTag("row-settings-feedback").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-rate").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("问题反馈").assertIsDisplayed()
+        composeRule.onNodeWithText("去评分").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-support").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-settings-privacy").assertDoesNotExist()
+
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
-        composeRule.onNodeWithText("去评分").assertIsDisplayed()
+        composeRule.onNodeWithText("隐私政策").assertIsDisplayed()
+        composeRule.onNodeWithText("帮助与支持").assertIsDisplayed()
         composeRule.onNodeWithText("功能介绍").assertIsDisplayed()
         composeRule.onNodeWithText("版本更新").assertIsDisplayed()
+        composeRule.onNodeWithText("去评分").assertDoesNotExist()
+        composeRule.onNodeWithText("问题反馈").assertDoesNotExist()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn-about-back").assertIsDisplayed().performClick()
 
