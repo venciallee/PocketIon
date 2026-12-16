@@ -637,7 +637,9 @@ public struct RemotePairingViewController: View {
             heroSlot: PocketIonAccentSlot
         )
     ) -> some View {
-        let slot = conn.heroSlot
+        let slot: PocketIonAccentSlot = conn.isGoogleAuthExpired
+            ? .amber
+            : (conn.isUnpaired ? .ionBlue : .coral)
         return Button {
             AntigravityHaptics.selection()
             if conn.isGoogleAuthExpired {

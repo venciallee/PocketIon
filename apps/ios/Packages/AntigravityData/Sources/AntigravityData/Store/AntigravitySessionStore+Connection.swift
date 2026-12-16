@@ -150,9 +150,13 @@ extension AntigravitySessionStore {
     /// BEFORE waiting on the live network handshake so cold launches show all online/offline hosts immediately.
     public func hydratePersistedHostProjectionsIfNeeded(
         savedCredentials: SavedBackendCredentials? = nil,
-        deferStepWarmup: Bool = false
+        deferStepWarmup: Bool = false,
+        isBackgroundRecovery: Bool = false
     ) async {
         guard !isVerificationMode else { return }
+        if isBackgroundRecovery && hasPairedBackend {
+            return
+        }
 
         let shards = await projectionStore.loadAllHostProjections()
         let savedKnownHosts = await projectionStore.loadKnownHosts()
@@ -760,20 +764,23 @@ extension AntigravitySessionStore {
     /// If a stale launch hint existed without backing Keychain credentials (e.g. device restore), cleanly resets
     /// back to the unpaired Welcome screen.
     public func hydrateSavedSessionFromDisk(
-        deferStepWarmup: Bool = false
+        deferStepWarmup: Bool = false,
+        isBackgroundRecovery: Bool = false
     ) async -> SavedBackendCredentials? {
         guard !isVerificationMode else { return nil }
         guard var saved = await secretStore.loadCredentials() else {
-            clearPairedHostLaunchHint()
-            if hasPairedBackend && !isLiveBackendConnected && !isOptimisticInitialPairing && rpcClient == nil {
-                hasPairedBackend = false
-                isConnectingToBackend = false
-                connectionLifecyclePhase = .disconnected
-                connectionStatusText = "Not Connected"
-                hosts.removeAll()
-                activeRoute = .tabRoot
+            if !isBackgroundRecovery {
+                clearPairedHostLaunchHint()
+                if hasPairedBackend && !isLiveBackendConnected && !isOptimisticInitialPairing && rpcClient == nil {
+                    hasPairedBackend = false
+                    isConnectingToBackend = false
+                    connectionLifecyclePhase = .disconnected
+                    connectionStatusText = "Not Connected"
+                    hosts.removeAll()
+                    activeRoute = .tabRoot
+                }
+                isInitialSessionCheckComplete = true
             }
-            isInitialSessionCheckComplete = true
             return nil
         }
         if saved.channel == .cloudRelay {
@@ -785,14 +792,18 @@ extension AntigravitySessionStore {
         persistPairedHostLaunchHint(from: saved)
         await hydratePersistedHostProjectionsIfNeeded(
             savedCredentials: saved,
-            deferStepWarmup: deferStepWarmup
+            deferStepWarmup: deferStepWarmup,
+            isBackgroundRecovery: isBackgroundRecovery
         )
         return saved
     }
 
     /// Connects live using already-loaded `SavedBackendCredentials` (preserving offline cache on failure).
     @discardableResult
-    public func connectSavedCredentials(_ saved: SavedBackendCredentials) async -> Bool {
+    public func connectSavedCredentials(
+        _ saved: SavedBackendCredentials,
+        isBackgroundRecovery: Bool = false
+    ) async -> Bool {
         switch saved.channel {
         case .directHost:
             return await connectDirectLAN(
@@ -800,7 +811,8 @@ extension AntigravitySessionStore {
                 csrfToken: saved.csrfToken ?? "",
                 certSHA256: saved.certFingerprintSHA256,
                 hostName: saved.hostname,
-                isRestoringSavedSession: true
+                isRestoringSavedSession: true,
+                isBackgroundRecovery: isBackgroundRecovery
             )
         case .cloudRelay:
             let hasExplicitLocalScope: Bool = {
@@ -833,7 +845,8 @@ extension AntigravitySessionStore {
                 isRestoringSavedSession: true,
                 strictTargetMatch: hasExplicitLocalScope,
                 ignoreCachedRelayApiKey: false,
-                skipLiveCookieRead: true
+                skipLiveCookieRead: true,
+                isBackgroundRecovery: isBackgroundRecovery
             )
         }
     }
@@ -841,11 +854,11 @@ extension AntigravitySessionStore {
     /// Restores saved Keychain credentials on launch: instantly hydrates cached per-host projections from disk
     /// (`<10ms`) so both online and offline hosts' conversations appear immediately, then connects live to merge fresh data.
     @discardableResult
-    public func restoreSavedBackendSession() async -> Bool {
-        guard let saved = await hydrateSavedSessionFromDisk() else {
+    public func restoreSavedBackendSession(isBackgroundRecovery: Bool = false) async -> Bool {
+        guard let saved = await hydrateSavedSessionFromDisk(isBackgroundRecovery: isBackgroundRecovery) else {
             return false
         }
-        return await connectSavedCredentials(saved)
+        return await connectSavedCredentials(saved, isBackgroundRecovery: isBackgroundRecovery)
     }
 
     /// Reads the active Google Cloud Relay session cookie by merging the live browser Cookie Jar (`WKWebsiteDataStore`)
@@ -919,7 +932,8 @@ extension AntigravitySessionStore {
         csrfToken: String,
         certSHA256: String? = nil,
         hostName: String = "Desktop",
-        isRestoringSavedSession: Bool = false
+        isRestoringSavedSession: Bool = false,
+        isBackgroundRecovery: Bool = false
     ) async -> Bool {
         let wasOptimisticInitial = isOptimisticInitialPairing && !isRestoringSavedSession
         if isInteractiveDemoMode {
@@ -940,19 +954,25 @@ extension AntigravitySessionStore {
                 isLiveBackendConnected = false
                 connectionLifecyclePhase = .disconnected
             }
-            isConnectingToBackend = false
-            connectionErrorText = "Invalid endpoint URL: \(endpointURLString)"
+            if !isBackgroundRecovery {
+                isConnectingToBackend = false
+                connectionErrorText = "Invalid endpoint URL: \(endpointURLString)"
+            }
             return false
         }
 
-        isConnectingToBackend = true
-        connectionErrorText = nil
-        connectionStatusText = "Handshaking with \(url.host ?? endpointURLString)..."
+        if !isBackgroundRecovery {
+            isConnectingToBackend = true
+            connectionErrorText = nil
+            connectionStatusText = "Handshaking with \(url.host ?? endpointURLString)..."
+        }
         defer {
-            isConnectingToBackend = false
-            if !isLiveBackendConnected && stepPollingTask == nil {
-                isLoadingSteps = false
-                isSyncingLatestSteps = false
+            if !isBackgroundRecovery {
+                isConnectingToBackend = false
+                if !isLiveBackendConnected && stepPollingTask == nil {
+                    isLoadingSteps = false
+                    isSyncingLatestSteps = false
+                }
             }
         }
 
@@ -1013,7 +1033,8 @@ extension AntigravitySessionStore {
                     host: hostInstance,
                     client: candidateClient,
                     errorText: errMsg,
-                    statusText: "Offline · \(hostName) (Auth Expired)"
+                    statusText: "Offline · \(hostName) (Auth Expired)",
+                    isBackgroundRecovery: isBackgroundRecovery
                 )
             } else {
                 isOptimisticInitialPairing = false
@@ -1031,7 +1052,8 @@ extension AntigravitySessionStore {
                     host: hostInstance,
                     client: candidateClient,
                     errorText: errMsg,
-                    statusText: "Offline · \(hostName)"
+                    statusText: "Offline · \(hostName)",
+                    isBackgroundRecovery: isBackgroundRecovery
                 )
             } else {
                 isOptimisticInitialPairing = false
@@ -1117,7 +1139,8 @@ extension AntigravitySessionStore {
         isRestoringSavedSession: Bool = false,
         strictTargetMatch: Bool = false,
         ignoreCachedRelayApiKey: Bool = false,
-        skipLiveCookieRead: Bool = false
+        skipLiveCookieRead: Bool = false,
+        isBackgroundRecovery: Bool = false
     ) async -> Bool {
         let wasOptimisticInitial = isOptimisticInitialPairing && !isRestoringSavedSession
         if isInteractiveDemoMode {
@@ -1211,25 +1234,29 @@ extension AntigravitySessionStore {
             return false
         }
 
-        hostSwitchGeneration &+= 1
-        let generation = hostSwitchGeneration
-        if !strictTargetMatch {
-            hostSwitchTask?.cancel()
-            hostSwitchTask = nil
+        if !isBackgroundRecovery {
+            hostSwitchGeneration &+= 1
         }
-        cancelAllSummaryStreams()
-        summaryPollingTask?.cancel()
-        summaryPollingTask = nil
-        stepPollingTask?.cancel()
-        stepPollingTask = nil
-        activeStepSyncCascadeId = nil
-        activeStepSyncPollsUntilIdle = false
-        isSleepingBetweenStepPolls = false
-        pendingStreamResyncCascadeId = nil
+        let generation = hostSwitchGeneration
+        if !isBackgroundRecovery {
+            if !strictTargetMatch {
+                hostSwitchTask?.cancel()
+                hostSwitchTask = nil
+            }
+            cancelAllSummaryStreams()
+            summaryPollingTask?.cancel()
+            summaryPollingTask = nil
+            stepPollingTask?.cancel()
+            stepPollingTask = nil
+            activeStepSyncCascadeId = nil
+            activeStepSyncPollsUntilIdle = false
+            isSleepingBetweenStepPolls = false
+            pendingStreamResyncCascadeId = nil
 
-        isConnectingToBackend = true
-        connectionLifecyclePhase = .connecting
-        connectionErrorText = nil
+            isConnectingToBackend = true
+            connectionLifecyclePhase = .connecting
+            connectionErrorText = nil
+        }
         if hasFreshExplicitAuthCookies || !isRestoringSavedSession {
             isCloudReauthRequired = false
             isAutomationsAuthExpired = false
@@ -1237,7 +1264,7 @@ extension AntigravitySessionStore {
             shouldClearCookiesOnNextCloudReauth = false
         }
         defer {
-            if self.hostSwitchGeneration == generation {
+            if !isBackgroundRecovery && self.hostSwitchGeneration == generation {
                 self.isConnectingToBackend = false
                 self.isSwitchingHost = false
                 if !self.isLiveBackendConnected && self.stepPollingTask == nil {
@@ -1260,7 +1287,9 @@ extension AntigravitySessionStore {
 
         if parsedTarget?.requiresRedirectResolution == true,
            let origURL = parsedTarget?.originalURLString {
-            connectionStatusText = "Resolving Remote Control link..."
+            if !isBackgroundRecovery {
+                connectionStatusText = "Resolving Remote Control link..."
+            }
             if let resolvedStr = await Self.resolveShortlinkRedirectIfNeeded(origURL),
                let resolvedTarget = RemoteHostInstance.parseRemoteControlTarget(resolvedStr) {
                 parsedTarget = resolvedTarget
@@ -1276,12 +1305,16 @@ extension AntigravitySessionStore {
                 isLiveBackendConnected = false
                 connectionLifecyclePhase = .disconnected
             }
-            connectionErrorText = "Invalid Remote Control QR link: \(relayURLString)"
+            if !isBackgroundRecovery {
+                connectionErrorText = "Invalid Remote Control QR link: \(relayURLString)"
+            }
             return false
         }
 
         let targetBadge = parsedTarget?.instanceId.isEmpty == false ? parsedTarget!.instanceId : "Cloud Relay"
-        connectionStatusText = "Pairing with \(targetBadge) via Google Cloud Relay..."
+        if !isBackgroundRecovery {
+            connectionStatusText = "Pairing with \(targetBadge) via Google Cloud Relay..."
+        }
 
         let effectiveAuthUser = authUser
             ?? (silentRenewedAuthUser?.isEmpty == false ? silentRenewedAuthUser : nil)
@@ -1370,6 +1403,9 @@ extension AntigravitySessionStore {
                             onRelayResolved: { [weak self] selected, allInstances, matchedAuthUser in
                                 await MainActor.run {
                                     guard let self, self.hostSwitchGeneration == generation else { return }
+                                    if isBackgroundRecovery && !selected.status.isReachable {
+                                        return
+                                    }
                                     self.applySwiftRelayResolvedProgress(
                                         selected: selected,
                                         allInstances: allInstances,
@@ -1566,7 +1602,8 @@ extension AntigravitySessionStore {
                     host: hostInstance,
                     client: candidateClient,
                     errorText: errMsg,
-                    statusText: "Google Sign-In Expired"
+                    statusText: "Google Sign-In Expired",
+                    isBackgroundRecovery: isBackgroundRecovery
                 )
             } else {
                 if wasOptimisticInitial {
@@ -1601,7 +1638,8 @@ extension AntigravitySessionStore {
                     host: offlineHost,
                     client: candidateClient,
                     errorText: errMsg,
-                    statusText: "Offline · \(offlineHost.hostname)"
+                    statusText: "Offline · \(offlineHost.hostname)",
+                    isBackgroundRecovery: isBackgroundRecovery
                 )
             } else {
                 if wasOptimisticInitial {
@@ -1629,7 +1667,8 @@ extension AntigravitySessionStore {
                     host: offlineHost,
                     client: candidateClient,
                     errorText: errMsg,
-                    statusText: "Offline · \(offlineHost.hostname)"
+                    statusText: "Offline · \(offlineHost.hostname)",
+                    isBackgroundRecovery: isBackgroundRecovery
                 )
             } else {
                 if wasOptimisticInitial {
@@ -2338,12 +2377,12 @@ extension AntigravitySessionStore {
             && activeHost.channel == .cloudRelay
             && isLiveBackendConnected
             && activeHost.isOnline
-        if !isOnlineRelayHandoff {
+        if userInitiated {
             connectionLifecyclePhase = .connecting
         }
 
         if rpcClient == nil || isCloudReauthRequired || (kmpEngine?.hasActiveBackendClient == false) {
-            let ok = await restoreSavedBackendSession()
+            let ok = await restoreSavedBackendSession(isBackgroundRecovery: !userInitiated)
             if !ok && userInitiated && isCloudReauthRequired && !isVerificationMode {
                 isPresentingCloudReauthSheet = true
             }
@@ -2433,8 +2472,18 @@ extension AntigravitySessionStore {
         host: RemoteHostInstance,
         client: AntigravityRPCClient,
         errorText: String,
-        statusText: String
+        statusText: String,
+        isBackgroundRecovery: Bool = false
     ) async {
+        if isBackgroundRecovery && hasPairedBackend && !isLiveBackendConnected && !isCloudReauthRequired {
+            // Preserve the active offline backoff loop, attempt count, and calm offline UI state
+            // without resetting backoff to 2s or flashing Settings/Plugins.
+            if rpcClient == nil {
+                rpcClient = client
+            }
+            startKmpConnectionStateSubscriptionIfNeeded()
+            return
+        }
         var offlineHost = host
         offlineHost.isOnline = false
         activeHost = offlineHost

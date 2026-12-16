@@ -1730,6 +1730,12 @@ extension AntigravitySessionStore {
         let targetHostName: String
         switch target {
         case .connecting(let pendingHostName):
+            let alreadySettledDisconnected = !probeIfOffline
+                && customizationsLoadPhase == .disconnected
+                && customizationsScopeKey == scopeKey
+            if alreadySettledDisconnected {
+                return
+            }
             let scopeOrHostChanged = customizationsScopeKey != scopeKey
                 || (pendingHostName != nil && customizationsHostName != pendingHostName)
             if scopeOrHostChanged {

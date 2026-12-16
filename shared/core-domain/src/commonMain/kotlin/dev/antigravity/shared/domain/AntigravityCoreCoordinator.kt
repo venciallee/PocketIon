@@ -20,6 +20,7 @@ import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.CustomizationsCatalog
+import dev.antigravity.shared.model.CustomizationsLoadPhase
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
@@ -877,14 +878,22 @@ public class AntigravityCoreCoordinator(
     @Throws(Throwable::class)
     public suspend fun restoreSavedSession(startSummaryStream: Boolean = true): BackendHandshakeResult? =
         withContext(workDispatcher) {
-            restoreSavedSessionInternal(startSummaryStream = startSummaryStream)
+            restoreSavedSessionInternal(startSummaryStream = startSummaryStream, isBackgroundRecovery = false)
         }
 
-    private suspend fun restoreSavedSessionInternal(startSummaryStream: Boolean = true): BackendHandshakeResult? {
-        conversationSyncStore.hydrateFromCache()
-        hydratePersistedDeliveryState()
+    private suspend fun restoreSavedSessionInternal(
+        startSummaryStream: Boolean = true,
+        isBackgroundRecovery: Boolean = false,
+    ): BackendHandshakeResult? {
+        if (!isBackgroundRecovery) {
+            conversationSyncStore.hydrateFromCache()
+            hydratePersistedDeliveryState()
+        }
         val handshake = try {
-            connectionStore.restoreSavedSession() ?: return null
+            connectionStore.restoreSavedSessionInternal(
+                strictTargetMatchOverride = null,
+                isBackgroundRecovery = isBackgroundRecovery,
+            ) ?: return null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -1760,7 +1769,10 @@ public class AntigravityCoreCoordinator(
 
         if (connectionStore.activeClient() == null) {
             return@withContext try {
-                val restored = restoreSavedSession(startSummaryStream = true)
+                val restored = restoreSavedSessionInternal(
+                    startSummaryStream = true,
+                    isBackgroundRecovery = !userInitiated,
+                )
                 restored?.isSelectedHostOnline == true ||
                     (restored?.isCloudReachable == true &&
                         connectionStore.state.value.selectedHostScope !is AgentsHostFilterScope.LocalHost)
@@ -8004,6 +8016,13 @@ public class AntigravityCoreCoordinator(
 
         when (val resolved = target) {
             is CustomizationsDesktopTarget.Connecting -> {
+                val existingSettings = settingsStore.state.value
+                val alreadySettledDisconnected = !probeIfOffline &&
+                    existingSettings.customizationsLoadPhase == CustomizationsLoadPhase.DISCONNECTED &&
+                    existingSettings.customizationsScopeKey == scopeKey
+                if (alreadySettledDisconnected) {
+                    return existingSettings.customizations
+                }
                 settingsStore.setCustomizationsLoading(
                     scopeKey = scopeKey,
                     hostName = resolved.hostName,
@@ -8742,7 +8761,10 @@ public class AntigravityCoreCoordinator(
                         val client = connectionStore.activeClient()
                         if (client == null) {
                             val restored = try {
-                                restoreSavedSession(startSummaryStream = true)
+                                restoreSavedSessionInternal(
+                                    startSummaryStream = true,
+                                    isBackgroundRecovery = true,
+                                )
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Throwable) {
