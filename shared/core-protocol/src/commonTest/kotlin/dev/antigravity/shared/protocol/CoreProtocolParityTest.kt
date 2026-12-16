@@ -2160,7 +2160,8 @@ class CoreProtocolParityTest {
         var returnEmptyObj = false
         val mockEngine = MockEngine { request ->
             val path = request.url.encodedPath
-            val bodyText = (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
+            val bodyText = (request.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString()
+                ?: (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
             when {
                 path.endsWith("/ReadDir") -> {
                     readDirCalls += 1
