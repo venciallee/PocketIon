@@ -558,6 +558,7 @@ fun QueuedMessagesBottomSheet(
                     LaunchedEffect(dismissState.currentValue) {
                         if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
                             currentRemove(currentItem, currentIndex)
                         }
                     }
