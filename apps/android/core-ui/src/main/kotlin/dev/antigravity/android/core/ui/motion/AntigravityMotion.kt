@@ -534,13 +534,42 @@ object AntigravityMotion {
         const val ACTION_SWAP_MS: Int = 160
         const val ACTION_SWAP_INITIAL_SCALE: Float = 0.70f
         const val SEND_TO_STOP_MORPH_MS: Int = 180
+        const val TOOLBAR_FADE_DELAY_MS: Int = 120
+        const val TOOLBAR_FADE_DURATION_MS: Int = 150
+        const val MODEL_CHIP_LABEL_SWAP_MS: Int = 150
         val AndroidActionIdleRadius: Dp = 16.dp
         val AndroidActionPressedRadius: Dp = 12.dp
         const val REDUCED_MOTION_FADE_MS: Int = 120
 
-        /** Per-line composer height grow/shrink (spring .25 / 1.0). */
+        /** Two-state composer expand/collapse & per-line height spring (`fastSpatial 0.9 / 1400`). */
         fun heightSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<IntSize> =
-            if (reducedMotion) tween(0) else responsiveSpring(responseSeconds = 0.25f, dampingFraction = 1.00f)
+            if (reducedMotion) {
+                tween(0)
+            } else {
+                spring(dampingRatio = 0.9f, stiffness = 1400f)
+            }
+
+        /** Expanded bottom toolbar fade-in (`150ms` after `120ms` delay once the field grows). */
+        fun toolbarFadeSpec(
+            expanding: Boolean,
+            reducedMotion: Boolean = false,
+        ): TweenSpec<Float> = when {
+            reducedMotion -> tween(durationMillis = REDUCED_MOTION_FADE_MS, easing = EaseOutEasing)
+            expanding -> tween(
+                durationMillis = TOOLBAR_FADE_DURATION_MS,
+                delayMillis = TOOLBAR_FADE_DELAY_MS,
+                easing = EaseOutEasing,
+            )
+            else -> tween(durationMillis = 80, easing = EaseInEasing)
+        }
+
+        /** Model chip width spring on model/effort switch (`spring 0.30 / 0.82`). */
+        fun modelChipWidthSpec(reducedMotion: Boolean = false): FiniteAnimationSpec<IntSize> =
+            if (reducedMotion) {
+                tween(0)
+            } else {
+                responsiveSpring(responseSeconds = 0.30f, dampingFraction = 0.82f)
+            }
 
         /** Attachment chip spring out of the `+` button (spring .30 / .80). */
         fun chipSpring(

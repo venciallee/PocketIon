@@ -74,6 +74,7 @@ public struct ChatComposerView: View {
     @State private var isStandaloneSlashPopupForced: Bool = false
     @State private var voiceEditHandoffHighlight: Bool = false
     @State private var voiceEditHandoffTask: Task<Void, Never>? = nil
+    @State private var isExpandedToolbarVisible: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
@@ -277,21 +278,16 @@ public struct ChatComposerView: View {
         isRemoteSessionOverride ?? store.isActiveSessionCloud
     }
 
-    /// Expands smoothly from the `50pt` (`r=25`) single-row pill into the concentric `r=29` multi-row
-    /// Liquid Glass composer when attachments/workflow are present, the draft wraps or contains newlines,
-    /// or inline voice dictation (`r=30`) is active (Board 002 & Board 158).
+    /// Two-state floating Liquid Glass composer (`v2-ds-composer-model`):
+    /// - Collapsed (`50pt` `r=25` single row): empty draft, not focused, no attachments/workflow, voice inactive.
+    /// - Expanded (concentric `r=29` two rows): focused, holding a draft, holding attachments/workflow, or voice active.
     private var isComposerExpanded: Bool {
-        if voiceManager.isVoiceSessionUIActive {
-            return true
-        }
-        if hasAttachmentsOrWorkflow {
-            return true
-        }
-        let text = currentDraftText
-        if text.contains("\n") || text.count > 34 {
-            return true
-        }
-        return false
+        ComposerModelChipFormatting.isComposerExpanded(
+            isInputFocused: isInputFocused,
+            draftText: currentDraftText,
+            hasAttachmentsOrWorkflow: hasAttachmentsOrWorkflow,
+            isVoiceActive: voiceManager.isVoiceSessionUIActive
+        )
     }
 
     private func trailingActionAccessibilityId(for mode: PocketIonComposerActionMode) -> String {
@@ -625,13 +621,20 @@ public struct ChatComposerView: View {
                     }
                     .frame(minHeight: expandedTextInput ? 48 : (expanded ? 36 : 42))
 
-                    // Expanded Bottom Row: Voice Bar (`× | waveform | 0:07 | ■`) OR Expanded 3-Part (`+ ... action`)
+                    // Expanded Bottom Row: Voice Bar (`× | waveform | 0:07 | ■`) OR Expanded Toolbar (`+ · ModelChip · Spacer · action`)
                     if isVoiceActive {
                         inlineVoiceControlRow
                             .transition(.opacity)
                     } else if expanded {
-                        HStack(spacing: PocketIonSpacing.s8) {
+                        HStack(spacing: PocketIonSpacing.s6) {
                             composerPlusButton(isExpanded: true)
+                            ComposerModelChipView(
+                                store: store,
+                                lang: lang,
+                                reduceMotion: reduceMotion
+                            ) {
+                                openComposerSheet(.modelAndMode)
+                            }
                             Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: PocketIonMetrics.Composer.actionSlotSize)
@@ -642,6 +645,7 @@ public struct ChatComposerView: View {
                                 .accessibilityHidden(true)
                             composerTrailingActionSlot(isExpanded: true)
                         }
+                        .opacity(isExpandedToolbarVisible ? 1.0 : 0.0)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("composer-idle-toolbar")
                     }
@@ -722,6 +726,16 @@ public struct ChatComposerView: View {
             }
             if !store.composerAttachments.isEmpty {
                 attachedChipLabels = store.composerAttachments.map(\.label)
+            }
+            isExpandedToolbarVisible = isComposerExpanded
+        }
+        .onChange(of: isComposerExpanded) { _, expandedNow in
+            withAnimation(
+                expandedNow
+                    ? AntigravityMotion.composerToolbarFade(reduceMotion: reduceMotion)
+                    : .easeOut(duration: 0.08)
+            ) {
+                isExpandedToolbarVisible = expandedNow
             }
         }
         .onChange(of: voiceManager.isVoiceSessionUIActive) { _, isActive in
@@ -1267,7 +1281,7 @@ public struct ChatComposerView: View {
     private func composerPlusButton(isExpanded: Bool) -> some View {
         PocketIonComposerPlusButton(
             isExpanded: isExpanded,
-            accessibilityLabel: lang.t("Add context, model and permissions", "添加上下文、模型与权限"),
+            accessibilityLabel: lang.t("Add context and permissions", "添加上下文与权限"),
             accessibilityIdentifier: "composer-btn-add-context"
         ) {
             openComposerSheet(.addContext)
@@ -1949,6 +1963,71 @@ private struct VoiceElapsedTimerLabel: View {
                 .fixedSize()
                 .accessibilityIdentifier("composer-voice-elapsed")
         }
+    }
+}
+
+/// Isolated leaf capsule for the expanded composer model chip (`v2-ds-composer-model`):
+/// - `36pt` interactive Liquid Glass capsule (`.glassEffect(.regular.interactive())` on iOS 26+).
+/// - Displays `<model> · <effort>` where the model name truncates first and the effort level never truncates.
+/// - Animates label changes via `.contentTransition(.numericText())` and width via `spring 0.30 / 0.82`.
+/// - Keeps `store.selectedModelConfig` observation isolated so model changes never invalidate `ChatComposerView`.
+private struct ComposerModelChipView: View {
+    let store: AntigravitySessionStore
+    let lang: AppLanguage
+    let reduceMotion: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        let parts = ComposerModelChipFormatting.formatParts(
+            for: store.selectedModelConfig,
+            language: lang
+        )
+        let accessibilityText = ComposerModelChipFormatting.accessibilityLabel(
+            for: parts,
+            language: lang
+        )
+        let animationKey = "\(parts.modelName)|\(parts.effortLabel ?? "")"
+
+        Button {
+            AntigravityHaptics.selection()
+            onTap()
+        } label: {
+            HStack(spacing: 5) {
+                Text(parts.modelName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(0)
+                    .contentTransition(.numericText())
+
+                if let effort = parts.effortLabel, !effort.isEmpty {
+                    Text("· \(effort)")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+                        .contentTransition(.numericText())
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
+            .padding(.leading, 13)
+            .padding(.trailing, 10)
+            .frame(height: 36)
+            .frame(maxWidth: 220, alignment: .leading)
+            .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+        .animation(AntigravityMotion.composerModelChipWidth(reduceMotion: reduceMotion), value: animationKey)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityIdentifier("composer-btn-model")
     }
 }
 

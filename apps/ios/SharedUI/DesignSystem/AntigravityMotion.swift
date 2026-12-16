@@ -84,6 +84,10 @@ public enum PocketIonMotionSpec {
     // MARK: Motion 06 — Composer (Board 158)
     public static let composerHeightSpringResponse: Double = 0.25
     public static let composerHeightSpringDamping: Double = 1.00
+    public static let composerToolbarFadeDelay: Double = 0.12
+    public static let composerToolbarFadeDuration: Double = 0.15
+    public static let composerModelChipWidthSpringResponse: Double = 0.30
+    public static let composerModelChipWidthSpringDamping: Double = 0.82
     public static let composerActionMorphDuration: Double = 0.16
     public static let composerActionInitialScale: CGFloat = 0.70
     public static let composerStopMorphDuration: Double = 0.18
@@ -416,6 +420,24 @@ public enum AntigravityMotion {
             : .spring(
                 response: PocketIonMotionSpec.composerHeightSpringResponse,
                 dampingFraction: PocketIonMotionSpec.composerHeightSpringDamping
+            )
+    }
+
+    /// Expanded composer bottom toolbar fade-in (`150ms ease-out`, delayed `120ms` after height grows).
+    public static func composerToolbarFade(reduceMotion: Bool = false) -> Animation {
+        reduceMotion
+            ? .easeOut(duration: 0.12)
+            : .easeOut(duration: PocketIonMotionSpec.composerToolbarFadeDuration)
+                .delay(PocketIonMotionSpec.composerToolbarFadeDelay)
+    }
+
+    /// Composer model chip width spring on model/effort switch (`spring 0.30 / 0.82`).
+    public static func composerModelChipWidth(reduceMotion: Bool = false) -> Animation {
+        reduceMotion
+            ? .easeOut(duration: 0.12)
+            : .spring(
+                response: PocketIonMotionSpec.composerModelChipWidthSpringResponse,
+                dampingFraction: PocketIonMotionSpec.composerModelChipWidthSpringDamping
             )
     }
 

@@ -131,7 +131,7 @@ public struct PocketIonComposerPlusButton: View {
 
     public init(
         isExpanded: Bool = false,
-        accessibilityLabel: String = "Add context, model and permissions",
+        accessibilityLabel: String = "Add context and permissions",
         accessibilityIdentifier: String = "btn-composer-plus",
         action: @escaping () -> Void
     ) {

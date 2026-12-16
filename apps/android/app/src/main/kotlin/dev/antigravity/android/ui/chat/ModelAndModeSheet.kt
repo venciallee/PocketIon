@@ -724,6 +724,16 @@ fun ModelAndModeSheetScreen(
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
+
+                                Text(
+                                    text = tr(
+                                        "Applies from your next message, in this conversation.",
+                                        "将从本会话的下一条消息开始生效。",
+                                    ),
+                                    style = style.typography.secondary,
+                                    color = colors.inkSecondary,
+                                    modifier = Modifier.padding(horizontal = spacing.s4),
+                                )
                             }
                         }
                     }

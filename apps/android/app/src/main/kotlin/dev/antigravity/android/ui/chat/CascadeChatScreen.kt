@@ -2621,12 +2621,14 @@ fun CascadeChatScreen(
                     isSendBlocked = isPendingDraftSendBlocked,
                     isHostOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
                     permissionPreset = activePermissionPreset,
+                    modelPillParts = modelPillParts,
                     voiceController = voiceController,
                     voiceContextHint = voiceContextHint,
                     isCascadeStreaming = isCascadeStreaming,
                     isMidTurnStreaming = isMidTurnStreaming,
                     defaultMidTurnIsSteer = defaultMidTurnIsSteer,
                     onAddContext = onOpenAddContext,
+                    onOpenModelAndMode = onOpenModelAndMode,
                     onOpenVoice = {
                         voiceController.toggleRecording(
                             existingDraft = localDraftText,
@@ -5332,12 +5334,14 @@ private fun ChatComposerCard(
     isSendBlocked: Boolean = false,
     isHostOffline: Boolean = false,
     permissionPreset: AgentPermissionPreset,
+    modelPillParts: ComposerModelPillParts = ComposerModelPillParts(name = "Gemini 4 Neon", effort = "High"),
     voiceController: VoiceDictationController,
     voiceContextHint: String? = null,
     isCascadeStreaming: Boolean = false,
     isMidTurnStreaming: Boolean = false,
     defaultMidTurnIsSteer: Boolean = false,
     onAddContext: () -> Unit,
+    onOpenModelAndMode: () -> Unit = {},
     onOpenVoice: () -> Unit,
     onStop: () -> Unit = {},
     onSendWithStrategy: (MessageDeliveryStrategy?) -> Unit,
@@ -5397,11 +5401,24 @@ private fun ChatComposerCard(
     }
 
     val hasContent = draftText.isNotBlank() || chips.isNotEmpty() || !workflowCommand.isNullOrBlank()
-    val isComposerExpanded = isInputFocused || hasContent
+    val isComposerExpanded = isComposerExpandedState(
+        isInputFocused = isInputFocused,
+        draftText = draftText,
+        hasAttachments = chips.isNotEmpty(),
+        workflowCommand = workflowCommand,
+    )
     val canSendNow = hasContent && !isSendBlocked
     val showStopAction = !hasContent && isCascadeStreaming && !isSendBlocked
-    val showExternalActionButton = hasContent || showStopAction || isComposerExpanded
+    val showExternalActionButton = hasContent || showStopAction
     val showSteerPrimaryIcon = canSendNow && isMidTurnStreaming && defaultMidTurnIsSteer
+    val expandedToolbarAlpha by animateFloatAsState(
+        targetValue = if (isComposerExpanded) 1f else 0f,
+        animationSpec = AntigravityMotion.Composer.toolbarFadeSpec(
+            expanding = isComposerExpanded,
+            reducedMotion = style.reducedMotion,
+        ),
+        label = "chat-composer-toolbar-alpha",
+    )
 
     val editHighlightBg by animateColorAsState(
         targetValue = if (editHandoffHighlight) {
@@ -5647,8 +5664,8 @@ private fun ChatComposerCard(
                         )
                     }
 
-                    // Collapsed empty composer: inline 48dp Mic on right inside capsule (Boards 051, 052, 065)
-                    if (!isComposerExpanded && !hasContent) {
+                    // Collapsed empty idle composer: inline 48dp Mic on right inside capsule (Stop replaces it while running)
+                    if (!isComposerExpanded && !hasContent && !showStopAction) {
                         Box {
                             Box(
                                 modifier = Modifier
@@ -5692,14 +5709,16 @@ private fun ChatComposerCard(
                     }
                 }
 
-                // Expanded bottom 48dp action row (Boards 057, 058, 059: ONLY `+` left; Mic right if empty)
+                // Expanded bottom 48dp action row (`+ · ModelChip · Spacer · Mic` when idle & empty)
                 if (isComposerExpanded) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(style.metrics.minTouchTarget)
-                            .padding(horizontal = 4.dp),
+                            .padding(horizontal = 4.dp)
+                            .alpha(expandedToolbarAlpha),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -5707,7 +5726,7 @@ private fun ChatComposerCard(
                                 .clip(CircleShape)
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = tr("Add context", "添加上下文"),
+                                    onClickLabel = tr("Add context and permissions", "添加上下文与权限"),
                                     onClick = onAddContext,
                                 )
                                 .testTag("composer-btn-add-context"),
@@ -5715,7 +5734,7 @@ private fun ChatComposerCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
-                                contentDescription = tr("Add context", "添加上下文"),
+                                contentDescription = tr("Add context and permissions", "添加上下文与权限"),
                                 tint = colors.inkSecondary,
                                 modifier = Modifier.size(style.iconSizes.composer),
                             )
@@ -5731,47 +5750,62 @@ private fun ChatComposerCard(
                             }
                         }
 
-                        Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            ComposerModelAssistChip(
+                                parts = modelPillParts,
+                                onClick = {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                    onOpenModelAndMode()
+                                },
+                                modifier = Modifier.testTag("composer-btn-model"),
+                            )
+                        }
 
-                        Box {
-                            Box(
-                                modifier = Modifier
-                                    .size(style.metrics.minTouchTarget)
-                                    .clip(CircleShape)
-                                    .combinedClickable(
-                                        role = Role.Button,
-                                        onClickLabel = tr("Dictate message", "语音听写"),
-                                        onClick = {
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            onOpenVoice()
-                                        },
-                                        onLongClick = { chatVoiceMenuExpanded = true },
+                        if (!hasContent && !showStopAction) {
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(style.metrics.minTouchTarget)
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            role = Role.Button,
+                                            onClickLabel = tr("Dictate message", "语音听写"),
+                                            onClick = {
+                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                onOpenVoice()
+                                            },
+                                            onLongClick = { chatVoiceMenuExpanded = true },
+                                        )
+                                        .testTag("composer-btn-voice"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = tr("Dictate message", "语音听写"),
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.composer),
                                     )
-                                    .testTag("composer-btn-voice"),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Mic,
-                                    contentDescription = tr("Dictate message", "语音听写"),
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier.size(style.iconSizes.composer),
+                                }
+                                VoiceLanguageDropdownMenu(
+                                    expanded = chatVoiceMenuExpanded,
+                                    selectedLanguage = voiceController.preferredLanguage,
+                                    onDismiss = { chatVoiceMenuExpanded = false },
+                                    onSelect = { chosen ->
+                                        chatVoiceMenuExpanded = false
+                                        voiceController.selectLanguage(
+                                            language = chosen,
+                                            appLanguage = appLanguage,
+                                            existingDraft = draftText,
+                                            contextTextHint = voiceContextHint,
+                                            onDraftUpdated = onDraftChange,
+                                        )
+                                    },
                                 )
                             }
-                            VoiceLanguageDropdownMenu(
-                                expanded = chatVoiceMenuExpanded,
-                                selectedLanguage = voiceController.preferredLanguage,
-                                onDismiss = { chatVoiceMenuExpanded = false },
-                                onSelect = { chosen ->
-                                    chatVoiceMenuExpanded = false
-                                    voiceController.selectLanguage(
-                                        language = chosen,
-                                        appLanguage = appLanguage,
-                                        existingDraft = draftText,
-                                        contextTextHint = voiceContextHint,
-                                        onDraftUpdated = onDraftChange,
-                                    )
-                                },
-                            )
                         }
                     }
                 }

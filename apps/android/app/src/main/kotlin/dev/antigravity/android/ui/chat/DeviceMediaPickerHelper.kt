@@ -6,6 +6,12 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,15 +22,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,10 +53,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.FullScreenImagePreviewDialog
 import dev.antigravity.android.core.ui.components.ImagePreviewItem
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
+import dev.antigravity.android.core.ui.theme.LocalAppLanguage
+import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.CascadeModelConfig
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.UserPromptCapsuleParser
@@ -123,6 +143,132 @@ internal fun formatComposerModelPillParts(
     return ComposerModelPillParts(
         name = name.ifEmpty { "Gemini 4 Neon" },
         effort = effort,
+    )
+}
+
+/**
+ * Formats the accessibility label for the inline composer model chip (`v2-ds-composer-model`):
+ * `"Model: <model>, thinking <effort>. Change model"`.
+ */
+internal fun formatComposerModelChipAccessibilityLabel(
+    parts: ComposerModelPillParts,
+    lang: AppLanguage = AppLanguage.ENGLISH,
+): String {
+    val effort = parts.effort?.trim().orEmpty()
+    return if (effort.isNotEmpty()) {
+        lang.t(
+            "Model: ${parts.name}, thinking $effort. Change model",
+            "模型：${parts.name}，思考强度 $effort。切换模型",
+        )
+    } else {
+        lang.t(
+            "Model: ${parts.name}. Change model",
+            "模型：${parts.name}。切换模型",
+        )
+    }
+}
+
+/**
+ * Two-state composer expansion predicate shared by Home and Chat composers:
+ * - Collapsed: empty draft, unfocused, and no attachments/workflow.
+ * - Expanded: focused, holding a non-blank draft, or holding attachments/workflow.
+ */
+internal fun isComposerExpandedState(
+    isInputFocused: Boolean,
+    draftText: String,
+    hasAttachments: Boolean,
+    workflowCommand: String?,
+): Boolean {
+    if (isInputFocused || hasAttachments || !workflowCommand.isNullOrBlank()) {
+        return true
+    }
+    return draftText.isNotBlank()
+}
+
+/**
+ * M3 AssistChip model selector displayed inside the expanded two-state composer toolbar
+ * (`v2-ds-composer-model` / `v2-and-typing`):
+ * - Displays `<model> · <effort>` with `ArrowDropDown`; model name truncates first, effort never truncates.
+ * - Animates label transitions (`150ms`) and width changes (`spring 0.30 / 0.82`).
+ */
+@Composable
+internal fun ComposerModelAssistChip(
+    parts: ComposerModelPillParts,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val lang = LocalAppLanguage.current
+    val chipCd = remember(parts, lang) {
+        formatComposerModelChipAccessibilityLabel(parts, lang)
+    }
+
+    AssistChip(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .height(32.dp)
+            .widthIn(max = 220.dp)
+            .animateContentSize(
+                animationSpec = AntigravityMotion.Composer.modelChipWidthSpec(style.reducedMotion),
+            )
+            .semantics { contentDescription = chipCd },
+        shape = RoundedCornerShape(style.radii.sm8),
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = Color.Transparent,
+            labelColor = colors.inkReading,
+            trailingIconContentColor = colors.inkSecondary,
+        ),
+        border = BorderStroke(1.dp, colors.cardBorder),
+        label = {
+            AnimatedContent(
+                targetState = parts,
+                transitionSpec = {
+                    val duration = if (style.reducedMotion) 0 else AntigravityMotion.Composer.MODEL_CHIP_LABEL_SWAP_MS
+                    fadeIn(tween(duration)) togetherWith fadeOut(tween((duration * 2) / 3))
+                },
+                label = "composer-model-chip-label",
+            ) { targetParts ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = targetParts.name,
+                        style = style.typography.labelLarge.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = colors.inkReading,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!targetParts.effort.isNullOrBlank()) {
+                        Text(
+                            text = "· ${targetParts.effort}",
+                            style = style.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        },
+        trailingIcon = {
+            Icon(
+                imageVector = Icons.Rounded.ArrowDropDown,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        },
     )
 }
 

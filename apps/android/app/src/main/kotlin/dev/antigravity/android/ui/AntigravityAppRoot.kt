@@ -1437,10 +1437,15 @@ fun AntigravityAppRoot(
                     }
 
                     AppRoute.AddContext -> {
+                        val wsState = coordinator.workspaceStore.state.value
+                        val selectedHomeProject = wsState.projects.firstOrNull { it.id == wsState.selectedProjectId }
+                        val isSelectedHomeProjectCloud =
+                            selectedHomeProject?.runtime == dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD
                         AddContextSheetScreen(
                             coordinator = coordinator,
                             onDismiss = { navigateTo(AppRoute.NewConversationHome) },
                             showHomeBackdrop = true,
+                            isCloudSessionOverride = isSelectedHomeProjectCloud,
                             onOpenDriveSetup = {
                                 navigateTo(
                                     AppRoute.RulesAndSkills(
@@ -1450,7 +1455,9 @@ fun AntigravityAppRoot(
                                 )
                             },
                             onOpenModelSheet = { navigateTo(AppRoute.ModelAndMode) },
-                            onOpenPermissionsSheet = { navigateTo(AppRoute.PermissionsPreset(isRemote = false)) },
+                            onOpenPermissionsSheet = {
+                                navigateTo(AppRoute.PermissionsPreset(isRemote = isSelectedHomeProjectCloud))
+                            },
                         )
                     }
 

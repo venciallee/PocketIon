@@ -781,23 +781,11 @@ public struct AddContextSheetView: View {
                     }
                 }
 
-                // 3. This conversation — Model & Permission quick access (Board 091, isolated leaf view)
+                // 3. This conversation — Permission quick access (Model moved into composer chip)
                 AddContextConversationConfigCard(
                     store: store,
                     isCloudSession: isCloudSession,
                     lang: lang,
-                    onOpenModel: {
-                        AntigravityHaptics.selection()
-                        if let onOpenModel {
-                            onOpenModel()
-                        } else {
-                            dismissSheet()
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(160))
-                                store.presentedSheet = .modelAndMode
-                            }
-                        }
-                    },
                     onOpenPermissions: {
                         AntigravityHaptics.selection()
                         if let onOpenPermissions {
@@ -1662,32 +1650,13 @@ public struct AddContextSheetView: View {
     }
 }
 
-/// Isolated leaf view for Board 091's `This conversation` section (`Model` & `Permission` quick access)
-/// so observing `store.selectedModelConfig` and `store.effectivePermissionPreset` never invalidates
-/// the parent `AddContextSheetView` body.
+/// Isolated leaf view for the `This conversation` section (`Permission` quick access;
+/// Model selection lives directly in the expanded composer chip per `v2-ds-composer-model`).
 private struct AddContextConversationConfigCard: View {
     let store: AntigravitySessionStore
     let isCloudSession: Bool
     let lang: AppLanguage
-    let onOpenModel: () -> Void
     let onOpenPermissions: () -> Void
-
-    private var formattedModelValue: String {
-        let config = store.selectedModelConfig
-        let name = config.canonicalDisplayName
-        guard !config.isOrchestrator, config.supportsEffortAdjustment else {
-            return name
-        }
-        let effortLabel: String = {
-            switch config.effort {
-            case .low: return lang.t("Low", "低")
-            case .medium: return lang.t("Medium", "中")
-            case .high: return lang.t("High", "高")
-            case .extra: return lang.t("Extra High", "极高")
-            }
-        }()
-        return "\(name) · \(effortLabel)"
-    }
 
     private var activePermissionPreset: AgentPermissionPreset {
         let cascadeId = store.activeRoute == .tabRoot ? "" : store.activeCascadeId
@@ -1699,32 +1668,11 @@ private struct AddContextConversationConfigCard: View {
 
     var body: some View {
         let preset = activePermissionPreset
-        let modelValue = formattedModelValue
 
         VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             PocketIonSectionEyebrow(lang.t("This conversation", "当前对话"))
 
             PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
-                Button(action: onOpenModel) {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "sparkles", slot: .neutral),
-                        title: lang.t("Model", "模型"),
-                        showsChevron: true,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
-                    ) {
-                        Text(modelValue)
-                            .pocketIonFont(.chrome, maxPointSize: 16)
-                            .fontWeight(.regular)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                            .contentTransition(.numericText())
-                    }
-                }
-                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
-                .accessibilityIdentifier("ctx-menu-model")
-
-                PocketIonInsetDivider()
-
                 Button(action: onOpenPermissions) {
                     PocketIonListRow(
                         leading: .badge(

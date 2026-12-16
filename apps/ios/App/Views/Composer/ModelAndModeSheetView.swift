@@ -226,6 +226,15 @@ public struct ModelAndModeSheetView: View {
                             reduceMotion: reduceMotion,
                             onOpenUsage: { openUsageSubpage() }
                         )
+                        Text(
+                            lang.t(
+                                "Applies from your next message, in this conversation.",
+                                "将从本会话的下一条消息开始生效。"
+                            )
+                        )
+                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .padding(.horizontal, PocketIonSpacing.s4)
                     }
                     .padding(.horizontal, PocketIonSpacing.s16)
                     .padding(.top, PocketIonSpacing.s4)

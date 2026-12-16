@@ -28,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
@@ -185,25 +184,6 @@ fun AddContextSheetScreen(
         MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
 
-    val modelSummaryLabel = remember(
-        settingsState.models,
-        settingsState.selectedModelId,
-        settingsState.selectedEffort,
-        settingsState.isEffortLockedForOrchestrator,
-        lang,
-    ) {
-        val catalog = settingsState.models.ifEmpty { CascadeModelConfig.liveDefaultCatalog }
-        val activeModel = catalog.firstOrNull { it.containsModelId(settingsState.selectedModelId) }
-            ?: catalog.firstOrNull { !it.isOrchestrator && !it.isDisabled }
-        when {
-            settingsState.isEffortLockedForOrchestrator || activeModel?.isOrchestrator == true ->
-                lang.t("Orchestrator", "编排器")
-            activeModel != null && activeModel.supportsEffortAdjustment ->
-                "${activeModel.canonicalDisplayName} · ${compactEffortLabel(settingsState.selectedEffort, lang)}"
-            activeModel != null -> activeModel.canonicalDisplayName
-            else -> lang.t("Default", "默认")
-        }
-    }
     val activePermissionPreset = remember(settingsState, activeCascadeId, activeSummary, isCloudSession, showHomeBackdrop) {
         val targetCascadeId = if (showHomeBackdrop) null else activeCascadeId.takeIf { it.isNotBlank() }
         settingsState.effectivePermissionPresetFor(
@@ -527,7 +507,7 @@ fun AddContextSheetScreen(
                     }
                 }
 
-                // "This conversation" section (Model + Permission quick-jump rows)
+                // "This conversation" section (Permission quick-jump; Model lives in the expanded composer chip)
                 Text(
                     text = tr("This conversation", "当前会话"),
                     style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -537,32 +517,10 @@ fun AddContextSheetScreen(
 
                 PocketIonSegmentedGroup {
                     PocketIonListRow(
-                        title = tr("Model", "模型"),
-                        trailingValue = modelSummaryLabel,
-                        rhythm = PocketIonRowRhythm.ANDROID_M3,
-                        segmentPosition = PocketIonSegmentedPosition.TOP,
-                        containerColor = colors.surfacePopover,
-                        showChevron = true,
-                        onClick = {
-                            if (onOpenModelSheet != null) {
-                                onOpenModelSheet()
-                            } else {
-                                onDismiss()
-                            }
-                        },
-                        leadingContent = {
-                            PocketIonLeadingIconBox(
-                                icon = Icons.Rounded.AutoAwesome,
-                                slot = PocketIonAccentSlot.NEUTRAL,
-                            )
-                        },
-                        modifier = Modifier.testTag("ctx-menu-model"),
-                    )
-                    PocketIonListRow(
                         title = tr("Permission", "权限"),
                         trailingValue = activePermissionPreset.localizedTitle(lang),
                         rhythm = PocketIonRowRhythm.ANDROID_M3,
-                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
+                        segmentPosition = PocketIonSegmentedPosition.SINGLE,
                         containerColor = colors.surfacePopover,
                         showChevron = true,
                         onClick = {
@@ -1529,11 +1487,4 @@ private fun AddContextMediaTile(
             }
         }
     }
-}
-
-private fun compactEffortLabel(level: ThinkingEffortLevel, lang: AppLanguage): String = when (level) {
-    ThinkingEffortLevel.LOW -> lang.t("Low", "低")
-    ThinkingEffortLevel.MEDIUM -> lang.t("Medium", "中")
-    ThinkingEffortLevel.HIGH -> lang.t("High", "高")
-    ThinkingEffortLevel.EXTRA -> lang.t("Extra High", "极高")
 }
