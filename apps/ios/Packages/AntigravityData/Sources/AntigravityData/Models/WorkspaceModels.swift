@@ -1427,6 +1427,177 @@ public struct ProjectWorkspace: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Branch entry returned by `LanguageServerService/GetRepoInfos`.
+public struct RepoBranchInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public var id: String { name }
+    public var name: String
+    public var isCurrentBranch: Bool
+    public var worktreePath: String?
+    public var lastCommitAgeLabel: String?
+
+    public init(
+        name: String,
+        isCurrentBranch: Bool = false,
+        worktreePath: String? = nil,
+        lastCommitAgeLabel: String? = nil
+    ) {
+        self.name = name
+        self.isCurrentBranch = isCurrentBranch
+        self.worktreePath = worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        self.lastCommitAgeLabel = lastCommitAgeLabel?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+    }
+
+    public var isCheckedOutInAnotherWorktree: Bool {
+        !isCurrentBranch && !(worktreePath?.isEmpty ?? true)
+    }
+
+    public var prefixSegment: String? {
+        guard let slashIdx = name.firstIndex(of: "/"),
+              slashIdx > name.startIndex,
+              name.index(after: slashIdx) < name.endIndex else {
+            return nil
+        }
+        return String(name[...slashIdx])
+    }
+
+    public var shortBranchName: String {
+        guard let prefix = prefixSegment else { return name }
+        return String(name.dropFirst(prefix.count))
+    }
+
+    public var displayWorktreePath: String? {
+        guard let raw = worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let unprefixed = raw.hasPrefix("file://")
+            ? (URL(string: raw)?.path ?? String(raw.dropFirst("file://".count)))
+            : raw
+        let parts = unprefixed.split(separator: "/", omittingEmptySubsequences: true)
+        if parts.count >= 2, (parts[0] == "Users" || parts[0] == "home") {
+            let tail = parts.dropFirst(2).joined(separator: "/")
+            return tail.isEmpty ? "~" : "~/\(tail)"
+        }
+        return unprefixed
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// Cached repository branch catalog returned by `LanguageServerService/GetRepoInfos`.
+public struct RepoBranchesSnapshot: Codable, Sendable, Equatable {
+    public static let defaultCacheFreshTTL: TimeInterval = 30.0
+    public static let defaultPeriodicRefreshInterval: TimeInterval = 90.0
+    public static let defaultSheetRefreshInterval: TimeInterval = 45.0
+    public static let clientPageSize: Int = 50
+    public static let clientPrefetchThreshold: Int = 10
+
+    public var repoUri: String
+    public var repoPath: String
+    public var repoName: String
+    public var branches: [RepoBranchInfo]
+    public var headCommit: String?
+    public var fetchedAt: Date
+
+    public init(
+        repoUri: String,
+        repoPath: String = "",
+        repoName: String = "",
+        branches: [RepoBranchInfo] = [],
+        headCommit: String? = nil,
+        fetchedAt: Date = Date()
+    ) {
+        self.repoUri = repoUri
+        self.repoPath = repoPath
+        self.repoName = repoName
+        self.branches = branches
+        self.headCommit = headCommit
+        self.fetchedAt = fetchedAt
+    }
+
+    public var currentBranchName: String? {
+        branches.first(where: { $0.isCurrentBranch })?.name.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+    }
+
+    public func orderedBranches(defaultBranchHint: String? = nil) -> [RepoBranchInfo] {
+        guard !branches.isEmpty else { return [] }
+        var seen = Set<String>()
+        var deduped: [RepoBranchInfo] = []
+        deduped.reserveCapacity(branches.count)
+        for item in branches {
+            let trimmed = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            deduped.append(
+                RepoBranchInfo(
+                    name: trimmed,
+                    isCurrentBranch: item.isCurrentBranch,
+                    worktreePath: item.worktreePath,
+                    lastCommitAgeLabel: item.lastCommitAgeLabel
+                )
+            )
+        }
+        let current = deduped.filter { $0.isCurrentBranch }
+        let currentNames = Set(current.map(\.name))
+        let hint = defaultBranchHint?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let defaultBranch = deduped.first(where: { branch in
+            !currentNames.contains(branch.name) && (
+                (hint != nil && branch.name == hint)
+                    || (hint == nil && (branch.name == "main" || branch.name == "master"))
+            )
+        }) ?? deduped.first(where: { branch in
+            !currentNames.contains(branch.name) && (branch.name == "main" || branch.name == "master")
+        })
+        var pinnedNames = currentNames
+        if let defaultBranch {
+            pinnedNames.insert(defaultBranch.name)
+        }
+        let rest = deduped.filter { !pinnedNames.contains($0.name) }
+        var ordered: [RepoBranchInfo] = []
+        ordered.reserveCapacity(deduped.count)
+        ordered.append(contentsOf: current)
+        if let defaultBranch {
+            ordered.append(defaultBranch)
+        }
+        ordered.append(contentsOf: rest)
+        return ordered
+    }
+
+    public static func cacheKey(repoUri: String, instanceUuid: String?) -> String {
+        let normalizedUri = AntigravityCloudDetector.normalizeWorkspaceURI(repoUri, isCloud: false)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let normalizedHost = (instanceUuid ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return "\(normalizedHost)|\(normalizedUri)"
+    }
+}
+
+/// Result of `LanguageServerService/CreateWorktree`.
+public struct CreateWorktreeResult: Codable, Sendable, Equatable {
+    public var worktreeDirUri: String
+    public var worktreeName: String
+
+    public init(worktreeDirUri: String, worktreeName: String = "") {
+        self.worktreeDirUri = worktreeDirUri
+        self.worktreeName = worktreeName
+    }
+}
+
+/// Active Home composer branch & worktree selection for a specific project.
+public struct HomeBranchSelection: Codable, Sendable, Equatable {
+    public var projectId: String
+    public var branchName: String
+    public var createNewWorktree: Bool
+
+    public init(projectId: String, branchName: String, createNewWorktree: Bool = false) {
+        self.projectId = projectId
+        self.branchName = branchName
+        self.createNewWorktree = createNewWorktree
+    }
+}
+
 // MARK: - Remote Host & Workspace Info
 
 /// Connection transport channel for Antigravity Remote Control.

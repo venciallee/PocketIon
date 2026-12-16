@@ -13,6 +13,7 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationTurnSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.CreateWorktreeResult
 import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.InteractionDecision
@@ -2421,6 +2422,8 @@ public class CascadeChatDomainStore(
         onCascadeIdAllocated: ((oldId: String, newId: String) -> Unit)? = null,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
         clientMessageId: String? = null,
+        createWorktreeBaseBranch: String? = null,
+        onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
     ): SendMessageOutcome = sendMessageWithDeferredClient(
         client = client,
         cascadeId = cascadeId,
@@ -2446,6 +2449,8 @@ public class CascadeChatDomainStore(
         onCascadeIdAllocated = onCascadeIdAllocated,
         onInFlightSendReadyForStream = onInFlightSendReadyForStream,
         clientMessageId = clientMessageId,
+        createWorktreeBaseBranch = createWorktreeBaseBranch,
+        onWorktreeCreated = onWorktreeCreated,
     )
 
     @Throws(Throwable::class)
@@ -2474,6 +2479,8 @@ public class CascadeChatDomainStore(
         onCascadeIdAllocated: ((oldId: String, newId: String) -> Unit)? = null,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
         clientMessageId: String? = null,
+        createWorktreeBaseBranch: String? = null,
+        onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
     ): SendMessageOutcome {
@@ -2842,14 +2849,28 @@ public class CascadeChatDomainStore(
                             directCloudAtomicSent = true
                             atomicCreatedId
                         } else {
+                            var startWorkspaceUri = workspaceUri
+                            var startLocalProjectId = if (isCloud) null else localProjectId
+                            val wtBranch = createWorktreeBaseBranch?.trim()?.takeIf { it.isNotEmpty() }
+                            if (!isCloud && wtBranch != null && workspaceUri.isNotBlank()) {
+                                val createdWorktree = resolvedClient.createWorktree(
+                                    repoUri = workspaceUri,
+                                    baseBranchName = wtBranch,
+                                    promptText = effectiveMessage,
+                                    instanceUuidOverride = instanceUuidOverride,
+                                )
+                                startWorkspaceUri = createdWorktree.worktreeDirUri
+                                startLocalProjectId = null
+                                onWorktreeCreated?.invoke(createdWorktree)
+                            }
                             resolvedClient.startCascade(
-                                workspaceUri = workspaceUri,
+                                workspaceUri = startWorkspaceUri,
                                 initialPrompt = "",
                                 modelId = modelId,
                                 cloudProjectId = cloudProjectId,
                                 isCloud = isCloud,
                                 instanceUuidOverride = instanceUuidOverride,
-                                localProjectId = if (isCloud) null else localProjectId,
+                                localProjectId = startLocalProjectId,
                             )
                         }
                         if (createdId.isNotEmpty()) {
@@ -3421,6 +3442,77 @@ public class CascadeChatDomainStore(
             projectionStorage.removeOutbox(outboxEntry.id)
             refreshOutboxCount()
         }
+    }
+
+    /**
+     * Denies the active pending approval gate for [cascadeId] (if one is waiting) and immediately
+     * sends the user's replacement instruction to the agent ("Or tell the agent what to do instead…").
+     */
+    @Throws(Throwable::class)
+    public suspend fun denyPendingApprovalAndSendMessage(
+        client: AntigravityKmpRpcClient?,
+        cascadeId: String,
+        message: String,
+        waitingStepIndex: Int? = null,
+        stepOverride: CascadeStep? = null,
+        workspaceUri: String = "",
+        attachments: List<ComposerAttachmentChip> = emptyList(),
+        modelId: String = "MODEL_PLACEHOLDER_M37",
+        effort: ThinkingEffortLevel = ThinkingEffortLevel.HIGH,
+        mode: CascadeExecutionMode = CascadeExecutionMode.PLANNING,
+        agentPersona: String = "Default",
+        isCloud: Boolean = false,
+        cloudProjectId: String? = null,
+        localProjectId: String? = null,
+        permissionPreset: AgentPermissionPreset? = null,
+        instanceUuidOverride: String? = null,
+        isDeviceNetworkReachable: Boolean = true,
+        isVerificationMode: Boolean = this.isVerificationMode,
+        summaryTrajectoryId: String? = null,
+        preserveDraftInput: Boolean = false,
+    ): SendMessageOutcome {
+        val targetCascadeId = cascadeId.ifBlank { _state.value.activeCascadeId }
+        val waitingStep = stepOverride ?: _state.value.pendingWaitingStepsFor(targetCascadeId).let { pending ->
+            if (waitingStepIndex != null && waitingStepIndex >= 0) {
+                pending.lastOrNull { it.stepIndex == waitingStepIndex } ?: pending.lastOrNull()
+            } else {
+                pending.lastOrNull()
+            }
+        }
+        if (waitingStep != null && waitingStep.isWaitingForUser && waitingStep.effectiveRequestedInteraction != null) {
+            resolveWaitingInteraction(
+                client = client,
+                cascadeId = targetCascadeId,
+                stepIndex = waitingStep.stepIndex,
+                decision = InteractionDecision.Reject,
+                workspaceUri = workspaceUri.takeIf { it.isNotBlank() },
+                instanceUuidOverride = instanceUuidOverride,
+                stepOverride = waitingStep,
+                summaryTrajectoryId = summaryTrajectoryId,
+                isCloud = isCloud,
+            )
+        }
+        return sendMessage(
+            client = client,
+            cascadeId = targetCascadeId,
+            message = message,
+            workspaceUri = workspaceUri,
+            attachments = attachments,
+            modelId = modelId,
+            effort = effort,
+            mode = mode,
+            agentPersona = agentPersona,
+            isCloud = isCloud,
+            cloudProjectId = cloudProjectId,
+            localProjectId = localProjectId,
+            permissionPreset = permissionPreset,
+            instanceUuidOverride = instanceUuidOverride,
+            isDeviceNetworkReachable = isDeviceNetworkReachable,
+            isOptimisticDraft = false,
+            isVerificationMode = isVerificationMode,
+            deliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
+            preserveDraftInput = preserveDraftInput,
+        )
     }
 
     @Throws(Throwable::class)

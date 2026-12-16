@@ -375,7 +375,9 @@ extension AntigravitySessionStore {
         title: String = "New Conversation",
         initialPrompt: String? = nil,
         initialAttachments: [ComposerAttachmentChip] = [],
-        isCloudOverride: Bool? = nil
+        isCloudOverride: Bool? = nil,
+        selectedBranchName: String? = nil,
+        createNewWorktree: Bool = false
     ) -> String {
         discardPendingDraftConversation()
         discardUnsentEmptyLocalDrafts()
@@ -440,7 +442,33 @@ extension AntigravitySessionStore {
             }
             return isCloudProj ? "cloud://\(trimmedSlug)" : "file:///Users/dev/code/\(trimmedSlug)"
         }()
-        let branch = isUnassigned ? "" : (project?.activeBranch ?? "main")
+        let trimmedSelectedBranch = selectedBranchName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cachedCurrentBranch = !isUnassigned && !isCloudProj && !workspaceUri.isEmpty
+            ? cachedRepoBranches(forRepoUri: workspaceUri, instanceUuid: originUuid)?.currentBranchName
+            : nil
+        let currentCheckoutBranch = cachedCurrentBranch ?? project?.activeBranch ?? "main"
+        let branch: String = {
+            if isUnassigned { return "" }
+            if let explicit = trimmedSelectedBranch, !explicit.isEmpty, explicit != ProjectWorkspace.newWorktreeOptionKey {
+                return explicit
+            }
+            return currentCheckoutBranch
+        }()
+        let needsNewWorktree = !isUnassigned && !isCloudProj && !workspaceUri.isEmpty && (
+            createNewWorktree
+                || (trimmedSelectedBranch != nil && !trimmedSelectedBranch!.isEmpty && trimmedSelectedBranch != currentCheckoutBranch)
+        )
+        let effectiveInitialWorkspaceUri: String = {
+            if needsNewWorktree && (isVerificationMode || (!hasPairedBackend && !isLiveBackendConnected)) {
+                let sanitized = branch
+                    .replacingOccurrences(of: "/", with: "-")
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+                let slug = sanitized.isEmpty ? "worktree" : sanitized
+                let trimmedBase = workspaceUri.hasSuffix("/") ? String(workspaceUri.dropLast()) : workspaceUri
+                return "\(trimmedBase)-wt/\(slug)"
+            }
+            return workspaceUri
+        }()
 
         let initialPreviewText: String = {
             if let p = initialPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
@@ -455,7 +483,7 @@ extension AntigravitySessionStore {
             cascadeId: optimisticId,
             title: title,
             projectSlug: effectiveSlug,
-            workspaceUri: workspaceUri,
+            workspaceUri: effectiveInitialWorkspaceUri,
             branchName: branch,
             status: .done,
             stepCount: 0,
@@ -502,6 +530,9 @@ extension AntigravitySessionStore {
         }
         if !hasInitialPayload {
             locallyCreatedEmptyCascadeIds.insert(optimisticId)
+        }
+        if needsNewWorktree {
+            pendingWorktreeBaseBranchByCascadeId[optimisticId] = branch
         }
         activeCascadeId = optimisticId
         let resolvedProjectSlug = summaries.first(where: { $0.cascadeId == optimisticId })?.projectSlug ?? effectiveSlug
@@ -2596,6 +2627,281 @@ extension AntigravitySessionStore {
     /// Backwards-compatible alias that opens the interactive `/automation` prompt draft without auto-sending.
     public func createAutomationWithAgent(prompt: String = "", projectSlug: String? = nil) {
         openAutomationPromptDraft(prompt: prompt, projectSlug: projectSlug)
+    }
+
+    // MARK: - On-Demand Single-Repo Branch Cache & Periodic Refresh
+
+    public func setHomeBranchSelection(
+        projectId: String,
+        branchName: String,
+        createNewWorktree: Bool
+    ) {
+        let trimmedProjectId = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBranch = branchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedProjectId.isEmpty, !trimmedBranch.isEmpty else { return }
+        let next = HomeBranchSelection(
+            projectId: trimmedProjectId,
+            branchName: trimmedBranch,
+            createNewWorktree: createNewWorktree
+        )
+        if homeBranchSelectionByProjectId[trimmedProjectId] != next {
+            homeBranchSelectionByProjectId[trimmedProjectId] = next
+        }
+    }
+
+    public func clearHomeBranchSelection(projectId: String) {
+        let trimmedProjectId = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedProjectId.isEmpty else { return }
+        if homeBranchSelectionByProjectId[trimmedProjectId] != nil {
+            homeBranchSelectionByProjectId.removeValue(forKey: trimmedProjectId)
+        }
+    }
+
+    public func cachedRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) -> RepoBranchesSnapshot? {
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repoUri, instanceUuid: instanceUuid)
+        return repoBranchesByKey[key]
+            ?? repoBranchesByKey[RepoBranchesSnapshot.cacheKey(repoUri: repoUri, instanceUuid: nil)]
+    }
+
+    public func seedRepoBranchesForFixture(
+        _ snapshot: RepoBranchesSnapshot,
+        instanceUuid: String? = nil
+    ) {
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: snapshot.repoUri, instanceUuid: instanceUuid)
+        if repoBranchesByKey[key] != snapshot {
+            repoBranchesByKey[key] = snapshot
+        }
+        if repoBranchErrorByKey[key] != nil {
+            repoBranchErrorByKey.removeValue(forKey: key)
+        }
+    }
+
+    public func invalidateRepoBranches(forRepoUri repoUri: String, instanceUuid: String? = nil) {
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: repoUri, instanceUuid: instanceUuid)
+        if var existing = repoBranchesByKey[key] {
+            existing.fetchedAt = Date(timeIntervalSince1970: 0)
+            repoBranchesByKey[key] = existing
+        }
+    }
+
+    public func resetRepoBranchesCache() {
+        stopPeriodicRepoBranchRefresh()
+        for (_, task) in inFlightRepoBranchTasks {
+            task.cancel()
+        }
+        inFlightRepoBranchTasks.removeAll()
+        if !repoBranchesByKey.isEmpty { repoBranchesByKey.removeAll() }
+        if !loadingRepoBranchKeys.isEmpty { loadingRepoBranchKeys.removeAll() }
+        if !refreshingRepoBranchKeys.isEmpty { refreshingRepoBranchKeys.removeAll() }
+        if !repoBranchErrorByKey.isEmpty { repoBranchErrorByKey.removeAll() }
+        if !homeBranchSelectionByProjectId.isEmpty { homeBranchSelectionByProjectId.removeAll() }
+        pendingWorktreeBaseBranchByCascadeId.removeAll()
+    }
+
+    /// Fetches Git branches for a single local repository on demand (`GetRepoInfos`) with TTL caching
+    /// and in-flight request deduplication. When cached rows already exist, refreshes quietly without
+    /// clearing rows or flashing skeletons.
+    @discardableResult
+    public func refreshRepoBranches(
+        repoUri: String,
+        instanceUuidOverride: String? = nil,
+        forceRefresh: Bool = false,
+        freshTTL: TimeInterval = RepoBranchesSnapshot.defaultCacheFreshTTL
+    ) async -> RepoBranchesSnapshot? {
+        let trimmedUri = repoUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedUri.isEmpty,
+              !AntigravityCloudDetector.isCloudWorkspaceURI(trimmedUri) else {
+            return nil
+        }
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: trimmedUri, instanceUuid: instanceUuidOverride)
+        let cached = repoBranchesByKey[key]
+        if !forceRefresh,
+           let cached,
+           cached.fetchedAt.timeIntervalSince1970 > 0,
+           Date().timeIntervalSince(cached.fetchedAt) < freshTTL {
+            return cached
+        }
+        guard !isVerificationMode, (kmpEngine != nil || rpcClient != nil) else {
+            return cached
+        }
+        if let existingTask = inFlightRepoBranchTasks[key] {
+            return await existingTask.value
+        }
+
+        let hasCached = cached != nil
+        if hasCached {
+            if !refreshingRepoBranchKeys.contains(key) {
+                refreshingRepoBranchKeys.insert(key)
+            }
+        } else {
+            if !loadingRepoBranchKeys.contains(key) {
+                loadingRepoBranchKeys.insert(key)
+            }
+        }
+        if repoBranchErrorByKey[key] != nil {
+            repoBranchErrorByKey.removeValue(forKey: key)
+        }
+
+        let engineRef = kmpEngine
+        let clientRef = rpcClient
+        let task = Task<RepoBranchesSnapshot?, Never> { @MainActor [weak self] in
+            defer {
+                if let self {
+                    self.inFlightRepoBranchTasks.removeValue(forKey: key)
+                    if self.loadingRepoBranchKeys.contains(key) {
+                        self.loadingRepoBranchKeys.remove(key)
+                    }
+                    if self.refreshingRepoBranchKeys.contains(key) {
+                        self.refreshingRepoBranchKeys.remove(key)
+                    }
+                }
+            }
+            do {
+                var fetched: RepoBranchesSnapshot? = nil
+                if let engineRef {
+                    fetched = try await engineRef.fetchRepoBranches(
+                        repoUri: trimmedUri,
+                        instanceUuidOverride: instanceUuidOverride,
+                        forceRefresh: forceRefresh
+                    )
+                }
+                if fetched == nil, let clientRef {
+                    let repos = try await clientRef.getRepoInfos(
+                        repoUris: [trimmedUri],
+                        instanceUuidOverride: instanceUuidOverride
+                    )
+                    let target = AntigravityCloudDetector.normalizeWorkspaceURI(trimmedUri, isCloud: false).lowercased()
+                    fetched = repos.first(where: {
+                        AntigravityCloudDetector.normalizeWorkspaceURI($0.repoUri, isCloud: false).lowercased() == target
+                    }) ?? repos.first
+                }
+                guard let self, !Task.isCancelled else { return fetched ?? cached }
+                if let fetched {
+                    let normalized = RepoBranchesSnapshot(
+                        repoUri: AntigravityCloudDetector.normalizeWorkspaceURI(trimmedUri, isCloud: false),
+                        repoPath: fetched.repoPath,
+                        repoName: fetched.repoName,
+                        branches: fetched.branches,
+                        headCommit: fetched.headCommit,
+                        fetchedAt: fetched.fetchedAt
+                    )
+                    if self.repoBranchesByKey[key] != normalized {
+                        self.repoBranchesByKey[key] = normalized
+                    }
+                    if self.repoBranchErrorByKey[key] != nil {
+                        self.repoBranchErrorByKey.removeValue(forKey: key)
+                    }
+                    self.syncProjectBranchMetadata(from: normalized, instanceUuid: instanceUuidOverride)
+                    return normalized
+                }
+                return cached
+            } catch is CancellationError {
+                return cached
+            } catch {
+                guard let self else { return cached }
+                let msg = ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                let effectiveMsg = msg.isEmpty ? "Couldn't load branches" : msg
+                if self.repoBranchErrorByKey[key] != effectiveMsg {
+                    self.repoBranchErrorByKey[key] = effectiveMsg
+                }
+                return cached
+            }
+        }
+        inFlightRepoBranchTasks[key] = task
+        return await task.value
+    }
+
+    /// Starts a periodic background refresh loop for a single selected local repository's branch catalog.
+    /// Automatically cancels any previous loop when switching repositories or closing the sheet.
+    public func startPeriodicRepoBranchRefresh(
+        repoUri: String,
+        instanceUuidOverride: String? = nil,
+        interval: TimeInterval = RepoBranchesSnapshot.defaultPeriodicRefreshInterval,
+        immediateIfStale: Bool = true
+    ) {
+        let trimmedUri = repoUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isVerificationMode,
+              !trimmedUri.isEmpty,
+              !AntigravityCloudDetector.isCloudWorkspaceURI(trimmedUri),
+              interval > 0 else {
+            stopPeriodicRepoBranchRefresh()
+            return
+        }
+        let key = RepoBranchesSnapshot.cacheKey(repoUri: trimmedUri, instanceUuid: instanceUuidOverride)
+        if activePeriodicBranchRepoKey == key,
+           abs(activePeriodicBranchInterval - interval) < 0.01,
+           repoBranchPeriodicRefreshTask != nil,
+           !(repoBranchPeriodicRefreshTask?.isCancelled ?? true) {
+            return
+        }
+        stopPeriodicRepoBranchRefresh()
+        activePeriodicBranchRepoKey = key
+        activePeriodicBranchInterval = interval
+        repoBranchPeriodicRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if immediateIfStale && self.isDeviceNetworkReachable {
+                _ = await self.refreshRepoBranches(
+                    repoUri: trimmedUri,
+                    instanceUuidOverride: instanceUuidOverride,
+                    forceRefresh: false,
+                    freshTTL: RepoBranchesSnapshot.defaultCacheFreshTTL
+                )
+            }
+            while !Task.isCancelled {
+                let ns = UInt64(max(1.0, interval) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+                guard !Task.isCancelled else { break }
+                guard self.isDeviceNetworkReachable, (self.kmpEngine != nil || self.rpcClient != nil) else {
+                    continue
+                }
+                _ = await self.refreshRepoBranches(
+                    repoUri: trimmedUri,
+                    instanceUuidOverride: instanceUuidOverride,
+                    forceRefresh: true
+                )
+            }
+        }
+    }
+
+    public func stopPeriodicRepoBranchRefresh() {
+        repoBranchPeriodicRefreshTask?.cancel()
+        repoBranchPeriodicRefreshTask = nil
+        activePeriodicBranchRepoKey = nil
+        activePeriodicBranchInterval = 0
+    }
+
+    private func syncProjectBranchMetadata(
+        from snapshot: RepoBranchesSnapshot,
+        instanceUuid: String?
+    ) {
+        guard let currentBranch = snapshot.currentBranchName, !currentBranch.isEmpty else { return }
+        let targetUri = AntigravityCloudDetector.normalizeWorkspaceURI(snapshot.repoUri, isCloud: false).lowercased()
+        let orderedNames = snapshot.orderedBranches(defaultBranchHint: currentBranch).map(\.name)
+        var changed = false
+        var updated = projects
+        for idx in updated.indices {
+            let proj = updated[idx]
+            guard proj.runtime != .cloud, !proj.isNoProject else { continue }
+            let projUri = AntigravityCloudDetector.normalizeWorkspaceURI(proj.workspaceUri, isCloud: false).lowercased()
+            let hostMatches: Bool = {
+                guard let reqHost = instanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines), !reqHost.isEmpty,
+                      let projHost = proj.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines), !projHost.isEmpty else {
+                    return true
+                }
+                return reqHost.caseInsensitiveCompare(projHost) == .orderedSame
+            }()
+            if projUri == targetUri && hostMatches {
+                let nextWorktrees = orderedNames.isEmpty ? proj.worktrees : orderedNames
+                if proj.activeBranch != currentBranch || proj.worktrees != nextWorktrees {
+                    updated[idx].activeBranch = currentBranch
+                    updated[idx].worktrees = nextWorktrees
+                    changed = true
+                }
+            }
+        }
+        if changed {
+            projects = updated
+        }
     }
 
 }

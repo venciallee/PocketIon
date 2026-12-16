@@ -2406,6 +2406,9 @@ extension AntigravitySessionStore {
             stepsByCascadeId[cascadeId] = aliasSteps
         }
         let didChangeCascade = cascadeId != activeCascadeId
+        if didChangeCascade && editingQueuedMessageId != nil {
+            cancelEditingQueuedMessage()
+        }
         if didChangeCascade && !prioritizeLatestRefresh {
             pendingPrioritizedRefreshCascadeId = nil
         }

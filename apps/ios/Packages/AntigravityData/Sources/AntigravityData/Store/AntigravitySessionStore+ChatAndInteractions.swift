@@ -711,6 +711,8 @@ extension AntigravitySessionStore {
 
             var didCallStartCascade = false
             var didAllocateServerCascade = false
+            let requestedWorktreeBaseBranch: String? = self?.pendingWorktreeBaseBranchByCascadeId.removeValue(forKey: targetCascadeId)
+            let requestedBranchName: String? = requestedWorktreeBaseBranch ?? currentSummary?.branchName.trimmingCharacters(in: .whitespacesAndNewlines)
             do {
                 if let engineRef {
                     let isOptimistic = targetCascadeId.isEmpty
@@ -731,7 +733,9 @@ extension AntigravitySessionStore {
                         isOptimisticDraft: isOptimistic,
                         localProjectId: summaryLocalProjId,
                         deliveryStrategy: resolvedDeliveryStrategy,
-                        clientMessageId: outboxEntry.clientMessageId
+                        clientMessageId: outboxEntry.clientMessageId,
+                        selectedBranchName: requestedBranchName,
+                        createNewWorktree: requestedWorktreeBaseBranch != nil
                     )
                     let resolvedId = outcome.resolvedCascadeId
                     if let self, !resolvedId.isEmpty && resolvedId != targetCascadeId {
@@ -852,14 +856,42 @@ extension AntigravitySessionStore {
                             directCloudAtomicSent = true
                             createdId = atomicCreatedId
                         } else {
+                            var startWorkspaceUri = workspaceUri
+                            var startLocalProjectId = summaryLocalProjId
+                            if !summaryIsCloud,
+                               let baseBranch = requestedWorktreeBaseBranch?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !baseBranch.isEmpty,
+                               !workspaceUri.isEmpty {
+                                let createdWorktree = try await clientRef.createWorktree(
+                                    repoUri: workspaceUri,
+                                    baseBranchName: baseBranch,
+                                    promptText: messageBody,
+                                    instanceUuidOverride: summaryOriginUuid
+                                )
+                                startWorkspaceUri = createdWorktree.worktreeDirUri
+                                startLocalProjectId = nil
+                                if let self {
+                                    if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                                        self.summaries[sumIdx].workspaceUri = createdWorktree.worktreeDirUri
+                                    }
+                                    self.invalidateRepoBranches(forRepoUri: workspaceUri, instanceUuid: summaryOriginUuid)
+                                    Task { @MainActor [weak self] in
+                                        _ = await self?.refreshRepoBranches(
+                                            repoUri: workspaceUri,
+                                            instanceUuidOverride: summaryOriginUuid,
+                                            forceRefresh: true
+                                        )
+                                    }
+                                }
+                            }
                             createdId = try await clientRef.startCascade(
-                                workspaceUri: workspaceUri,
+                                workspaceUri: startWorkspaceUri,
                                 initialPrompt: "",
                                 modelId: cfg.modelId,
                                 cloudProjectId: summaryCloudProjId,
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: summaryOriginUuid,
-                                localProjectId: summaryLocalProjId
+                                localProjectId: startLocalProjectId
                             )
                         }
                         if !createdId.isEmpty {
@@ -1482,6 +1514,9 @@ extension AntigravitySessionStore {
         for idx in queuedMessages.indices where queuedMessages[idx].cascadeId == oldId {
             queuedMessages[idx].cascadeId = newId
         }
+        for idx in unsentQueuedMessages.indices where unsentQueuedMessages[idx].cascadeId == oldId {
+            unsentQueuedMessages[idx].cascadeId = newId
+        }
         syncedConfigCascadeIds.insert(newId)
         var summaryToPersist: CascadeSummary? = nil
         if let oldIdx = summaries.firstIndex(where: { $0.cascadeId == oldId }) {
@@ -2077,14 +2112,41 @@ extension AntigravitySessionStore {
                             directCloudAtomicSent = true
                             createdId = atomicCreatedId
                         } else {
+                            var startWorkspaceUri = workspaceUri
+                            var startLocalProjectId = summaryLocalProjId
+                            if !summaryIsCloud,
+                               let baseBranch = self.pendingWorktreeBaseBranchByCascadeId.removeValue(forKey: targetCascadeId)?
+                                .trimmingCharacters(in: .whitespacesAndNewlines),
+                               !baseBranch.isEmpty,
+                               !workspaceUri.isEmpty {
+                                let createdWorktree = try await clientRef.createWorktree(
+                                    repoUri: workspaceUri,
+                                    baseBranchName: baseBranch,
+                                    promptText: messageBody,
+                                    instanceUuidOverride: summaryOriginUuid
+                                )
+                                startWorkspaceUri = createdWorktree.worktreeDirUri
+                                startLocalProjectId = nil
+                                if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                                    self.summaries[sumIdx].workspaceUri = createdWorktree.worktreeDirUri
+                                }
+                                self.invalidateRepoBranches(forRepoUri: workspaceUri, instanceUuid: summaryOriginUuid)
+                                Task { @MainActor [weak self] in
+                                    _ = await self?.refreshRepoBranches(
+                                        repoUri: workspaceUri,
+                                        instanceUuidOverride: summaryOriginUuid,
+                                        forceRefresh: true
+                                    )
+                                }
+                            }
                             createdId = try await clientRef.startCascade(
-                                workspaceUri: workspaceUri,
+                                workspaceUri: startWorkspaceUri,
                                 initialPrompt: "",
                                 modelId: cfg.modelId,
                                 cloudProjectId: summaryCloudProjId,
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: summaryOriginUuid,
-                                localProjectId: summaryLocalProjId
+                                localProjectId: startLocalProjectId
                             )
                         }
                         if !createdId.isEmpty {
@@ -2378,6 +2440,7 @@ extension AntigravitySessionStore {
         syncedStepsMarkerByCascadeId.removeValue(forKey: cascadeId)
         manuallyCancelledCascadeIds.insert(cascadeId)
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: cascadeId)
+        clearUnsentQueuedMessages(for: cascadeId)
         if var currentSteps = stepsByCascadeId[cascadeId] {
             for i in currentSteps.indices where currentSteps[i].status == .inProgress || currentSteps[i].status == .pending || currentSteps[i].status == .waiting {
                 currentSteps[i].status = .cancelled
@@ -2406,6 +2469,9 @@ extension AntigravitySessionStore {
                     return
                 }
                 await self?.refreshHostCapabilitiesFromClient()
+                if let self, self.activeCascadeId == cid {
+                    self.flushNextQueuedMessageIfIdle()
+                }
             } catch {
                 guard let self, isLive else { return }
                 if let previousSummary,
@@ -2548,6 +2614,61 @@ extension AntigravitySessionStore {
         let targetIdx = stepIndex ?? pendingWaitingStep?.stepIndex
         guard let resolvedStepIndex = targetIdx else { return }
         resolveWaitingStep(stepIndex: resolvedStepIndex, decision: .reject)
+    }
+
+    /// UE v3 Simple composer redirect while an approval or agent question is waiting:
+    /// - For a command / file / browser / MCP approval: denies the active pending approval and
+    ///   dispatches the user's text as guidance.
+    /// - For an agent question (`.askQuestion` / `.elicitation`): submits the user's text directly
+    ///   as a freeform answer.
+    /// When `text` is `nil`, consumes `composerDraftText` (and `composerAttachments`, clearing both).
+    /// Returns `true` when an active waiting interaction was found and handled.
+    @discardableResult
+    public func denyPendingApprovalAndSendMessage(
+        _ text: String? = nil,
+        stepIndex: Int? = nil
+    ) -> Bool {
+        let isUsingComposerDraft = (text == nil)
+        let rawText = text ?? composerDraftText
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        let targetStep: CascadeStep? = {
+            if let stepIndex {
+                if let exact = pendingWaitingSteps(for: activeCascadeId).first(where: { $0.stepIndex == stepIndex }) {
+                    return exact
+                }
+                return waitingStep(forCascadeId: activeCascadeId, preferredStepIndex: stepIndex)
+            }
+            return pendingWaitingStep ?? waitingStep(forCascadeId: activeCascadeId)
+        }()
+        guard let waiting = targetStep else { return false }
+
+        let consumedAttachments: [ComposerAttachmentChip] = isUsingComposerDraft ? composerAttachments : []
+        if isUsingComposerDraft {
+            composerDraftText = ""
+            composerAttachments.removeAll()
+            composerWorkflowCommand = nil
+        }
+
+        if let kind = waiting.effectiveRequestedInteraction?.kind,
+           kind == .askQuestion || kind == .elicitation {
+            resolveWaitingStep(
+                stepIndex: waiting.stepIndex,
+                decision: .answerQuestion(selectedOptions: [], customWriteIn: trimmed),
+                stepOverride: waiting
+            )
+            return true
+        }
+
+        resolveWaitingStep(
+            stepIndex: waiting.stepIndex,
+            decision: .reject,
+            stepOverride: waiting,
+            denialFeedback: trimmed,
+            denialFeedbackAttachments: consumedAttachments
+        )
+        return true
     }
 
     /// Resolves a notification quick action (`Allow` / `Deny`) even when steps for `cascadeId`
@@ -3197,8 +3318,8 @@ extension AntigravitySessionStore {
                     type: .plannerResponse,
                     status: .done,
                     plannerResponse: PlannerResponsePayload(
-                        response: "Face ID verified — executed `\(targetStep.runCommand?.commandLine ?? "approved action")`. Load test sustained 2,000 req/s with 0 drops.",
-                        thinking: "Received signed HandleCascadeUserInteraction approval on step \(targetStep.stepIndex).",
+                        response: "Allowed — executed `\(targetStep.runCommand?.commandLine ?? "approved action")`. Load test sustained 2,000 req/s with 0 drops.",
+                        thinking: "Received HandleCascadeUserInteraction approval on step \(targetStep.stepIndex).",
                         thinkingDurationSeconds: 1.4
                     )
                 )
@@ -3232,7 +3353,8 @@ extension AntigravitySessionStore {
         stepIndex: Int,
         decision: InteractionDecision,
         stepOverride: CascadeStep? = nil,
-        denialFeedback: String? = nil
+        denialFeedback: String? = nil,
+        denialFeedbackAttachments: [ComposerAttachmentChip] = []
     ) {
         let trimmedFeedback = (decision == .reject)
             ? (denialFeedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
@@ -3376,7 +3498,7 @@ extension AntigravitySessionStore {
                         )
                     }
                     if isRejection && !trimmedFeedback.isEmpty && self.activeCascadeId == cid {
-                        self.sendApprovalRejectionFeedback(trimmedFeedback)
+                        self.sendApprovalRejectionFeedback(trimmedFeedback, attachments: denialFeedbackAttachments)
                     }
                 }
             }
@@ -3393,26 +3515,31 @@ extension AntigravitySessionStore {
         )
         presentedSheet = nil
         if decision == .reject && !trimmedFeedback.isEmpty {
-            sendApprovalRejectionFeedback(trimmedFeedback)
+            sendApprovalRejectionFeedback(trimmedFeedback, attachments: denialFeedbackAttachments)
         }
     }
 
-    private func sendApprovalRejectionFeedback(_ feedback: String) {
+    private func sendApprovalRejectionFeedback(
+        _ feedback: String,
+        attachments: [ComposerAttachmentChip] = []
+    ) {
         let savedDraft = composerDraftText
         let savedAttachments = composerAttachments
         let savedWorkflow = composerWorkflowCommand
-        composerDraftText = feedback
-        composerAttachments = []
-        composerWorkflowCommand = nil
-        _ = sendCurrentDraft(bypassStreamingQueue: true)
-        if !savedDraft.isEmpty {
-            composerDraftText = savedDraft
-        }
-        if !savedAttachments.isEmpty {
-            composerAttachments = savedAttachments
-        }
-        if let savedWorkflow, !savedWorkflow.isEmpty {
-            composerWorkflowCommand = savedWorkflow
+        withSuppressedDraftPersistence {
+            composerDraftText = feedback
+            composerAttachments = attachments
+            composerWorkflowCommand = nil
+            _ = sendCurrentDraft(bypassStreamingQueue: true)
+            if !savedDraft.isEmpty {
+                composerDraftText = savedDraft
+            }
+            if !savedAttachments.isEmpty {
+                composerAttachments = savedAttachments
+            }
+            if let savedWorkflow, !savedWorkflow.isEmpty {
+                composerWorkflowCommand = savedWorkflow
+            }
         }
     }
 
@@ -3767,11 +3894,103 @@ extension AntigravitySessionStore {
 
     // MARK: - Message Queueing, Mid-Turn Steer, Conversation Navigator & Revert to Step
 
+    private func allocateQueuedMessageSlotOrder() -> Int {
+        let maxQueued = queuedMessages.map(\.slotOrder).max() ?? 0
+        let maxUnsent = unsentQueuedMessages.map(\.slotOrder).max() ?? 0
+        nextQueuedMessageSlotOrder = max(nextQueuedMessageSlotOrder, max(maxQueued, maxUnsent)) + 1
+        return nextQueuedMessageSlotOrder
+    }
+
+    private func normalizeQueuedSlotOrdersIfNeeded(for cascadeId: String) {
+        let needsNormalization = queuedMessages.contains(where: { $0.cascadeId == cascadeId && $0.slotOrder == 0 })
+            || unsentQueuedMessages.contains(where: { $0.cascadeId == cascadeId && $0.slotOrder == 0 })
+        guard needsNormalization else { return }
+        for idx in queuedMessages.indices where queuedMessages[idx].cascadeId == cascadeId && queuedMessages[idx].slotOrder == 0 {
+            queuedMessages[idx].slotOrder = allocateQueuedMessageSlotOrder()
+        }
+        for idx in unsentQueuedMessages.indices where unsentQueuedMessages[idx].cascadeId == cascadeId && unsentQueuedMessages[idx].slotOrder == 0 {
+            unsentQueuedMessages[idx].slotOrder = allocateQueuedMessageSlotOrder()
+        }
+    }
+
+    private func finishEditingQueuedMessageState(restoreComposer: Bool = true) {
+        editingQueuedMessageId = nil
+        let savedDraft = preEditQueuedComposerDraft
+        let savedAttachments = preEditQueuedComposerAttachments
+        let savedWorkflow = preEditQueuedComposerWorkflowCommand
+        preEditQueuedComposerDraft = nil
+        preEditQueuedComposerAttachments = nil
+        preEditQueuedComposerWorkflowCommand = nil
+        if restoreComposer {
+            withSuppressedDraftPersistence {
+                composerDraftText = savedDraft ?? ""
+                composerAttachments = savedAttachments ?? []
+                composerWorkflowCommand = savedWorkflow
+            }
+        }
+    }
+
+    /// Currently edited queued follow-up item, if `editingQueuedMessageId` points to an active item.
+    public var editingQueuedMessage: QueuedMessageItem? {
+        guard let id = editingQueuedMessageId else { return nil }
+        return queuedMessages.first(where: { $0.id == id })
+    }
+
+    /// `true` while the user is editing a queued follow-up in place in the composer.
+    public var isEditingQueuedMessage: Bool {
+        editingQueuedMessage != nil
+    }
+
+    /// Most recent ephemeral `"Unsent · Re-edit"` tombstone for the active conversation.
+    public var lastUnsentQueuedMessage: UnsentQueuedMessageTombstone? {
+        if activeCascadeId.isEmpty {
+            return unsentQueuedMessages.last
+        }
+        return unsentQueuedMessages.last(where: { $0.cascadeId == activeCascadeId })
+    }
+
+    /// Ephemeral `"Unsent · Re-edit"` tombstones scoped to a specific conversation.
+    public func unsentQueuedMessages(for cascadeId: String) -> [UnsentQueuedMessageTombstone] {
+        unsentQueuedMessages.filter { $0.cascadeId == cascadeId }
+    }
+
+    /// Ordered end-of-chat slots combining active dimmed queued bubbles and in-place
+    /// `"Unsent · Re-edit"` tombstones for `cascadeId` (defaults to `activeCascadeId`).
+    public func queuedChatSlots(for cascadeId: String? = nil) -> [QueuedChatSlot] {
+        let targetCid = (cascadeId?.isEmpty == false) ? cascadeId! : activeCascadeId
+        let activeEntries: [(slot: QueuedChatSlot, order: Int, createdAt: Date, fallbackIdx: Int)] =
+            queuedMessages.enumerated().compactMap { idx, item in
+                guard item.cascadeId == targetCid else { return nil }
+                return (.queued(item), item.slotOrder, item.createdAt, idx)
+            }
+        let unsentEntries: [(slot: QueuedChatSlot, order: Int, createdAt: Date, fallbackIdx: Int)] =
+            unsentQueuedMessages.enumerated().compactMap { idx, tombstone in
+                guard tombstone.cascadeId == targetCid else { return nil }
+                return (.unsent(tombstone), tombstone.slotOrder, tombstone.createdAt, queuedMessages.count + idx)
+            }
+        let combined = activeEntries + unsentEntries
+        return combined.sorted { lhs, rhs in
+            if lhs.order != rhs.order {
+                return lhs.order < rhs.order
+            }
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt < rhs.createdAt
+            }
+            return lhs.fallbackIdx < rhs.fallbackIdx
+        }.map(\.slot)
+    }
+
     public func enqueueFollowUpMessage(_ text: String, attachments: [ComposerAttachmentChip] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        let slotOrder = allocateQueuedMessageSlotOrder()
         queuedMessages.append(
-            QueuedMessageItem(cascadeId: activeCascadeId, text: trimmed, attachments: attachments)
+            QueuedMessageItem(
+                cascadeId: activeCascadeId,
+                text: trimmed,
+                attachments: attachments,
+                slotOrder: slotOrder
+            )
         )
         notifyUserTaskDispatched()
     }
@@ -3788,9 +4007,159 @@ extension AntigravitySessionStore {
         sendCurrentDraft(bypassStreamingQueue: false, deliveryStrategyOverride: .whenIdle)
     }
 
+    /// Enters in-place edit mode for a queued message: preserves its exact slot and order,
+    /// pauses automatic queue draining (`editingQueuedMessageId != nil`), and loads its text
+    /// into the composer while safely preserving any pre-existing composer draft.
+    public func beginEditingQueuedMessage(id: String) {
+        guard let item = queuedMessages.first(where: { $0.id == id }) else { return }
+        if editingQueuedMessageId == id { return }
+        if editingQueuedMessageId == nil {
+            preEditQueuedComposerDraft = composerDraftText
+            preEditQueuedComposerAttachments = composerAttachments
+            preEditQueuedComposerWorkflowCommand = composerWorkflowCommand
+        }
+        editingQueuedMessageId = id
+        withSuppressedDraftPersistence {
+            composerDraftText = item.text
+            composerAttachments = item.attachments
+            composerWorkflowCommand = nil
+        }
+    }
+
+    /// Saves an active in-place edit back into the exact same slot and order in `queuedMessages`.
+    /// An empty save (no text and no attachments) unsends the message in place (`"Unsent · Re-edit"`).
+    /// Resumes queue draining if the active turn finished while editing.
+    public func commitEditingQueuedMessage(
+        newText: String? = nil,
+        attachments: [ComposerAttachmentChip]? = nil
+    ) {
+        guard let id = editingQueuedMessageId else { return }
+        let resolvedText = (newText ?? composerDraftText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedAttachments = attachments ?? composerAttachments
+        finishEditingQueuedMessageState(restoreComposer: true)
+
+        if resolvedText.isEmpty && resolvedAttachments.isEmpty {
+            unsendQueuedMessage(id: id)
+        } else if let idx = queuedMessages.firstIndex(where: { $0.id == id }) {
+            queuedMessages[idx].text = resolvedText
+            queuedMessages[idx].attachments = resolvedAttachments
+        }
+
+        if hasDeferredQueueFlushWhileEditing {
+            hasDeferredQueueFlushWhileEditing = false
+            flushNextQueuedMessageIfIdle()
+        }
+    }
+
+    /// Cancels an active in-place edit without changing `queuedMessages`, restores any pre-edit
+    /// composer draft, and resumes queue draining if the active turn finished while editing.
+    public func cancelEditingQueuedMessage() {
+        guard editingQueuedMessageId != nil else { return }
+        finishEditingQueuedMessageState(restoreComposer: true)
+        if hasDeferredQueueFlushWhileEditing {
+            hasDeferredQueueFlushWhileEditing = false
+            flushNextQueuedMessageIfIdle()
+        }
+    }
+
     public func updateQueuedMessage(id: String, newText: String) {
-        if let idx = queuedMessages.firstIndex(where: { $0.id == id }) {
-            queuedMessages[idx].text = newText
+        guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if editingQueuedMessageId == id {
+            finishEditingQueuedMessageState(restoreComposer: true)
+        }
+        if trimmed.isEmpty && queuedMessages[idx].attachments.isEmpty {
+            unsendQueuedMessage(id: id)
+            return
+        }
+        queuedMessages[idx].text = newText
+        if hasDeferredQueueFlushWhileEditing && editingQueuedMessageId == nil {
+            hasDeferredQueueFlushWhileEditing = false
+            flushNextQueuedMessageIfIdle()
+        }
+    }
+
+    /// Removes a queued follow-up from the dispatch queue and records an ephemeral
+    /// `"Unsent · Re-edit"` tombstone in its exact slot until the active turn ends.
+    public func unsendQueuedMessage(id: String) {
+        guard let initialIdx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
+        let cascadeId = queuedMessages[initialIdx].cascadeId
+        if editingQueuedMessageId == id {
+            finishEditingQueuedMessageState(restoreComposer: true)
+        }
+        normalizeQueuedSlotOrdersIfNeeded(for: cascadeId)
+        guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
+        let slotsBefore = queuedChatSlots(for: cascadeId)
+        let slotIndex = slotsBefore.firstIndex(where: { $0.itemId == id }) ?? idx
+        let item = queuedMessages.remove(at: idx)
+        unsentQueuedMessages.removeAll { $0.id == item.id }
+        unsentQueuedMessages.append(
+            UnsentQueuedMessageTombstone(
+                id: item.id,
+                cascadeId: item.cascadeId,
+                text: item.text,
+                attachments: item.attachments,
+                slotIndex: slotIndex,
+                slotOrder: item.slotOrder,
+                createdAt: item.createdAt,
+                unsentAt: Date()
+            )
+        )
+        if hasDeferredQueueFlushWhileEditing && editingQueuedMessageId == nil {
+            hasDeferredQueueFlushWhileEditing = false
+            flushNextQueuedMessageIfIdle()
+        }
+    }
+
+    /// Removes an `"Unsent · Re-edit"` tombstone and restores its text into the composer
+    /// (appended under any existing draft text, never overwriting it).
+    public func reeditUnsentQueuedMessage(id: String? = nil) {
+        let targetIdx: Int? = {
+            if let id {
+                return unsentQueuedMessages.firstIndex(where: { $0.id == id })
+            }
+            if activeCascadeId.isEmpty {
+                return unsentQueuedMessages.indices.last
+            }
+            return unsentQueuedMessages.lastIndex(where: { $0.cascadeId == activeCascadeId })
+        }()
+        guard let targetIdx else { return }
+        if editingQueuedMessageId != nil {
+            cancelEditingQueuedMessage()
+        }
+        let tombstone = unsentQueuedMessages.remove(at: targetIdx)
+        let existingTrimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if existingTrimmed.isEmpty {
+            composerDraftText = tombstone.text
+        } else if !tombstone.text.isEmpty {
+            composerDraftText = "\(composerDraftText)\n\(tombstone.text)"
+        }
+        for att in tombstone.attachments where !composerAttachments.contains(where: { $0.id == att.id }) {
+            composerAttachments.append(att)
+        }
+    }
+
+    /// Clears ephemeral `"Unsent · Re-edit"` tombstones for `cascadeId` (defaults to `activeCascadeId`).
+    public func clearUnsentQueuedMessages(for cascadeId: String? = nil) {
+        if let cascadeId, !cascadeId.isEmpty {
+            unsentQueuedMessages.removeAll { $0.cascadeId == cascadeId }
+        } else if !activeCascadeId.isEmpty {
+            unsentQueuedMessages.removeAll { $0.cascadeId == activeCascadeId }
+        } else {
+            unsentQueuedMessages.removeAll()
+        }
+    }
+
+    /// Dispatches all active queued follow-ups for `cascadeId` immediately in order
+    /// (UE v3 Simple `"Send now"` caption action) and clears ephemeral unsent tombstones.
+    public func sendAllQueuedMessagesNow(for cascadeId: String? = nil) {
+        guard editingQueuedMessageId == nil else { return }
+        let targetCid = (cascadeId?.isEmpty == false) ? cascadeId! : activeCascadeId
+        guard !targetCid.isEmpty else { return }
+        clearUnsentQueuedMessages(for: targetCid)
+        let ids = queuedMessages.filter { $0.cascadeId == targetCid }.map(\.id)
+        for id in ids {
+            steerOrSendQueuedMessage(id: id)
         }
     }
 
@@ -3839,6 +4208,9 @@ extension AntigravitySessionStore {
     }
 
     public func removeQueuedMessage(id: String) {
+        if editingQueuedMessageId == id {
+            finishEditingQueuedMessageState(restoreComposer: true)
+        }
         queuedMessages.removeAll { $0.id == id }
     }
 
@@ -3846,6 +4218,9 @@ extension AntigravitySessionStore {
     /// (or appends on a new line if the user already has draft text, never silently discarding input).
     public func restoreQueuedMessageToComposer(id: String) {
         guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
+        if editingQueuedMessageId == id {
+            finishEditingQueuedMessageState(restoreComposer: true)
+        }
         let item = queuedMessages.remove(at: idx)
         let existingTrimmed = composerDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         if existingTrimmed.isEmpty {
@@ -3864,6 +4239,9 @@ extension AntigravitySessionStore {
     /// Preserves any in-progress draft currently typed in the composer.
     public func steerOrSendQueuedMessage(id: String) {
         guard let idx = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
+        if editingQueuedMessageId == id {
+            finishEditingQueuedMessageState(restoreComposer: true)
+        }
         let next = queuedMessages.remove(at: idx)
         let targetCid = next.cascadeId.isEmpty ? activeCascadeId : next.cascadeId
         let stepsCountBefore = (stepsByCascadeId[targetCid] ?? []).count
@@ -3891,6 +4269,16 @@ extension AntigravitySessionStore {
     }
 
     public func flushNextQueuedMessageIfIdle() {
+        if editingQueuedMessageId != nil {
+            if !activeCascadeId.isEmpty && !isCascadeStreaming {
+                hasDeferredQueueFlushWhileEditing = true
+            }
+            return
+        }
+        if !activeCascadeId.isEmpty && !isCascadeStreaming && activeSummary?.status == .error {
+            clearUnsentQueuedMessages(for: activeCascadeId)
+            return
+        }
         guard !activeCascadeId.isEmpty,
               !isCascadeStreaming,
               !hasInFlightSend(for: activeCascadeId),
@@ -3904,8 +4292,11 @@ extension AntigravitySessionStore {
               activeSummary?.status != .error,
               !isNetworkingSuspended,
               isDeviceNetworkReachable,
-              (!hasPairedBackend || isSummaryHostOnline(activeSummary)),
-              let idx = queuedMessages.firstIndex(where: { $0.cascadeId == activeCascadeId }) else {
+              (!hasPairedBackend || isSummaryHostOnline(activeSummary)) else {
+            return
+        }
+        clearUnsentQueuedMessages(for: activeCascadeId)
+        guard let idx = queuedMessages.firstIndex(where: { $0.cascadeId == activeCascadeId }) else {
             return
         }
         let next = queuedMessages.remove(at: idx)

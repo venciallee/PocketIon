@@ -1,5 +1,8 @@
 import Foundation
 import AntigravityData
+#if canImport(UIKit)
+import UIKit
+#endif
 #if canImport(Security)
 import Security
 #endif
@@ -194,14 +197,49 @@ private final class UncheckedCallbackBox<T>: @unchecked Sendable {
     }
 }
 
-/// Bridges `ProcessInfo.processInfo.isLowPowerModeEnabled` to KMP `PowerStateProviding`.
+/// Bridges `ProcessInfo` power/thermal state and iOS memory warnings to KMP `PowerStateProviding`.
 final class KmpPowerStateAdapter: NSObject, AntigravityShared.PowerStateProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var memoryWarningUntil: TimeInterval = 0
+
+    override init() {
+        super.init()
+        #if canImport(UIKit)
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            self.memoryWarningUntil = Date().timeIntervalSince1970 + 60.0
+            self.lock.unlock()
+        }
+        #endif
+    }
+
     var isLowPowerModeEnabled: Bool {
         #if os(iOS) || os(macOS)
         return ProcessInfo.processInfo.isLowPowerModeEnabled
         #else
         return false
         #endif
+    }
+
+    var isThermalThrottled: Bool {
+        #if os(iOS) || os(macOS)
+        let state = ProcessInfo.processInfo.thermalState
+        return state == .serious || state == .critical
+        #else
+        return false
+        #endif
+    }
+
+    var isMemoryUnderPressure: Bool {
+        lock.lock()
+        let activeWarning = Date().timeIntervalSince1970 < memoryWarningUntil
+        lock.unlock()
+        return activeWarning
     }
 }
 

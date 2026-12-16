@@ -19,6 +19,7 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.CreateWorktreeResult
 import dev.antigravity.shared.model.CustomizationsCatalog
 import dev.antigravity.shared.model.DiffCompareMode
 import dev.antigravity.shared.model.DiffLineComment
@@ -44,6 +45,8 @@ import dev.antigravity.shared.model.RemoteDirectoryEntry
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RemotePathStat
+import dev.antigravity.shared.model.RepoBranchInfo
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertCodeActionType
@@ -1206,6 +1209,7 @@ public class AntigravityKmpRpcClient(
     internal var shedMetadataRpcCount: Int = 0
         private set
     private var ewmaRttMs: Double? = null
+    public val networkQualityTracker: AdaptiveNetworkQualityTracker = AdaptiveNetworkQualityTracker()
     private var consecutiveFastCoreSuccesses: Int = 0
     @kotlin.concurrent.Volatile
     internal var lastObservedRetryAfterMs: Long? = null
@@ -1273,6 +1277,7 @@ public class AntigravityKmpRpcClient(
             metadataSheddingUntilMs = 0L
             if (elapsedMs != null && elapsedMs >= 0L) {
                 ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(ewmaRttMs, elapsedMs)
+                networkQualityTracker.recordControlRttSample(elapsedMs)
                 if (elapsedMs < ConnectionPowerPolicy.STREAM_FAST_RECOVERY_MAX_RTT_MS) {
                     consecutiveFastCoreSuccesses += 1
                 } else {
@@ -1287,6 +1292,7 @@ public class AntigravityKmpRpcClient(
         stateMutex.withLock {
             consecutiveFastCoreSuccesses = 0
             consecutiveCoreRelayTransportFailures += 1
+            networkQualityTracker.recordRequestOutcome(timedOut = true)
             if (consecutiveCoreRelayTransportFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
                 metadataSheddingUntilMs = max(metadataSheddingUntilMs, nowMs + metadataSheddingCooldownMs)
             }
@@ -1324,6 +1330,23 @@ public class AntigravityKmpRpcClient(
         val nowMs = currentTimeMillis()
         nowMs >= metadataSheddingUntilMs &&
             consecutiveFastCoreSuccesses >= ConnectionPowerPolicy.STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun currentNetworkBudget(
+        isReachable: Boolean = true,
+        isExpensiveOrCellular: Boolean = false,
+        isConstrainedLowData: Boolean = false,
+    ): NetworkQualityBudget = stateMutex.withLock {
+        val nowMs = currentTimeMillis()
+        val tunnelDegraded = nowMs < metadataSheddingUntilMs
+        networkQualityTracker.classify(
+            isReachable = isReachable,
+            isExpensiveOrCellular = isExpensiveOrCellular,
+            isConstrainedLowData = isConstrainedLowData,
+            isTunnelDegraded = tunnelDegraded,
+            nowMs = nowMs,
+        )
     }
 
     @Throws(Throwable::class)
@@ -2841,6 +2864,7 @@ public class AntigravityKmpRpcClient(
         val nowMs = currentTimeMillis()
         stateMutex.withLock {
             if (reasonIsUnregistered) {
+                networkQualityTracker.recordTunnelDegraded(nowMs)
                 lastEndToEndVerifiedAtMsByUuid.remove(clean)
                 consecutiveTransientProbeFailuresByUuid.remove(clean)
                 val prevStrikeAt = lastDeadStrikeAtMsByUuid[clean]
@@ -10646,8 +10670,18 @@ public class AntigravityKmpRpcClient(
             if (stepsByIndex.isNotEmpty()) {
                 mutateCapabilityProfile(targetUuid) { it.recordMethodSupported("StreamAgentStateUpdates") }
                 val sorted = stepsByIndex.values.sortedBy { it.stepIndex }
+                val estimatedBytes = sorted.sumOf { s ->
+                    val resp = s.plannerResponse?.response?.length ?: 0
+                    val thought = s.plannerResponse?.thinking?.length ?: 0
+                    val user = s.userInput?.length ?: 0
+                    val cmd = (s.runCommand?.outputPreview?.length ?: 0) + (s.runCommand?.commandLine?.length ?: 0)
+                    (resp + thought + user + cmd + 512).toLong()
+                }
+                stateMutex.withLock {
+                    networkQualityTracker.recordPayloadBytesPerStep(estimatedBytes, sorted.size)
+                }
                 logStepSyncDiag(
-                    "StepSync BoundedPage(stream) OK cid=$cidTag target=$targetTag range=$safeStart..$safeEnd steps=${sorted.size} t=${currentTimeMillis() - reqStartMs}ms"
+                    "StepSync BoundedPage(stream) OK cid=$cidTag target=$targetTag range=$safeStart..$safeEnd steps=${sorted.size} bytes~$estimatedBytes t=${currentTimeMillis() - reqStartMs}ms"
                 )
                 return sorted to true
             }
@@ -14988,6 +15022,163 @@ public class AntigravityKmpRpcClient(
             newProjectId = newProjectId,
             newEnvironmentId = newEnvironmentId,
             warnings = warnings,
+        )
+    }
+
+    /**
+     * Fetches repository metadata & Git branch listings via
+     * `exa.language_server_pb.LanguageServerService/GetRepoInfos`.
+     * Callers should pass a single `repoUri` for on-demand per-repo loading.
+     */
+    @Throws(Throwable::class)
+    public suspend fun getRepoInfos(
+        repoUris: List<String>,
+        instanceUuidOverride: String? = null,
+    ): List<RepoBranchesSnapshot> {
+        val cleanUris = repoUris
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !AntigravityCloudDetector.isCloudWorkspaceUri(it) }
+            .distinct()
+        if (cleanUris.isEmpty()) return emptyList()
+        val body = buildJsonObject {
+            put(
+                "repoUris",
+                buildJsonArray {
+                    for (uri in cleanUris) add(JsonPrimitive(uri))
+                },
+            )
+        }
+        val res = callUnaryJson(
+            method = "GetRepoInfos",
+            body = body,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        val fetchedAtMs = currentTimeMillis()
+        val reposArr = (res["repos"] as? JsonArray) ?: return emptyList()
+        return reposArr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val rawRepoUri = (
+                (obj["repoUri"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["repo_uri"] as? JsonPrimitive)?.contentOrNull
+                    ?: cleanUris.firstOrNull()
+                )?.trim().orEmpty()
+            val repoPath = (
+                (obj["repoPath"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["repo_path"] as? JsonPrimitive)?.contentOrNull
+                )?.trim().orEmpty()
+            val normalizedUri = if (rawRepoUri.isNotEmpty()) {
+                AntigravityCloudDetector.normalizeWorkspaceUri(rawRepoUri, isCloud = false)
+            } else if (repoPath.isNotEmpty()) {
+                AntigravityCloudDetector.normalizeWorkspaceUri("file://$repoPath", isCloud = false)
+            } else {
+                return@mapNotNull null
+            }
+            val repoName = (obj["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val headCommit = (
+                (obj["headCommit"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["head_commit"] as? JsonPrimitive)?.contentOrNull
+                )?.trim()?.takeIf { it.isNotEmpty() }
+            val branchesArr = (obj["branches"] as? JsonArray) ?: emptyList()
+            val parsedBranches = branchesArr.mapNotNull { bEl ->
+                val bObj = bEl as? JsonObject ?: return@mapNotNull null
+                val name = (bObj["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (name.isEmpty()) return@mapNotNull null
+                val isCurrent = (bObj["isCurrentBranch"] as? JsonPrimitive)?.booleanOrNull
+                    ?: (bObj["is_current_branch"] as? JsonPrimitive)?.booleanOrNull
+                    ?: false
+                val worktreePath = (
+                    (bObj["worktreePath"] as? JsonPrimitive)?.contentOrNull
+                        ?: (bObj["worktree_path"] as? JsonPrimitive)?.contentOrNull
+                    )?.trim()?.takeIf { it.isNotEmpty() }
+                val ageLabel = (
+                    (bObj["lastCommitAgeLabel"] as? JsonPrimitive)?.contentOrNull
+                        ?: (bObj["last_commit_age_label"] as? JsonPrimitive)?.contentOrNull
+                    )?.trim()?.takeIf { it.isNotEmpty() }
+                RepoBranchInfo(
+                    name = name,
+                    isCurrentBranch = isCurrent,
+                    worktreePath = worktreePath,
+                    lastCommitAgeLabel = ageLabel,
+                )
+            }
+            RepoBranchesSnapshot(
+                repoUri = normalizedUri,
+                repoPath = repoPath,
+                repoName = repoName,
+                branches = parsedBranches,
+                headCommit = headCommit,
+                fetchedAtEpochMs = fetchedAtMs,
+            )
+        }
+    }
+
+    /**
+     * Creates an isolated Git worktree based on [baseBranchName] via
+     * `exa.language_server_pb.LanguageServerService/CreateWorktree` (`git_utils.CreateWorktreeFromBranch`).
+     * Never silently strips `baseBranchName` or `repoUri` on older hosts (`allowStripUnknownFields = false`).
+     */
+    @Throws(Throwable::class)
+    public suspend fun createWorktree(
+        repoUri: String,
+        baseBranchName: String,
+        repoPath: String? = null,
+        worktreeName: String? = null,
+        promptText: String? = null,
+        instanceUuidOverride: String? = null,
+    ): CreateWorktreeResult {
+        val cleanUri = repoUri.trim()
+        val cleanBranch = baseBranchName.trim()
+        if (cleanUri.isEmpty()) {
+            throw AntigravityRpcError.HttpError(400, "Missing repository URI for CreateWorktree.")
+        }
+        val derivedPath = repoPath?.trim()?.takeIf { it.isNotEmpty() }
+            ?: RemoteFolderPathUtils.fileUriToPath(cleanUri).takeIf { it.isNotEmpty() }
+        val cleanWorktreeName = worktreeName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPrompt = promptText?.trim()?.takeIf { it.isNotEmpty() }
+        val body = buildJsonObject {
+            put("repoUri", cleanUri)
+            if (derivedPath != null) {
+                put("repoPath", derivedPath)
+            }
+            if (cleanBranch.isNotEmpty()) {
+                put("baseBranchName", cleanBranch)
+            }
+            if (cleanWorktreeName != null) {
+                put("worktreeName", cleanWorktreeName)
+            }
+            if (cleanPrompt != null) {
+                put(
+                    "items",
+                    buildJsonArray {
+                        add(buildJsonObject { put("text", cleanPrompt) })
+                    },
+                )
+            }
+        }
+        val res = callUnaryJson(
+            method = "CreateWorktree",
+            body = body,
+            instanceUuidOverride = instanceUuidOverride,
+            // Safety by default: never silently strip `baseBranchName` or `repoUri`.
+            allowStripUnknownFields = false,
+        )
+        val dirUri = (
+            (res["worktreeDirUri"] as? JsonPrimitive)?.contentOrNull
+                ?: (res["worktree_dir_uri"] as? JsonPrimitive)?.contentOrNull
+            )?.trim().orEmpty()
+        if (dirUri.isEmpty()) {
+            throw AntigravityRpcError.HttpError(
+                502,
+                "The host did not return a worktree directory URI.",
+            )
+        }
+        val createdName = (
+            (res["worktreeName"] as? JsonPrimitive)?.contentOrNull
+                ?: (res["worktree_name"] as? JsonPrimitive)?.contentOrNull
+            )?.trim().orEmpty()
+        return CreateWorktreeResult(
+            worktreeDirUri = AntigravityCloudDetector.normalizeWorkspaceUri(dirUri, isCloud = false),
+            worktreeName = createdName,
         )
     }
 

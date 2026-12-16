@@ -43,6 +43,7 @@ public struct AgentsHomeViewController: View {
         case contextMenu
         case googleSignIn
         case pendingApprovals
+        case branchPicker
 
         var id: String { rawValue }
     }
@@ -279,6 +280,33 @@ public struct AgentsHomeViewController: View {
         #endif
     }
 
+    private func syncHomePeriodicBranchRefresh() {
+        guard !store.isVerificationMode,
+              let project = resolvedSelectedProject,
+              project.runtime != .cloud,
+              !project.isNoProject,
+              !project.workspaceUri.isEmpty,
+              !AntigravityCloudDetector.isCloudWorkspaceURI(project.workspaceUri) else {
+            store.stopPeriodicRepoBranchRefresh()
+            return
+        }
+        let targetUuid: String? = {
+            if let origin = project.originInstanceUuid, !origin.isEmpty {
+                return origin
+            }
+            if case let .localHost(id, _) = selectedHost, !id.isEmpty, id != "unpaired", id != "auto" {
+                return id
+            }
+            return nil
+        }()
+        store.startPeriodicRepoBranchRefresh(
+            repoUri: project.workspaceUri,
+            instanceUuidOverride: targetUuid,
+            interval: RepoBranchesSnapshot.defaultPeriodicRefreshInterval,
+            immediateIfStale: true
+        )
+    }
+
     public var body: some View {
         let selectedProject = resolvedSelectedProject
         let isCloud = selectedProject.map { $0.runtime == .cloud }
@@ -400,6 +428,10 @@ public struct AgentsHomeViewController: View {
                         } else {
                             activeHomeSheet = .newProject
                         }
+                    },
+                    onOpenBranchPicker: {
+                        dismissHomeKeyboard()
+                        activeHomeSheet = .branchPicker
                     }
                 )
                 .padding(.horizontal, PocketIonSpacing.s2)
@@ -423,6 +455,7 @@ public struct AgentsHomeViewController: View {
         .accessibilityIdentifier("agents-home-screen")
         .onAppear {
             syncSelectedProjectWithLiveStore()
+            syncHomePeriodicBranchRefresh()
             if initialShowGlobalSearch && !hasTriggeredInitialGlobalSearch {
                 hasTriggeredInitialGlobalSearch = true
                 DispatchQueue.main.async {
@@ -436,12 +469,15 @@ public struct AgentsHomeViewController: View {
             if !usesLiveStoreData {
                 syncSelectedProjectWithLiveStore()
             }
+            syncHomePeriodicBranchRefresh()
         }
         .onChange(of: store.activeHost.instanceId) { _, _ in
             syncSelectedProjectWithLiveStore()
+            syncHomePeriodicBranchRefresh()
         }
         .onChange(of: store.projects.map { "\($0.id):\($0.runtime.rawValue):\($0.originInstanceUuid ?? ""):\($0.hostName)" }) { _, _ in
             syncSelectedProjectWithLiveStore()
+            syncHomePeriodicBranchRefresh()
         }
         .onChange(of: store.selectedProjectId) { _, newProjectId in
             if AntigravityCloudDetector.isExplicitNoProjectSelection(newProjectId) {
@@ -455,6 +491,7 @@ public struct AgentsHomeViewController: View {
             } else if newProjectId.isEmpty {
                 syncSelectedProjectWithLiveStore()
             }
+            syncHomePeriodicBranchRefresh()
         }
         .sheet(item: $activeHomeSheet, onDismiss: {
             if let cid = pendingOpenConversationId {
@@ -542,11 +579,43 @@ public struct AgentsHomeViewController: View {
                     }
                 )
                 .pocketIonModalSheetPresentation(preset: .mediumLarge)
+
+            case .branchPicker:
+                if let activeProject = resolvedSelectedProject {
+                    let currentSelection = store.homeBranchSelectionByProjectId[activeProject.id]
+                    let initialBranch = currentSelection?.branchName
+                        ?? store.cachedRepoBranches(
+                            forRepoUri: activeProject.workspaceUri,
+                            instanceUuid: activeProject.originInstanceUuid
+                        )?.currentBranchName
+                        ?? activeProject.defaultBranchName
+                    HomeBranchPickerSheet(
+                        store: store,
+                        project: activeProject,
+                        initialSelectedBranch: initialBranch,
+                        initialCreateNewWorktree: currentSelection?.createNewWorktree ?? false,
+                        onSelect: { chosenBranch, createWorktree in
+                            store.setHomeBranchSelection(
+                                projectId: activeProject.id,
+                                branchName: chosenBranch,
+                                createNewWorktree: createWorktree
+                            )
+                            activeHomeSheet = nil
+                        },
+                        onDismiss: {
+                            activeHomeSheet = nil
+                        }
+                    )
+                } else {
+                    Color.clear
+                        .onAppear { activeHomeSheet = nil }
+                }
             }
         }
         .onDisappear {
             batchApprovalTask?.cancel()
             batchApprovalTask = nil
+            store.stopPeriodicRepoBranchRefresh()
         }
     }
 
@@ -1169,11 +1238,9 @@ public struct AgentsHomeViewController: View {
 private struct HomeComposerProjectSelectorBarView: View {
     @Bindable var store: AntigravitySessionStore
     var onOpenNewProject: () -> Void
+    var onOpenBranchPicker: () -> Void
 
-    @State private var selectedBranchOverride: String?
-    @State private var branchOverrideProjectId: String?
     @State private var deferredProjectSelectTask: Task<Void, Never>?
-    @State private var deferredBranchSelectTask: Task<Void, Never>?
 
     private var lang: AppLanguage {
         store.appearancePreferences.language
@@ -1204,19 +1271,21 @@ private struct HomeComposerProjectSelectorBarView: View {
         }
     }
 
-    private func localizedBranchOptionLabel(_ raw: String) -> String {
-        switch raw {
-        case ProjectWorkspace.newWorktreeOptionKey: return lang.t("New worktree", "新建 Worktree")
-        default: return raw
+    private func resolvedBranchChipTitle(for project: ProjectWorkspace) -> String {
+        let isCloud = project.runtime == .cloud || AntigravityCloudDetector.isCloudWorkspaceURI(project.workspaceUri)
+        if let selection = store.homeBranchSelectionByProjectId[project.id] {
+            let trimmedBranch = selection.branchName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let base = trimmedBranch.isEmpty ? project.defaultBranchName : trimmedBranch
+            if !isCloud && selection.createNewWorktree {
+                return "\(base) · \(lang.t("new worktree", "新建 Worktree"))"
+            }
+            return base
         }
-    }
-
-    private func resolvedBranchOption(for project: ProjectWorkspace) -> String {
-        let options = project.selectableBranchOptions
-        if branchOverrideProjectId == project.id,
-           let override = selectedBranchOverride,
-           options.contains(override) {
-            return override
+        if !isCloud,
+           let cached = store.cachedRepoBranches(forRepoUri: project.workspaceUri, instanceUuid: project.originInstanceUuid),
+           let liveCurrent = cached.currentBranchName,
+           !liveCurrent.isEmpty {
+            return liveCurrent
         }
         return project.defaultBranchName
     }
@@ -1326,24 +1395,6 @@ private struct HomeComposerProjectSelectorBarView: View {
             try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled else { return }
             store.selectHomeProject(projectSlug, workspaceUri: workspaceUri)
-        }
-    }
-
-    private func selectBranchOptionAfterMenuCollapse(_ option: String, project: ProjectWorkspace) {
-        guard resolvedBranchOption(for: project) != option else { return }
-        let nextOverride: String? = (option == project.defaultBranchName) ? nil : option
-        let targetProjectId = project.id
-        deferredBranchSelectTask?.cancel()
-        if store.isVerificationMode {
-            branchOverrideProjectId = nextOverride == nil ? nil : targetProjectId
-            selectedBranchOverride = nextOverride
-            return
-        }
-        deferredBranchSelectTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled else { return }
-            branchOverrideProjectId = nextOverride == nil ? nil : targetProjectId
-            selectedBranchOverride = nextOverride
         }
     }
 
@@ -1467,39 +1518,32 @@ private struct HomeComposerProjectSelectorBarView: View {
             .accessibilityIdentifier("home-project-selector")
 
             if let activeProject = selectedProject {
-                let branchOptions = activeProject.selectableBranchOptions
-                let currentBranchOption = resolvedBranchOption(for: activeProject)
-                Menu {
-                    ForEach(branchOptions, id: \.self) { opt in
-                        Button {
-                            selectBranchOptionAfterMenuCollapse(opt, project: activeProject)
-                        } label: {
-                            if opt == currentBranchOption {
-                                Label(localizedBranchOptionLabel(opt), systemImage: "checkmark")
-                            } else {
-                                Text(localizedBranchOptionLabel(opt))
-                            }
-                        }
-                    }
+                let chipTitle = resolvedBranchChipTitle(for: activeProject)
+                Button {
+                    AntigravityHaptics.selection()
+                    onOpenBranchPicker()
                 } label: {
                     HStack(spacing: PocketIonSpacing.s6) {
                         Image(systemName: "arrow.triangle.branch")
                             .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
-                        Text(localizedBranchOptionLabel(currentBranchOption))
+                            .fixedSize()
+                        Text(chipTitle)
                             .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .fixedSize()
                     }
                     .padding(.horizontal, PocketIonSpacing.s12)
                     .frame(height: PocketIonMetrics.FilterPill.height)
                     .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
                     .contentShape(Capsule())
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(.plain)
                 .layoutPriority(1)
                 .accessibilityIdentifier("home-branch-selector")
             }
@@ -1509,8 +1553,6 @@ private struct HomeComposerProjectSelectorBarView: View {
         .onDisappear {
             deferredProjectSelectTask?.cancel()
             deferredProjectSelectTask = nil
-            deferredBranchSelectTask?.cancel()
-            deferredBranchSelectTask = nil
         }
     }
 }
@@ -5947,12 +5989,15 @@ private struct HomeComposerDockSection: View {
                 store.composerWorkflowCommand = nil
                 let cleanTitle = String(combinedPrompt.prefix(48))
                 let fallbackTitle = attachments.first?.label ?? language.t("New Conversation", "新建对话")
+                let branchSelection = store.homeBranchSelectionByProjectId[resolvedProjectSlug]
                 _ = store.createConversationInProject(
                     resolvedProjectSlug,
                     title: cleanTitle.isEmpty ? fallbackTitle : cleanTitle,
                     initialPrompt: combinedPrompt,
                     initialAttachments: attachments,
-                    isCloudOverride: isSelectedProjectCloud
+                    isCloudOverride: isSelectedProjectCloud,
+                    selectedBranchName: branchSelection?.branchName,
+                    createNewWorktree: branchSelection?.createNewWorktree ?? false
                 )
             }
         )

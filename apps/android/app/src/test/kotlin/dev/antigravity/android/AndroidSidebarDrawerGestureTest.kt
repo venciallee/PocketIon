@@ -128,7 +128,9 @@ class AndroidSidebarDrawerGestureTest {
             )
         }
 
-        composeRule.onNodeWithTag("chat-diff-pill").assertIsDisplayed()
+        // UE v3 Simple: +128 -14 diff pill moved out of chat nav into the ••• overflow menu
+        composeRule.onNodeWithTag("chat-diff-pill").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-chat-more").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-chat-back").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("btn-sidebar").fetchSemanticsNodes().size)
 
@@ -138,7 +140,7 @@ class AndroidSidebarDrawerGestureTest {
         }
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("sidebar-drawer").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("chat-diff-pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-chat-more").assertIsDisplayed()
 
         // Tapping top-left Back button returns cleanly to New Conversation Home
         composeRule.onNodeWithTag("btn-chat-back").performClick()

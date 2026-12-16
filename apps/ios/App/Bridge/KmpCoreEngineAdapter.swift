@@ -449,6 +449,48 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         deliveryStrategy: AntigravityData.MessageDeliveryStrategy,
         clientMessageId: String?
     ) async throws -> AntigravityData.KmpSendMessageResult {
+        try await sendMessage(
+            cascadeId: cascadeId,
+            message: message,
+            workspaceUri: workspaceUri,
+            attachments: attachments,
+            modelId: modelId,
+            effort: effort,
+            mode: mode,
+            agentPersona: agentPersona,
+            isCloud: isCloud,
+            cloudProjectId: cloudProjectId,
+            permissionPreset: permissionPreset,
+            instanceUuidOverride: instanceUuidOverride,
+            isOptimisticDraft: isOptimisticDraft,
+            localProjectId: localProjectId,
+            deliveryStrategy: deliveryStrategy,
+            clientMessageId: clientMessageId,
+            selectedBranchName: nil,
+            createNewWorktree: false
+        )
+    }
+
+    public func sendMessage(
+        cascadeId: String,
+        message: String,
+        workspaceUri: String,
+        attachments: [AntigravityData.ComposerAttachmentChip],
+        modelId: String,
+        effort: AntigravityData.ThinkingEffortLevel,
+        mode: AntigravityData.CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AntigravityData.AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        isOptimisticDraft: Bool,
+        localProjectId: String?,
+        deliveryStrategy: AntigravityData.MessageDeliveryStrategy,
+        clientMessageId: String?,
+        selectedBranchName: String?,
+        createNewWorktree: Bool
+    ) async throws -> AntigravityData.KmpSendMessageResult {
         do {
             let kmpAttachments = attachments.map(KmpModelConverters.toKmpAttachment)
             let kmpEffort = KmpBridgeHelpers.shared.thinkingEffortFromCli(cliValue: effort.cliValue)
@@ -473,7 +515,9 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 localProjectId: localProjectId,
                 deliveryStrategy: kmpDelivery,
                 preserveDraftInput: false,
-                clientMessageId: clientMessageId
+                clientMessageId: clientMessageId,
+                selectedBranchName: selectedBranchName,
+                createNewWorktree: createNewWorktree
             )
             return AntigravityData.KmpSendMessageResult(
                 resolvedCascadeId: outcome.resolvedCascadeId,
@@ -1198,6 +1242,68 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                 newProjectId: res.newProjectId,
                 newEnvironmentId: res.newEnvironmentId,
                 warnings: res.warnings
+            )
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func fetchRepoBranches(
+        repoUri: String,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> AntigravityData.RepoBranchesSnapshot? {
+        do {
+            guard let snap = try await coordinator.refreshRepoBranches(
+                repoUri: repoUri,
+                instanceUuidOverride: instanceUuidOverride,
+                forceRefresh: forceRefresh,
+                freshTtlMs: Int64(AntigravityData.RepoBranchesSnapshot.defaultCacheFreshTTL * 1000)
+            ) else {
+                return nil
+            }
+            let branches = snap.branches.map { b in
+                AntigravityData.RepoBranchInfo(
+                    name: b.name,
+                    isCurrentBranch: b.isCurrentBranch,
+                    worktreePath: b.worktreePath,
+                    lastCommitAgeLabel: b.lastCommitAgeLabel
+                )
+            }
+            let fetchedAt = snap.fetchedAtEpochMs > 0
+                ? Date(timeIntervalSince1970: TimeInterval(snap.fetchedAtEpochMs) / 1000.0)
+                : Date()
+            return AntigravityData.RepoBranchesSnapshot(
+                repoUri: snap.repoUri,
+                repoPath: snap.repoPath,
+                repoName: snap.repoName,
+                branches: branches,
+                headCommit: snap.headCommit,
+                fetchedAt: fetchedAt
+            )
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
+    public func createWorktree(
+        repoUri: String,
+        baseBranchName: String,
+        promptText: String?,
+        instanceUuidOverride: String?
+    ) async throws -> AntigravityData.CreateWorktreeResult? {
+        do {
+            let res = try await coordinator.createWorktreeForBranch(
+                repoUri: repoUri,
+                baseBranchName: baseBranchName,
+                repoPath: nil,
+                worktreeName: nil,
+                promptText: promptText,
+                instanceUuidOverride: instanceUuidOverride
+            )
+            return AntigravityData.CreateWorktreeResult(
+                worktreeDirUri: res.worktreeDirUri,
+                worktreeName: res.worktreeName
             )
         } catch {
             throw KmpModelConverters.mapKmpError(error)

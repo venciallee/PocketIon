@@ -5872,6 +5872,7 @@ class CoreDomainStoreTest {
             val untitledSmallCid = "11111111-2222-4333-8444-555555555002"
             val validKey = "AI" + "zaSyPRELOADCAP00000000000000000000000"
             val fetchedStepIds = mutableListOf<String>()
+            val fetchedGiantOffsets = mutableListOf<Int>()
             val fetchMutex = Mutex()
 
             fun extractRequestedCascadeId(rawBody: String): String? {
@@ -5917,7 +5918,39 @@ class CoreDomainStoreTest {
                                 }}"""
                             bodyText.contains("GetCascadeTrajectorySteps") || bodyText.contains("GetCascadeTrajectory") -> {
                                 extractRequestedCascadeId(bodyText)?.let { cid ->
-                                    fetchMutex.withLock { fetchedStepIds.add(cid) }
+                                    fetchMutex.withLock {
+                                        fetchedStepIds.add(cid)
+                                        if (cid == giantCid) {
+                                            val arr = runCatching {
+                                                kotlinx.serialization.json.Json.parseToJsonElement(bodyText) as? kotlinx.serialization.json.JsonArray
+                                            }.getOrNull()
+                                            var parsedOffset = 0
+                                            if (arr != null) {
+                                                for (el in arr) {
+                                                    val s = (el as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
+                                                    val raw = dev.antigravity.shared.protocol.CloudRelayJspbCodec.decodeBase64Flexible(s) ?: continue
+                                                    if (!raw.decodeToString().contains(giantCid)) continue
+                                                    val cursor = intArrayOf(0)
+                                                    while (cursor[0] < raw.size) {
+                                                        val tag = dev.antigravity.shared.protocol.ProtobufStepCodec.readVarint(raw, cursor)?.toInt() ?: break
+                                                        val fn = tag ushr 3
+                                                        when (tag and 0x7) {
+                                                            0 -> {
+                                                                val v = dev.antigravity.shared.protocol.ProtobufStepCodec.readVarint(raw, cursor)?.toInt() ?: break
+                                                                if (fn == 2) parsedOffset = v
+                                                            }
+                                                            2 -> {
+                                                                val ln = dev.antigravity.shared.protocol.ProtobufStepCodec.readVarint(raw, cursor)?.toInt() ?: break
+                                                                cursor[0] += ln
+                                                            }
+                                                            else -> break
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            fetchedGiantOffsets.add(parsedOffset)
+                                        }
+                                    }
                                 }
                                 // Return non-empty tool-only steps with NO derivable title text to verify settlement
                                 """{"steps":[{"stepIndex":0,"type":"CORTEX_STEP_TYPE_VIEW_FILE","status":"CORTEX_STEP_STATUS_DONE","viewFile":{"absolutePathUri":"file:///Users/dev/demo_workspace/README.md"}}]}"""
@@ -5966,13 +5999,19 @@ class CoreDomainStoreTest {
                 delay(25L)
             }
             val fetched = fetchMutex.withLock { fetchedStepIds.toList() }
+            val giantOffsets = fetchMutex.withLock { fetchedGiantOffsets.toList() }
             assertTrue(
                 untitledSmallCid in fetched,
                 "Lightweight untitled conversation must be preloaded first without waiting behind giant chats",
             )
-            assertFalse(
-                giantCid in fetched,
-                "Oversized 674-step conversation must be skipped by Cloud Relay background preload to avoid head-of-line blocking",
+            assertEquals(
+                untitledSmallCid,
+                fetched.first(),
+                "P3 unresolved-title conversation must be preloaded before P4 read 674-step conversation",
+            )
+            assertTrue(
+                giantOffsets.all { it >= 644 },
+                "Large 674-step conversation preload must only fetch a bounded recent tail (offset >= 644), never 0..674; got $giantOffsets",
             )
             assertTrue(
                 untitledSmallCid in coordinator.syncState.value.settledEmptyTitleCascadeIds,
@@ -11864,6 +11903,155 @@ class CoreDomainStoreTest {
                 assertTrue(res.files.all { it.isDirectory })
                 assertTrue(res.files.any { it.displayName == "repo-a/" })
                 assertTrue(res.files.any { it.displayName == "repo-b/" })
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun testOnDemandRepoBranchCacheAndCreateWorktreeBeforeStartCascade() = runTest {
+        withContext(Dispatchers.Default) {
+            val stateLock = Mutex()
+            var getRepoInfosCalls = 0
+            var failNextRepoInfos = false
+            val createWorktreeBodies = mutableListOf<String>()
+            val startCascadeBodies = mutableListOf<String>()
+
+            val mockEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val body = request.body.toByteArray().decodeToString()
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/code/demo-svc","displayName":"demo-svc","activeBranch":"main"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetRepoInfos") -> {
+                        val shouldFail = stateLock.withLock {
+                            getRepoInfosCalls += 1
+                            val f = failNextRepoInfos
+                            failNextRepoInfos = false
+                            f
+                        }
+                        if (shouldFail) {
+                            respond(
+                                content = """{"message":"temporary failure"}""",
+                                status = HttpStatusCode.ServiceUnavailable,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        } else {
+                            respond(
+                                content = """{"repos":[{"name":"demo-svc","repoPath":"/Users/dev/code/demo-svc","repoUri":"file:///Users/dev/code/demo-svc","branches":[{"name":"main","isCurrentBranch":true},{"name":"feat/tenant-quota","isCurrentBranch":false}]}]}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+                    }
+                    path.endsWith("/CreateWorktree") -> {
+                        stateLock.withLock { createWorktreeBodies.add(body) }
+                        respond(
+                            content = """{"worktreeDirUri":"file:///Users/dev/code/demo-svc-wt/tenant-quota","worktreeName":"tenant-quota"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/StartCascade") -> {
+                        stateLock.withLock { startCascadeBodies.add(body) }
+                        respond(
+                            content = """{"cascadeId":"cas-live-wt-1"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/SendUserCascadeMessage") -> respond(
+                        content = """{}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(mockEngine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:8799",
+                    csrfToken = "csrf-branch-domain",
+                    hostName = "Dev-Mac",
+                    startSummaryStream = false,
+                )
+
+                val snap1 = coordinator.refreshRepoBranches(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    forceRefresh = false,
+                    freshTtlMs = 60_000L,
+                )
+                assertNotNull(snap1)
+                assertEquals(2, snap1.branches.size)
+                assertEquals(1, stateLock.withLock { getRepoInfosCalls })
+
+                // Second call within TTL hits cache without network round-trip
+                val snap2 = coordinator.refreshRepoBranches(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    forceRefresh = false,
+                    freshTtlMs = 60_000L,
+                )
+                assertNotNull(snap2)
+                assertEquals(1, stateLock.withLock { getRepoInfosCalls })
+
+                // Failed force refresh retains cached branches & surfaces error
+                stateLock.withLock { failNextRepoInfos = true }
+                val snapAfterFail = coordinator.refreshRepoBranches(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    forceRefresh = true,
+                )
+                assertEquals(2, snapAfterFail?.branches?.size)
+                val cacheKey = dev.antigravity.shared.model.RepoBranchesSnapshot.cacheKey(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    instanceUuid = null,
+                )
+                assertNotNull(coordinator.workspaceStore.state.value.repoBranchErrorByKey[cacheKey])
+
+                // Sending with selectedBranchName != currentBranch dispatches CreateWorktree then StartCascade(worktreeDirUri)
+                val outcome = coordinator.sendMessage(
+                    cascadeId = "cas-draft-wt",
+                    message = "Run quota check",
+                    workspaceUri = "file:///Users/dev/code/demo-svc",
+                    isOptimisticDraft = true,
+                    selectedBranchName = "feat/tenant-quota",
+                    createNewWorktree = true,
+                )
+                assertTrue(outcome.dispatchedLive)
+                assertEquals("cas-live-wt-1", outcome.resolvedCascadeId)
+                val wtCalls = stateLock.withLock { createWorktreeBodies.toList() }
+                val startCalls = stateLock.withLock { startCascadeBodies.toList() }
+                assertEquals(1, wtCalls.size)
+                assertTrue(wtCalls[0].contains("feat/tenant-quota"))
+                assertEquals(1, startCalls.size)
+                assertTrue(startCalls[0].contains("file:///Users/dev/code/demo-svc-wt/tenant-quota"))
             } finally {
                 coordinator.close()
             }

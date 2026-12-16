@@ -234,6 +234,11 @@ public enum class HostCapability(
         minimumRecommendedVersion = AntigravitySemVer(2, 38, 0),
         rpcMethods = listOf("ForkConversation"),
     ),
+    REPO_BRANCHES(
+        displayTitle = "Repository Branches & Worktrees",
+        minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),
+        rpcMethods = listOf("GetRepoInfos", "CreateWorktree"),
+    ),
     SLASH_COMMANDS(
         displayTitle = "Live Slash Commands",
         minimumRecommendedVersion = AntigravitySemVer(2, 33, 0),

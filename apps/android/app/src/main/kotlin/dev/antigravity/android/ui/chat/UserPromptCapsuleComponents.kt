@@ -2,13 +2,16 @@ package dev.antigravity.android.ui.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -57,11 +60,22 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
 import dev.antigravity.android.core.ui.theme.LocalAntigravityColors
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
+import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ParsedUserPrompt
 import dev.antigravity.shared.model.PromptCapsule
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.UserPromptCapsuleParser
 import dev.antigravity.shared.model.UserPromptInlineSegment
+
+/**
+ * Shared right-aligned user bubble shape across live chat messages and inline dimmed queued bubbles.
+ */
+internal val UserPromptBubbleShape: RoundedCornerShape = RoundedCornerShape(
+    topStart = 20.dp,
+    topEnd = 20.dp,
+    bottomStart = 20.dp,
+    bottomEnd = 4.dp,
+)
 
 internal data class PromptCapsuleVisualColors(
     val fill: Color,
@@ -208,8 +222,10 @@ internal fun PromptCapsuleChip(
 internal fun UserPromptInlineText(
     parsed: ParsedUserPrompt,
     modifier: Modifier = Modifier,
+    textColor: Color = Color.Unspecified,
 ) {
     val colors = LocalAntigravityColors.current
+    val resolvedTextColor = if (textColor == Color.Unspecified) colors.inkReading else textColor
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
 
@@ -335,11 +351,90 @@ internal fun UserPromptInlineText(
         text = annotated,
         inlineContent = inlineContent,
         style = bodyStyle,
-        color = colors.inkReading,
+        color = resolvedTextColor,
         modifier = modifier.semantics {
             contentDescription = parsed.accessibilityText
         },
     )
+}
+
+private fun ComposerAttachmentChip.isBinaryAttachmentKind(): Boolean =
+    kind == ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT ||
+        kind == ComposerAttachmentChip.Kind.PDF_DOCUMENT ||
+        kind == ComposerAttachmentChip.Kind.AUDIO_CLIP ||
+        kind == ComposerAttachmentChip.Kind.VIDEO_CLIP
+
+/**
+ * Renders user prompt text (with inline `/` slash and `@` mention capsules when present) plus any
+ * attached [ComposerAttachmentChip] pills inside a user message bubble (sent or inline queued).
+ */
+@Composable
+internal fun UserPromptBubbleTextContent(
+    text: String,
+    attachments: List<ComposerAttachmentChip> = emptyList(),
+    fallbackLabel: String? = null,
+    textColor: Color = Color.Unspecified,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val resolvedTextColor = if (textColor == Color.Unspecified) colors.inkReading else textColor
+    val trimmedText = text.trim()
+    val parsedPrompt = remember(trimmedText) {
+        UserPromptCapsuleParser.parse(
+            promptText = trimmedText,
+            attachedMentions = emptyList(),
+        )
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (trimmedText.isNotEmpty()) {
+            if (parsedPrompt.hasInlineCapsules) {
+                UserPromptInlineText(
+                    parsed = parsedPrompt,
+                    textColor = resolvedTextColor,
+                )
+            } else {
+                Text(
+                    text = trimmedText,
+                    style = style.typography.body.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                    ),
+                    color = resolvedTextColor,
+                )
+            }
+        } else if (attachments.isEmpty() && !fallbackLabel.isNullOrBlank()) {
+            Text(
+                text = fallbackLabel,
+                style = style.typography.body.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                ),
+                color = resolvedTextColor,
+            )
+        }
+
+        if (attachments.isNotEmpty()) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                attachments.forEach { chip ->
+                    val capsule = remember(chip.id, chip.kind, chip.label) {
+                        UserPromptCapsuleParser.fromComposerChip(chip)
+                    }
+                    PromptCapsuleChip(
+                        capsule = capsule,
+                        isBinaryAttachment = chip.isBinaryAttachmentKind(),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**

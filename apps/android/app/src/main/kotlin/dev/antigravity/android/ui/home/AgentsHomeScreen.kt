@@ -102,6 +102,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -220,6 +221,7 @@ import dev.antigravity.shared.model.DisplayGroupBy
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.ProjectWorkspace
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
 import dev.antigravity.shared.model.UserGreetingFormatter
@@ -316,7 +318,7 @@ fun AgentsHomeScreen(
 
     var hostMenuExpanded by remember { mutableStateOf(false) }
     var projectMenuExpanded by remember { mutableStateOf(false) }
-    var branchMenuExpanded by remember { mutableStateOf(false) }
+    var isBranchSheetOpen by rememberSaveable { mutableStateOf(false) }
     var isSearchOpen by rememberSaveable(initialSearchOpen) { mutableStateOf(initialSearchOpen) }
     LaunchedEffect(searchOpenTriggerNonce) {
         if (searchOpenTriggerNonce > 0) {
@@ -340,8 +342,6 @@ fun AgentsHomeScreen(
             coordinator.chatStore.setHomeDraftInputText(updated)
         }
     }
-    var selectedBranchOverride by rememberSaveable { mutableStateOf<String?>(null) }
-    var branchOverrideProjectId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val hostScope = connectionState.selectedHostScope
     val pairedLocalHosts = remember(connectionState.knownHosts) {
@@ -690,6 +690,22 @@ fun AgentsHomeScreen(
                 ?: (hostScope as? AgentsHostFilterScope.LocalHost)?.name?.takeIf { it.isNotBlank() }
                 ?: connectionState.activeHost?.hostname
         }
+        val selectedProjectBranchSelection = selectedProject?.let { project ->
+            workspaceState.homeBranchSelectionByProjectId[project.id]
+        }
+        val resolvedBranchNameForSend = selectedProject?.let { project ->
+            val explicit = selectedProjectBranchSelection?.branchName?.trim()?.takeIf { it.isNotEmpty() }
+            if (explicit != null && explicit != ProjectWorkspace.NEW_WORKTREE_OPTION) {
+                explicit
+            } else {
+                val cachedSnap = workspaceState.repoBranchesByKey[
+                    RepoBranchesSnapshot.cacheKey(project.workspaceUri, targetOriginUuid),
+                ]
+                cachedSnap?.currentBranchName ?: project.defaultBranchName
+            }
+        }
+        val shouldCreateNewWorktreeForSend = !isSelectedProjectCloud &&
+            (selectedProjectBranchSelection?.createNewWorktree == true)
         val draftId = coordinator.createLocalDraftConversation(
             workspaceUri = selectedProject?.workspaceUri.orEmpty(),
             projectSlug = targetProjectSlug,
@@ -698,12 +714,7 @@ fun AgentsHomeScreen(
             cloudProjectId = selectedProject?.cloudProjectId,
             originInstanceUuid = targetOriginUuid,
             originHostName = targetOriginHostName,
-            branchName = selectedProject?.let { project ->
-                val options = project.selectableBranchOptions
-                val candidate = if (branchOverrideProjectId == project.id) selectedBranchOverride else null
-                val resolved = if (candidate != null && candidate in options) candidate else project.defaultBranchName
-                resolved.takeUnless { it == ProjectWorkspace.NEW_WORKTREE_OPTION } ?: project.defaultBranchName
-            },
+            branchName = resolvedBranchNameForSend,
             localProjectId = if (isSelectedProjectCloud) null else selectedProject?.localProjectId,
         )
         updateHomeDraft("")
@@ -728,12 +739,44 @@ fun AgentsHomeScreen(
                     instanceUuidOverride = targetOriginUuid,
                     isOptimisticDraft = true,
                     localProjectId = if (isSelectedProjectCloud) null else selectedProject?.localProjectId,
+                    selectedBranchName = resolvedBranchNameForSend,
+                    createNewWorktree = shouldCreateNewWorktreeForSend,
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 // Surfaced via chatStore.stepLoadErrorText / Durable Outbox
             }
+        }
+    }
+
+    // Maintain on-demand single-repository periodic branch refresh for the selected local repo on Home.
+    val homeBranchRefreshUri = selectedProject
+        ?.takeIf {
+            it.runtime != ProjectRuntimeTarget.CLOUD &&
+                !it.isNoProject &&
+                it.workspaceUri.isNotBlank() &&
+                !AntigravityCloudDetector.isCloudWorkspaceUri(it.workspaceUri)
+        }
+        ?.workspaceUri
+        .orEmpty()
+    val homeBranchRefreshInstanceUuid = selectedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
+        ?: (hostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() && it != "unpaired" && it != "auto" }
+    LaunchedEffect(homeBranchRefreshUri, homeBranchRefreshInstanceUuid, coordinator.isVerificationMode) {
+        if (!coordinator.isVerificationMode && homeBranchRefreshUri.isNotBlank()) {
+            coordinator.startPeriodicRepoBranchRefresh(
+                repoUri = homeBranchRefreshUri,
+                instanceUuidOverride = homeBranchRefreshInstanceUuid,
+                intervalMs = RepoBranchesSnapshot.DEFAULT_PERIODIC_REFRESH_INTERVAL_MS,
+                immediateIfStale = true,
+            )
+        } else {
+            coordinator.stopPeriodicRepoBranchRefresh()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            coordinator.stopPeriodicRepoBranchRefresh()
         }
     }
 
@@ -2148,87 +2191,60 @@ fun AgentsHomeScreen(
                                 enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
                                 exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.96f, animationSpec = tween(150)),
                             ) {
-                                Box {
-                                    val branchOptions = selectedProject?.selectableBranchOptions.orEmpty()
-                                    val effectiveBranchOption = selectedProject?.let { project ->
-                                        val candidate = if (branchOverrideProjectId == project.id) selectedBranchOverride else null
-                                        if (candidate != null && candidate in branchOptions) candidate else project.defaultBranchName
-                                    } ?: "main"
-                                    val localizedBranchLabel = when (effectiveBranchOption) {
-                                        ProjectWorkspace.NEW_WORKTREE_OPTION -> tr("New worktree", "新建工作树")
-                                        else -> effectiveBranchOption
-                                    }
-                                    Surface(
-                                        onClick = { branchMenuExpanded = true },
-                                        shape = RoundedCornerShape(radii.chip),
-                                        color = Color.Transparent,
-                                        border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
-                                        modifier = Modifier.testTag("home-branch-picker"),
+                                val projectForBranch = selectedProject
+                                val selection = projectForBranch?.let { workspaceState.homeBranchSelectionByProjectId[it.id] }
+                                val isCloudBranchProject = projectForBranch?.runtime == ProjectRuntimeTarget.CLOUD ||
+                                    (projectForBranch != null && AntigravityCloudDetector.isCloudWorkspaceUri(projectForBranch.workspaceUri))
+                                val cachedBranchSnap = projectForBranch?.let { proj ->
+                                    workspaceState.repoBranchesByKey[
+                                        RepoBranchesSnapshot.cacheKey(proj.workspaceUri, proj.originInstanceUuid),
+                                    ] ?: workspaceState.repoBranchesByKey[
+                                        RepoBranchesSnapshot.cacheKey(proj.workspaceUri, null),
+                                    ]
+                                }
+                                val baseBranchLabel = selection?.branchName?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: cachedBranchSnap?.currentBranchName
+                                    ?: projectForBranch?.defaultBranchName
+                                    ?: "main"
+                                val newWorktreeSuffix = tr("new worktree", "新建 Worktree")
+                                val localizedBranchLabel = if (!isCloudBranchProject && selection?.createNewWorktree == true) {
+                                    "$baseBranchLabel · $newWorktreeSuffix"
+                                } else {
+                                    baseBranchLabel
+                                }
+                                Surface(
+                                    onClick = { isBranchSheetOpen = true },
+                                    shape = RoundedCornerShape(radii.chip),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(style.metrics.dividerThickness, colors.cardBorder),
+                                    modifier = Modifier.testTag("home-branch-picker"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(style.metrics.filterPillHeight)
+                                            .padding(start = spacing.s8, end = spacing.s8),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .height(style.metrics.filterPillHeight)
-                                                .padding(start = spacing.s8, end = spacing.s8),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AccountTree,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(style.iconSizes.row),
-                                            )
-                                            Text(
-                                                text = localizedBranchLabel,
-                                                style = style.typography.labelLarge,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(style.iconSizes.badge),
-                                            )
-                                        }
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = branchMenuExpanded,
-                                        onDismissRequest = { branchMenuExpanded = false },
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(16.dp),
-                                    ) {
-                                        branchOptions.forEach { branchKey ->
-                                            val branchDisplay = if (branchKey == ProjectWorkspace.NEW_WORKTREE_OPTION) {
-                                                tr("New worktree", "新建工作树")
-                                            } else {
-                                                branchKey
-                                            }
-                                            DropdownMenuItem(
-                                                text = { Text(branchDisplay, color = colors.inkReading) },
-                                                trailingIcon = {
-                                                    if (branchKey == effectiveBranchOption) {
-                                                        Icon(
-                                                            Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.accentPeriwinkle,
-                                                        )
-                                                    }
-                                                },
-                                                onClick = {
-                                                    branchMenuExpanded = false
-                                                    if (selectedProject != null && branchKey == selectedProject.defaultBranchName) {
-                                                        selectedBranchOverride = null
-                                                        branchOverrideProjectId = null
-                                                    } else {
-                                                        selectedBranchOverride = branchKey
-                                                        branchOverrideProjectId = selectedProject?.id
-                                                    }
-                                                },
-                                                modifier = Modifier.testTag("home-branch-option-$branchKey"),
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.AccountTree,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.row),
+                                        )
+                                        Text(
+                                            text = localizedBranchLabel,
+                                            style = style.typography.labelLarge,
+                                            color = colors.inkReading,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = colors.inkSecondary,
+                                            modifier = Modifier.size(style.iconSizes.badge),
+                                        )
                                     }
                                 }
                             }
@@ -2933,6 +2949,33 @@ fun AgentsHomeScreen(
                     onOpenConversation(cascadeId)
                 },
                 onDismiss = { isApprovalsSheetOpen = false },
+            )
+        }
+
+        if (isBranchSheetOpen && selectedProject != null) {
+            val activeSelection = workspaceState.homeBranchSelectionByProjectId[selectedProject.id]
+            val cachedSnap = workspaceState.repoBranchesByKey[
+                RepoBranchesSnapshot.cacheKey(selectedProject.workspaceUri, selectedProject.originInstanceUuid),
+            ] ?: workspaceState.repoBranchesByKey[
+                RepoBranchesSnapshot.cacheKey(selectedProject.workspaceUri, null),
+            ]
+            val initialBranch = activeSelection?.branchName
+                ?: cachedSnap?.currentBranchName
+                ?: selectedProject.defaultBranchName
+            HomeBranchPickerSheet(
+                coordinator = coordinator,
+                project = selectedProject,
+                initialSelectedBranch = initialBranch,
+                initialCreateNewWorktree = activeSelection?.createNewWorktree == true,
+                onSelect = { chosenBranch, createWorktree ->
+                    coordinator.setHomeBranchSelection(
+                        projectId = selectedProject.id,
+                        branchName = chosenBranch,
+                        createNewWorktree = createWorktree,
+                    )
+                    isBranchSheetOpen = false
+                },
+                onDismiss = { isBranchSheetOpen = false },
             )
         }
 

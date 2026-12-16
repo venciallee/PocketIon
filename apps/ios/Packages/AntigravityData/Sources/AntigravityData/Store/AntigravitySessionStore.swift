@@ -251,6 +251,18 @@ public final class AntigravitySessionStore {
     public var workspaces: [WorkspaceInfo]
     public var selectedWorkspaceUri: String
 
+    // MARK: - On-Demand Single-Repo Branch Cache & Periodic Refresh
+    public var repoBranchesByKey: [String: RepoBranchesSnapshot] = [:]
+    public var loadingRepoBranchKeys: Set<String> = []
+    public var refreshingRepoBranchKeys: Set<String> = []
+    public var repoBranchErrorByKey: [String: String] = [:]
+    public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
+    @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
+    @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]
+    @ObservationIgnored internal var repoBranchPeriodicRefreshTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var activePeriodicBranchRepoKey: String? = nil
+    @ObservationIgnored internal var activePeriodicBranchInterval: TimeInterval = 0
+
     // MARK: - Conversations, Automations & Context State (`UE01`, `UE06`, `UE06B`, `UE06C`, `UE08`)
     public internal(set) var cachedActiveSummary: CascadeSummary? = nil
     /// Non-observing snapshot of `activeSummary?.workspaceUri` so inline embed cards inside chat
@@ -295,6 +307,13 @@ public final class AntigravitySessionStore {
             let oldKey = Self.canonicalDraftCascadeKey(oldValue)
             let newKey = Self.canonicalDraftCascadeKey(activeCascadeId)
             guard oldKey != newKey else { return }
+            if editingQueuedMessageId != nil {
+                editingQueuedMessageId = nil
+                hasDeferredQueueFlushWhileEditing = false
+                preEditQueuedComposerDraft = nil
+                preEditQueuedComposerAttachments = nil
+                preEditQueuedComposerWorkflowCommand = nil
+            }
             flushPendingComposerDraftPersistence()
             guard pendingDraftConversation == nil else { return }
             withSuppressedDraftPersistence {
@@ -721,6 +740,18 @@ public final class AntigravitySessionStore {
     public var isCheckingAppUpdate: Bool = false
     public var sideQuestionThread: SideQuestionThread = SideQuestionThread()
     public var queuedMessages: [QueuedMessageItem] = []
+    /// ID of the queued follow-up currently being edited in place inside the composer.
+    /// While non-nil, automatic queue draining (`flushNextQueuedMessageIfIdle`) is paused so
+    /// the queue waits until the user saves (`✓`) or cancels (`✕`).
+    public var editingQueuedMessageId: String? = nil
+    /// Ephemeral `"Unsent · Re-edit"` tombstones left in place when a queued follow-up is unsent.
+    /// Cleared automatically when the active turn finishes or queued messages are flushed.
+    public var unsentQueuedMessages: [UnsentQueuedMessageTombstone] = []
+    internal var nextQueuedMessageSlotOrder: Int = 0
+    internal var hasDeferredQueueFlushWhileEditing: Bool = false
+    internal var preEditQueuedComposerDraft: String? = nil
+    internal var preEditQueuedComposerAttachments: [ComposerAttachmentChip]? = nil
+    internal var preEditQueuedComposerWorkflowCommand: String? = nil
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle
     public var customizationsErrorMessage: String? = nil
@@ -1361,7 +1392,14 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var conversationPreloadTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var conversationPreloadQueue: [String] = []
     @ObservationIgnored internal var preloadAttemptedAtByCascadeId: [String: Date] = [:]
+    @ObservationIgnored internal var completedPreloadedVersionByCascadeId: [String: String] = [:]
+    @ObservationIgnored internal var runningPreloadLastFetchedAtByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var unreadablePreloadCascadeIds: Set<String> = []
+    @ObservationIgnored public let adaptiveNetworkTracker = AdaptiveNetworkQualityTracker()
+    @ObservationIgnored public var isUiBusyForPreload: Bool = false
+    @ObservationIgnored public var isMemoryUnderPressure: Bool = false
+    @ObservationIgnored internal var thermalThrottledOverrideForTesting: Bool? = nil
+    @ObservationIgnored internal var coldStartSettlingUntil: Date = .distantPast
     @ObservationIgnored internal var preloadPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
@@ -1585,6 +1623,48 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var kmpDeltaOffsetIgnoredHosts: Set<String> = []
     internal var lastNetworkStatus: NetworkReachabilityStatus? = nil
     internal var isNetworkExpensiveOrConstrained: Bool = false
+    internal var isNetworkExpensive: Bool = false
+    internal var isNetworkConstrained: Bool = false
+
+    public var isThermalThrottled: Bool {
+        if let override = thermalThrottledOverrideForTesting { return override }
+        let state = ProcessInfo.processInfo.thermalState
+        return state == .serious || state == .critical
+    }
+
+    public func markColdStartSettling(durationSeconds: TimeInterval = 2.5) {
+        coldStartSettlingUntil = Date().addingTimeInterval(max(0, durationSeconds))
+    }
+
+    public func currentNetworkBudget(now: TimeInterval? = nil) -> NetworkQualityBudget {
+        let expensive = isNetworkExpensive || (isNetworkExpensiveOrConstrained && !isNetworkConstrained)
+        return adaptiveNetworkTracker.classify(
+            isReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+            isExpensiveOrCellular: expensive,
+            isConstrainedLowData: isNetworkConstrained,
+            now: now
+        )
+    }
+
+    public func recommendedHistoryPageSize() -> Int {
+        let budget = currentNetworkBudget()
+        return adaptiveNetworkTracker.effectiveStepWindow(
+            requestedSteps: budget.historyPageSteps,
+            budget: budget,
+            isPreload: false
+        )
+    }
+
+    public func isDeviceResourceIdleForPreload(now: Date = Date()) -> Bool {
+        if isLowPowerModeEnabled { return false }
+        if isThermalThrottled { return false }
+        if isMemoryUnderPressure { return false }
+        if isUiBusyForPreload { return false }
+        if activeForegroundStepSyncCount > 0 { return false }
+        if now < coldStartSettlingUntil { return false }
+        if isNetworkingSuspended || !isDeviceNetworkReachable { return false }
+        return currentNetworkBudget(now: now.timeIntervalSince1970).allowBackgroundPreload
+    }
     @ObservationIgnored internal var lastBackendActivityAt: Date = .distantPast
     internal var lastRelayTopologyProbeAt: Date = .distantPast
     internal var lastFullSyncAt: Date = .distantPast

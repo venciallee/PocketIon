@@ -39,7 +39,7 @@ ALL_XCUITESTS: list[str] = [
     "testWelcomeSheetDismissAndPairingTransitionKeepsHomeInteractive",
     "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
     "testLiveAddContextWebParityEndToEnd",
-    "testQueuedMessagesSheetCompactHeightDragReorderAndSendOrder",
+    "testQueuedMessagesInlineBubblesAndSendNowOrder",
 ]
 
 ALL_UE_STATES: list[str] = [
@@ -647,7 +647,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testComposerSlashAndMentionEndToEndOnHomeAndChat",
             "testSingleTapBlankAreaDismissesKeyboardOnHomeAndChat",
             "testLiveAddContextWebParityEndToEnd",
-            "testQueuedMessagesSheetCompactHeightDragReorderAndSendOrder",
+            "testQueuedMessagesInlineBubblesAndSendNowOrder",
         ]
         res["simulator_screens"] = ["UE07_CHAT_AND_COMPOSER"]
         res["esdd_stages"] = [1, 3, 4]

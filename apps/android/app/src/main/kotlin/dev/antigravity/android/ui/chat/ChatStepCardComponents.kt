@@ -11,9 +11,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeviceHub
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Extension
@@ -68,10 +72,11 @@ import androidx.compose.material.icons.rounded.Merge
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PriorityHigh
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -91,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,10 +105,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -173,6 +182,7 @@ import dev.antigravity.shared.model.PersistSuggestionType
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandPayload
 import dev.antigravity.shared.model.StepDisplayPathFormatter
+import dev.antigravity.shared.model.StepPlanOverallStatus
 import dev.antigravity.shared.model.StepPlanPayload
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.SubagentPayload
@@ -243,6 +253,8 @@ internal fun CascadeStepItemView(
     onOpenFullScreenCommand: ((CommandOutputFullScreenPreview) -> Unit)? = null,
     hostLabel: String? = null,
     workspacePath: String? = null,
+    onOpenActivity: (() -> Unit)? = null,
+    isLatestAssistantReply: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -250,44 +262,9 @@ internal fun CascadeStepItemView(
     val effectiveInteraction = if (isActiveWaiting) step.effectiveRequestedInteraction else null
 
     when {
-        // 0. Live waiting step docked directly above composer -> calm transcript status row
-        isDockedLiveApproval && isActiveWaiting && effectiveInteraction != null -> {
-            val isQuestionGate = effectiveInteraction.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
-                effectiveInteraction.kind == RequestedInteraction.MemberKind.ELICITATION
-            val activityTitle = if (isQuestionGate) {
-                effectiveInteraction.askQuestion?.question?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: effectiveInteraction.rawSummary?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: tr("Agent asked a clarifying question", "Agent 提出了一个确认问题")
-            } else {
-                effectiveInteraction.permission?.actionDescription?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: tr("Action pending approval", "等待操作审批")
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .testTag("row-step-waiting-status-${step.stepIndex}"),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = activityTitle,
-                    style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                    color = colors.inkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (isQuestionGate) {
-                        tr("Waiting for your answer.", "等待你的回答。")
-                    } else {
-                        tr("Waiting for user input.", "等待你的确认。")
-                    },
-                    style = style.typography.bodySmall,
-                    color = colors.inkMuted,
-                )
-            }
-        }
+        // 0. UE v3 Simple: docked approval / agent question above the composer is the sole waiting signal —
+        // never repeat a duplicate "Waiting for your approval/answer" row inside the transcript.
+        isDockedLiveApproval && isActiveWaiting && effectiveInteraction != null -> Unit
 
         // 1. Run Command Approval / Executed Command Card (v2-ds-turn-expanded & Boards 054, 055, 089)
         (step.type == CortexStepType.RUN_COMMAND &&
@@ -310,7 +287,6 @@ internal fun CascadeStepItemView(
                 ) {
                     ExpandableCommandRowContent(
                         command = executedCmd,
-                        toolSummary = step.displayToolSummary,
                         isRunning = isCmdRunning,
                         isExpanded = effectiveExpanded,
                         isInsideEvidenceCard = false,
@@ -338,6 +314,13 @@ internal fun CascadeStepItemView(
                         },
                     )
                 }
+            } else if (!isActiveWaiting) {
+                if (!isSupersededWaiting) {
+                    ResolvedAskHistoryRow(
+                        step = step,
+                        requested = step.requestedInteraction,
+                    )
+                }
             } else {
                 CommandApprovalCard(
                     step = step,
@@ -345,6 +328,8 @@ internal fun CascadeStepItemView(
                     isDockedLiveApproval = isDockedLiveApproval,
                     onApprove = onApproveCommand,
                     onDeny = onDenyCommand,
+                    onAllowInConversation = { onResolveInteraction(InteractionDecision.AllowInConversation) },
+                    onAlwaysAllow = { onResolveInteraction(InteractionDecision.AlwaysAllow) },
                     onOpenCommandDetail = onOpenCommandDetail,
                 )
             }
@@ -352,13 +337,33 @@ internal fun CascadeStepItemView(
 
         // 2. Unified Inline Approval Gate (Board 089)
         isActiveWaiting && effectiveInteraction != null -> {
-            GenericFallbackInteractionCard(
+            if (effectiveInteraction.isUnrecognizedWireMember && effectiveInteraction.rawMemberKey.isNullOrBlank()) {
+                ProcessLayerStepRow(
+                    text = tr(
+                        "This ask can only be answered on your computer",
+                        "此确认仅可在电脑端处理",
+                    ),
+                    textColor = colors.inkMuted,
+                    modifier = Modifier.testTag("card-generic-gate-${step.stepIndex}"),
+                )
+            } else if (!isDockedLiveApproval) {
+                GenericFallbackInteractionCard(
+                    step = step,
+                    requested = effectiveInteraction,
+                    onResolve = onResolveInteraction,
+                    onRefresh = onRefreshStep,
+                    onExpandCommandDetail = onOpenCommandDetail,
+                    isDocked = false,
+                )
+            }
+        }
+
+        // 2b. Resolved Ask History -> plain muted/secondary grey process-layer line (UE v3 Simple)
+        !isActiveWaiting && !isSupersededWaiting && step.requestedInteraction != null &&
+            (step.status == CortexStepStatus.DONE || step.status == CortexStepStatus.CANCELLED) -> {
+            ResolvedAskHistoryRow(
                 step = step,
-                requested = effectiveInteraction,
-                onResolve = onResolveInteraction,
-                onRefresh = onRefreshStep,
-                onExpandCommandDetail = onOpenCommandDetail,
-                isDocked = false,
+                requested = step.requestedInteraction,
             )
         }
 
@@ -405,22 +410,26 @@ internal fun CascadeStepItemView(
             }
         }
 
-        // 4b. Multi-Agent / Tool / Voice Summary Cards (Boards 087, 088)
+        // 4b. Multi-Agent / Tool / Voice Summary Rows (UE v3 Simple folded process rows)
         step.subagent != null -> {
             SubagentStepCard(
                 subagent = requireNotNull(step.subagent),
+                onOpenActivity = onOpenActivity ?: onOpenSwarmBoard,
                 onStop = { onStopSubagent(step.subagent!!.subagentId) },
             )
         }
 
         step.dynamicWorkflow != null -> {
-            DynamicWorkflowStepCard(workflow = requireNotNull(step.dynamicWorkflow))
+            DynamicWorkflowStepCard(
+                workflow = requireNotNull(step.dynamicWorkflow),
+                onOpenActivity = onOpenActivity ?: onOpenSwarmBoard,
+            )
         }
 
         step.swarmBoard != null -> {
             SwarmStepCard(
                 board = requireNotNull(step.swarmBoard),
-                onOpenBoard = onOpenSwarmBoard,
+                onOpenBoard = onOpenActivity ?: onOpenSwarmBoard,
             )
         }
 
@@ -558,6 +567,7 @@ internal fun CascadeStepItemView(
                 isVerificationMode = isVerificationMode,
                 isTrailingItem = isTrailingItem,
                 isSessionStreaming = isSessionStreaming,
+                isLatestAssistantReply = isLatestAssistantReply,
             )
         }
 
@@ -1088,9 +1098,12 @@ private fun UserInputStepView(
 // v2-ds-process-weight & v2-ds-turn-expanded — Quiet Process Layer & Expandable Command Row
 // ---------------------------------------------------------------------------
 
-private val EvidenceStepIndent = 16.dp
+private val EvidenceRailCenterX = 9.dp
+private val EvidenceRailContentLeading = 22.dp
 private val EvidenceStepRowMinHeight = 32.dp
+private val EvidenceStepLeadSlotWidth = 16.dp
 private val EvidenceStepLeadGap = 8.dp
+private val EvidenceStepTextLeadingInset = EvidenceStepLeadSlotWidth + EvidenceStepLeadGap
 
 internal data class CommandOutputFullScreenPreview(
     val commandLine: String,
@@ -1101,10 +1114,147 @@ internal data class CommandOutputFullScreenPreview(
     val isRunning: Boolean,
 )
 
+/**
+ * Isolated leaf turn elapsed clock (`3:02`, `11:29`, `tnum`) anchored strictly to host-supplied
+ * [startedAtEpochMs] (never resets when opening a running chat). Only this text node recomposes
+ * while ticking, keeping the surrounding timeline and plan box static.
+ */
+@Composable
+private fun TurnElapsedClockText(
+    startedAtEpochMs: Long?,
+    animated: Boolean,
+    staticFallback: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    val validStartEpochMs = startedAtEpochMs?.takeIf { it > 1_000_000_000_000L }
+    var elapsedSec by remember(validStartEpochMs) {
+        val initial = if (validStartEpochMs != null) {
+            ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
+        } else {
+            -1
+        }
+        mutableIntStateOf(initial)
+    }
+
+    LaunchedEffect(validStartEpochMs, animated) {
+        if (!animated || validStartEpochMs == null) return@LaunchedEffect
+        while (true) {
+            val sec = ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
+            if (sec != elapsedSec) {
+                elapsedSec = sec
+            }
+            delay(500L)
+        }
+    }
+
+    val label = when {
+        validStartEpochMs != null && elapsedSec > 0 ->
+            CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(elapsedSec)
+        !staticFallback.isNullOrBlank() -> staticFallback
+        else -> return
+    }
+
+    Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        color = colors.inkMuted,
+        maxLines = 1,
+        modifier = modifier.testTag("chat-live-turn-clock"),
+    )
+}
+
+/**
+ * UE v3 Simple single live running line at the bottom of an active turn (`v2-and-chat-running`,
+ * `v2-ds-turn-states`, `v2-and-chat-offline`):
+ * `[12dp spinner]  <Agent's summary sentence>  <muted host-anchored turn clock>`.
+ * No card, no border, no background fill, no "Working…" label, no raw tool subtitle, no shimmer.
+ */
+@Composable
+internal fun LiveTurnRunningLine(
+    title: String,
+    turnStartedAtEpochMs: Long? = null,
+    staticElapsedFallback: String? = null,
+    showClock: Boolean = true,
+    animated: Boolean = true,
+    titleIsPath: Boolean = false,
+    offlineStatusSubtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
+                .then(
+                    if (onClick != null) {
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PocketIonBrandRingSpinner(
+                size = 12.dp,
+                strokeWidth = 1.8.dp,
+                tint = colors.inkSecondary,
+                trackColor = colors.inkMuted.copy(alpha = 0.25f),
+                animated = animated,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 20.sp,
+                ),
+                color = colors.inkSecondary,
+                maxLines = 2,
+                overflow = if (titleIsPath) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (showClock) {
+                TurnElapsedClockText(
+                    startedAtEpochMs = turnStartedAtEpochMs,
+                    animated = animated,
+                    staticFallback = staticElapsedFallback,
+                )
+            }
+        }
+        if (!offlineStatusSubtitle.isNullOrBlank()) {
+            Text(
+                text = offlineStatusSubtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                ),
+                color = colors.inkMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 20.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ExpandableCommandRowContent(
     command: RunCommandPayload,
-    toolSummary: String? = null,
     isRunning: Boolean,
     isExpanded: Boolean,
     isInsideEvidenceCard: Boolean,
@@ -1128,7 +1278,7 @@ private fun ExpandableCommandRowContent(
     }
 
     val chevronRotation by animateFloatAsState(
-        targetValue = if (isExpanded) 90f else 0f,
+        targetValue = if (isExpanded) 180f else 0f,
         animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
         label = "cmd-row-chevron-${command.commandId}",
     )
@@ -1140,14 +1290,12 @@ private fun ExpandableCommandRowContent(
             isChinese = isChinese,
         )
     }
-    val sanitizedSummary = remember(toolSummary, workspacePath, isChinese) {
-        toolSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
-            StepDisplayPathFormatter.sanitizeDisplayText(
-                text = raw,
-                workspacePath = workspacePath,
-                isChinese = isChinese,
-            ).takeIf { it.isNotEmpty() }
-        }
+    val singleLineCommand = remember(sanitizedCommandLine) {
+        sanitizedCommandLine
+            .replace("\r\n", "\n")
+            .lineSequence()
+            .firstOrNull { it.isNotBlank() }
+            ?: sanitizedCommandLine
     }
     val tailPreview = remember(command.outputPreview) {
         val raw = command.outputPreview.orEmpty()
@@ -1157,38 +1305,16 @@ private fun ExpandableCommandRowContent(
             RunCommandPayload.tailOutputPreview(raw, maxTailLines = 7)
         }
     }
+    val totalLines = tailPreview?.totalLines ?: 0
+    val lineCountLabel = when {
+        totalLines <= 0 -> null
+        totalLines == 1 -> tr("1 line", "1 行")
+        else -> tr("$totalLines lines", "$totalLines 行")
+    }
+    // UE v3 Simple: per-step clocks removed from command step rows; keep line count only.
+    val metadataText = lineCountLabel
     val expandSizeSpec = remember(style.reducedMotion) {
         AntigravityMotion.Springs.fastSpatial<IntSize>(reducedMotion = style.reducedMotion)
-    }
-
-    val ranPrefix = tr("Ran ", "运行 ")
-    val failedSuffix = command.exitCode?.takeIf { it != 0 }?.let { code ->
-        tr(" · Exited with code $code", " · 退出码 $code")
-    }
-    val headerSentence = buildAnnotatedString {
-        if (sanitizedSummary != null) {
-            val cleaned = if (!isChinese && sanitizedSummary.lowercase().startsWith("ran ")) {
-                sanitizedSummary.drop(4)
-            } else {
-                sanitizedSummary
-            }
-            withStyle(SpanStyle(color = onSurfaceVariant)) {
-                append(ranPrefix)
-                append(cleaned)
-            }
-        } else {
-            withStyle(SpanStyle(color = onSurfaceVariant)) {
-                append(ranPrefix)
-            }
-            withStyle(SpanStyle(color = onSurfaceVariant, fontFamily = FontFamily.Monospace, fontSize = 12.sp)) {
-                append(sanitizedCommandLine)
-            }
-        }
-        if (failedSuffix != null) {
-            withStyle(SpanStyle(color = colors.statusError)) {
-                append(failedSuffix)
-            }
-        }
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1198,23 +1324,76 @@ private fun ExpandableCommandRowContent(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
                 .clickable(role = Role.Button, onClick = onToggleExpanded)
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.Top,
+                .padding(
+                    top = 4.dp,
+                    bottom = if (isExpanded) 4.dp else 4.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(EvidenceStepLeadGap),
         ) {
-            Text(
-                text = headerSentence,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Box(
+                modifier = Modifier.width(EvidenceStepLeadSlotWidth),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Terminal,
+                    contentDescription = null,
+                    tint = outlineColor,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            if (isExpanded) {
+                Text(
+                    text = tr("Ran a command", "运行了命令"),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Text(
+                    text = singleLineCommand,
+                    style = style.typography.mono.copy(fontSize = 12.sp),
+                    color = onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            command.exitCode?.let { code ->
+                Text(
+                    text = "exit $code",
+                    style = style.typography.mono.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (code == 0) colors.statusDone else colors.statusError,
+                )
+            } ?: if (isRunning) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    PocketIonBrandRingSpinner(size = 12.dp)
+                    Text(
+                        text = tr("running", "运行中"),
+                        style = style.typography.mono.copy(fontSize = 11.sp),
+                        color = outlineColor,
+                    )
+                }
+            } else {
+                Unit
+            }
             Icon(
-                imageVector = Icons.Rounded.ChevronRight,
+                imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 tint = outlineColor,
                 modifier = Modifier
-                    .padding(top = 3.dp)
                     .size(14.dp)
                     .rotate(chevronRotation),
             )
@@ -1230,13 +1409,19 @@ private fun ExpandableCommandRowContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = if (isInsideEvidenceCard) 8.dp else 4.dp),
+                    .padding(
+                        start = EvidenceStepTextLeadingInset,
+                        end = 0.dp,
+                        bottom = if (isInsideEvidenceCard) 8.dp else 4.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = sanitizedCommandLine,
-                    style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    style = style.typography.mono.copy(fontSize = 12.sp, lineHeight = 17.sp),
                     color = onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
                 )
 
                 if (tailPreview != null && tailPreview.tailLines.isNotEmpty()) {
@@ -1281,8 +1466,24 @@ private fun ExpandableCommandRowContent(
                         .fillMaxWidth()
                         .padding(top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    if (metadataText != null) {
+                        Text(
+                            text = metadataText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = outlineColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
@@ -1290,14 +1491,14 @@ private fun ExpandableCommandRowContent(
                                 clipboard.setText(AnnotatedString(command.commandLine))
                                 didCopyCommand = true
                             }
-                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
                             imageVector = if (didCopyCommand) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            tint = if (didCopyCommand) colors.statusDone else onSurfaceVariant,
+                            tint = if (didCopyCommand) colors.statusDone else outlineColor,
                             modifier = Modifier.size(13.dp),
                         )
                         Text(
@@ -1306,7 +1507,7 @@ private fun ExpandableCommandRowContent(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
-                            color = if (didCopyCommand) colors.statusDone else onSurfaceVariant,
+                            color = if (didCopyCommand) colors.statusDone else outlineColor,
                         )
                     }
 
@@ -1315,14 +1516,14 @@ private fun ExpandableCommandRowContent(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable(role = Role.Button, onClick = onOpenFullScreen)
-                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.OpenInFull,
                                 contentDescription = null,
-                                tint = onSurfaceVariant,
+                                tint = outlineColor,
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
@@ -1331,7 +1532,7 @@ private fun ExpandableCommandRowContent(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                 ),
-                                color = onSurfaceVariant,
+                                color = outlineColor,
                             )
                         }
                     }
@@ -1665,6 +1866,10 @@ internal fun EvidenceGroupHeaderRow(
     isVerificationMode: Boolean = false,
     resolvedOutcome: CascadeDisplayItem.EvidenceGroupOutcome = item.outcome,
     workspacePath: String? = null,
+    turnStartedAtEpochMs: Long? = null,
+    staticElapsedFallback: String? = null,
+    offlineReconnectingLabel: String? = null,
+    offlineStatusSubtitle: String? = null,
     onToggle: () -> Unit,
     onTogglePlan: () -> Unit = {},
     onOpenPlanReview: (() -> Unit)? = null,
@@ -1672,32 +1877,56 @@ internal fun EvidenceGroupHeaderRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val isChinese = LocalAppLanguage.current.isChinese
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val outlineColor = MaterialTheme.colorScheme.outline
     val isRunning = isTrailingItem && isSessionStreaming
     val canExpandActions = item.steps.isNotEmpty()
     val plan = item.stepPlan?.takeIf { it.steps.isNotEmpty() }
+    val canExpandRow = canExpandActions || plan != null
     val currentStep = item.currentStep
     val earlierStepCount = if (currentStep != null) (item.steps.size - 1).coerceAtLeast(0) else 0
     val trimmedFocus = item.latestFocus?.trim()?.takeIf { it.isNotEmpty() }
+    val activePlanTitle = remember(plan) {
+        plan?.steps
+            ?.firstOrNull { it.status == StepPlanStatus.IN_PROGRESS }
+            ?.title
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+    val effectiveTurnStartedAtEpochMs = remember(turnStartedAtEpochMs, item.startedAtEpochMs, item.steps) {
+        when {
+            turnStartedAtEpochMs != null && turnStartedAtEpochMs > 1_000_000_000_000L -> turnStartedAtEpochMs
+            item.startedAtEpochMs > 1_000_000_000_000L -> item.startedAtEpochMs
+            else -> item.steps
+                .asSequence()
+                .map { it.createdAtEpochMs }
+                .filter { it > 1_000_000_000_000L }
+                .minOrNull()
+        }
+    }
     val baseDurationSeconds = remember(item.id, item.cachedWorkedDurationSeconds, item.steps.size) {
         item.resolveWorkedDurationSeconds()
     }
+    val isSummaryExpanded = if (canExpandActions) expanded else planExpanded
     val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
+        targetValue = if (isSummaryExpanded) 90f else 0f,
         animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
         label = "evidence-chevron-${item.id}",
     )
 
-    // Before the first step arrives: top strip only, zero empty card in the stream.
-    if (isRunning && item.steps.isEmpty() && plan == null) {
+    val hasLiveContent = currentStep != null ||
+        trimmedFocus != null ||
+        activePlanTitle != null ||
+        !offlineReconnectingLabel.isNullOrBlank() ||
+        item.hasActiveWork
+
+    // Before any step, focus, plan, or active work arrives: nothing empty in the stream.
+    if (isRunning && !hasLiveContent && plan == null) {
         return
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = if (expanded) 2.dp else 10.dp),
+            .padding(top = 6.dp, bottom = if (isSummaryExpanded) 2.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (isRunning && plan != null) {
@@ -1722,9 +1951,9 @@ internal fun EvidenceGroupHeaderRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 28.dp)
+                    .defaultMinSize(minHeight = 26.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onToggle)
+                    .clickable(role = Role.Button, onClick = onToggle)
                     .padding(vertical = 3.dp)
                     .testTag("row-worked-for-${item.id}"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1733,14 +1962,14 @@ internal fun EvidenceGroupHeaderRow(
                 Text(
                     text = earlierLabel,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = outlineColor,
+                    color = colors.inkMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = outlineColor,
+                    tint = colors.inkMuted,
                     modifier = Modifier
                         .size(13.dp)
                         .rotate(chevronRotation),
@@ -1748,7 +1977,7 @@ internal fun EvidenceGroupHeaderRow(
             }
         }
 
-        val showPrimaryRow = !isRunning || (!expanded && (currentStep != null || trimmedFocus != null))
+        val showPrimaryRow = !isRunning || (!expanded && hasLiveContent)
         if (showPrimaryRow) {
             Crossfade(
                 targetState = isRunning,
@@ -1756,58 +1985,38 @@ internal fun EvidenceGroupHeaderRow(
                 label = "evidence-turn-row-${item.id}",
             ) { running ->
                 if (running) {
-                    if (currentStep != null || trimmedFocus != null) {
-                        val liveSentence = runningStepSentence(
+                    val rowTag = if (earlierStepCount == 0) {
+                        "row-worked-for-${item.id}"
+                    } else {
+                        "row-running-step-${item.id}"
+                    }
+                    val offlineLabel = offlineReconnectingLabel?.trim()?.takeIf { it.isNotEmpty() }
+                    if (offlineLabel != null) {
+                        LiveTurnRunningLine(
+                            title = offlineLabel,
+                            showClock = false,
+                            animated = !isVerificationMode,
+                            offlineStatusSubtitle = offlineStatusSubtitle,
+                            onClick = if (earlierStepCount == 0 && canExpandActions) onToggle else null,
+                            modifier = Modifier.testTag(rowTag),
+                        )
+                    } else {
+                        val liveDisplay = runningStepTitle(
                             step = currentStep,
-                            focus = trimmedFocus,
+                            focus = trimmedFocus ?: activePlanTitle,
                             workspacePath = workspacePath,
                             isChinese = isChinese,
                         )
-                        val rowTag = if (earlierStepCount == 0) {
-                            "row-worked-for-${item.id}"
-                        } else {
-                            "row-running-step-${item.id}"
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                                .then(
-                                    if (earlierStepCount == 0 && canExpandActions) {
-                                        Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = onToggle)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(vertical = 4.dp)
-                                .testTag(rowTag),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(top = 4.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                PocketIonBrandRingSpinner(
-                                    size = 12.dp,
-                                    animated = !isVerificationMode,
-                                )
-                            }
-                            Text(
-                                text = liveSentence,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    lineHeight = 20.sp,
-                                ),
-                                color = onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                        LiveTurnRunningLine(
+                            title = liveDisplay.title,
+                            turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
+                            staticElapsedFallback = staticElapsedFallback,
+                            showClock = true,
+                            animated = !isVerificationMode,
+                            titleIsPath = liveDisplay.titleIsPath,
+                            onClick = if (earlierStepCount == 0 && canExpandActions) onToggle else null,
+                            modifier = Modifier.testTag(rowTag),
+                        )
                     }
                 } else {
                     val durationLabel = remember(baseDurationSeconds) {
@@ -1817,41 +2026,51 @@ internal fun EvidenceGroupHeaderRow(
                         CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED ->
                             tr("Worked for $durationLabel", "已执行 $durationLabel")
                         CascadeDisplayItem.EvidenceGroupOutcome.STOPPED ->
-                            tr("Stopped after $durationLabel", "已在 $durationLabel 后停止")
+                            tr("Stopped after $durationLabel", "已停止 · 用时 $durationLabel")
                         CascadeDisplayItem.EvidenceGroupOutcome.FAILED ->
-                            tr("Failed after $durationLabel", "已在 $durationLabel 后失败")
+                            tr("Failed after $durationLabel", "执行失败 · 用时 $durationLabel")
                     }
-                    val planMeta = plan?.let { p ->
+                    val planMeta = plan?.let {
                         tr(
-                            " · Plan ${p.completedCount}/${p.totalCount}",
-                            " · 计划 ${p.completedCount}/${p.totalCount}",
+                            "Plan ${it.completedCount}/${it.totalCount}",
+                            "计划 ${it.completedCount}/${it.totalCount}",
                         )
                     }
-                    val failedMeta = item.failedCommandCount.takeIf { it > 0 }?.let { count ->
-                        tr("$count failed", "$count 个失败")
+                    val failedSuffix = if (item.failedCommandCount > 0) {
+                        tr("${item.failedCommandCount} failed", "${item.failedCommandCount} 个失败")
+                    } else {
+                        null
                     }
-                    val canToggleSummary = canExpandActions || plan != null
-                    val summaryExpanded = expanded || planExpanded
-                    val summaryChevronRotation by animateFloatAsState(
-                        targetValue = if (summaryExpanded) 90f else 0f,
-                        animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
-                        label = "summary-chevron-${item.id}",
-                    )
+                    val coralText = PocketIonAccentSlot.CORAL.textColor(colors)
                     val summaryAnnotated = buildAnnotatedString {
-                        withStyle(SpanStyle(color = onSurfaceVariant, fontWeight = FontWeight.Medium)) {
+                        withStyle(
+                            SpanStyle(
+                                color = colors.inkSecondary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        ) {
                             append(summaryTitle)
                         }
                         if (planMeta != null) {
-                            withStyle(SpanStyle(color = outlineColor, fontWeight = FontWeight.Normal)) {
+                            withStyle(
+                                SpanStyle(
+                                    color = colors.inkMuted,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                            ) {
+                                append(" · ")
                                 append(planMeta)
                             }
                         }
-                        if (failedMeta != null) {
-                            withStyle(SpanStyle(color = outlineColor, fontWeight = FontWeight.Normal)) {
+                        if (failedSuffix != null) {
+                            withStyle(
+                                SpanStyle(
+                                    color = coralText,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                            ) {
                                 append(" · ")
-                            }
-                            withStyle(SpanStyle(color = colors.statusError, fontWeight = FontWeight.Normal)) {
-                                append(failedMeta)
+                                append(failedSuffix)
                             }
                         }
                     }
@@ -1862,12 +2081,10 @@ internal fun EvidenceGroupHeaderRow(
                             .defaultMinSize(minHeight = 36.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .then(
-                                if (canToggleSummary) {
-                                    Modifier.clickable(
-                                        onClick = if (canExpandActions) onToggle else onTogglePlan,
-                                    )
-                                } else {
-                                    Modifier
+                                when {
+                                    canExpandActions -> Modifier.clickable(role = Role.Button, onClick = onToggle)
+                                    plan != null -> Modifier.clickable(role = Role.Button, onClick = onTogglePlan)
+                                    else -> Modifier
                                 },
                             )
                             .padding(vertical = 6.dp)
@@ -1877,19 +2094,23 @@ internal fun EvidenceGroupHeaderRow(
                     ) {
                         Text(
                             text = summaryAnnotated,
-                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 20.sp,
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (canToggleSummary) {
+                        if (canExpandRow) {
                             Icon(
                                 imageVector = Icons.Rounded.ChevronRight,
                                 contentDescription = null,
-                                tint = outlineColor,
+                                tint = colors.inkMuted,
                                 modifier = Modifier
                                     .size(14.dp)
-                                    .rotate(summaryChevronRotation),
+                                    .rotate(chevronRotation),
                             )
                         }
                     }
@@ -1899,19 +2120,17 @@ internal fun EvidenceGroupHeaderRow(
 
         if (!isRunning && plan != null) {
             AnimatedVisibility(
-                visible = expanded || planExpanded,
+                visible = isSummaryExpanded || planExpanded,
                 enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
                 exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
             ) {
-                Box(modifier = Modifier.padding(start = EvidenceStepIndent)) {
-                    StepPlanCard(
-                        plan = plan,
-                        isLive = false,
-                        isAnimated = false,
-                        groupId = item.id,
-                        onOpenPlanReview = onOpenPlanReview,
-                    )
-                }
+                StepPlanCard(
+                    plan = plan,
+                    isLive = false,
+                    isAnimated = false,
+                    groupId = item.id,
+                    onOpenPlanReview = onOpenPlanReview,
+                )
             }
         }
     }
@@ -1923,12 +2142,23 @@ internal fun EvidenceShowMoreVirtualizedRow(
     remainingCount: Int,
     onShowMore: () -> Unit,
 ) {
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val railColor = MaterialTheme.colorScheme.outlineVariant
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = EvidenceStepIndent, end = 4.dp, bottom = 10.dp),
+            .drawBehind {
+                val railX = EvidenceRailCenterX.toPx()
+                val railBottom = (size.height - 14.dp.toPx()).coerceAtLeast(0f)
+                drawLine(
+                    color = railColor,
+                    start = Offset(railX, 0f),
+                    end = Offset(railX, railBottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
+            .padding(start = EvidenceRailContentLeading, end = 4.dp, bottom = 10.dp),
     ) {
         Row(
             modifier = Modifier
@@ -1941,34 +2171,40 @@ internal fun EvidenceShowMoreVirtualizedRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = tr("Show $remainingCount more", "显示其余 $remainingCount 个"),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
+                text = tr("Show $remainingCount more", "展开其余 $remainingCount 步"),
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                 ),
-                color = onSurfaceVariant,
+                color = outlineColor,
             )
         }
     }
 }
 
+private data class RunningStepTitle(
+    val title: String,
+    val titleIsPath: Boolean = false,
+)
+
 @Composable
-private fun runningStepSentence(
+private fun runningStepTitle(
     step: CascadeStep?,
     focus: String?,
     workspacePath: String?,
     isChinese: Boolean,
-): String {
-    if (!focus.isNullOrBlank()) {
-        return StepDisplayPathFormatter.sanitizeDisplayText(focus, workspacePath = workspacePath, isChinese = isChinese)
+): RunningStepTitle {
+    val cleanFocus = focus?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        StepDisplayPathFormatter.sanitizeDisplayText(it, workspacePath = workspacePath, isChinese = isChinese)
     }
     if (step == null) {
-        return tr("Working on step", "处理步骤中")
+        return RunningStepTitle(title = cleanFocus ?: tr("Thinking…", "思考中…"))
     }
-    step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
-        return StepDisplayPathFormatter.sanitizeDisplayText(raw, workspacePath = workspacePath, isChinese = isChinese)
+    val stepSummary = step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        StepDisplayPathFormatter.sanitizeDisplayText(it, workspacePath = workspacePath, isChinese = isChinese)
     }
     step.codeAction?.let { ca ->
+        if (cleanFocus != null) return RunningStepTitle(title = cleanFocus)
         val displayPath = if (ca.hasResolvedFilePath) {
             StepDisplayPathFormatter.cleanDisplayPath(
                 raw = ca.targetFileUri.ifBlank { ca.fileName },
@@ -1977,13 +2213,18 @@ private fun runningStepSentence(
         } else {
             ""
         }
-        return if (displayPath.isNotEmpty()) {
+        val title = if (displayPath.isNotEmpty()) {
             tr("Editing $displayPath", "正在编辑 $displayPath")
         } else {
-            tr("Editing file", "正在编辑文件")
+            stepSummary ?: tr("Editing file", "正在编辑文件")
         }
+        return RunningStepTitle(
+            title = title,
+            titleIsPath = displayPath.isNotEmpty(),
+        )
     }
     step.viewFile?.let { vf ->
+        if (cleanFocus != null) return RunningStepTitle(title = cleanFocus)
         val parts = StepDisplayPathFormatter.formatReadStepParts(
             uri = vf.fileUri,
             fallbackFileName = vf.fileName,
@@ -1991,11 +2232,15 @@ private fun runningStepSentence(
             workspacePath = workspacePath,
             isChinese = isChinese,
         )
-        return if (parts.metaSuffix != null) {
+        val title = if (parts.metaSuffix != null) {
             "${parts.verb} ${parts.objectText} · ${parts.metaSuffix}"
         } else {
             "${parts.verb} ${parts.objectText}"
         }
+        return RunningStepTitle(
+            title = title,
+            titleIsPath = !parts.isAgentStepFile,
+        )
     }
     step.search?.let { sc ->
         val query = StepDisplayPathFormatter.sanitizeDisplayText(
@@ -2003,17 +2248,20 @@ private fun runningStepSentence(
             workspacePath = workspacePath,
             isChinese = isChinese,
         )
-        return if (query.isEmpty()) tr("Searching", "搜索中") else tr("Searching $query", "搜索 $query")
+        val title = cleanFocus
+            ?: stepSummary
+            ?: if (query.isEmpty()) tr("Searching…", "搜索中…") else tr("Searching $query", "搜索 $query")
+        return RunningStepTitle(title = title)
     }
-    step.runCommand?.let { cmd ->
-        val command = StepDisplayPathFormatter.sanitizeDisplayText(
-            text = cmd.commandLine.trim(),
-            workspacePath = workspacePath,
-            isChinese = isChinese,
-        )
-        return if (command.isEmpty()) tr("Running command", "运行命令") else tr("Running $command", "运行 $command")
+    step.runCommand?.let {
+        val title = cleanFocus
+            ?: stepSummary
+            ?: tr("Running command…", "运行命令中…")
+        return RunningStepTitle(title = title)
     }
-    return tr("Working on step", "处理步骤中")
+    return RunningStepTitle(
+        title = cleanFocus ?: stepSummary ?: tr("Thinking…", "思考中…"),
+    )
 }
 
 @Composable
@@ -2034,14 +2282,25 @@ internal fun EvidenceStepVirtualizedRow(
     val isChinese = LocalAppLanguage.current.isChinese
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val outlineColor = MaterialTheme.colorScheme.outline
+    val railColor = MaterialTheme.colorScheme.outlineVariant
     val uriHandler = LocalUriHandler.current
     val isLast = position == EvidenceRowPosition.LAST || position == EvidenceRowPosition.ONLY
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .drawBehind {
+                val railX = EvidenceRailCenterX.toPx()
+                val railBottom = if (isLast) (size.height - 14.dp.toPx()).coerceAtLeast(0f) else size.height
+                drawLine(
+                    color = railColor,
+                    start = Offset(railX, 0f),
+                    end = Offset(railX, railBottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
             .padding(
-                start = EvidenceStepIndent,
+                start = EvidenceRailContentLeading,
                 end = 4.dp,
                 bottom = if (isLast) 10.dp else 0.dp,
             ),
@@ -2056,11 +2315,6 @@ internal fun EvidenceStepVirtualizedRow(
                         raw = ca.targetFileUri.ifBlank { ca.fileName },
                         workspacePath = workspacePath,
                     )
-                }
-                val editSentence = if (ca.hasResolvedFilePath && displayPath.isNotEmpty()) {
-                    tr("Edited $displayPath", "编辑 $displayPath")
-                } else {
-                    tr("Edited file", "编辑文件")
                 }
                 Row(
                     modifier = Modifier
@@ -2077,55 +2331,89 @@ internal fun EvidenceStepVirtualizedRow(
                         }
                         .padding(vertical = 4.dp)
                         .testTag("evidence-code-action-${ev.stepIndex}"),
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(EvidenceStepLeadGap),
                 ) {
-                    Text(
-                        text = editSentence,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                        color = onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.MiddleEllipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Row(
-                        modifier = Modifier.padding(top = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Box(
+                        modifier = Modifier.width(EvidenceStepLeadSlotWidth),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (ca.additions > 0 || ca.deletions > 0) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (ca.additions > 0) {
-                                    Text(
-                                        text = "+${ca.additions}",
-                                        style = style.typography.mono.copy(
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            fontFeatureSettings = "tnum",
-                                        ),
-                                        color = colors.diffAdditionText,
-                                    )
-                                }
-                                if (ca.deletions > 0) {
-                                    Text(
-                                        text = "−${ca.deletions}",
-                                        style = style.typography.mono.copy(
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            fontFeatureSettings = "tnum",
-                                        ),
-                                        color = colors.diffDeletionText,
-                                    )
-                                }
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = outlineColor,
-                            modifier = Modifier.size(14.dp),
+                        AntigravityFileIcon(
+                            path = ca.targetFileUri.ifBlank { ca.fileName },
+                            size = 15.dp,
                         )
                     }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (ca.hasResolvedFilePath && displayPath.isNotEmpty()) {
+                            Text(
+                                text = tr("Edited", "已编辑"),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                                color = onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = displayPath,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.MiddleEllipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        } else {
+                            Text(
+                                text = tr("Edited file", "已编辑文件"),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                                color = onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (ca.additions > 0 || ca.deletions > 0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (ca.additions > 0) {
+                                Text(
+                                    text = "+${ca.additions}",
+                                    style = style.typography.mono.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = colors.diffAdditionText,
+                                )
+                            }
+                            if (ca.deletions > 0) {
+                                Text(
+                                    text = "−${ca.deletions}",
+                                    style = style.typography.mono.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = colors.diffDeletionText,
+                                )
+                            }
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = outlineColor,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
 
@@ -2139,16 +2427,6 @@ internal fun EvidenceStepVirtualizedRow(
                         isChinese = isChinese,
                     )
                 }
-                val readSentence = buildAnnotatedString {
-                    withStyle(SpanStyle(color = onSurfaceVariant)) {
-                        append("${readParts.verb} ${readParts.objectText}")
-                    }
-                    if (readParts.metaSuffix != null) {
-                        withStyle(SpanStyle(color = outlineColor, fontSize = 12.sp)) {
-                            append(" · ${readParts.metaSuffix}")
-                        }
-                    }
-                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2156,35 +2434,66 @@ internal fun EvidenceStepVirtualizedRow(
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onOpenFileDiff(vf.fileUri, ev.stepIndex) }
                         .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(EvidenceStepLeadGap),
                 ) {
-                    Text(
-                        text = readSentence,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                        maxLines = 2,
-                        overflow = TextOverflow.MiddleEllipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Row(
-                        modifier = Modifier.padding(top = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Box(
+                        modifier = Modifier.width(EvidenceStepLeadSlotWidth),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (!readParts.isAgentStepFile && vf.endLine > 0) {
-                            Text(
-                                text = "L${vf.startLine}–${vf.endLine}",
-                                style = style.typography.mono.copy(fontSize = 11.sp, fontFeatureSettings = "tnum"),
-                                color = outlineColor,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = outlineColor,
-                            modifier = Modifier.size(14.dp),
+                        AntigravityFileIcon(
+                            path = vf.fileUri.ifBlank { vf.fileName },
+                            isDirectory = ev.type == CortexStepType.LIST_DIRECTORY,
+                            size = 15.dp,
                         )
                     }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = readParts.verb,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = readParts.objectText,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (readParts.metaSuffix != null) {
+                            Text(
+                                text = "· ${readParts.metaSuffix}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                color = outlineColor,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (!readParts.isAgentStepFile && vf.endLine > 0) {
+                        Text(
+                            text = "L${vf.startLine}–${vf.endLine}",
+                            style = style.typography.mono.copy(fontSize = 11.sp, fontFeatureSettings = "tnum"),
+                            color = outlineColor,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = outlineColor,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
 
@@ -2197,9 +2506,10 @@ internal fun EvidenceStepVirtualizedRow(
                         isChinese = isChinese,
                     )
                 }
+                val isStepRunning = ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
                 var searchExpanded by remember(ev.id) { mutableStateOf(false) }
                 val searchChevronRotation by animateFloatAsState(
-                    targetValue = if (searchExpanded) 90f else 0f,
+                    targetValue = if (searchExpanded) 180f else 0f,
                     animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
                     label = "search-row-chevron-${ev.id}",
                 )
@@ -2214,39 +2524,66 @@ internal fun EvidenceStepVirtualizedRow(
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(role = Role.Button) { searchExpanded = !searchExpanded }
                             .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(EvidenceStepLeadGap),
                     ) {
-                        Text(
-                            text = tr("Searched $cleanQuery", "搜索 $cleanQuery"),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                            color = onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Row(
-                            modifier = Modifier.padding(top = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Box(
+                            modifier = Modifier.width(EvidenceStepLeadSlotWidth),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            if (sc.matchCount > 0) {
-                                Text(
-                                    text = tr("${sc.matchCount} matches", "${sc.matchCount} 处匹配"),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                    color = outlineColor,
-                                    maxLines = 1,
+                            if (isStepRunning) {
+                                PocketIonBrandRingSpinner(size = 12.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = outlineColor,
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = outlineColor,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .rotate(searchChevronRotation),
+                        }
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = tr("Searched", "搜索"),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                                color = onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = cleanQuery,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                         }
+                        if (sc.matchCount > 0) {
+                            Text(
+                                text = tr("${sc.matchCount} matches", "${sc.matchCount} 处匹配"),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                color = outlineColor,
+                                maxLines = 1,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = outlineColor,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .rotate(searchChevronRotation),
+                        )
                     }
                     AnimatedVisibility(
                         visible = searchExpanded,
@@ -2259,7 +2596,10 @@ internal fun EvidenceStepVirtualizedRow(
                             text = cleanQuery,
                             style = style.typography.mono.copy(fontSize = 12.sp),
                             color = outlineColor,
-                            modifier = Modifier.padding(bottom = 6.dp),
+                            modifier = Modifier.padding(
+                                start = EvidenceStepTextLeadingInset,
+                                bottom = 6.dp,
+                            ),
                         )
                     }
                 }
@@ -2273,7 +2613,6 @@ internal fun EvidenceStepVirtualizedRow(
                 val fallbackCommandTitle = tr("Command", "命令")
                 ExpandableCommandRowContent(
                     command = cmd,
-                    toolSummary = ev.displayToolSummary,
                     isRunning = isCmdRunning,
                     isExpanded = effectiveExpanded,
                     isInsideEvidenceCard = true,
@@ -2338,18 +2677,29 @@ internal fun EvidenceStepVirtualizedRow(
                             }
                         }
                         .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(EvidenceStepLeadGap),
                 ) {
+                    Box(
+                        modifier = Modifier.width(EvidenceStepLeadSlotWidth),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = outlineColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                             color = onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.MiddleEllipsis,
                         )
                         if (cleanUrl.isNotEmpty() && ev.type == CortexStepType.BROWSER_SUBAGENT) {
@@ -2366,9 +2716,7 @@ internal fun EvidenceStepVirtualizedRow(
                         imageVector = Icons.Rounded.OpenInNew,
                         contentDescription = null,
                         tint = outlineColor,
-                        modifier = Modifier
-                            .padding(top = 3.dp)
-                            .size(14.dp),
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
@@ -2383,7 +2731,7 @@ internal fun EvidenceStepVirtualizedRow(
                 }
                 var thoughtExpanded by remember(ev.id) { mutableStateOf(false) }
                 val thoughtChevron by animateFloatAsState(
-                    targetValue = if (thoughtExpanded) 90f else 0f,
+                    targetValue = if (thoughtExpanded) 180f else 0f,
                     animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
                     label = "thought-evidence-chevron-${ev.id}",
                 )
@@ -2398,23 +2746,33 @@ internal fun EvidenceStepVirtualizedRow(
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(role = Role.Button) { thoughtExpanded = !thoughtExpanded }
                             .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(EvidenceStepLeadGap),
                     ) {
+                        Box(
+                            modifier = Modifier.width(EvidenceStepLeadSlotWidth),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = outlineColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                         Text(
                             text = thoughtTitle,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                             color = onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
+                            imageVector = Icons.Rounded.ExpandMore,
                             contentDescription = null,
                             tint = outlineColor,
                             modifier = Modifier
-                                .padding(top = 3.dp)
                                 .size(14.dp)
                                 .rotate(thoughtChevron),
                         )
@@ -2430,7 +2788,10 @@ internal fun EvidenceStepVirtualizedRow(
                             text = thinkingText,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                             color = outlineColor,
-                            modifier = Modifier.padding(bottom = 6.dp),
+                            modifier = Modifier.padding(
+                                start = EvidenceStepTextLeadingInset,
+                                bottom = 6.dp,
+                            ),
                         )
                     }
                 }
@@ -2445,16 +2806,33 @@ internal fun EvidenceStepVirtualizedRow(
                         isChinese = isChinese,
                     )
                 }
+                val isStepRunning = ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
                         .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(EvidenceStepLeadGap),
                 ) {
+                    Box(
+                        modifier = Modifier.width(EvidenceStepLeadSlotWidth),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isStepRunning) {
+                            PocketIonBrandRingSpinner(size = 12.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Build,
+                                contentDescription = null,
+                                tint = outlineColor,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = summary,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                         color = onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -2476,15 +2854,13 @@ internal fun EvidenceStepVirtualizedRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
+                        .padding(start = EvidenceStepTextLeadingInset, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                        color = onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = outlineColor,
                     )
                 }
             }
@@ -2497,47 +2873,47 @@ private fun StepPlanStatusIcon(
     status: StepPlanStatus,
     isLive: Boolean,
 ) {
-    val colors = LocalPocketIonStyle.current.colors
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val outlineColor = MaterialTheme.colorScheme.outline
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
     when (status) {
         StepPlanStatus.DONE -> {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = tr("Done", "已完成"),
-                tint = outlineColor,
-                modifier = Modifier.size(13.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .border(width = 1.4.dp, color = colors.inkMuted, shape = CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = tr("Done", "已完成"),
+                    tint = colors.inkMuted,
+                    modifier = Modifier.size(10.dp),
+                )
+            }
         }
         StepPlanStatus.IN_PROGRESS -> {
-            if (isLive) {
-                PocketIonBrandRingSpinner(size = 12.dp)
-            } else {
-                Canvas(modifier = Modifier.size(12.dp)) {
-                    drawCircle(
-                        color = onSurfaceVariant,
-                        radius = 4.dp.toPx(),
-                        style = Stroke(width = 1.4.dp.toPx()),
-                    )
-                }
-            }
+            PocketIonBrandRingSpinner(
+                size = 16.dp,
+                strokeWidth = 1.8.dp,
+                tint = colors.inkReading,
+                trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                animated = isLive,
+            )
         }
         StepPlanStatus.FAILED -> {
             Icon(
-                imageVector = Icons.Rounded.Close,
+                imageVector = Icons.Rounded.ErrorOutline,
                 contentDescription = tr("Failed", "失败"),
                 tint = colors.statusError,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
         StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> {
-            Canvas(modifier = Modifier.size(12.dp)) {
-                drawCircle(
-                    color = outlineColor,
-                    radius = 4.dp.toPx(),
-                    style = Stroke(width = 1.4.dp.toPx()),
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .border(width = 1.4.dp, color = colors.inkMuted, shape = CircleShape),
+            )
         }
     }
 }
@@ -2551,84 +2927,227 @@ private fun StepPlanCard(
     onOpenPlanReview: (() -> Unit)? = null,
 ) {
     val colors = LocalPocketIonStyle.current.colors
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val outlineColor = MaterialTheme.colorScheme.outline
-    Column(
+    val shape = RoundedCornerShape(14.dp)
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("card-step-plan-$groupId"),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        // v2-ds-turn-states & v2_process.plan: borderless process-layer weight; count lives in the strip only.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 24.dp)
-                .then(
-                    if (onOpenPlanReview != null) {
-                        Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button, onClick = onOpenPlanReview)
-                    } else {
-                        Modifier
-                    },
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = tr("Plan", "计划"),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = outlineColor,
+            .clip(shape)
+            .then(
+                if (onOpenPlanReview != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onOpenPlanReview)
+                } else {
+                    Modifier
+                },
             )
-            if (onOpenPlanReview != null) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = outlineColor,
-                    modifier = Modifier.size(12.dp),
-                )
-            }
-        }
-        plan.steps.forEach { stepItem ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 24.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    modifier = Modifier.padding(top = 3.dp),
-                    contentAlignment = Alignment.Center,
+            .testTag("card-step-plan-$groupId"),
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, colors.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            plan.steps.forEach { stepItem ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     StepPlanStatusIcon(status = stepItem.status, isLive = isAnimated)
+                    Text(
+                        text = stepItem.title,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                            textDecoration = if (stepItem.status == StepPlanStatus.SKIPPED) {
+                                TextDecoration.LineThrough
+                            } else {
+                                TextDecoration.None
+                            },
+                        ),
+                        color = when (stepItem.status) {
+                            StepPlanStatus.IN_PROGRESS -> colors.inkReading
+                            StepPlanStatus.FAILED -> colors.statusError
+                            StepPlanStatus.DONE, StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> colors.inkMuted
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Text(
-                    text = stepItem.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = if (stepItem.status == StepPlanStatus.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal,
-                        textDecoration = if (stepItem.status == StepPlanStatus.SKIPPED) TextDecoration.LineThrough else TextDecoration.None,
-                    ),
-                    color = when (stepItem.status) {
-                        StepPlanStatus.IN_PROGRESS -> onSurfaceVariant
-                        StepPlanStatus.DONE, StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> outlineColor
-                        StepPlanStatus.FAILED -> colors.statusError
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
     }
 }
 
+@Composable
+private fun StepPlanChipButton(
+    plan: StepPlanPayload,
+    expanded: Boolean,
+    groupId: String,
+    onToggle: () -> Unit,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val overallStatus = plan.overallStatus
+    val statusAccent: Color? = when (overallStatus) {
+        StepPlanOverallStatus.COMPLETED -> colors.statusDone
+        StepPlanOverallStatus.FAILED -> colors.statusError
+        StepPlanOverallStatus.IN_PROGRESS -> colors.statusWaiting
+        StepPlanOverallStatus.PENDING -> null
+    }
+    val pillBackground = if (statusAccent != null) {
+        statusAccent.copy(alpha = if (expanded) 0.16f else 0.10f)
+    } else {
+        if (expanded) colors.surfaceWell else colors.surfaceElevated
+    }
+    val pillBorder = if (statusAccent != null) {
+        statusAccent.copy(alpha = if (expanded) 0.45f else 0.28f)
+    } else {
+        colors.cardBorder
+    }
+    val labelColor = statusAccent ?: if (expanded) colors.inkReading else colors.inkSecondary
+    val chipLabel = tr(
+        "${plan.completedCount}/${plan.totalCount} steps",
+        "${plan.completedCount}/${plan.totalCount} 步",
+    )
+    Surface(
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onToggle)
+            .testTag("chip-step-plan-$groupId"),
+        shape = CircleShape,
+        color = pillBackground,
+        border = BorderStroke(1.dp, pillBorder),
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            when {
+                overallStatus == StepPlanOverallStatus.FAILED -> {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = colors.statusError,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                overallStatus == StepPlanOverallStatus.COMPLETED && plan.isAllDone -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = colors.statusDone,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                else -> {
+                    StatusDot(color = statusAccent ?: colors.inkMuted, size = 7.dp)
+                }
+            }
+            Text(
+                text = chipLabel,
+                style = style.typography.bodySmall.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = labelColor,
+            )
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Boards 054, 055, 089 — Unified Approval Cards (Docked & Inline)
+// PocketIon UE v3 Simple — Unified Approval Panel & Command Code Well
 // ---------------------------------------------------------------------------
+
+private const val APPROVAL_CODE_MAX_LINES = 8
+
+@Composable
+private fun ApprovalPanelHeaderRow(
+    title: String,
+    titleColor: Color,
+    pendingAskIndex: Int = 1,
+    pendingAskTotal: Int = 1,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = title,
+            style = style.typography.titleMedium.copy(
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 21.sp,
+            ),
+            color = titleColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .alignByBaseline(),
+        )
+        if (pendingAskTotal > 1) {
+            val clampedIndex = pendingAskIndex.coerceIn(1, pendingAskTotal)
+            Text(
+                text = tr("$clampedIndex of $pendingAskTotal", "$clampedIndex / $pendingAskTotal"),
+                style = style.typography.secondary.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.inkMuted,
+                maxLines = 1,
+                modifier = Modifier
+                    .alignByBaseline()
+                    .testTag("approval-pending-ask-counter"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApprovalRiskWarningRow(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("approval-risk-line"),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Warning,
+            contentDescription = null,
+            tint = PocketIonAccentSlot.AMBER.fillColor(colors),
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(15.dp),
+        )
+        Text(
+            text = text,
+            style = style.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            ),
+            color = colors.inkSecondary,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
 
 @Composable
 private fun CommandApprovalCard(
@@ -2637,11 +3156,15 @@ private fun CommandApprovalCard(
     isDockedLiveApproval: Boolean = false,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
+    onAllowInConversation: (() -> Unit)? = null,
+    onAlwaysAllow: (() -> Unit)? = null,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
+    pendingAskIndex: Int = 1,
+    pendingAskTotal: Int = 1,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val clipboard = LocalClipboardManager.current
+    val isZh = LocalAppLanguage.current.isChinese
     val cmd = step.runCommand
     val isWaiting = step.isWaitingForUser
     val isApproved = step.status == CortexStepStatus.DONE
@@ -2654,17 +3177,13 @@ private fun CommandApprovalCard(
     val riskFindings = remember(commandText) { CommandRiskAnalyzer.analyze(commandText) }
     val highlighted = remember(commandText, colors) { CommandRiskAnalyzer.buildHighlightedCommand(commandText, colors) }
     val lineCount = remember(commandText) { commandText.trimEnd('\n').lines().size.coerceAtLeast(1) }
-    val isLongCommand = commandText.length > 84 || lineCount > 3
+    val riskSummaryText = remember(riskFindings, isZh) {
+        riskFindings
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(if (isZh) "、" else " · ") { if (isZh) it.titleZh else it.titleEn }
+    }
 
     var isExpanded by remember(step.id) { mutableStateOf(false) }
-    var didCopy by remember(step.id) { mutableStateOf(false) }
-
-    LaunchedEffect(didCopy) {
-        if (didCopy) {
-            delay(1_500L)
-            didCopy = false
-        }
-    }
 
     val titleText = when {
         isWaiting -> tr("Run this command?", "是否运行此命令？")
@@ -2673,156 +3192,50 @@ private fun CommandApprovalCard(
         else -> tr("Command", "命令")
     }
 
-    val openDetails: () -> Unit = {
-        onOpenCommandDetail?.invoke(
-            ApprovalCommandDetailPreview(
-                title = titleText,
-                detail = commandText,
-                reason = null,
-                cwd = cmd?.cwd,
-                onAllowOnce = if (isWaiting) onApprove else null,
-                onDeny = if (isWaiting) onDeny else null,
-                requiresBiometric = isWaiting,
-            ),
-        )
-    }
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = AntigravityMotion.Disclosure.expandSizeSpec(style.profile, style.reducedMotion))
             .testTag("card-command-approval"),
-        shape = RoundedCornerShape(if (isWaiting && isDockedLiveApproval) style.radii.drawer else style.radii.card),
-        color = if (isWaiting && isDockedLiveApproval) colors.surfacePopover else colors.surfaceElevated,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isApproved) colors.statusDone.copy(alpha = 0.30f) else colors.cardBorder,
-        ),
-        shadowElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+        shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header row: 40×40 semantic icon box + title/cwd + Details pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = if (isApproved) Icons.Rounded.Check else Icons.Rounded.Terminal,
-                    slot = when {
-                        isWaiting -> PocketIonAccentSlot.AMBER
-                        isApproved -> PocketIonAccentSlot.EMERALD
-                        else -> PocketIonAccentSlot.NEUTRAL
-                    },
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = titleText,
-                        style = style.typography.titleSmall,
-                        color = if (isApproved) colors.statusDone else colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val cwdSub = cmd?.cwd?.takeIf { it.isNotBlank() }?.let { ApprovalDisplayFormatter.abbreviateHomePath(it) }
-                    if (!cwdSub.isNullOrBlank()) {
-                        Text(
-                            text = cwdSub,
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (onOpenCommandDetail != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 30.dp)
-                            .clickable(role = Role.Button, onClick = openDetails),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("Details", "详情"),
-                                style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = colors.inkReading,
-                            )
-                        }
-                    }
-                }
+            ApprovalPanelHeaderRow(
+                title = titleText,
+                titleColor = if (isApproved) colors.statusDone else colors.inkReading,
+                pendingAskIndex = pendingAskIndex,
+                pendingAskTotal = if (isWaiting) pendingAskTotal else 1,
+            )
+
+            if (isWaiting && !riskSummaryText.isNullOrBlank()) {
+                ApprovalRiskWarningRow(text = riskSummaryText)
             }
 
-            // Always-visible risk token callout on waiting commands (Boards 054 & 055)
-            if (isWaiting && riskFindings.isNotEmpty()) {
-                val hasHighRisk = riskFindings.any { it.isHighRisk }
-                val riskSlot = if (hasHighRisk) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER
-                val tokenSummary = riskFindings.joinToString(" · ") { it.token }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = riskSlot.fillColor(colors).copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, riskSlot.fillColor(colors).copy(alpha = 0.25f)),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = riskSlot.textColor(colors),
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = tr("Contains $tokenSummary", "包含敏感指令 $tokenSummary"),
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = riskSlot.textColor(colors),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // Command code box (#0B0C0E r14) with 3-line collapse + 56dp fade + morph pill (Boards 054, 055, 157)
             CollapsibleApprovalCommandWell(
                 highlightedCommand = highlighted,
                 rawCommand = commandText,
                 lineCount = lineCount,
-                isLongCommand = isLongCommand,
                 isExpanded = isExpanded,
-                didCopy = didCopy,
                 stepIndex = step.stepIndex,
                 onToggleExpand = { isExpanded = !isExpanded },
-                onCopy = {
-                    clipboard.setText(AnnotatedString(commandText))
-                    didCopy = true
-                },
-                onOpenDetails = if (onOpenCommandDetail != null) openDetails else null,
             )
 
-            // Monochrome Deny + Biometric Allow Footer (Boards 054, 055)
             if (isWaiting) {
                 ChatApprovalActionRow(
                     denyText = tr("Deny", "拒绝"),
                     allowText = tr("Allow", "允许"),
                     onDeny = onDeny,
                     onAllow = onApprove,
-                    allowIcon = Icons.Rounded.Check,
+                    onAllowInConversation = onAllowInConversation,
+                    onAlwaysAllow = onAlwaysAllow,
                     denyTestTag = "btn-command-deny",
                     allowTestTag = "btn-command-allow-biometric",
                 )
@@ -2848,77 +3261,68 @@ internal fun GenericFallbackInteractionCard(
     taskContextSubtitle: String? = null,
     isDocked: Boolean = true,
     onExpandedChange: ((Boolean) -> Unit)? = null,
+    pendingAskIndex: Int = 1,
+    pendingAskTotal: Int = 1,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val isZh = LocalAppLanguage.current.isChinese
-    val clipboard = LocalClipboardManager.current
 
-    // Unrecognized wire member -> calm "Approve on Desktop" card (Board 089)
+    // Unrecognized wire member -> calm "Approve on Desktop" surface
     if (requested.isUnrecognizedWireMember && requested.rawMemberKey.isNullOrBlank()) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("card-generic-gate-${step.stepIndex}"),
-            shape = RoundedCornerShape(style.radii.card),
-            color = colors.surfaceElevated,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            shadowElevation = 0.dp,
+            shape = RoundedCornerShape(28.dp),
+            color = colors.surfacePopover,
+            border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+            shadowElevation = if (colors.isDark) 0.dp else 2.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Computer,
-                        slot = PocketIonAccentSlot.NEUTRAL,
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = tr("Approve on Desktop", "请在桌面端处理此审批"),
-                            style = style.typography.titleSmall,
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = tr(
-                                "Newer host interaction schema · approve on Desktop then refresh",
-                                "新版主机协议审批 · 请在桌面端处理后刷新",
-                            ),
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                }
+                ApprovalPanelHeaderRow(
+                    title = tr("Approve on Desktop", "请在桌面端处理此审批"),
+                    titleColor = colors.inkReading,
+                    pendingAskIndex = pendingAskIndex,
+                    pendingAskTotal = pendingAskTotal,
+                )
+                Text(
+                    text = tr(
+                        "Newer host interaction schema · approve on Desktop then refresh",
+                        "新版主机协议审批 · 请在桌面端处理后刷新",
+                    ),
+                    style = style.typography.bodyMedium,
+                    color = colors.inkSecondary,
+                )
                 val rawSummary = requested.rawSummary?.trim().orEmpty()
                 if (rawSummary.isNotEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = colors.surfaceCodeBlock,
-                        border = BorderStroke(1.dp, colors.cardBorder),
+                        border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
                         shadowElevation = 0.dp,
                     ) {
                         Text(
                             text = rawSummary,
-                            style = style.typography.mono.copy(fontSize = 12.sp),
-                            color = colors.inkReading,
-                            maxLines = 4,
+                            style = style.typography.mono.copy(fontSize = 13.5.sp, lineHeight = 20.sp),
+                            color = colors.inkBody,
+                            softWrap = true,
+                            maxLines = APPROVAL_CODE_MAX_LINES,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
                 PocketIonSecondaryButton(
                     text = tr("Refresh Status", "刷新状态"),
                     onClick = onRefresh,
-                    size = PocketIonButtonSize.SMALL_40,
+                    size = PocketIonButtonSize.REGULAR_48,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("btn-generic-gate-refresh-${step.stepIndex}"),
@@ -2934,61 +3338,7 @@ internal fun GenericFallbackInteractionCard(
     val isCommandPerm = requested.kind == RequestedInteraction.MemberKind.PERMISSION &&
         (permLowerAction == "command" || permLowerAction == "unsandboxed")
     val isUnsandboxedPerm = isCommandPerm && permLowerAction == "unsandboxed"
-    val isExecuteUrlPerm = requested.kind == RequestedInteraction.MemberKind.PERMISSION &&
-        permLowerAction == "execute_url"
-    val isFilePerm = requested.kind == RequestedInteraction.MemberKind.PERMISSION &&
-        ApprovalDisplayFormatter.isFileAction(permAction)
     val isCommandLike = requested.kind == RequestedInteraction.MemberKind.RUN_COMMAND || isCommandPerm
-
-    val cardIcon = when (requested.kind) {
-        RequestedInteraction.MemberKind.RUN_COMMAND -> Icons.Rounded.Terminal
-        RequestedInteraction.MemberKind.PERMISSION -> when {
-            isUnsandboxedPerm -> Icons.Rounded.Warning
-            isCommandPerm -> Icons.Rounded.Terminal
-            isExecuteUrlPerm -> Icons.Rounded.Language
-            permLowerAction == "list_dir" || permLowerAction == "create_directory" -> Icons.Rounded.Folder
-            isFilePerm -> Icons.Rounded.Description
-            else -> Icons.Rounded.Shield
-        }
-        RequestedInteraction.MemberKind.FILE_PERMISSION ->
-            if (requested.filePermission?.isDirectory == true) Icons.Rounded.Folder else Icons.Rounded.Description
-        RequestedInteraction.MemberKind.MCP -> Icons.Rounded.Build
-        RequestedInteraction.MemberKind.EXECUTE_URL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_URL,
-        RequestedInteraction.MemberKind.BROWSER_ACTION,
-        RequestedInteraction.MemberKind.EXECUTE_BROWSER_JAVASCRIPT,
-        RequestedInteraction.MemberKind.CAPTURE_BROWSER_SCREENSHOT,
-        RequestedInteraction.MemberKind.CLICK_BROWSER_PIXEL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.CONFIRM_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.READ_URL_CONTENT -> Icons.Rounded.Language
-        RequestedInteraction.MemberKind.SEND_COMMAND_INPUT -> Icons.Rounded.Terminal
-        RequestedInteraction.MemberKind.RUN_EXTENSION_CODE -> Icons.Rounded.Extension
-        else -> Icons.Rounded.Shield
-    }
-
-    val iconSlot = when (requested.kind) {
-        RequestedInteraction.MemberKind.RUN_COMMAND,
-        RequestedInteraction.MemberKind.SEND_COMMAND_INPUT,
-        RequestedInteraction.MemberKind.DEPLOY -> PocketIonAccentSlot.AMBER
-        RequestedInteraction.MemberKind.MCP -> PocketIonAccentSlot.CYAN
-        RequestedInteraction.MemberKind.BROWSER_ACTION,
-        RequestedInteraction.MemberKind.EXECUTE_BROWSER_JAVASCRIPT,
-        RequestedInteraction.MemberKind.CAPTURE_BROWSER_SCREENSHOT,
-        RequestedInteraction.MemberKind.CLICK_BROWSER_PIXEL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.CONFIRM_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_URL -> PocketIonAccentSlot.EMERALD
-        RequestedInteraction.MemberKind.EXECUTE_URL,
-        RequestedInteraction.MemberKind.READ_URL_CONTENT,
-        RequestedInteraction.MemberKind.FILE_PERMISSION -> PocketIonAccentSlot.ION_BLUE
-        RequestedInteraction.MemberKind.PERMISSION -> when {
-            isCommandPerm -> PocketIonAccentSlot.AMBER
-            isExecuteUrlPerm || isFilePerm -> PocketIonAccentSlot.ION_BLUE
-            else -> PocketIonAccentSlot.AMBER
-        }
-        else -> PocketIonAccentSlot.AMBER
-    }
 
     val title = when (requested.kind) {
         RequestedInteraction.MemberKind.RUN_COMMAND ->
@@ -3086,20 +3436,6 @@ internal fun GenericFallbackInteractionCard(
         }
     }
 
-    val secondaryNote: String? = when (requested.kind) {
-        RequestedInteraction.MemberKind.PERMISSION -> if (isUnsandboxedPerm) {
-            tr(
-                "Runs outside the sandbox with full network and disk access.",
-                "将在沙箱外运行并拥有完整的网络与磁盘访问权限。",
-            )
-        } else {
-            permSpec?.reason?.takeIf { it.isNotBlank() }
-        }
-        RequestedInteraction.MemberKind.FILE_PERMISSION -> requested.filePermission?.blockReason?.takeIf { it.isNotBlank() }
-        RequestedInteraction.MemberKind.MCP -> requested.rawSummary?.takeIf { it.isNotBlank() }
-        else -> null
-    }
-
     val supportsScopedAllow = when (requested.kind) {
         RequestedInteraction.MemberKind.PERMISSION ->
             permSpec?.persistSuggestionType != PersistSuggestionType.BLOCKED
@@ -3122,209 +3458,76 @@ internal fun GenericFallbackInteractionCard(
     val riskFindings = remember(detail, isCommandLike) {
         if (isCommandLike) CommandRiskAnalyzer.analyze(detail) else emptyList()
     }
+    val riskWarningText: String? = remember(riskFindings, isUnsandboxedPerm, requested, isZh) {
+        when {
+            riskFindings.isNotEmpty() -> {
+                val reasons = riskFindings.joinToString(if (isZh) "、" else " · ") {
+                    if (isZh) it.titleZh else it.titleEn
+                }
+                if (isUnsandboxedPerm) {
+                    val sandboxNote = if (isZh) "在沙箱外运行" else "Runs outside the sandbox"
+                    if (isZh) "$sandboxNote、$reasons" else "$sandboxNote · $reasons"
+                } else {
+                    reasons
+                }
+            }
+            isUnsandboxedPerm -> if (isZh) {
+                "将在沙箱外运行并拥有完整的网络与磁盘访问权限。"
+            } else {
+                "Runs outside the sandbox with full network and disk access."
+            }
+            requested.kind == RequestedInteraction.MemberKind.FILE_PERMISSION -> {
+                requested.filePermission?.blockReason?.takeIf { it.isNotBlank() }
+            }
+            else -> null
+        }
+    }
     val highlightedDetail = remember(detail, isCommandLike, colors) {
         if (isCommandLike) CommandRiskAnalyzer.buildHighlightedCommand(detail, colors) else AnnotatedString(detail)
     }
     val lineCount = remember(detail) { detail.trimEnd('\n').lines().size.coerceAtLeast(1) }
-    val isLongCommand = detail.length > 84 || lineCount > 3
 
     var isExpanded by remember(step.cascadeId, step.stepIndex) { mutableStateOf(false) }
-    var didCopy by remember(step.cascadeId, step.stepIndex) { mutableStateOf(false) }
-    var localDetailPreview by remember { mutableStateOf<ApprovalCommandDetailPreview?>(null) }
-
-    LaunchedEffect(didCopy) {
-        if (didCopy) {
-            delay(1_500L)
-            didCopy = false
-        }
-    }
-
-    val subtitleLine = remember(hostLabel, repoLabel, worktreeLabel, step.subagentRole) {
-        listOfNotNull(
-            step.subagentRole?.takeIf { it.isNotBlank() },
-            hostLabel?.takeIf { it.isNotBlank() },
-            repoLabel?.takeIf { it.isNotBlank() },
-            worktreeLabel?.takeIf { it.isNotBlank() },
-        ).distinct().joinToString(" · ").takeIf { it.isNotEmpty() }
-    }
-
-    fun buildDetailPreview(): ApprovalCommandDetailPreview = ApprovalCommandDetailPreview(
-        title = title,
-        detail = detail,
-        reason = secondaryNote,
-        hostLabel = hostLabel,
-        cwd = step.runCommand?.cwd,
-        shellLabel = if (isCommandLike) "sh" else null,
-        taskContextTitle = taskContextTitle,
-        taskContextSubtitle = taskContextSubtitle,
-        supportsScopedAllow = supportsScopedAllow,
-        supportsDenyFeedback = true,
-        onAllowOnce = { onResolve(InteractionDecision.AllowOnce) },
-        onAllowInConversation = if (supportsScopedAllow) {
-            { onResolve(InteractionDecision.AllowInConversation) }
-        } else {
-            null
-        },
-        onAlwaysAllow = if (supportsScopedAllow) {
-            { onResolve(InteractionDecision.AlwaysAllow) }
-        } else {
-            null
-        },
-        onDeny = { onResolve(InteractionDecision.Reject) },
-        onDenyWithFeedback = onRejectWithFeedback,
-        requiresBiometric = isCommandLike,
-    )
-
-    val openDetails: () -> Unit = {
-        val preview = buildDetailPreview()
-        if (onExpandCommandDetail != null) {
-            onExpandCommandDetail(preview)
-        } else {
-            localDetailPreview = preview
-        }
-    }
-
-    localDetailPreview?.let { preview ->
-        ApprovalCommandDetailBottomSheet(
-            preview = preview,
-            onDismiss = { localDetailPreview = null },
-        )
-    }
-
-    val cardRadius = if (isDocked) style.radii.drawer else style.radii.card
-    val containerColor = if (isDocked) colors.surfacePopover else colors.surfaceElevated
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = AntigravityMotion.Disclosure.expandSizeSpec(style.profile, style.reducedMotion))
             .testTag("card-generic-gate-${step.stepIndex}"),
-        shape = RoundedCornerShape(cardRadius),
-        color = containerColor,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+        shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !isDocked, onClick = openDetails),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = cardIcon,
-                    slot = iconSlot,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitleLine.isNullOrBlank()) {
-                        Text(
-                            text = subtitleLine,
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceWell,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 30.dp)
-                        .clickable(role = Role.Button, onClick = openDetails),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = tr("Details", "详情"),
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.inkReading,
-                        )
-                    }
-                }
+            ApprovalPanelHeaderRow(
+                title = title,
+                titleColor = colors.inkReading,
+                pendingAskIndex = pendingAskIndex,
+                pendingAskTotal = pendingAskTotal,
+            )
+
+            if (!riskWarningText.isNullOrBlank()) {
+                ApprovalRiskWarningRow(text = riskWarningText)
             }
 
-            // Always-visible risk token summary when present (Boards 054 & 055)
-            if (riskFindings.isNotEmpty()) {
-                val hasHighRisk = riskFindings.any { it.isHighRisk }
-                val riskSlot = if (hasHighRisk) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER
-                val tokenSummary = riskFindings.joinToString(" · ") { it.token }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = riskSlot.fillColor(colors).copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, riskSlot.fillColor(colors).copy(alpha = 0.25f)),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = riskSlot.textColor(colors),
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = tr("Contains $tokenSummary", "包含敏感指令 $tokenSummary"),
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = riskSlot.textColor(colors),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // Payload / Command well (with 3-line collapse + fade + morph pill on long commands)
             if (detail.isNotBlank()) {
                 CollapsibleApprovalCommandWell(
                     highlightedCommand = highlightedDetail,
                     rawCommand = detail,
                     lineCount = lineCount,
-                    isLongCommand = isLongCommand,
                     isExpanded = isExpanded,
-                    didCopy = didCopy,
                     stepIndex = step.stepIndex,
                     onToggleExpand = {
                         val next = !isExpanded
                         isExpanded = next
                         onExpandedChange?.invoke(next)
                     },
-                    onCopy = {
-                        clipboard.setText(AnnotatedString(detail))
-                        didCopy = true
-                    },
-                    onOpenDetails = openDetails,
-                )
-            }
-
-            if (!secondaryNote.isNullOrBlank()) {
-                Text(
-                    text = secondaryNote,
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
                 )
             }
 
@@ -3336,16 +3539,23 @@ internal fun GenericFallbackInteractionCard(
                 )
             }
 
-            // Clean 2-button monochrome Deny + Allow action bar (Boards 054, 055, 089)
             ChatApprovalActionRow(
                 denyText = tr("Deny", "拒绝"),
                 allowText = tr("Allow", "允许"),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
+                onAllowInConversation = if (supportsScopedAllow) {
+                    { onResolve(InteractionDecision.AllowInConversation) }
+                } else {
+                    null
+                },
+                onAlwaysAllow = if (supportsScopedAllow) {
+                    { onResolve(InteractionDecision.AlwaysAllow) }
+                } else {
+                    null
+                },
                 enabled = !isSubmitting,
                 isAllowLoading = isSubmitting,
-                allowIcon = if (isCommandLike) Icons.Rounded.Check else null,
-                buttonSize = if (isDocked) PocketIonButtonSize.REGULAR_48 else PocketIonButtonSize.SMALL_40,
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
             )
@@ -3358,163 +3568,116 @@ private fun CollapsibleApprovalCommandWell(
     highlightedCommand: AnnotatedString,
     rawCommand: String,
     lineCount: Int,
-    isLongCommand: Boolean,
     isExpanded: Boolean,
-    didCopy: Boolean,
     stepIndex: Int,
     onToggleExpand: () -> Unit,
-    onCopy: () -> Unit,
-    onOpenDetails: (() -> Unit)?,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    var hasCollapsedOverflow by remember(rawCommand) {
+        mutableStateOf(lineCount > APPROVAL_CODE_MAX_LINES)
+    }
+    var measuredTotalLines by remember(rawCommand) {
+        mutableStateOf(lineCount)
+    }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
+        label = "approval-expand-chevron",
+    )
 
-    Surface(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceCodeBlock,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            if (isExpanded) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = tr("$lineCount lines", "$lineCount 行"),
-                        style = style.typography.mono.copy(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
-                        color = colors.inkMuted,
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .testTag("btn-approval-copy-$stepIndex")
-                            .clickable(role = Role.Button, onClick = onCopy),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = tr("Copy", "复制"),
-                                tint = if (didCopy) colors.statusDone else colors.inkSecondary,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                                style = style.typography.bodySmall,
-                                color = if (didCopy) colors.statusDone else colors.inkReading,
-                            )
-                        }
-                    }
-                    if (onOpenDetails != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surfaceWell,
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                            shadowElevation = 0.dp,
-                            modifier = Modifier.clickable(role = Role.Button, onClick = onOpenDetails),
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.OpenInFull,
-                                    contentDescription = tr("Full details", "完整详情"),
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier.size(12.dp),
-                                )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceCodeBlock,
+            border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+            shadowElevation = 0.dp,
+        ) {
+            val textContainerModifier = if (isExpanded) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            }
+            Box(modifier = textContainerModifier) {
+                Text(
+                    text = highlightedCommand,
+                    style = style.typography.mono.copy(
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                    ),
+                    color = colors.inkBody,
+                    softWrap = true,
+                    maxLines = if (isExpanded) Int.MAX_VALUE else APPROVAL_CODE_MAX_LINES,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { textLayoutResult ->
+                        if (isExpanded) {
+                            val total = maxOf(lineCount, textLayoutResult.lineCount)
+                            if (total != measuredTotalLines) {
+                                measuredTotalLines = total
+                            }
+                            if (total > APPROVAL_CODE_MAX_LINES && !hasCollapsedOverflow) {
+                                hasCollapsedOverflow = true
+                            }
+                        } else {
+                            val overflows = textLayoutResult.hasVisualOverflow || lineCount > APPROVAL_CODE_MAX_LINES
+                            if (overflows != hasCollapsedOverflow) {
+                                hasCollapsedOverflow = overflows
+                            }
+                            if (!textLayoutResult.hasVisualOverflow && textLayoutResult.lineCount > measuredTotalLines) {
+                                measuredTotalLines = textLayoutResult.lineCount
                             }
                         }
-                    }
-                }
-                HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
+                    },
+                )
             }
+        }
 
-            Box(modifier = Modifier.fillMaxWidth()) {
-                val textBoxModifier = if (isExpanded) {
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 12.dp,
-                            bottom = if (isLongCommand) 34.dp else 12.dp,
-                        )
-                }
-
-                Box(modifier = textBoxModifier) {
-                    Text(
-                        text = highlightedCommand,
-                        style = style.typography.mono.copy(
-                            fontSize = 12.5.sp,
-                            lineHeight = 19.sp,
-                        ),
-                        color = colors.inkReading,
-                        maxLines = if (isExpanded || !isLongCommand) Int.MAX_VALUE else 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Board 054: 56dp bottom gradient fade + centered "Show all N lines" morph pill
-                if (isLongCommand && !isExpanded) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, colors.surfaceCodeBlock),
-                                ),
-                            ),
-                    )
-                }
-
-                if (isLongCommand) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 8.dp)
-                            .testTag("btn-approval-expand-$stepIndex")
-                            .clickable(role = Role.Button, onClick = onToggleExpand),
-                    ) {
-                        Text(
-                            text = if (isExpanded) {
-                                tr("Collapse", "收起")
-                            } else if (lineCount > 1) {
-                                tr("Show all $lineCount lines", "展开全部 $lineCount 行")
-                            } else {
-                                tr("Expand command", "展开完整命令")
-                            },
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.inkReading,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        )
-                    }
-                }
+        if (hasCollapsedOverflow || isExpanded) {
+            val displayLineCount = maxOf(lineCount, measuredTotalLines)
+            val toggleLabel = when {
+                isExpanded -> tr("Collapse", "收起")
+                displayLineCount > APPROVAL_CODE_MAX_LINES -> tr(
+                    "Show all $displayLineCount lines",
+                    "展开全部 $displayLineCount 行",
+                )
+                else -> tr("Show full command", "展开完整命令")
+            }
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = onToggleExpand)
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                    .testTag("btn-approval-expand-$stepIndex"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = toggleLabel,
+                    style = style.typography.secondary.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = colors.inkSecondary,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = colors.inkSecondary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .rotate(chevronRotation),
+                )
             }
         }
     }
@@ -3543,10 +3706,10 @@ private fun PlannerResponseStepView(
     isVerificationMode: Boolean = false,
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
+    isLatestAssistantReply: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -3568,9 +3731,6 @@ private fun PlannerResponseStepView(
         isSessionStreaming &&
         (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING)
     val isStreamingThought = isStepActivelyStreaming && planner.response.isBlank()
-    val relativeTimeLabel = remember(step.createdAtEpochMs, lang) {
-        formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
-    }
     val seconds = planner.thinkingDurationSeconds?.toInt()
     val thoughtTag = if (seconds == 14) "row-thought-14s" else "row-thought-${step.stepIndex}"
     val extractedPrs = remember(planner.response) {
@@ -3680,8 +3840,8 @@ private fun PlannerResponseStepView(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // 32dp round action buttons (Copy, Fork menu, Good, Bad, relative time)
-            if (showFooterActions && !isStepActivelyStreaming) {
+            // 32dp round action buttons (Copy, Fork menu, Good, Bad) — latest assistant reply only, no timestamp (UE v3)
+            if (showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming) {
                 fun handleThumbTap(kind: MessageFeedbackKind) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val isTurningOn = selectedFeedback != kind
@@ -3701,7 +3861,7 @@ private fun PlannerResponseStepView(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         // Copy
                         Box(
@@ -3870,15 +4030,6 @@ private fun PlannerResponseStepView(
                                 contentDescription = tr("Bad response", "踩"),
                                 tint = if (isNegative) colors.inkReading else colors.inkSecondary,
                                 modifier = Modifier.size(15.dp),
-                            )
-                        }
-
-                        if (!relativeTimeLabel.isNullOrBlank()) {
-                            Text(
-                                text = relativeTimeLabel,
-                                style = style.typography.bodySmall,
-                                color = colors.inkMuted,
-                                modifier = Modifier.padding(start = 4.dp),
                             )
                         }
                     }
@@ -4182,85 +4333,129 @@ private fun ErrorMessageStepCard(
         return
     }
 
-    // Terminal Error Card (Board 090: Coral-rimmed r16 surfaceElevated card + Retry CTA)
-    val coralColor = PocketIonAccentSlot.CORAL.fillColor(colors)
-    Surface(
+    // Terminal Failed Turn Row (UE v3 Simple / v2-and-steps-messages:
+    // one coral line "Stopped · <error>" with inline bold "Retry" on the right — no heavy card)
+    val coralText = PocketIonAccentSlot.CORAL.textColor(colors)
+    val conciseErrorText = remember(displayHeadline, shortReason) {
+        val cleanHeadline = displayHeadline
+            .replace("\r\n", " ")
+            .replace("\n", " ")
+            .trim()
+        val cleanReason = shortReason
+            ?.replace("\r\n", " ")
+            ?.replace("\n", " ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !cleanHeadline.contains(it, ignoreCase = true) }
+        when {
+            cleanReason != null && cleanHeadline.equals("Agent execution terminated due to error.", ignoreCase = true) ->
+                cleanReason
+            cleanReason != null -> "$cleanHeadline · $cleanReason"
+            else -> cleanHeadline
+        }
+    }
+    val stoppedErrorLine = tr("Stopped · $conciseErrorText", "已停止 · $conciseErrorText")
+    val hasDiagnostics = detailText != null || !errorIdLabel.isNullOrBlank() || !rawErrorCode.isNullOrBlank()
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(vertical = 4.dp)
             .testTag("step-error-${step.stepIndex}"),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, coralColor.copy(alpha = 0.35f)),
-        shadowElevation = 0.dp,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .defaultMinSize(minHeight = EvidenceStepRowMinHeight),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.ErrorOutline,
-                    slot = PocketIonAccentSlot.CORAL,
+            Text(
+                text = stoppedErrorLine,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                ),
+                color = coralText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (hasDiagnostics) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button) { isDetailExpanded = !isDetailExpanded }
+                                .testTag("btn-step-error-toggle-${step.stepIndex}")
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            if (canRetry) {
+                Text(
+                    text = tr("Retry", "重试"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = onRetry)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("btn-step-error-retry-${step.stepIndex}"),
                 )
+            }
+        }
+
+        if (hasDiagnostics) {
+            AnimatedVisibility(
+                visible = isDetailExpanded,
+                enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
+                exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
+            ) {
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .testTag("panel-step-error-details-${step.stepIndex}"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = displayHeadline,
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                    )
-                    if (shortReason != null) {
-                        Text(
-                            text = shortReason,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                        )
-                    }
                     if (!rawErrorCode.isNullOrBlank()) {
                         Text(
                             text = rawErrorCode,
-                            style = style.typography.mono.copy(fontSize = 11.sp),
+                            style = style.typography.mono.copy(fontSize = 11.5.sp),
                             color = colors.inkMuted,
                         )
                     }
-                }
-            }
-
-            if (detailText != null || !errorIdLabel.isNullOrBlank()) {
-                ErrorDetailDisclosureSection(
-                    stepIndex = step.stepIndex,
-                    detailText = detailText,
-                    errorIdLabel = errorIdLabel,
-                    isExpanded = isDetailExpanded,
-                    onToggle = { isDetailExpanded = !isDetailExpanded },
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ErrorCopyDebugInfoPill(
-                    stepIndex = step.stepIndex,
-                    didCopy = didCopyDebugInfo,
-                    onClick = onCopyDebugInfo,
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                if (canRetry) {
-                    PocketIonPrimaryButton(
-                        text = tr("Retry", "重试"),
-                        onClick = onRetry,
-                        size = PocketIonButtonSize.SMALL_40,
-                        modifier = Modifier.testTag("btn-step-error-retry-${step.stepIndex}"),
+                    if (!errorIdLabel.isNullOrBlank()) {
+                        Text(
+                            text = tr("Error ID: $errorIdLabel", "错误 ID：$errorIdLabel"),
+                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            color = colors.inkMuted,
+                        )
+                    }
+                    if (!detailText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.surfaceCodeBlock,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = detailText,
+                                style = style.typography.mono.copy(fontSize = 11.5.sp),
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                    ErrorCopyDebugInfoPill(
+                        stepIndex = step.stepIndex,
+                        didCopy = didCopyDebugInfo,
+                        onClick = onCopyDebugInfo,
                     )
                 }
             }
@@ -4493,219 +4688,206 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
 }
 
 @Composable
-private fun SubagentStepCard(
-    subagent: SubagentPayload,
-    onStop: () -> Unit,
+private fun ProcessLayerStepRow(
+    text: String,
+    modifier: Modifier = Modifier,
+    showChevron: Boolean = false,
+    textColor: Color = LocalPocketIonStyle.current.colors.inkSecondary,
+    onClick: (() -> Unit)? = null,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val isActive = subagent.status == CortexStepStatus.IN_PROGRESS || subagent.status == CortexStepStatus.WAITING
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.Groups,
-                    slot = PocketIonAccentSlot.VIOLET,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = subagent.role,
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${subagent.typeName} · ${subagent.modelLabel}",
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (isActive) {
-                    PocketIonBrandRingSpinner(size = 16.dp)
+    val colors = LocalPocketIonStyle.current.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
                 } else {
-                    Text(
-                        text = subagent.status.displayBadgeText,
-                        style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = colors.statusColorFor(subagent.status),
-                    )
-                }
-            }
-            if (subagent.summary.isNotBlank()) {
-                Text(
-                    text = subagent.summary,
-                    style = style.typography.secondary,
-                    color = colors.inkBody,
-                )
-            }
-            if (isActive) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .clickable(role = Role.Button, onClick = onStop),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("Stop Subagent", "停止子智能体"),
-                                style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = colors.statusError,
-                            )
-                        }
-                    }
-                }
-            }
+                    Modifier
+                },
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            ),
+            color = textColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.inkMuted,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun DynamicWorkflowStepCard(workflow: DynamicWorkflowPayload) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    var showScript by remember { mutableStateOf(false) }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.AccountTree,
-                    slot = PocketIonAccentSlot.ION_BLUE,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = tr("Dynamic Workflow", "动态工作流"),
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                    )
-                    Text(
-                        text = workflow.currentPhase,
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = "${workflow.completedAgents}/${workflow.totalAgents.coerceAtLeast(1)}",
-                    style = style.typography.mono.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                    color = colors.inkSecondary,
-                )
-            }
-            if (workflow.description.isNotBlank()) {
-                Text(
-                    text = workflow.description,
-                    style = style.typography.secondary,
-                    color = colors.inkReading,
-                )
-            }
-            if (workflow.phases.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    workflow.phases.forEach { phase ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (phase.isCompleted) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = colors.statusDone,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            } else {
-                                StatusDot(color = PocketIonAccentSlot.ION_BLUE.fillColor(colors), size = 7.dp)
-                            }
-                            Text(
-                                text = phase.name,
-                                style = style.typography.secondary,
-                                color = if (phase.isCompleted) colors.inkSecondary else colors.inkReading,
-                            )
-                        }
-                    }
-                }
-            }
-            if (workflow.pythonScript.isNotBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceWell,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.clickable(role = Role.Button) { showScript = !showScript },
-                ) {
-                    Text(
-                        text = if (showScript) tr("Hide Python Script", "隐藏 Python 脚本") else tr("Inspect Python Script", "查看 Python 脚本"),
-                        style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = colors.inkReading,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                    )
-                }
-                AnimatedVisibility(
-                    visible = showScript,
-                    enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
-                    exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.surfaceCodeBlock,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = workflow.pythonScript,
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
-                            color = colors.inkSecondary,
-                            modifier = Modifier.padding(10.dp),
-                        )
-                    }
-                }
-            }
+private fun ResolvedAskHistoryRow(
+    step: CascadeStep,
+    requested: RequestedInteraction?,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    val isDesktopOnly = requested != null &&
+        requested.isUnrecognizedWireMember &&
+        requested.rawMemberKey.isNullOrBlank()
+    val text = if (isDesktopOnly) {
+        tr(
+            "This ask can only be answered on your computer",
+            "此确认仅可在电脑端处理",
+        )
+    } else {
+        val subject = resolveAskHistorySubject(step = step, requested = requested)
+        val isDenied = step.status == CortexStepStatus.CANCELLED
+        val isQuestion = requested?.kind == RequestedInteraction.MemberKind.ASK_QUESTION
+        when {
+            isQuestion && isDenied && subject.isNotEmpty() ->
+                tr("You skipped $subject", "你已跳过 $subject")
+            isQuestion && isDenied ->
+                tr("You skipped this question", "你已跳过此问题")
+            isQuestion && subject.isNotEmpty() ->
+                tr("You answered $subject", "你已回答 $subject")
+            isQuestion ->
+                tr("You answered this question", "你已回答此问题")
+            isDenied && subject.isNotEmpty() ->
+                tr("You denied $subject", "你已拒绝 $subject")
+            isDenied ->
+                tr("You denied this request", "你已拒绝此请求")
+            subject.isNotEmpty() ->
+                tr("You allowed $subject", "你已允许 $subject")
+            else ->
+                tr("You allowed this request", "你已允许此请求")
         }
     }
+    ProcessLayerStepRow(
+        text = text,
+        textColor = if (isDesktopOnly) colors.inkMuted else colors.inkSecondary,
+        modifier = Modifier.testTag("row-ask-history-${step.stepIndex}"),
+    )
+}
+
+private fun resolveAskHistorySubject(
+    step: CascadeStep,
+    requested: RequestedInteraction?,
+): String {
+    val raw = when (requested?.kind) {
+        RequestedInteraction.MemberKind.RUN_COMMAND ->
+            requested.runCommand?.proposedCommandLine
+                ?: step.runCommand?.proposedCommandLine
+                ?: step.runCommand?.commandLine
+        RequestedInteraction.MemberKind.PERMISSION -> {
+            val perm = requested.permission
+            if (perm != null) {
+                ApprovalDisplayFormatter.formattedPermissionTarget(
+                    action = perm.action,
+                    target = perm.target,
+                ).ifBlank { perm.actionDescription ?: perm.reason }
+            } else {
+                requested.rawSummary
+            }
+        }
+        RequestedInteraction.MemberKind.FILE_PERMISSION -> {
+            val path = requested.filePermission?.absolutePathUri.orEmpty()
+            ApprovalDisplayFormatter.abbreviateHomePath(path).ifBlank { path }
+        }
+        RequestedInteraction.MemberKind.MCP -> {
+            listOfNotNull(
+                requested.mcpServerName?.takeIf { it.isNotBlank() },
+                requested.mcpToolName?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ").ifBlank { requested.rawSummary }
+        }
+        RequestedInteraction.MemberKind.EXECUTE_URL ->
+            requested.executeUrl?.url?.takeIf { it.isNotBlank() }
+                ?: requested.executeUrl?.domain
+        RequestedInteraction.MemberKind.DOWNLOAD_URL ->
+            requested.downloadUrl?.url?.takeIf { it.isNotBlank() }
+                ?: requested.downloadUrl?.fileName
+        RequestedInteraction.MemberKind.BROWSER_UPLOAD ->
+            requested.browserUpload?.fileNames?.joinToString(", ")?.takeIf { it.isNotBlank() }
+                ?: requested.browserUpload?.origin
+        RequestedInteraction.MemberKind.WORKFLOW_SCRIPT ->
+            requested.workflowScript?.title
+        RequestedInteraction.MemberKind.ASK_QUESTION ->
+            requested.askQuestion?.question
+        else ->
+            step.runCommand?.proposedCommandLine
+                ?: step.runCommand?.commandLine
+                ?: requested?.rawSummary
+                ?: step.displayToolSummary
+    }
+    return raw
+        ?.replace('\r', ' ')
+        ?.replace('\n', ' ')
+        ?.trim()
+        .orEmpty()
+}
+
+@Composable
+private fun SubagentStepCard(
+    subagent: SubagentPayload,
+    onOpenActivity: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER")
+    onStop: () -> Unit = {},
+) {
+    val doneCount = if (subagent.status == CortexStepStatus.DONE) 1 else 0
+    val label = tr(
+        "1 agent split the work · $doneCount done",
+        "1 位代理协作 · 已完成 $doneCount 项",
+    )
+    ProcessLayerStepRow(
+        text = label,
+        showChevron = true,
+        onClick = onOpenActivity,
+        modifier = Modifier.testTag("row-subagent-${subagent.subagentId}"),
+    )
+}
+
+@Composable
+private fun DynamicWorkflowStepCard(
+    workflow: DynamicWorkflowPayload,
+    onOpenActivity: () -> Unit = {},
+) {
+    val cleanName = workflow.description
+        .trim()
+        .removeSuffix(" workflow")
+        .removeSuffix(" Workflow")
+        .trim()
+        .ifBlank { workflow.currentPhase.trim() }
+        .ifBlank { workflow.workflowId.trim() }
+    val phaseCount = if (workflow.phases.isNotEmpty()) {
+        workflow.phases.size
+    } else {
+        workflow.totalAgents.coerceAtLeast(1)
+    }
+    val label = if (cleanName.isNotEmpty()) {
+        tr(
+            "Ran the $cleanName workflow · $phaseCount ${if (phaseCount == 1) "phase" else "phases"}",
+            "已运行 $cleanName 工作流 · $phaseCount 阶段",
+        )
+    } else {
+        tr(
+            "Ran workflow · $phaseCount ${if (phaseCount == 1) "phase" else "phases"}",
+            "已运行工作流 · $phaseCount 阶段",
+        )
+    }
+    ProcessLayerStepRow(
+        text = label,
+        showChevron = true,
+        onClick = onOpenActivity,
+        modifier = Modifier.testTag("row-workflow-${workflow.workflowId}"),
+    )
 }
 
 @Composable
@@ -4713,49 +4895,18 @@ private fun SwarmStepCard(
     board: SwarmBoardPayload,
     onOpenBoard: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
+    val totalAgents = board.members.size.coerceAtLeast(1)
+    val doneAgents = board.members.count { it.status == CortexStepStatus.DONE }
+    val label = tr(
+        "$totalAgents ${if (totalAgents == 1) "agent" else "agents"} split the work · $doneAgents done",
+        "$totalAgents 位代理协作 · 已完成 $doneAgents 项",
+    )
+    ProcessLayerStepRow(
+        text = label,
+        showChevron = true,
         onClick = onOpenBoard,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            PocketIonLeadingIconBox(
-                icon = Icons.Rounded.DeviceHub,
-                slot = PocketIonAccentSlot.ION_BLUE,
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = tr("Agent Swarm · ${board.title}", "智能体协作群 · ${board.title}"),
-                    style = style.typography.titleSmall,
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = tr("${board.members.size} specialists", "${board.members.size} 位专家"),
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = colors.inkMuted,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
+        modifier = Modifier.testTag("row-swarm-${board.swarmId}"),
+    )
 }
 
 @Composable
@@ -4943,45 +5094,184 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatApprovalActionRow(
     denyText: String,
     allowText: String,
     onDeny: () -> Unit,
     onAllow: () -> Unit,
+    onAllowInConversation: (() -> Unit)? = null,
+    onAlwaysAllow: (() -> Unit)? = null,
     enabled: Boolean = true,
     isAllowLoading: Boolean = false,
-    allowIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    buttonSize: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     denyTestTag: String? = null,
     allowTestTag: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val haptics = LocalHapticFeedback.current
+    val pillShape = RoundedCornerShape(24.dp)
+    val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
+    val allowContainerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
+    val allowContentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
+    val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
+    val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
+    val allowAccessibilityDesc = if (hasScopedAllowMenu) {
+        tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
+    } else {
+        null
+    }
+    var allowMenuExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PocketIonSecondaryButton(
-            text = denyText,
-            onClick = onDeny,
-            size = buttonSize,
-            enabled = enabled && !isAllowLoading,
+        Surface(
             modifier = Modifier
-                .widthIn(min = if (buttonSize == PocketIonButtonSize.SMALL_40) 96.dp else 112.dp)
-                .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
-        )
-        PocketIonPrimaryButton(
-            text = allowText,
-            onClick = onAllow,
-            size = buttonSize,
-            enabled = enabled,
-            isLoading = isAllowLoading,
-            leadingIcon = allowIcon,
-            modifier = Modifier
-                .weight(1f)
-                .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
-        )
+                .width(120.dp)
+                .height(48.dp),
+            shape = pillShape,
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, denyBorderColor),
+            shadowElevation = 0.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        enabled = enabled && !isAllowLoading,
+                        role = Role.Button,
+                        onClickLabel = denyText,
+                        onClick = onDeny,
+                    )
+                    .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = denyText,
+                    style = style.typography.labelLarge.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = if (enabled && !isAllowLoading) colors.inkReading else colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f)) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = pillShape,
+                color = allowContainerColor,
+                contentColor = allowContentColor,
+                shadowElevation = 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .combinedClickable(
+                            enabled = enabled && !isAllowLoading,
+                            role = Role.Button,
+                            onClickLabel = allowText,
+                            onLongClickLabel = if (hasScopedAllowMenu) allowMoreOptionsLabel else null,
+                            onClick = onAllow,
+                            onLongClick = if (hasScopedAllowMenu) {
+                                {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    allowMenuExpanded = true
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        .then(
+                            if (allowAccessibilityDesc != null) {
+                                Modifier.semantics { contentDescription = allowAccessibilityDesc }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        if (isAllowLoading) {
+                            PocketIonBrandRingSpinner(
+                                size = style.metrics.progressRingInlineSize,
+                                strokeWidth = style.metrics.progressRingStrokeWidth,
+                                tint = allowContentColor,
+                                trackColor = allowContentColor.copy(alpha = 0.22f),
+                            )
+                        }
+                        Text(
+                            text = allowText,
+                            style = style.typography.labelLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = allowContentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (hasScopedAllowMenu) {
+                DropdownMenu(
+                    expanded = allowMenuExpanded && enabled && !isAllowLoading,
+                    onDismissRequest = { allowMenuExpanded = false },
+                    containerColor = colors.surfacePopover,
+                    shape = RoundedCornerShape(style.radii.card),
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                ) {
+                    if (onAllowInConversation != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = tr("Allow for this chat", "本次会话始终允许"),
+                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.inkReading,
+                                )
+                            },
+                            onClick = {
+                                allowMenuExpanded = false
+                                onAllowInConversation()
+                            },
+                            modifier = Modifier.testTag("menu-approval-allow-chat"),
+                        )
+                    }
+                    if (onAlwaysAllow != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = tr("Always allow", "始终允许"),
+                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.inkReading,
+                                )
+                            },
+                            onClick = {
+                                allowMenuExpanded = false
+                                onAlwaysAllow()
+                            },
+                            modifier = Modifier.testTag("menu-approval-always-allow"),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

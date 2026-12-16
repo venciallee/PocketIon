@@ -1184,4 +1184,99 @@ struct ChatScrollAndPagedHistoryTests {
             Issue.record("Expected initialStepsPageBounds for bounded page [3601, 3651)")
         }
     }
+
+    @Test("P1 five network quality tiers, byte-budget shrinking, and device resource idle gating")
+    @MainActor
+    func adaptiveNetworkTiersAndIdleResourceGatingParity() {
+        var fakeNow: TimeInterval = 1_000_000.0
+        let tracker = AdaptiveNetworkQualityTracker()
+
+        // 1. EXCELLENT_WIFI
+        tracker.recordControlRttSample(rttMs: 120)
+        let excellent = tracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: fakeNow)
+        #expect(excellent.tier == .excellentWiFi)
+        #expect(excellent.initialWindowSteps == 50)
+        #expect(excellent.historyPageSteps == 50)
+        #expect(excellent.completedUnreadPreloadSteps == 30)
+        #expect(excellent.allowBackgroundPreload)
+
+        // 2. CELLULAR_5G
+        let cell = tracker.classify(isReachable: true, isExpensiveOrCellular: true, isConstrainedLowData: false, now: fakeNow)
+        #expect(cell.tier == .cellular5G)
+        #expect(cell.initialWindowSteps == 30)
+        #expect(cell.historyPageSteps == 20)
+        #expect(cell.completedUnreadPreloadSteps == 12)
+        #expect(cell.maxPreloadCandidates == 2)
+
+        // 3. NORMAL_WIFI (RTT ~650ms)
+        for _ in 0..<6 { tracker.recordControlRttSample(rttMs: 650) }
+        let normal = tracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: fakeNow)
+        #expect(normal.tier == .normalWiFi)
+        #expect(normal.initialWindowSteps == 40)
+        #expect(normal.historyPageSteps == 30)
+        #expect(normal.completedUnreadPreloadSteps == 20)
+
+        // 4. WEAK (Low Data Mode pauses preload)
+        let weak = tracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: true, now: fakeNow)
+        #expect(weak.tier == .weak)
+        #expect(weak.historyPageSteps == 10)
+        #expect(!weak.allowBackgroundPreload)
+
+        // 5. VERY_WEAK (tunnel degraded)
+        tracker.recordTunnelDegraded(now: fakeNow)
+        let veryWeak = tracker.classify(isReachable: true, isExpensiveOrCellular: false, isConstrainedLowData: false, now: fakeNow)
+        #expect(veryWeak.tier == .veryWeak)
+        #expect(veryWeak.historyPageSteps == 5)
+        #expect(!veryWeak.allowBackgroundPreload)
+
+        // 6. Byte-budget shrinking & rolling 1-minute cap
+        fakeNow += 30.0
+        for _ in 0..<10 { tracker.recordPayloadBytesPerStep(payloadBytes: 512_000, stepCount: 10) }
+        let shrunk = tracker.effectiveStepWindow(requestedSteps: 20, budget: normal, isPreload: true)
+        #expect(shrunk >= 5 && shrunk <= 12)
+        tracker.recordPreloadBytes(normal.perMinutePreloadMaxBytes, now: fakeNow)
+        #expect(!tracker.canAffordPreload(stepCount: 5, budget: normal, now: fakeNow))
+        fakeNow += 61.0
+        #expect(tracker.canAffordPreload(stepCount: 5, budget: normal, now: fakeNow))
+
+        // 7. Device resource idle gating on AntigravitySessionStore
+        let host = RemoteHostInstance(
+            instanceId: "demo-host-idle",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-host-idle")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(activeHost: host, createInitialRPCClient: false)
+        store.isDeviceNetworkReachable = true
+        store.isNetworkingSuspended = false
+        store.lowPowerModeOverrideForTesting = false
+        store.thermalThrottledOverrideForTesting = false
+        #expect(store.isDeviceResourceIdleForPreload())
+        #expect(store.recommendedHistoryPageSize() == 50)
+
+        store.thermalThrottledOverrideForTesting = true
+        #expect(!store.isDeviceResourceIdleForPreload())
+        store.thermalThrottledOverrideForTesting = false
+
+        store.isMemoryUnderPressure = true
+        #expect(!store.isDeviceResourceIdleForPreload())
+        store.isMemoryUnderPressure = false
+
+        store.isUiBusyForPreload = true
+        #expect(!store.isDeviceResourceIdleForPreload())
+        store.isUiBusyForPreload = false
+
+        store.markColdStartSettling(durationSeconds: 10.0)
+        #expect(!store.isDeviceResourceIdleForPreload())
+        store.coldStartSettlingUntil = Date.distantPast
+        #expect(store.isDeviceResourceIdleForPreload())
+
+        // Cellular & Low Data shrink recommendedHistoryPageSize dynamically
+        store.isNetworkExpensive = true
+        store.isNetworkConstrained = false
+        #expect(store.recommendedHistoryPageSize() == 20)
+        store.isNetworkConstrained = true
+        #expect(store.recommendedHistoryPageSize() == 10)
+    }
 }

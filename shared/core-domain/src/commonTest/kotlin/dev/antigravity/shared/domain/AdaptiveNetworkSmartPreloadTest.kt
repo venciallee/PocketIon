@@ -1,0 +1,365 @@
+package dev.antigravity.shared.domain
+
+import dev.antigravity.shared.model.CascadeStep
+import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.CortexStepStatus
+import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.platform.InMemoryPreferencesStore
+import dev.antigravity.shared.platform.InMemorySecretStore
+import dev.antigravity.shared.platform.NetworkReachabilityStatus
+import dev.antigravity.shared.platform.PowerStateProviding
+import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
+import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import dev.antigravity.shared.protocol.NetworkQualityTier
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class AdaptiveNetworkSmartPreloadTest {
+
+    private class MutablePowerStateProvider(
+        override var isLowPowerModeEnabled: Boolean = false,
+        override var isThermalThrottled: Boolean = false,
+        override var isMemoryUnderPressure: Boolean = false,
+    ) : PowerStateProviding
+
+    private fun encodeConnectFrame(flags: Int, payload: ByteArray): ByteArray {
+        val len = payload.size
+        val header = byteArrayOf(
+            flags.toByte(),
+            ((len ushr 24) and 0xFF).toByte(),
+            ((len ushr 16) and 0xFF).toByte(),
+            ((len ushr 8) and 0xFF).toByte(),
+            (len and 0xFF).toByte(),
+        )
+        return header + payload
+    }
+
+    private fun buildStreamFrame(cascadeId: String, totalLength: Int, start: Int, end: Int): ByteArray {
+        val s = start.coerceIn(0, totalLength)
+        val e = end.coerceIn(s, totalLength)
+        val indices = (s until e).toList()
+        val stepsJson = indices.joinToString(",") { idx ->
+            """{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Step #$idx"}}"""
+        }
+        val frameJson = """{"update":{"conversationId":"$cascadeId","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[${indices.joinToString(",")}],"steps":[$stepsJson],"totalLength":$totalLength}}}}"""
+        return encodeConnectFrame(0, frameJson.encodeToByteArray()) + encodeConnectFrame(2, "{}".encodeToByteArray())
+    }
+
+    private fun parseBounds(rawBytes: ByteArray): Pair<Int?, Int?> {
+        val text = if (rawBytes.size >= 5 && rawBytes[0].toInt() in 0..3) {
+            val len = ((rawBytes[1].toInt() and 0xFF) shl 24) or
+                ((rawBytes[2].toInt() and 0xFF) shl 16) or
+                ((rawBytes[3].toInt() and 0xFF) shl 8) or
+                (rawBytes[4].toInt() and 0xFF)
+            if (5 + len <= rawBytes.size) rawBytes.copyOfRange(5, 5 + len).decodeToString() else rawBytes.decodeToString()
+        } else {
+            rawBytes.decodeToString()
+        }
+        val root = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null to null
+        val bounds = root["initialStepsPageBounds"]?.jsonObject ?: return null to null
+        return bounds["startIndex"]?.jsonPrimitive?.intOrNull to bounds["endIndexExclusive"]?.jsonPrimitive?.intOrNull
+    }
+
+    @Test
+    fun testFiveNetworkQualityTiersAndByteBudgetWindowScaling() {
+        var nowMs = 1_000_000L
+        val tracker = AdaptiveNetworkQualityTracker(clockMs = { nowMs })
+
+        // 1. EXCELLENT_WIFI (fast RTT <= 350ms)
+        tracker.recordControlRttSample(120L)
+        val excellent = tracker.classify(isReachable = true, isExpensiveOrCellular = false, isConstrainedLowData = false, nowMs = nowMs)
+        assertEquals(NetworkQualityTier.EXCELLENT_WIFI, excellent.tier)
+        assertEquals(50, excellent.initialWindowSteps)
+        assertEquals(50, excellent.historyPageSteps)
+        assertEquals(30, excellent.completedUnreadPreloadSteps)
+        assertEquals(20, excellent.runningPreloadSteps)
+        assertEquals(8, excellent.maxPreloadCandidates)
+        assertEquals(15_000L, excellent.runningMinRefreshIntervalMs)
+        assertTrue(excellent.allowBackgroundPreload)
+
+        // 2. CELLULAR_5G
+        val cellular = tracker.classify(isReachable = true, isExpensiveOrCellular = true, isConstrainedLowData = false, nowMs = nowMs)
+        assertEquals(NetworkQualityTier.CELLULAR_5G, cellular.tier)
+        assertEquals(30, cellular.initialWindowSteps)
+        assertEquals(20, cellular.historyPageSteps)
+        assertEquals(12, cellular.completedUnreadPreloadSteps)
+        assertEquals(8, cellular.runningPreloadSteps)
+        assertEquals(2, cellular.maxPreloadCandidates)
+        assertEquals(60_000L, cellular.runningMinRefreshIntervalMs)
+        assertTrue(cellular.allowBackgroundPreload)
+
+        // 3. NORMAL_WIFI (RTT 600ms)
+        repeat(6) { tracker.recordControlRttSample(650L) }
+        val normalWifi = tracker.classify(isReachable = true, isExpensiveOrCellular = false, isConstrainedLowData = false, nowMs = nowMs)
+        assertEquals(NetworkQualityTier.NORMAL_WIFI, normalWifi.tier)
+        assertEquals(40, normalWifi.initialWindowSteps)
+        assertEquals(30, normalWifi.historyPageSteps)
+        assertEquals(20, normalWifi.completedUnreadPreloadSteps)
+        assertEquals(15, normalWifi.runningPreloadSteps)
+        assertEquals(5, normalWifi.maxPreloadCandidates)
+        assertEquals(30_000L, normalWifi.runningMinRefreshIntervalMs)
+
+        // 4. WEAK (Low Data Mode pauses preload completely)
+        val lowData = tracker.classify(isReachable = true, isExpensiveOrCellular = false, isConstrainedLowData = true, nowMs = nowMs)
+        assertEquals(NetworkQualityTier.WEAK, lowData.tier)
+        assertEquals(15, lowData.initialWindowSteps)
+        assertEquals(10, lowData.historyPageSteps)
+        assertFalse(lowData.allowBackgroundPreload)
+
+        // 5. VERY_WEAK (tunnel degraded or high RTT >= 2500ms)
+        tracker.recordTunnelDegraded(nowMs)
+        val veryWeak = tracker.classify(isReachable = true, isExpensiveOrCellular = false, isConstrainedLowData = false, nowMs = nowMs)
+        assertEquals(NetworkQualityTier.VERY_WEAK, veryWeak.tier)
+        assertEquals(8, veryWeak.initialWindowSteps)
+        assertEquals(5, veryWeak.historyPageSteps)
+        assertFalse(veryWeak.allowBackgroundPreload)
+
+        // 6. Media-heavy steps dynamically shrink preload window & enforce 60s rolling byte cap
+        nowMs += 30_000L // past tunnel degraded window
+        repeat(10) { tracker.recordPayloadBytesPerStep(payloadBytes = 512_000L, stepCount = 10) } // ~51 KB/step
+        val shrunk = tracker.effectiveStepWindow(requestedSteps = 20, budget = normalWifi, isPreload = true)
+        assertTrue(shrunk in 5..12, "heavy 51KB/step chat must shrink 20-step preload window under 512KB cap, got $shrunk")
+
+        // Exhaust 3MB/min budget -> blocks further preload until 60s window expires
+        tracker.recordPreloadBytes(normalWifi.perMinutePreloadMaxBytes, nowMs)
+        assertFalse(tracker.canAffordPreload(stepCount = 5, budget = normalWifi, nowMs = nowMs))
+        nowMs += 61_000L
+        assertTrue(tracker.canAffordPreload(stepCount = 5, budget = normalWifi, nowMs = nowMs))
+    }
+
+    @Test
+    fun testCompletedUnreadLarge3701ChatPreloadsBoundedTailOnceAndPreservesUnreadState() = runTest {
+        withContext(Dispatchers.Default) {
+            val cidCompletedUnread = "cas-3701-completed-unread"
+            val cidArchived = "cas-archived-skip"
+            val totalSteps = 3701
+            val reqMutex = Mutex()
+            val requestedSlices = mutableListOf<Pair<String, Pair<Int?, Int?>>>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond("""{"workspaceInfos":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond("""{"trajectorySummaries":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/StreamAgentStateUpdates") -> {
+                        val text = bytes.decodeToString()
+                        val targetCid = if (text.contains(cidArchived)) cidArchived else cidCompletedUnread
+                        val bounds = parseBounds(bytes)
+                        reqMutex.withLock { requestedSlices.add(targetCid to bounds) }
+                        val s = (bounds.first ?: 0).coerceAtLeast(0)
+                        val e = (bounds.second ?: totalSteps).coerceAtMost(totalSteps)
+                        respond(
+                            content = buildStreamFrame(targetCid, totalSteps, s, e),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val power = MutablePowerStateProvider()
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                powerStateProvider = power,
+                autoPreloadConversations = true,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42120", "csrf-smart-preload", "demo-mac", startSummaryStream = false)
+                coordinator.conversationSyncStore.seedFixtureData(
+                    workspaces = emptyList(),
+                    projects = emptyList(),
+                    summaries = listOf(
+                        CascadeSummary(
+                            cascadeId = cidCompletedUnread,
+                            title = "Large Completed Unread Session",
+                            projectSlug = "demo",
+                            workspaceUri = "file:///Users/dev/demo",
+                            status = CortexStepStatus.DONE,
+                            stepCount = totalSteps,
+                            updatedAtEpochMs = 1_750_000_000_000L,
+                            isUnread = true,
+                            hasResolvedTitle = true,
+                        ),
+                        CascadeSummary(
+                            cascadeId = cidArchived,
+                            title = "Archived Session",
+                            projectSlug = "demo",
+                            workspaceUri = "file:///Users/dev/demo",
+                            status = CortexStepStatus.DONE,
+                            stepCount = 20,
+                            updatedAtEpochMs = 1_750_000_000_000L,
+                            isArchived = true,
+                            hasResolvedTitle = true,
+                        ),
+                    ),
+                )
+
+                // Phase 6: Thermal throttling, memory pressure, UI busy, or cold-start settling blocks preload.
+                power.isThermalThrottled = true
+                assertFalse(coordinator.isDeviceResourceIdleForPreload())
+                coordinator.scheduleConversationPreload()
+                delay(100)
+                assertTrue(reqMutex.withLock { requestedSlices.isEmpty() }, "thermal throttling must block background preload")
+
+                power.isThermalThrottled = false
+                power.isMemoryUnderPressure = true
+                assertFalse(coordinator.isDeviceResourceIdleForPreload())
+                power.isMemoryUnderPressure = false
+                coordinator.setUiBusyForPreload(true)
+                assertFalse(coordinator.isDeviceResourceIdleForPreload())
+                coordinator.setUiBusyForPreload(false)
+                coordinator.markColdStartSettling(5_000L)
+                assertFalse(coordinator.isDeviceResourceIdleForPreload())
+                coordinator.coldStartSettlingUntilMs = 0L
+                assertTrue(coordinator.isDeviceResourceIdleForPreload())
+
+                // Now idle: schedule preload -> 3,701-step Completed+Unread chat preloads ONLY bounded tail [3671, 3701)!
+                coordinator.scheduleConversationPreload()
+                for (i in 0 until 80) {
+                    if (reqMutex.withLock { requestedSlices.isNotEmpty() }) break
+                    delay(25)
+                }
+                delay(80)
+                val firstPass = reqMutex.withLock { requestedSlices.toList() }
+                assertEquals(1, firstPass.size, "only the Completed+Unread chat must preload (archived skipped)")
+                assertEquals(cidCompletedUnread, firstPass[0].first)
+                assertEquals(3671 to 3701, firstPass[0].second, "must preload bounded 30-step tail [3671, 3701), NEVER 0..3701")
+
+                // Unread status MUST remain preserved!
+                val summaryAfter = coordinator.syncState.value.summaries.first { it.cascadeId == cidCompletedUnread }
+                assertTrue(summaryAfter.isUnread, "smart preload must NEVER mark a Completed+Unread chat as read")
+
+                // Second schedule for the exact same completed version must NOT re-download!
+                coordinator.scheduleConversationPreload()
+                delay(120)
+                assertEquals(1, reqMutex.withLock { requestedSlices.size }, "same completed version must only preload once")
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
+    fun testAdaptiveEarlierHistoryPageScalesWithCellularAndLowDataTiers() = runTest {
+        withContext(Dispatchers.Default) {
+            val cid = "cas-adaptive-page-tier"
+            val totalSteps = 500
+            val reqMutex = Mutex()
+            val requestedRanges = mutableListOf<Pair<Int?, Int?>>()
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond("""{"workspaceInfos":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond("""{"trajectorySummaries":{}}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    path.endsWith("/StreamAgentStateUpdates") -> {
+                        val bounds = parseBounds(bytes)
+                        reqMutex.withLock { requestedRanges.add(bounds) }
+                        val s = (bounds.first ?: 0).coerceAtLeast(0)
+                        val e = (bounds.second ?: totalSteps).coerceAtMost(totalSteps)
+                        respond(
+                            content = buildStreamFrame(cid, totalSteps, s, e),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/connect+json"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan("http://127.0.0.1:42121", "csrf-tier-page", "demo-mac", startSummaryStream = false)
+                val tail = (450 until 500).map { idx ->
+                    CascadeStep(cid, idx, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE)
+                }
+                coordinator.chatStore.seedCachedSteps(cid, tail)
+                coordinator.chatStore.setActiveCascade(cid)
+
+                // Cellular 5G -> adaptive page size = 20 -> requests [430, 450)
+                coordinator.connectionStore.onNetworkStatusChanged(
+                    NetworkReachabilityStatus.Satisfied(
+                        interfaceFingerprint = "cell-5g",
+                        isExpensive = true,
+                        isConstrained = false,
+                    ),
+                )
+                val pCell = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 450, pageSize = 0, knownStepCount = totalSteps)
+                assertEquals(430, pCell.first().stepIndex)
+
+                // Low Data Mode (WEAK) -> adaptive page size = 10 -> requests [420, 430)
+                coordinator.connectionStore.onNetworkStatusChanged(
+                    NetworkReachabilityStatus.Satisfied(
+                        interfaceFingerprint = "cell-lowdata",
+                        isExpensive = true,
+                        isConstrained = true,
+                    ),
+                )
+                val pWeak = coordinator.loadEarlierHistoryPage(cid, beforeStepIndex = 430, pageSize = 0, knownStepCount = totalSteps)
+                assertEquals(420, pWeak.first().stepIndex)
+
+                assertEquals(
+                    listOf(430 to 450, 420 to 430),
+                    reqMutex.withLock { requestedRanges.toList() },
+                )
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+}

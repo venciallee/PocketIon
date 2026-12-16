@@ -596,6 +596,21 @@ public protocol AntigravityKmpEnginePort: Sendable {
         instanceUuidOverride: String?
     ) async throws -> ForkConversationResult?
 
+    /// Fetches Git branches for a single local repository on demand (`GetRepoInfos`).
+    func fetchRepoBranches(
+        repoUri: String,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> RepoBranchesSnapshot?
+
+    /// Creates an isolated Git worktree from `baseBranchName` (`CreateWorktree`).
+    func createWorktree(
+        repoUri: String,
+        baseBranchName: String,
+        promptText: String?,
+        instanceUuidOverride: String?
+    ) async throws -> CreateWorktreeResult?
+
     /// Searches workspace files on the paired Desktop host (`SearchWorkspaceFiles`).
     func searchWorkspaceFiles(
         query: String,
@@ -762,6 +777,17 @@ public extension AntigravityKmpEnginePort {
         isCloud: Bool,
         instanceUuidOverride: String?
     ) async throws -> ForkConversationResult? { nil }
+    func fetchRepoBranches(
+        repoUri: String,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> RepoBranchesSnapshot? { nil }
+    func createWorktree(
+        repoUri: String,
+        baseBranchName: String,
+        promptText: String?,
+        instanceUuidOverride: String?
+    ) async throws -> CreateWorktreeResult? { nil }
     func fetchUserDisplayName() async -> String? { nil }
     func fetchModelCatalog(forceRefresh: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? { nil }
     func fetchModelCatalog(forceRefresh: Bool, preferCloud: Bool) async -> AntigravityRPCClient.LiveModelCatalogResult? {
@@ -850,6 +876,48 @@ public extension AntigravityKmpEnginePort {
             isOptimisticDraft: isOptimisticDraft,
             localProjectId: localProjectId,
             deliveryStrategy: deliveryStrategy
+        )
+    }
+
+    func sendMessage(
+        cascadeId: String,
+        message: String,
+        workspaceUri: String,
+        attachments: [ComposerAttachmentChip],
+        modelId: String,
+        effort: ThinkingEffortLevel,
+        mode: CascadeExecutionMode,
+        agentPersona: String,
+        isCloud: Bool,
+        cloudProjectId: String?,
+        permissionPreset: AgentPermissionPreset?,
+        instanceUuidOverride: String?,
+        isOptimisticDraft: Bool,
+        localProjectId: String?,
+        deliveryStrategy: MessageDeliveryStrategy,
+        clientMessageId: String?,
+        selectedBranchName: String?,
+        createNewWorktree: Bool
+    ) async throws -> KmpSendMessageResult {
+        _ = selectedBranchName
+        _ = createNewWorktree
+        return try await sendMessage(
+            cascadeId: cascadeId,
+            message: message,
+            workspaceUri: workspaceUri,
+            attachments: attachments,
+            modelId: modelId,
+            effort: effort,
+            mode: mode,
+            agentPersona: agentPersona,
+            isCloud: isCloud,
+            cloudProjectId: cloudProjectId,
+            permissionPreset: permissionPreset,
+            instanceUuidOverride: instanceUuidOverride,
+            isOptimisticDraft: isOptimisticDraft,
+            localProjectId: localProjectId,
+            deliveryStrategy: deliveryStrategy,
+            clientMessageId: clientMessageId
         )
     }
 

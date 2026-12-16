@@ -78,6 +78,149 @@ extension AntigravityRPCClient {
         }
     }
 
+    /// Fetches repository branch listings on demand via `exa.language_server_pb.LanguageServerService/GetRepoInfos`.
+    public func getRepoInfos(
+        repoUris: [String],
+        instanceUuidOverride: String? = nil,
+        timeoutInterval: TimeInterval? = nil
+    ) async throws -> [RepoBranchesSnapshot] {
+        var cleanUris: [String] = []
+        var seen = Set<String>()
+        for raw in repoUris {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  !AntigravityCloudDetector.isCloudWorkspaceURI(trimmed),
+                  seen.insert(trimmed).inserted else {
+                continue
+            }
+            cleanUris.append(trimmed)
+        }
+        guard !cleanUris.isEmpty else { return [] }
+        let res = try await callUnaryJSON(
+            method: "GetRepoInfos",
+            body: ["repoUris": .array(cleanUris.map { .string($0) })],
+            instanceUuidOverride: instanceUuidOverride,
+            timeoutInterval: timeoutInterval
+        )
+        let fetchedAt = Date()
+        let repos = res["repos"]?.arrayValue ?? []
+        return repos.compactMap { item -> RepoBranchesSnapshot? in
+            guard let obj = item.objectValue else { return nil }
+            let rawRepoUri = (obj["repoUri"]?.stringValue
+                ?? obj["repo_uri"]?.stringValue
+                ?? cleanUris.first)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let repoPath = (obj["repoPath"]?.stringValue ?? obj["repo_path"]?.stringValue ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedUri: String
+            if !rawRepoUri.isEmpty {
+                normalizedUri = AntigravityCloudDetector.normalizeWorkspaceURI(rawRepoUri, isCloud: false)
+            } else if !repoPath.isEmpty {
+                normalizedUri = AntigravityCloudDetector.normalizeWorkspaceURI("file://\(repoPath)", isCloud: false)
+            } else {
+                return nil
+            }
+            let repoName = (obj["name"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let headCommit = [obj["headCommit"]?.stringValue, obj["head_commit"]?.stringValue]
+                .compactMap(Self.nonEmptyString)
+                .first
+            let branchItems = obj["branches"]?.arrayValue ?? []
+            let branches: [RepoBranchInfo] = branchItems.compactMap { branchVal -> RepoBranchInfo? in
+                guard let bObj = branchVal.objectValue,
+                      let name = bObj["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty else {
+                    return nil
+                }
+                let isCurrent = bObj["isCurrentBranch"]?.boolValue
+                    ?? bObj["is_current_branch"]?.boolValue
+                    ?? false
+                let worktreePath = [bObj["worktreePath"]?.stringValue, bObj["worktree_path"]?.stringValue]
+                    .compactMap(Self.nonEmptyString)
+                    .first
+                let ageLabel = [bObj["lastCommitAgeLabel"]?.stringValue, bObj["last_commit_age_label"]?.stringValue]
+                    .compactMap(Self.nonEmptyString)
+                    .first
+                return RepoBranchInfo(
+                    name: name,
+                    isCurrentBranch: isCurrent,
+                    worktreePath: worktreePath,
+                    lastCommitAgeLabel: ageLabel
+                )
+            }
+            return RepoBranchesSnapshot(
+                repoUri: normalizedUri,
+                repoPath: repoPath,
+                repoName: repoName,
+                branches: branches,
+                headCommit: headCommit,
+                fetchedAt: fetchedAt
+            )
+        }
+    }
+
+    /// Creates an isolated Git worktree from `baseBranchName` via `exa.language_server_pb.LanguageServerService/CreateWorktree`.
+    public func createWorktree(
+        repoUri: String,
+        baseBranchName: String,
+        repoPath: String? = nil,
+        worktreeName: String? = nil,
+        promptText: String? = nil,
+        instanceUuidOverride: String? = nil,
+        timeoutInterval: TimeInterval? = nil
+    ) async throws -> CreateWorktreeResult {
+        let cleanUri = repoUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUri.isEmpty else {
+            throw AntigravityRPCError.httpError(statusCode: 400, body: "Missing repository URI for CreateWorktree.")
+        }
+        let cleanBranch = baseBranchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body: [String: JSONValue] = [
+            "repoUri": .string(cleanUri)
+        ]
+        let derivedPath: String? = {
+            if let explicit = repoPath?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            if cleanUri.hasPrefix("file://"), let url = URL(string: cleanUri), !url.path.isEmpty {
+                return url.path
+            }
+            let stripped = cleanUri.replacingOccurrences(of: "file://", with: "")
+            return stripped.isEmpty ? nil : stripped
+        }()
+        if let derivedPath {
+            body["repoPath"] = .string(derivedPath)
+        }
+        if !cleanBranch.isEmpty {
+            body["baseBranchName"] = .string(cleanBranch)
+        }
+        if let cleanWorktreeName = worktreeName?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanWorktreeName.isEmpty {
+            body["worktreeName"] = .string(cleanWorktreeName)
+        }
+        if let cleanPrompt = promptText?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanPrompt.isEmpty {
+            body["items"] = .array([.object(["text": .string(cleanPrompt)])])
+        }
+        let res = try await callUnaryJSON(
+            method: "CreateWorktree",
+            body: body,
+            instanceUuidOverride: instanceUuidOverride,
+            timeoutInterval: timeoutInterval,
+            // Safety by default: never silently strip `baseBranchName` or `repoUri`.
+            allowStripUnknownFields: false
+        )
+        let dirUri = [res["worktreeDirUri"]?.stringValue, res["worktree_dir_uri"]?.stringValue]
+            .compactMap(Self.nonEmptyString)
+            .first ?? ""
+        guard !dirUri.isEmpty else {
+            throw AntigravityRPCError.httpError(statusCode: 502, body: "The host did not return a worktree directory URI.")
+        }
+        let createdName = [res["worktreeName"]?.stringValue, res["worktree_name"]?.stringValue]
+            .compactMap(Self.nonEmptyString)
+            .first ?? ""
+        return CreateWorktreeResult(
+            worktreeDirUri: AntigravityCloudDetector.normalizeWorkspaceURI(dirUri, isCloud: false),
+            worktreeName: createdName
+        )
+    }
+
     public func createProjectWorkspace(draft: NewProjectDraft) async throws -> ProjectWorkspace {
         let isCloud = draft.runsOn == .cloud
         let slug = draft.resolvedProjectName()

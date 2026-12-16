@@ -867,6 +867,115 @@ public data class ProjectWorkspace(
     }
 }
 
+@Serializable
+public data class RepoBranchInfo(
+    public val name: String,
+    public val isCurrentBranch: Boolean = false,
+    public val worktreePath: String? = null,
+    public val lastCommitAgeLabel: String? = null,
+) {
+    public val isCheckedOutInAnotherWorktree: Boolean
+        get() = !isCurrentBranch && !worktreePath.isNullOrBlank()
+
+    public val prefixSegment: String?
+        get() {
+            val slashIndex = name.indexOf('/')
+            return if (slashIndex in 1 until name.length - 1) name.substring(0, slashIndex + 1) else null
+        }
+
+    public val shortBranchName: String
+        get() {
+            val prefix = prefixSegment ?: return name
+            return name.removePrefix(prefix)
+        }
+
+    public val displayWorktreePath: String?
+        get() {
+            val raw = worktreePath?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val unprefixed = raw.removePrefix("file://")
+            val homeRegex = Regex("""^/(?:Users|home)/[^/]+(/.*)$""")
+            val match = homeRegex.matchEntire(unprefixed)
+            return if (match != null) "~${match.groupValues[1]}" else unprefixed
+        }
+}
+
+@Serializable
+public data class RepoBranchesSnapshot(
+    public val repoUri: String,
+    public val repoPath: String = "",
+    public val repoName: String = "",
+    public val branches: List<RepoBranchInfo> = emptyList(),
+    public val headCommit: String? = null,
+    public val fetchedAtEpochMs: Long = 0L,
+) {
+    public val currentBranchName: String?
+        get() = branches.firstOrNull { it.isCurrentBranch }?.name?.trim()?.takeIf { it.isNotEmpty() }
+
+    public fun orderedBranches(defaultBranchHint: String? = null): List<RepoBranchInfo> {
+        if (branches.isEmpty()) return emptyList()
+        val seen = linkedSetOf<String>()
+        val deduped = mutableListOf<RepoBranchInfo>()
+        for (item in branches) {
+            val trimmedName = item.name.trim()
+            if (trimmedName.isEmpty() || !seen.add(trimmedName)) continue
+            deduped.add(
+                item.copy(
+                    name = trimmedName,
+                    worktreePath = item.worktreePath?.trim()?.takeIf { it.isNotEmpty() },
+                    lastCommitAgeLabel = item.lastCommitAgeLabel?.trim()?.takeIf { it.isNotEmpty() },
+                ),
+            )
+        }
+        val current = deduped.filter { it.isCurrentBranch }
+        val currentNames = current.map { it.name }.toSet()
+        val normalizedHint = defaultBranchHint?.trim()?.takeIf { it.isNotEmpty() }
+        val defaultBranch = deduped.firstOrNull { branch ->
+            branch.name !in currentNames && (
+                (normalizedHint != null && branch.name == normalizedHint) ||
+                    (normalizedHint == null && (branch.name == "main" || branch.name == "master"))
+                )
+        } ?: deduped.firstOrNull { branch ->
+            branch.name !in currentNames && (branch.name == "main" || branch.name == "master")
+        }
+        val pinnedNames = currentNames + listOfNotNull(defaultBranch?.name)
+        val rest = deduped.filter { it.name !in pinnedNames }
+        return buildList(deduped.size) {
+            addAll(current)
+            if (defaultBranch != null) add(defaultBranch)
+            addAll(rest)
+        }
+    }
+
+    public companion object {
+        public const val DEFAULT_CACHE_FRESH_TTL_MS: Long = 30_000L
+        public const val DEFAULT_PERIODIC_REFRESH_INTERVAL_MS: Long = 90_000L
+        public const val DEFAULT_SHEET_REFRESH_INTERVAL_MS: Long = 45_000L
+        public const val CLIENT_PAGE_SIZE: Int = 50
+        public const val CLIENT_PREFETCH_THRESHOLD: Int = 10
+
+        public fun cacheKey(repoUri: String, instanceUuid: String?): String {
+            val normalizedUri = AntigravityCloudDetector.normalizeWorkspaceUri(repoUri, isCloud = false)
+                .trim()
+                .lowercase()
+            val normalizedHost = instanceUuid?.trim()?.lowercase().orEmpty()
+            return "$normalizedHost|$normalizedUri"
+        }
+    }
+}
+
+@Serializable
+public data class CreateWorktreeResult(
+    public val worktreeDirUri: String,
+    public val worktreeName: String = "",
+)
+
+@Serializable
+public data class HomeBranchSelection(
+    public val projectId: String,
+    public val branchName: String,
+    public val createNewWorktree: Boolean = false,
+)
+
 public object DeviceGroupingHelper {
     public fun localHostKey(originInstanceUuid: String?, hostName: String?): String {
         val uuid = originInstanceUuid?.trim()?.takeIf { it.isNotEmpty() && it != "unpaired" && it != "auto" }

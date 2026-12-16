@@ -66,6 +66,8 @@ public data class ConnectionState(
     public val lastPingLatencyMs: Int? = null,
     public val isDeviceNetworkReachable: Boolean = true,
     public val isNetworkExpensiveOrConstrained: Boolean = false,
+    public val isNetworkExpensive: Boolean = false,
+    public val isNetworkConstrained: Boolean = false,
     public val isNetworkingSuspended: Boolean = false,
     public val selectedHostScope: AgentsHostFilterScope = AgentsHostFilterScope.AllHosts,
     public val isRefreshingRelayHosts: Boolean = false,
@@ -615,6 +617,8 @@ public class ConnectionDomainStore(
                 prev.copy(
                     isDeviceNetworkReachable = false,
                     isNetworkExpensiveOrConstrained = status.isExpensiveOrConstrained,
+                    isNetworkExpensive = (status as? NetworkReachabilityStatus.Satisfied)?.isExpensive == true,
+                    isNetworkConstrained = (status as? NetworkReachabilityStatus.Satisfied)?.isConstrained == true,
                     isConnected = false,
                     isCloudOnline = false,
                     lastPingLatencyMs = null,
@@ -652,6 +656,8 @@ public class ConnectionDomainStore(
                 prev.copy(
                     isDeviceNetworkReachable = true,
                     isNetworkExpensiveOrConstrained = status.isExpensiveOrConstrained,
+                    isNetworkExpensive = (status as? NetworkReachabilityStatus.Satisfied)?.isExpensive == true,
+                    isNetworkConstrained = (status as? NetworkReachabilityStatus.Satisfied)?.isConstrained == true,
                     lifecyclePhase = nextPhase,
                 )
             }

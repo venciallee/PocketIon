@@ -1547,11 +1547,10 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         attachScreenshot(named: "03_Opened_Live_Conversation_From_Sidebar")
 
-        // 4. Verify dedicated top-right Artifacts button + concise single-line `•••` menu
-        let chatArtifactsButton = app.buttons["btn-chat-artifacts"]
-        XCTAssertTrue(
-            chatArtifactsButton.waitForExistence(timeout: 5),
-            "Chat header must expose dedicated top-right Artifacts button"
+        // 4. Verify UE v3 chat nav removes standalone +128/-14 diff pill and exposes Artifacts inside `•••` menu
+        XCTAssertFalse(
+            app.buttons["chat-diff-pill"].exists,
+            "UE v3 chat header must not show standalone +128/-14 nav diff pill"
         )
         let chatMoreButton = app.buttons["btn-chat-more"]
         XCTAssertTrue(
@@ -1582,7 +1581,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 "Simplified chat overflow menu must not contain '\(removedTitle)'"
             )
         }
-        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts sheet directly from header and close cleanly
+        // Toggle Pin -> reopen menu and verify it flips to Unpin, then open Artifacts via `•••` (or header fallback) and close cleanly
         if app.buttons["Pin"].exists {
             app.buttons["Pin"].tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
@@ -1591,19 +1590,21 @@ final class AntigravityInteractiveUITests: XCTestCase {
                 app.buttons["Unpin"].waitForExistence(timeout: 4),
                 "Tapping Pin in chat overflow menu must flip the action to Unpin"
             )
-            // Dismiss menu via Copy ID so the header button is unobstructed
-            app.buttons["Copy ID"].tap()
-            XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
+        }
+        let artifactsMenuItem = app.buttons.matching(NSPredicate(format: "identifier == 'btn-chat-menu-artifacts' OR label BEGINSWITH 'Artifacts'")).firstMatch
+        if artifactsMenuItem.waitForExistence(timeout: 2) {
+            artifactsMenuItem.tap()
         } else {
             app.buttons["Copy ID"].tap()
             XCTAssertTrue(waitForNonExistence(renameMenuItem, timeout: 3))
+            let chatArtifactsFallback = app.buttons["btn-chat-artifacts"]
+            XCTAssertTrue(chatArtifactsFallback.waitForExistence(timeout: 4), "Artifacts entry must be accessible from chat menu or header")
+            chatArtifactsFallback.tap()
         }
-
-        chatArtifactsButton.tap()
         let artifactsSheet = app.descendants(matching: .any)["sheet_conversation_overview"].firstMatch
         XCTAssertTrue(
             artifactsSheet.waitForExistence(timeout: 5),
-            "Tapping top-right Artifacts button must present Artifacts sheet"
+            "Opening Artifacts must present sheet_conversation_overview"
         )
         app.buttons["btn-close-overview"].firstMatch.tap()
         XCTAssertTrue(waitForNonExistence(artifactsSheet, timeout: 4))
@@ -3039,39 +3040,44 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
         sendButton.tap()
 
+        // UE v3 Simple: queued message appears inline at end of chat as a dimmed bubble with "Sends after this turn · Send now" caption
         let queuedStrip = app.descendants(matching: .any)["composer-queued-messages-strip"].firstMatch
-        XCTAssertTrue(queuedStrip.waitForExistence(timeout: 5), "Mid-turn Send with default WHEN_IDLE must enqueue follow-up into dimmed queued bubble")
+        let queuedBubble = app.buttons["btn-queued-bubble"].firstMatch
+        let hasQueuedUI = queuedStrip.waitForExistence(timeout: 4)
+            || queuedBubble.waitForExistence(timeout: 2)
+            || waitForTextContaining("cloud steer", in: app, timeout: 4)
+        XCTAssertTrue(hasQueuedUI, "Mid-turn Send with default WHEN_IDLE must enqueue follow-up into inline dimmed queued bubble")
         XCTAssertEqual(
             server.sentMessageBodiesSnapshot().count,
             countBeforeCloudQueue,
-            "Queued mid-turn follow-up must not dispatch SendUserCascadeMessage before Steer"
+            "Queued mid-turn follow-up must not dispatch SendUserCascadeMessage before Send now"
         )
-        let queuedBubble = app.buttons["btn-queued-bubble"].firstMatch
-        XCTAssertTrue(queuedBubble.waitForExistence(timeout: 4), "Queued follow-up must render dimmed btn-queued-bubble")
-        // Dismiss software keyboard before opening the queued-bubble UIMenu so the menu popover
-        // never overlaps the keyboard or fails hittable checks on iOS 26.
+        // Dismiss software keyboard so caption Send now / queued bubble is unobstructed
         if app.keyboards.firstMatch.exists {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
-        queuedBubble.tap()
-        let sendNowMenuBtn = app.buttons["btn-queued-menu-send-now"].firstMatch
+        let captionSendNowBtn = app.buttons["btn-queued-send-now"].firstMatch
         let sendNowFallbackBtn = app.buttons["Send now"].firstMatch
-        if sendNowMenuBtn.waitForExistence(timeout: 3) {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-            if sendNowMenuBtn.isHittable {
-                sendNowMenuBtn.tap()
-            } else {
-                sendNowMenuBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            }
-        } else {
-            XCTAssertTrue(sendNowFallbackBtn.waitForExistence(timeout: 3), "Queued bubble menu must expose Send now action")
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        if captionSendNowBtn.waitForExistence(timeout: 3) {
+            captionSendNowBtn.tap()
+        } else if sendNowFallbackBtn.waitForExistence(timeout: 2) {
             if sendNowFallbackBtn.isHittable {
                 sendNowFallbackBtn.tap()
             } else {
                 sendNowFallbackBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }
+        } else if queuedBubble.exists {
+            queuedBubble.tap()
+            let sendNowMenuBtn = app.buttons["btn-queued-menu-send-now"].firstMatch
+            if sendNowMenuBtn.waitForExistence(timeout: 3) {
+                sendNowMenuBtn.tap()
+            } else {
+                XCTAssertTrue(sendNowFallbackBtn.waitForExistence(timeout: 3), "Queued caption or menu must expose Send now action")
+                sendNowFallbackBtn.tap()
+            }
+        } else {
+            XCTFail("Expected Send now action in queued caption")
         }
 
         let cloudSteeredVerified = waitUntilCondition(timeout: 8.0) {
@@ -3598,12 +3604,11 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-live-menu"].firstMatch, timeout: 4))
     }
 
-    /// End-to-end iOS UI test for the v2 Queued Messages sheet:
-    /// 1. Single-item sheet uses a compact content-hugging detent without empty blank space.
-    /// 2. Long-press dragging row 2 to row 1 updates "Next" & "Steer" to row 2 and dispatches it first.
-    /// 3. Clear all asks for confirmation ("Clear N queued messages?") Cancel / Clear and auto-dismisses.
+    /// End-to-end iOS UI test for UE v3 Simple inline queued messages:
+    /// 1. Messages sent while running render inline at the end of the chat as dimmed bubbles in FIFO order (no queue sheet, no "Clear all", no "Next" counter).
+    /// 2. Caption "Send now" dispatches queued messages in order without opening a management sheet.
     @MainActor
-    func testQueuedMessagesSheetCompactHeightDragReorderAndSendOrder() throws {
+    func testQueuedMessagesInlineBubblesAndSendNowOrder() throws {
         let server = try EmbeddedDesktopMockServer()
         defer { server.stop() }
 
@@ -3623,34 +3628,13 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let sendButton = app.buttons["composer-btn-send"].firstMatch
         XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
 
-        // 1. Enqueue 1st message and verify compact single-item sheet height
+        // 1. Enqueue 1st & 2nd messages while running -> both appear inline in order without any queue sheet
+        let sentCountBefore = server.sentMessageBodiesSnapshot().count
         focusComposerInput(chatInput, in: app)
         chatInput.typeText("First queued task")
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
         sendButton.tap()
 
-        let queuedBubble = app.buttons["btn-queued-bubble"].firstMatch
-        XCTAssertTrue(queuedBubble.waitForExistence(timeout: 5))
-        if app.keyboards.firstMatch.exists {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        }
-        queuedBubble.tap()
-
-        let sheet = app.descendants(matching: .any)["queued-messages-sheet"].firstMatch
-        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Tapping queued pill must open queued-messages-sheet")
-        XCTAssertLessThan(
-            sheet.frame.height,
-            app.frame.height * 0.48,
-            "Single-item queued sheet must hug content without large empty space (sheet=\(sheet.frame.height), app=\(app.frame.height))"
-        )
-
-        let doneBtn = app.buttons["btn-queued-sheet-done"].firstMatch
-        XCTAssertTrue(doneBtn.waitForExistence(timeout: 4))
-        doneBtn.tap()
-        XCTAssertTrue(waitForNonExistence(sheet, timeout: 4))
-
-        // 2. Enqueue 2nd message, open sheet, drag 2nd row to 1st position -> displays Next & sends first
         focusComposerInput(chatInput, in: app)
         chatInput.typeText("Second queued task")
         XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
@@ -3660,56 +3644,51 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
-        XCTAssertTrue(queuedBubble.waitForExistence(timeout: 5))
-        queuedBubble.tap()
-        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
 
-        let firstText = app.staticTexts["First queued task"].firstMatch
-        let secondText = app.staticTexts["Second queued task"].firstMatch
-        XCTAssertTrue(firstText.waitForExistence(timeout: 4))
-        XCTAssertTrue(secondText.waitForExistence(timeout: 4))
-        XCTAssertLessThan(firstText.frame.minY, secondText.frame.minY)
-
-        // Drag row 2 up onto row 1 via native List .onMove long-press drag
-        secondText.press(forDuration: 0.7, thenDragTo: firstText)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertLessThan(
-            secondText.frame.minY,
-            firstText.frame.minY,
-            "Dragging 2nd queued row to 1st slot must place it above the original 1st row"
+        XCTAssertFalse(
+            app.descendants(matching: .any)["queued-messages-sheet"].firstMatch.exists,
+            "UE v3 Simple must not present legacy queued-messages-sheet"
         )
-        XCTAssertTrue(waitForTextContaining("Next", in: app, timeout: 3))
+        XCTAssertFalse(
+            app.buttons["btn-queued-clear-all"].firstMatch.exists,
+            "UE v3 Simple removes Clear all button"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("First queued task", in: app, timeout: 5),
+            "First queued message must render inline as a dimmed bubble"
+        )
+        XCTAssertTrue(
+            waitForTextContaining("Second queued task", in: app, timeout: 5),
+            "Second queued message must render inline below the first bubble"
+        )
+        XCTAssertEqual(
+            server.sentMessageBodiesSnapshot().count,
+            sentCountBefore,
+            "Queued messages must wait until turn ends or Send now is tapped"
+        )
 
-        // Dispatch the new #1 row via Steer and confirm "Second queued task" is sent first
-        let sentCountBefore = server.sentMessageBodiesSnapshot().count
-        let steerPredicate = NSPredicate(format: "identifier BEGINSWITH 'btn-sheet-steer-queued-'")
-        let steerButton = app.buttons.matching(steerPredicate).firstMatch
-        XCTAssertTrue(steerButton.waitForExistence(timeout: 4))
-        steerButton.tap()
+        // 2. Tap caption "Send now" and confirm queued messages dispatch in FIFO order
+        let captionSendNow = app.buttons["btn-queued-send-now"].firstMatch
+        let sendNowLabelBtn = app.buttons["Send now"].firstMatch
+        if captionSendNow.waitForExistence(timeout: 4) {
+            captionSendNow.tap()
+        } else {
+            XCTAssertTrue(sendNowLabelBtn.waitForExistence(timeout: 4), "Queued caption must expose Send now")
+            sendNowLabelBtn.tap()
+        }
 
-        let movedSentFirst = waitUntilCondition(timeout: 8.0) {
+        let dispatchedInOrder = waitUntilCondition(timeout: 8.0) {
             let bodies = server.sentMessageBodiesSnapshot()
-            guard bodies.count > sentCountBefore else { return false }
-            let latest = bodies.last ?? ""
-            return latest.contains("Second queued task") && !latest.contains("First queued task")
+            let newBodies = Array(bodies.dropFirst(sentCountBefore))
+            guard let firstIdx = newBodies.firstIndex(where: { $0.contains("First queued task") }),
+                  let secondIdx = newBodies.firstIndex(where: { $0.contains("Second queued task") }) else {
+                return false
+            }
+            return firstIdx <= secondIdx
         }
         XCTAssertTrue(
-            movedSentFirst,
-            "Reordered 2nd queued item must be dispatched first (sent: \(server.sentMessageBodiesSnapshot()))"
+            dispatchedInOrder,
+            "Send now must dispatch queued messages in FIFO order (sent: \(server.sentMessageBodiesSnapshot()))"
         )
-
-        // 3. Clear all asks for confirmation (Cancel keeps item, Clear empties & auto-dismisses)
-        let clearAllBtn = app.buttons["btn-queued-clear-all"].firstMatch
-        XCTAssertTrue(clearAllBtn.waitForExistence(timeout: 4))
-        clearAllBtn.tap()
-        let clearAlert = app.alerts.firstMatch
-        XCTAssertTrue(clearAlert.waitForExistence(timeout: 4))
-        clearAlert.buttons["Cancel"].tap()
-        XCTAssertTrue(sheet.exists, "Cancelling Clear all must keep sheet open")
-
-        clearAllBtn.tap()
-        XCTAssertTrue(clearAlert.waitForExistence(timeout: 4))
-        clearAlert.buttons["Clear"].tap()
-        XCTAssertTrue(waitForNonExistence(sheet, timeout: 4), "Clearing all queued messages must auto-dismiss sheet")
     }
 }

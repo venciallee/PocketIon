@@ -1,8 +1,12 @@
 import SwiftUI
 import AntigravityData
 
-/// Permission Gate & Question Modal (`InteractionGateSheetController`) bridging sheet presentations
-/// to `StepInlineApprovalCardView` / `InlineCommandApprovalCardView` and `StructuredQuestionCardView`.
+/// Thin docked interaction gate wrapper bridging `.permissionGate` and `.askQuestion`
+/// to `StepInlineApprovalCardView` and `V3DockedQuestionPanelView`.
+///
+/// In PocketIon UE v3 Simple, agent questions dock directly above the composer on the same
+/// strong-glass surface as approvals — never wrapped in modal bottom-sheet chrome, icon badges,
+/// `"Question pending"` headers, or close buttons.
 public struct InteractionGateSheetController: View {
     public enum PresentationMode: Sendable {
         case permissionGate
@@ -12,61 +16,66 @@ public struct InteractionGateSheetController: View {
     @Bindable public var store: AntigravitySessionStore
     public var mode: PresentationMode
     public var stepIndex: Int?
+    public var queueCountLabel: String?
+    public var isDockedInline: Bool
+    public var onSubmitted: (() -> Void)?
 
     public init(
         store: AntigravitySessionStore,
         mode: PresentationMode,
-        stepIndex: Int? = nil
+        stepIndex: Int? = nil,
+        queueCountLabel: String? = nil,
+        isDockedInline: Bool = true,
+        onSubmitted: (() -> Void)? = nil
     ) {
         self.store = store
         self.mode = mode
         self.stepIndex = stepIndex
+        self.queueCountLabel = queueCountLabel
+        self.isDockedInline = isDockedInline
+        self.onSubmitted = onSubmitted
     }
-
-    private var lang: AppLanguage { store.appearancePreferences.language }
 
     public var body: some View {
         switch mode {
         case .permissionGate:
             let targetStep = store.waitingStep(at: stepIndex)
-            let subtitle: String? = targetStep.map { step in
-                lang.t(
-                    "Step \(step.stepIndex + 1) · \(store.activeSummary?.title ?? "Agent")",
-                    "第 \(step.stepIndex + 1) 步 · \(store.activeSummary?.title ?? "Agent")"
-                )
-            }
-            PocketIonModalSheet(
-                title: lang.t("Approval Required", "需要审批"),
-                subtitle: subtitle,
-                isPresentedAsNativeSheet: true,
-                contentHorizontalPadding: PocketIonSpacing.s16,
-                contentSpacing: PocketIonSpacing.s14,
-                closeAccessibilityLabel: lang.t("Close", "关闭"),
-                closeAccessibilityIdentifier: "btn-close-approval-sheet",
-                onClose: {
-                    store.presentedSheet = nil
-                }
-            ) {
+            let approvalView = Group {
                 if let targetStep, let effectiveReq = targetStep.effectiveRequestedInteraction {
                     StepInlineApprovalCardView(
                         store: store,
                         step: targetStep,
                         requested: effectiveReq,
-                        presentationStyle: .inlineCard
+                        presentationStyle: isDockedInline ? .docked : .inlineCard
                     )
                 } else {
                     InlineCommandApprovalCardView(store: store)
                 }
             }
-            .pocketIonModalSheetPresentation(preset: .mediumLarge)
+
+            if isDockedInline {
+                approvalView
+            } else {
+                VStack(spacing: 0) {
+                    approvalView
+                        .padding(PocketIonSpacing.s16)
+                    Spacer(minLength: 0)
+                }
+                .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+                .pocketIonModalSheetPresentation(preset: .mediumLarge)
+            }
 
         case .askQuestion:
-            StructuredQuestionCardView(
+            V3DockedQuestionPanelView(
                 store: store,
                 stepIndex: stepIndex,
-                isPresentedAsNativeSheet: true
+                queueCountLabel: queueCountLabel,
+                usesDockedGlassSurface: isDockedInline,
+                onSubmitted: onSubmitted
             )
-            .pocketIonModalSheetPresentation(preset: .mediumLarge)
         }
     }
 }
+
+/// Semantic v3 alias for callers docking interaction gates directly above the chat composer.
+public typealias V3DockedInteractionGateView = InteractionGateSheetController

@@ -4,10 +4,13 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.GitHubPullRequestInfo
+import dev.antigravity.shared.model.QueuedMessageEditOutcome
 import dev.antigravity.shared.model.QueuedMessageItem
+import dev.antigravity.shared.model.QueuedMessageSlot
 import dev.antigravity.shared.model.SideQuestionMessage
 import dev.antigravity.shared.model.SideQuestionThread
 import dev.antigravity.shared.model.SwarmBoardPayload
+import dev.antigravity.shared.model.UnsentQueuedTombstone
 import dev.antigravity.shared.model.VoiceCallTranscriptSummary
 import dev.antigravity.shared.model.VoiceTranscriptTurn
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -31,7 +34,53 @@ public data class OrchestrationState(
     public val voicePlaybackSpeed: Double = 1.0,
     public val lastVoiceCallSummary: VoiceCallTranscriptSummary? = null,
     public val lastCapabilityError: String? = null,
+    public val editingQueuedMessageId: String? = null,
+    public val unsentQueuedTombstones: List<UnsentQueuedTombstone> = emptyList(),
 ) {
+    public val editingQueuedMessage: QueuedMessageItem?
+        get() = editingQueuedMessageId?.let { editId ->
+            queuedMessages.firstOrNull { it.id == editId }
+        }
+
+    public fun isEditingQueuedMessageFor(cascadeId: String): Boolean {
+        val editId = editingQueuedMessageId ?: return false
+        val target = queuedMessages.firstOrNull { it.id == editId } ?: return false
+        if (cascadeId.isBlank()) return true
+        return target.cascadeId.isEmpty() || target.cascadeId == cascadeId
+    }
+
+    public fun queuedMessagesFor(cascadeId: String): List<QueuedMessageItem> {
+        if (cascadeId.isBlank()) return emptyList()
+        return queuedMessages.filter { it.cascadeId.isEmpty() || it.cascadeId == cascadeId }
+    }
+
+    public fun unsentTombstonesFor(cascadeId: String): List<UnsentQueuedTombstone> {
+        if (cascadeId.isBlank()) return emptyList()
+        return unsentQueuedTombstones.filter { it.cascadeId.isEmpty() || it.cascadeId == cascadeId }
+    }
+
+    public fun queuedSlotsFor(cascadeId: String): List<QueuedMessageSlot> {
+        if (cascadeId.isBlank()) return emptyList()
+        val queued = queuedMessagesFor(cascadeId)
+        val tombstones = unsentTombstonesFor(cascadeId)
+        if (tombstones.isEmpty()) return queued.map { QueuedMessageSlot.Queued(it) }
+        val result = ArrayList<QueuedMessageSlot>(queued.size + tombstones.size)
+        for (idx in queued.indices) {
+            for (t in tombstones) {
+                if (t.slotIndex.coerceIn(0, queued.size) == idx) {
+                    result.add(QueuedMessageSlot.Unsent(t))
+                }
+            }
+            result.add(QueuedMessageSlot.Queued(queued[idx]))
+        }
+        for (t in tombstones) {
+            if (t.slotIndex.coerceIn(0, queued.size) >= queued.size) {
+                result.add(QueuedMessageSlot.Unsent(t))
+            }
+        }
+        return result
+    }
+
     public fun resolvedPullRequest(pr: GitHubPullRequestInfo): GitHubPullRequestInfo {
         val live = resolvedPullRequests[pr.canonicalKey]
         if (live != null && live.normalizedState != "UNKNOWN") {
@@ -70,6 +119,8 @@ public class OrchestrationAndSideChannelStore(
                 swarmMemberFilter = null,
                 sideQuestionThread = sideQuestionThread,
                 queuedMessages = queuedMessages,
+                editingQueuedMessageId = null,
+                unsentQueuedTombstones = emptyList(),
                 voicePlaybackSpeed = 1.0,
                 lastVoiceCallSummary = null,
                 lastCapabilityError = null,
@@ -343,10 +394,160 @@ public class OrchestrationAndSideChannelStore(
         return item
     }
 
-    public fun queuedMessagesFor(cascadeId: String): List<QueuedMessageItem> {
-        if (cascadeId.isBlank()) return emptyList()
-        return _state.value.queuedMessages.filter {
-            it.cascadeId.isEmpty() || it.cascadeId == cascadeId
+    public fun queuedMessagesFor(cascadeId: String): List<QueuedMessageItem> =
+        _state.value.queuedMessagesFor(cascadeId)
+
+    public fun unsentTombstonesFor(cascadeId: String): List<UnsentQueuedTombstone> =
+        _state.value.unsentTombstonesFor(cascadeId)
+
+    public fun queuedSlotsFor(cascadeId: String): List<QueuedMessageSlot> =
+        _state.value.queuedSlotsFor(cascadeId)
+
+    public fun isEditingQueuedMessage(cascadeId: String): Boolean =
+        _state.value.isEditingQueuedMessageFor(cascadeId)
+
+    public fun beginEditingQueuedMessage(id: String): QueuedMessageItem? {
+        var target: QueuedMessageItem? = null
+        _state.update { prev ->
+            val found = prev.queuedMessages.firstOrNull { it.id == id }
+            if (found == null) {
+                prev
+            } else {
+                target = found
+                prev.copy(editingQueuedMessageId = found.id)
+            }
+        }
+        return target
+    }
+
+    public fun cancelEditingQueuedMessage() {
+        _state.update { prev ->
+            if (prev.editingQueuedMessageId == null) prev else prev.copy(editingQueuedMessageId = null)
+        }
+    }
+
+    public fun commitEditingQueuedMessage(
+        newText: String,
+        attachments: List<ComposerAttachmentChip>? = null,
+        id: String? = null,
+    ): QueuedMessageEditOutcome {
+        var outcome: QueuedMessageEditOutcome = QueuedMessageEditOutcome.None
+        _state.update { prev ->
+            val targetId = id ?: prev.editingQueuedMessageId ?: return@update prev
+            val idx = prev.queuedMessages.indexOfFirst { it.id == targetId }
+            if (idx < 0) {
+                return@update if (prev.editingQueuedMessageId == targetId) {
+                    prev.copy(editingQueuedMessageId = null)
+                } else {
+                    prev
+                }
+            }
+            val existing = prev.queuedMessages[idx]
+            val trimmed = newText.trim()
+            val effectiveAttachments = attachments ?: existing.attachments
+            if (trimmed.isEmpty() && effectiveAttachments.isEmpty()) {
+                val localIdx = localIndexInCascade(prev.queuedMessages, idx, existing.cascadeId)
+                val tombstone = UnsentQueuedTombstone(
+                    id = "unsent-${existing.id}-${currentTimeMillis()}",
+                    cascadeId = existing.cascadeId,
+                    text = existing.text,
+                    attachments = existing.attachments,
+                    slotIndex = localIdx,
+                    unsentAtEpochMs = currentTimeMillis(),
+                )
+                outcome = QueuedMessageEditOutcome.Unsent(tombstone)
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx },
+                    editingQueuedMessageId = if (prev.editingQueuedMessageId == targetId) null else prev.editingQueuedMessageId,
+                    unsentQueuedTombstones = insertTombstoneForUnsent(
+                        tombstones = prev.unsentQueuedTombstones,
+                        newTombstone = tombstone,
+                        removedLocalIdx = localIdx,
+                    ),
+                )
+            } else {
+                val updatedItem = existing.copy(
+                    text = trimmed,
+                    attachments = effectiveAttachments,
+                )
+                outcome = QueuedMessageEditOutcome.Updated(updatedItem)
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.mapIndexed { i, item ->
+                        if (i == idx) updatedItem else item
+                    },
+                    editingQueuedMessageId = if (prev.editingQueuedMessageId == targetId) null else prev.editingQueuedMessageId,
+                )
+            }
+        }
+        return outcome
+    }
+
+    public fun unsendQueuedMessage(id: String): UnsentQueuedTombstone? {
+        var created: UnsentQueuedTombstone? = null
+        _state.update { prev ->
+            val idx = prev.queuedMessages.indexOfFirst { it.id == id }
+            if (idx < 0) {
+                prev
+            } else {
+                val existing = prev.queuedMessages[idx]
+                val localIdx = localIndexInCascade(prev.queuedMessages, idx, existing.cascadeId)
+                val tombstone = UnsentQueuedTombstone(
+                    id = "unsent-${existing.id}-${currentTimeMillis()}",
+                    cascadeId = existing.cascadeId,
+                    text = existing.text,
+                    attachments = existing.attachments,
+                    slotIndex = localIdx,
+                    unsentAtEpochMs = currentTimeMillis(),
+                )
+                created = tombstone
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx },
+                    editingQueuedMessageId = if (prev.editingQueuedMessageId == id) null else prev.editingQueuedMessageId,
+                    unsentQueuedTombstones = insertTombstoneForUnsent(
+                        tombstones = prev.unsentQueuedTombstones,
+                        newTombstone = tombstone,
+                        removedLocalIdx = localIdx,
+                    ),
+                )
+            }
+        }
+        return created
+    }
+
+    public fun reEditUnsentTombstone(tombstoneId: String): UnsentQueuedTombstone? {
+        var popped: UnsentQueuedTombstone? = null
+        _state.update { prev ->
+            val idx = prev.unsentQueuedTombstones.indexOfFirst { it.id == tombstoneId }
+            if (idx < 0) {
+                prev
+            } else {
+                popped = prev.unsentQueuedTombstones[idx]
+                prev.copy(
+                    unsentQueuedTombstones = prev.unsentQueuedTombstones.filterIndexed { i, _ -> i != idx },
+                )
+            }
+        }
+        return popped
+    }
+
+    public fun clearUnsentTombstones(cascadeId: String) {
+        if (cascadeId.isBlank()) return
+        _state.update { prev ->
+            if (prev.unsentQueuedTombstones.none { it.cascadeId.isEmpty() || it.cascadeId == cascadeId }) {
+                prev
+            } else {
+                prev.copy(
+                    unsentQueuedTombstones = prev.unsentQueuedTombstones.filterNot {
+                        it.cascadeId.isEmpty() || it.cascadeId == cascadeId
+                    },
+                )
+            }
+        }
+    }
+
+    public fun clearAllUnsentTombstones() {
+        _state.update { prev ->
+            if (prev.unsentQueuedTombstones.isEmpty()) prev else prev.copy(unsentQueuedTombstones = emptyList())
         }
     }
 
@@ -357,23 +558,48 @@ public class OrchestrationAndSideChannelStore(
             if (idx < 0) {
                 prev
             } else {
-                popped = prev.queuedMessages[idx]
-                prev.copy(queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx })
+                val item = prev.queuedMessages[idx]
+                val localIdx = localIndexInCascade(prev.queuedMessages, idx, item.cascadeId)
+                popped = item
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx },
+                    editingQueuedMessageId = if (prev.editingQueuedMessageId == id) null else prev.editingQueuedMessageId,
+                    unsentQueuedTombstones = adjustTombstonesAfterRemoval(
+                        tombstones = prev.unsentQueuedTombstones,
+                        cascadeId = item.cascadeId,
+                        removedLocalIdx = localIdx,
+                    ),
+                )
             }
         }
         return popped
     }
+
     public fun dequeueNextFollowUp(cascadeId: String): QueuedMessageItem? {
         var popped: QueuedMessageItem? = null
         _state.update { prev ->
+            if (prev.isEditingQueuedMessageFor(cascadeId)) {
+                return@update prev
+            }
             val idx = prev.queuedMessages.indexOfFirst {
                 it.cascadeId.isEmpty() || it.cascadeId == cascadeId
             }
             if (idx < 0) {
                 prev
             } else {
-                popped = prev.queuedMessages[idx]
-                prev.copy(queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx })
+                val item = prev.queuedMessages[idx]
+                val effectiveCid = item.cascadeId.ifEmpty { cascadeId }
+                val localIdx = localIndexInCascade(prev.queuedMessages, idx, effectiveCid)
+                popped = item
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx },
+                    editingQueuedMessageId = if (prev.editingQueuedMessageId == item.id) null else prev.editingQueuedMessageId,
+                    unsentQueuedTombstones = adjustTombstonesAfterRemoval(
+                        tombstones = prev.unsentQueuedTombstones,
+                        cascadeId = effectiveCid,
+                        removedLocalIdx = localIdx,
+                    ),
+                )
             }
         }
         return popped
@@ -444,23 +670,107 @@ public class OrchestrationAndSideChannelStore(
 
     public fun removeQueuedMessage(id: String) {
         _state.update { prev ->
-            prev.copy(queuedMessages = prev.queuedMessages.filterNot { it.id == id })
+            val idx = prev.queuedMessages.indexOfFirst { it.id == id }
+            if (idx < 0) {
+                prev
+            } else {
+                val item = prev.queuedMessages[idx]
+                val localIdx = localIndexInCascade(prev.queuedMessages, idx, item.cascadeId)
+                prev.copy(
+                    queuedMessages = prev.queuedMessages.filterIndexed { i, _ -> i != idx },
+                    editingQueuedMessageId = if (prev.editingQueuedMessageId == id) null else prev.editingQueuedMessageId,
+                    unsentQueuedTombstones = adjustTombstonesAfterRemoval(
+                        tombstones = prev.unsentQueuedTombstones,
+                        cascadeId = item.cascadeId,
+                        removedLocalIdx = localIdx,
+                    ),
+                )
+            }
         }
     }
 
     public fun migrateCascadeId(oldId: String, newId: String) {
         if (oldId.isBlank() || newId.isBlank() || oldId == newId) return
         _state.update { prev ->
-            if (prev.queuedMessages.none { it.cascadeId == oldId }) {
+            val hasQueued = prev.queuedMessages.any { it.cascadeId == oldId }
+            val hasTombstones = prev.unsentQueuedTombstones.any { it.cascadeId == oldId }
+            if (!hasQueued && !hasTombstones) {
                 prev
             } else {
                 prev.copy(
-                    queuedMessages = prev.queuedMessages.map { item ->
-                        if (item.cascadeId == oldId) item.copy(cascadeId = newId) else item
+                    queuedMessages = if (hasQueued) {
+                        prev.queuedMessages.map { item ->
+                            if (item.cascadeId == oldId) item.copy(cascadeId = newId) else item
+                        }
+                    } else {
+                        prev.queuedMessages
+                    },
+                    unsentQueuedTombstones = if (hasTombstones) {
+                        prev.unsentQueuedTombstones.map { tombstone ->
+                            if (tombstone.cascadeId == oldId) tombstone.copy(cascadeId = newId) else tombstone
+                        }
+                    } else {
+                        prev.unsentQueuedTombstones
                     },
                 )
             }
         }
+    }
+
+    private fun matchesCascade(itemCascadeId: String, targetCascadeId: String): Boolean =
+        targetCascadeId.isEmpty() || itemCascadeId.isEmpty() || itemCascadeId == targetCascadeId
+
+    private fun localIndexInCascade(
+        items: List<QueuedMessageItem>,
+        globalIndex: Int,
+        cascadeId: String,
+    ): Int {
+        var local = 0
+        for (i in 0 until globalIndex) {
+            if (matchesCascade(items[i].cascadeId, cascadeId)) {
+                local += 1
+            }
+        }
+        return local
+    }
+
+    private fun adjustTombstonesAfterRemoval(
+        tombstones: List<UnsentQueuedTombstone>,
+        cascadeId: String,
+        removedLocalIdx: Int,
+    ): List<UnsentQueuedTombstone> {
+        if (tombstones.isEmpty()) return tombstones
+        return tombstones.map { t ->
+            if (matchesCascade(t.cascadeId, cascadeId) && t.slotIndex > removedLocalIdx) {
+                t.copy(slotIndex = (t.slotIndex - 1).coerceAtLeast(0))
+            } else {
+                t
+            }
+        }
+    }
+
+    private fun insertTombstoneForUnsent(
+        tombstones: List<UnsentQueuedTombstone>,
+        newTombstone: UnsentQueuedTombstone,
+        removedLocalIdx: Int,
+    ): List<UnsentQueuedTombstone> {
+        val result = ArrayList<UnsentQueuedTombstone>(tombstones.size + 1)
+        var inserted = false
+        for (t in tombstones) {
+            if (matchesCascade(t.cascadeId, newTombstone.cascadeId) && t.slotIndex > removedLocalIdx) {
+                if (!inserted) {
+                    result.add(newTombstone)
+                    inserted = true
+                }
+                result.add(t.copy(slotIndex = (t.slotIndex - 1).coerceAtLeast(0)))
+            } else {
+                result.add(t)
+            }
+        }
+        if (!inserted) {
+            result.add(newTombstone)
+        }
+        return result
     }
 
     public fun clearCapabilityError() {
