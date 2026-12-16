@@ -611,9 +611,17 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     }
 
     public func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AntigravityData.AutomationItem]? {
+        try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts, targetInstanceUuid: nil)
+    }
+
+    public func listAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?
+    ) async throws -> [AntigravityData.AutomationItem]? {
         do {
             guard let kmpItems = try await coordinator.listAutomations(
-                includeAllOnlineLocalHosts: includeAllOnlineLocalHosts
+                includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+                targetInstanceUuid: targetInstanceUuid
             ) else {
                 return nil
             }
@@ -1238,6 +1246,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func hydratePersistedDeliveryState() async -> Bool { false }
     public func chatDeliveryStateUpdatesStream() -> AsyncStream<AntigravityData.KmpChatDeliveryStateSnapshot> { AsyncStream { $0.finish() } }
     public func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AntigravityData.AutomationItem]? { nil }
+    public func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AntigravityData.AutomationItem]? { nil }
     public func listCloudTriggerOptions() async throws -> AntigravityData.CloudTriggerAuthState? { nil }
     public func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> AntigravityData.CloudTriggerRenewCredentialsResult? { nil }
     public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async {}

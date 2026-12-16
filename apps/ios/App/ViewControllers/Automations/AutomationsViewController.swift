@@ -123,13 +123,51 @@ public struct AutomationsViewController: View {
         guard isLiveMode else {
             return (lang.t("Running on MacBook Pro", "运行主机：MacBook Pro"), false)
         }
+        let pairedHosts = store.pairedLocalHosts
+        let onlineLocalCount = pairedHosts.filter {
+            store.isLocalHostOnline(instanceId: $0.instanceId, hostname: $0.hostname)
+        }.count
+        switch store.selectedHostScope {
+        case .localHost(let scopeId, let scopeName):
+            let displayName = scopeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? (store.activeHost.hostname.isEmpty ? lang.t("Host", "主机") : store.activeHost.hostname)
+                : scopeName
+            let isOnline = store.isLocalHostOnline(instanceId: scopeId, hostname: displayName)
+            if isOnline {
+                return (lang.t("Running on \(displayName)", "运行主机：\(displayName)"), false)
+            }
+            return (lang.t("\(displayName) offline", "\(displayName) 已离线"), true)
+        case .allHosts:
+            if pairedHosts.count > 1 {
+                if onlineLocalCount > 0 {
+                    return (
+                        lang.t("All hosts · \(onlineLocalCount) online", "全部主机 · \(onlineLocalCount) 台在线"),
+                        false
+                    )
+                }
+                if store.isCloudOnlyConnected {
+                    return (lang.t("Running on Cloud", "运行主机：云端"), false)
+                }
+                return (lang.t("All hosts offline", "全部主机已离线"), true)
+            }
+        case .antigravityCloud:
+            if onlineLocalCount > 0 && pairedHosts.count > 1 {
+                return (
+                    lang.t("All hosts · \(onlineLocalCount) online", "全部主机 · \(onlineLocalCount) 台在线"),
+                    false
+                )
+            }
+            if store.isCloudOnline || store.isCloudOnlyConnected {
+                return (lang.t("Running on Cloud", "运行主机：云端"), false)
+            }
+        }
         let activeHostOnline = store.isLocalHostOnline(
             instanceId: store.activeHost.instanceId,
             hostname: store.activeHost.hostname
         )
         let fallbackOnlineHost = activeHostOnline
             ? nil
-            : store.pairedLocalHosts.first(where: {
+            : pairedHosts.first(where: {
                 store.isLocalHostOnline(instanceId: $0.instanceId, hostname: $0.hostname)
             })
         if let onlineName = activeHostOnline ? store.activeHost.hostname : fallbackOnlineHost?.hostname,
@@ -141,6 +179,53 @@ public struct AutomationsViewController: View {
         }
         let host = store.activeHost.hostname.isEmpty ? lang.t("Host", "主机") : store.activeHost.hostname
         return (lang.t("\(host) offline", "\(host) 已离线"), true)
+    }
+
+    private var showsHostScopeSwitcher: Bool {
+        isLiveMode && store.pairedLocalHosts.count > 1
+    }
+
+    private var activeHostScopeChipLabel: String {
+        switch store.selectedHostScope {
+        case .allHosts:
+            return lang.t("All hosts", "全部主机")
+        case .antigravityCloud:
+            return lang.t("Cloud", "云端")
+        case .localHost(_, let name):
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? lang.t("Host", "主机") : trimmed
+        }
+    }
+
+    private var hasMultiOriginAutomations: Bool {
+        guard isLiveMode else { return false }
+        let distinctOrigins = Set(
+            store.automations.compactMap { item -> String? in
+                let origin = item.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return origin.isEmpty ? nil : origin
+            }
+        )
+        return distinctOrigins.count > 1 || (store.selectedHostScope == .allHosts && store.pairedLocalHosts.count > 1)
+    }
+
+    private func hostDisplayName(for item: AutomationItem) -> String? {
+        guard let origin = item.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !origin.isEmpty else {
+            return nil
+        }
+        if origin == DirectOnePlatformCodec.cloudTriggerOriginUuid {
+            return lang.t("Cloud", "云端")
+        }
+        if let inst = store.availableRelayInstances.first(where: { $0.uuid == origin }), !inst.name.isEmpty {
+            return inst.name
+        }
+        if let host = store.pairedLocalHosts.first(where: { $0.instanceId == origin }), !host.hostname.isEmpty {
+            return host.hostname
+        }
+        if store.activeHost.instanceId == origin, !store.activeHost.hostname.isEmpty {
+            return store.activeHost.hostname
+        }
+        return nil
     }
 
     public var body: some View {
@@ -173,13 +258,32 @@ public struct AutomationsViewController: View {
             topFloatingToolbar
         }
         .antigravityRefreshable {
-            await store.reconnectNow(userInitiated: true, includeAutomations: true)
+            await store.reconnectNow(userInitiated: true, includeAutomations: false)
+            await store.refreshAutomations(silent: false)
         }
         .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
         .task {
             guard isLiveMode else { return }
             store.selectedTab = .automations
             await store.refreshAutomations()
+        }
+        .onChange(of: store.selectedHostScope) { _, _ in
+            guard isLiveMode, store.selectedTab == .automations else { return }
+            Task {
+                await store.refreshAutomations(silent: !store.automations.isEmpty)
+            }
+        }
+        .onChange(of: store.activeHost.instanceId) { _, _ in
+            guard isLiveMode, store.selectedTab == .automations else { return }
+            Task {
+                await store.refreshAutomations(silent: !store.automations.isEmpty)
+            }
+        }
+        .onChange(of: store.isLiveBackendConnected) { oldConnected, newConnected in
+            guard isLiveMode, !oldConnected, newConnected, store.selectedTab == .automations else { return }
+            Task {
+                await store.refreshAutomations(silent: !store.automations.isEmpty)
+            }
         }
         .onChange(of: store.activeRoute) { oldRoute, newRoute in
             guard isLiveMode, store.selectedTab == .automations else { return }
@@ -338,8 +442,81 @@ public struct AutomationsViewController: View {
                         }
                     }
                 }
+
+                if showsHostScopeSwitcher {
+                    hostScopeSwitcherMenu
+                }
             }
         }
+    }
+
+    private func selectHostScopeDeferred(_ scope: AgentsHostFilterScope) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            store.selectHostScope(scope)
+        }
+    }
+
+    private var hostScopeSwitcherMenu: some View {
+        Menu {
+            Button {
+                selectHostScopeDeferred(.allHosts)
+            } label: {
+                if store.selectedHostScope == .allHosts {
+                    Label(lang.t("All hosts", "全部主机"), systemImage: "checkmark")
+                } else {
+                    Text(lang.t("All hosts", "全部主机"))
+                }
+            }
+
+            Divider()
+
+            ForEach(store.pairedLocalHosts) { host in
+                let isSelected: Bool = {
+                    if case .localHost(let id, _) = store.selectedHostScope {
+                        return id == host.instanceId
+                    }
+                    return false
+                }()
+                let isOnline = store.isLocalHostOnline(instanceId: host.instanceId, hostname: host.hostname)
+                let statusSuffix = isOnline ? "" : lang.t(" (Offline)", "（离线）")
+                Button {
+                    selectHostScopeDeferred(.localHost(id: host.instanceId, name: host.hostname))
+                } label: {
+                    if isSelected {
+                        Label("\(host.hostname)\(statusSuffix)", systemImage: "checkmark")
+                    } else {
+                        Text("\(host.hostname)\(statusSuffix)")
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: PocketIonSpacing.s4) {
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(activeHostScopeChipLabel)
+                    .pocketIonFont(.footnote, maxPointSize: 15)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(
+                store.selectedHostScope == .allHosts
+                    ? AntigravityTheme.inkSecondary
+                    : AntigravityTheme.inkReading
+            )
+            .padding(.horizontal, PocketIonSpacing.s12)
+            .padding(.vertical, PocketIonSpacing.s6)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(AntigravityTheme.surfaceElevated)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(AntigravityTheme.cardBorder, lineWidth: 1)
+            )
+        }
+        .accessibilityIdentifier("automations-host-scope-picker")
     }
 
     private var createWithPromptCard: some View {
@@ -520,6 +697,12 @@ public struct AutomationsViewController: View {
                     onSelectTab?(.settings)
                 }
             } else {
+                if showsHostScopeSwitcher {
+                    HStack {
+                        hostScopeSwitcherMenu
+                        Spacer(minLength: 0)
+                    }
+                }
                 createWithPromptCard
 
                 PocketIonStateCard(
@@ -640,15 +823,22 @@ public struct AutomationsViewController: View {
     }
 
     private func compactScheduleSubtitle(for item: AutomationItem) -> String {
-        let base = item.scheduleSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !base.isEmpty {
-            return base
+        let base: String = {
+            let trimmed = item.scheduleSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+            let next = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !next.isEmpty && next != "Paused" {
+                return lang.t("Next: \(next)", "下次：\(next)")
+            }
+            return item.projectSlug
+        }()
+        if hasMultiOriginAutomations,
+           let hostName = hostDisplayName(for: item),
+           !hostName.isEmpty,
+           !base.localizedCaseInsensitiveContains(hostName) {
+            return "\(base) · \(hostName)"
         }
-        let next = item.nextRunText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !next.isEmpty && next != "Paused" {
-            return lang.t("Next: \(next)", "下次：\(next)")
-        }
-        return item.projectSlug
+        return base
     }
 
     private func liveScheduledRow(_ item: AutomationItem) -> some View {
