@@ -2647,11 +2647,9 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-copy-201", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("btn-step-error-retry-201", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Active thinking-only step absorbs into a single live WorkGroup (zero standalone Thought row)
-        if (listExists) {
-            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-cas-rate-limiter-group-202"))
-        }
-        composeRule.onNodeWithTag("row-worked-for-cas-rate-limiter-group-202", useUnmergedTree = true).assertIsDisplayed()
+        // Active thinking-only step (0 tool steps, no plan, no focus) produces zero standalone Thought row
+        // and never renders a duplicate empty inline WorkGroup card beneath the top status strip.
+        assertEquals(0, composeRule.onAllNodesWithTag("row-worked-for-cas-rate-limiter-group-202", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("row-thought-202", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("thought-body-202", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
