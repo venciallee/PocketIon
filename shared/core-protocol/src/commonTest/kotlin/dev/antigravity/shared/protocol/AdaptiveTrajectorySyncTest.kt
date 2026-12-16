@@ -7454,10 +7454,10 @@ class AdaptiveTrajectorySyncTest {
                 existingSteps = emptyList(),
                 preferTailOnly = true,
             )
-            assertEquals(48, secondTail.size)
-            assertEquals(172, secondTail.first().stepIndex)
+            assertEquals(20, secondTail.size)
+            assertEquals(200, secondTail.first().stepIndex)
             assertEquals(219, secondTail.last().stepIndex)
-            assertEquals(listOf(172), mutex.withLock { requestedOffsets.toList() })
+            assertEquals(listOf(200), mutex.withLock { requestedOffsets.toList() })
         }
     }
 
@@ -7717,14 +7717,14 @@ class AdaptiveTrajectorySyncTest {
                                         requestedOffsets.add(offset)
                                         Triple(failAllProtoWith504, fail48TailWith504, growingUserInputMode)
                                     }
-                                    if (failAll || (fail48 && offset == 1676)) {
+                                    if (failAll || (fail48 && offset == 1680)) {
                                         respond(
                                             content = """[4,"deadline_exceeded: timed out"]""",
                                             status = HttpStatusCode.GatewayTimeout,
                                             headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
                                         )
                                     } else if (growUser) {
-                                        // Desktop grew from 1700 -> 1760; step 1676 happens to be USER_INPUT.
+                                        // Desktop grew from 1700 -> 1760; step 1680 happens to be USER_INPUT.
                                         val sliceBytes = buildRangeBytes(offset until 1760, firstAsUserInput = true)
                                         val b64Resp = sliceBytes.toByteString().base64()
                                         respond(
@@ -7769,8 +7769,8 @@ class AdaptiveTrajectorySyncTest {
             )
             client.listRelayInstances()
 
-            // 1. 24-step long-chat tail (offset 1676) times out -> must immediately shrink to 16-step tail (offset 1684)
-            //    and return 16 steps without hitting stepOffset=0 or Path 2 JSON.
+            // 1. 20-step long-chat tail (offset 1680) times out -> must immediately shrink to 10-step tail (offset 1690)
+            //    and return 10 steps without hitting stepOffset=0 or Path 2 JSON.
             val compactSteps = client.fetchAllTrajectorySteps(
                 cascadeId = "cas-giant-1700",
                 knownStepCount = 1700,
@@ -7778,14 +7778,14 @@ class AdaptiveTrajectorySyncTest {
                 instanceUuidOverride = instanceUuid,
                 preferTailOnly = true,
             )
-            assertEquals(16, compactSteps.size)
-            assertEquals(1684, compactSteps.first().stepIndex)
+            assertEquals(10, compactSteps.size)
+            assertEquals(1690, compactSteps.first().stepIndex)
             assertEquals(1699, compactSteps.last().stepIndex)
-            assertEquals(listOf(1676, 1684), mutex.withLock { requestedOffsets.toList() })
+            assertEquals(listOf(1680, 1690), mutex.withLock { requestedOffsets.toList() })
             assertEquals(0, mutex.withLock { jsonFallbackCalls })
 
-            // 2. Growing chat (1700 -> 1760) where tailOffset 1676 lands on USER_INPUT must NOT falsely mark
-            //    stepOffsetIgnoredHosts or re-index steps to 0..83.
+            // 2. Growing chat (1700 -> 1760) where tailOffset 1680 lands on USER_INPUT must NOT falsely mark
+            //    stepOffsetIgnoredHosts or re-index steps to 0..79.
             mutex.withLock {
                 requestedOffsets.clear()
                 fail48TailWith504 = false
@@ -7798,8 +7798,8 @@ class AdaptiveTrajectorySyncTest {
                 instanceUuidOverride = instanceUuid,
                 preferTailOnly = true,
             )
-            assertEquals(84, grownSteps.size)
-            assertEquals(1676, grownSteps.first().stepIndex, "Must preserve offset 1676 when growing chat lands on USER_INPUT")
+            assertEquals(80, grownSteps.size)
+            assertEquals(1680, grownSteps.first().stepIndex, "Must preserve offset 1680 when growing chat lands on USER_INPUT")
             assertEquals(1759, grownSteps.last().stepIndex)
 
             // Verify host was NOT poisoned: next chat still starts with tailOffset > 0.
@@ -7814,9 +7814,9 @@ class AdaptiveTrajectorySyncTest {
                 instanceUuidOverride = instanceUuid,
                 preferTailOnly = true,
             )
-            assertEquals(24, followUpSteps.size)
-            assertEquals(1676, followUpSteps.first().stepIndex)
-            assertEquals(listOf(1676), mutex.withLock { requestedOffsets.toList() })
+            assertEquals(20, followUpSteps.size)
+            assertEquals(1680, followUpSteps.first().stepIndex)
+            assertEquals(listOf(1680), mutex.withLock { requestedOffsets.toList() })
 
             // 3. When BOTH 48-step and 16-step Binary Protobuf tails time out, must fail fast without
             //    burning 30-40s on Path 2 JSON (`GetCascadeTrajectorySteps`/`GetCascadeTrajectory`).
@@ -8241,6 +8241,184 @@ class AdaptiveTrajectorySyncTest {
                 client.recentProtocolDiagnosticsSnapshot().any { it.contains("StepSync DeltaProto OK") && it.contains("cas-delta-1") },
                 "Foreground incremental delta must log StepSync DeltaProto OK into Copy Diagnostics",
             )
+        }
+    }
+
+    @Test
+    fun testStaleGapAndDeltaTimeoutOnGiantChatNeverFallBackToZeroOrResetPoolAndGetSidecarsIsNonCritical() = runTest {
+        withContext(Dispatchers.Default) {
+            val instanceUuid = "a1b2c3d4-0001-4000-8000-0000000000c5-v2"
+            val mutex = Mutex()
+            val requestedOffsets = mutableListOf<Int>()
+            var failDeltaOffset = -1
+
+            fun encodeVarint(v: Int): ByteArray {
+                val out = mutableListOf<Byte>()
+                var x = v.toLong() and 0xFFFFFFFFL
+                while (x >= 0x80L) {
+                    out.add(((x and 0x7FL) or 0x80L).toByte())
+                    x = x ushr 7
+                }
+                out.add(x.toByte())
+                return out.toByteArray()
+            }
+            fun encodeLd(fieldNum: Int, bytes: ByteArray): ByteArray =
+                encodeVarint((fieldNum shl 3) or 2) + encodeVarint(bytes.size) + bytes
+            fun encodeVarintField(fieldNum: Int, value: Int): ByteArray =
+                encodeVarint((fieldNum shl 3) or 0) + encodeVarint(value)
+            fun decodeOffset(req: ByteArray): Int {
+                var i = 0
+                while (i < req.size) {
+                    val tag = req[i++].toInt() and 0xFF
+                    val fn = tag ushr 3
+                    val wt = tag and 0x07
+                    if (wt == 2) {
+                        var len = 0
+                        var shift = 0
+                        while (i < req.size) {
+                            val b = req[i++].toInt() and 0xFF
+                            len = len or ((b and 0x7F) shl shift)
+                            if ((b and 0x80) == 0) break
+                            shift += 7
+                        }
+                        i += len
+                    } else if (wt == 0) {
+                        var v = 0
+                        var shift = 0
+                        while (i < req.size) {
+                            val b = req[i++].toInt() and 0xFF
+                            v = v or ((b and 0x7F) shl shift)
+                            if ((b and 0x80) == 0) break
+                            shift += 7
+                        }
+                        if (fn == 2) return v
+                    }
+                }
+                return 0
+            }
+            fun buildSteps(range: IntRange): ByteArray {
+                val chunks = range.map { idx ->
+                    val step = encodeVarintField(1, 15) + encodeVarintField(4, 3) +
+                        encodeLd(20, encodeLd(1, "Reply #$idx".encodeToByteArray()))
+                    encodeLd(1, step)
+                }
+                val totalSize = chunks.sumOf { it.size }
+                val out = ByteArray(totalSize)
+                var pos = 0
+                for (c in chunks) { c.copyInto(out, pos); pos += c.size }
+                return out
+            }
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$instanceUuid","demo-mac",1,null,null,null,"2.36.0"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = Json.parseToJsonElement(bodyText) as kotlinx.serialization.json.JsonArray
+                        val rpcPath = (arr[1] as JsonPrimitive).content
+                        val reqBytes = (arr.getOrNull(2) as? JsonPrimitive)?.content?.let { CloudRelayJspbCodec.decodeBase64Flexible(it) } ?: ByteArray(0)
+                        when (rpcPath.substringAfterLast('/')) {
+                            "GetSidecars" -> respond(
+                                content = """[4,"deadline_exceeded"]""",
+                                status = HttpStatusCode.GatewayTimeout,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            "GetCascadeTrajectorySteps" -> {
+                                val off = decodeOffset(reqBytes)
+                                val shouldFail = mutex.withLock {
+                                    requestedOffsets.add(off)
+                                    off == failDeltaOffset
+                                }
+                                if (shouldFail) {
+                                    respond(
+                                        content = """[4,"deadline_exceeded"]""",
+                                        status = HttpStatusCode.GatewayTimeout,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                } else {
+                                    val b64 = buildSteps(off until 2425).toByteString().base64()
+                                    respond(
+                                        content = """["$b64",[["content-type","application/proto"]]]""",
+                                        status = HttpStatusCode.OK,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                }
+                            }
+                            else -> respond(
+                                content = encodeJspbProxyResponse("{}"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = instanceUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$instanceUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = instanceUuid,
+                relayApiKey = "AI" + "zaSyHOLBLOCK000000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.resolveCloudRelayInstance()
+
+            // 1. GetSidecars 504 must never mark host dead or reset unary pool.
+            runCatching {
+                client.callUnaryJson(method = "GetSidecars", body = JsonObject(emptyMap()), instanceUuidOverride = instanceUuid)
+            }
+            assertEquals(0, client.transportPoolResetCount)
+
+            // 2. 2425-step chat with 2348 cached steps (gap = 77 > 24) must jump directly to 20-step tail (2405),
+            //    never requesting stepOffset = 0 or a 77-step delta.
+            val staleCached = (2320 until 2348).map { i ->
+                CascadeStep("cas-giant-gap", i, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE, plannerResponse = PlannerResponsePayload(response = "Reply #$i"))
+            }
+            val tailForGap = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-giant-gap",
+                knownStepCount = 2425,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                existingSteps = staleCached,
+                preferTailOnly = true,
+            )
+            assertEquals(20, tailForGap.size)
+            assertEquals(2405, tailForGap.first().stepIndex)
+            assertEquals(listOf(2405), mutex.withLock { requestedOffsets.toList() })
+
+            // 3. Even when a small 15-step delta (2410..2424) times out with HTTP 504, must fall back to
+            //    12-step compact tail (2413) — NEVER stepOffset = 0 and NEVER resetting the HTTP/2 unary pool!
+            val nearCached = (2400 until 2411).map { i ->
+                CascadeStep("cas-delta-timeout", i, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE, plannerResponse = PlannerResponsePayload(response = "Reply #$i"))
+            }
+            mutex.withLock {
+                requestedOffsets.clear()
+                failDeltaOffset = 2410
+            }
+            val recoveredTail = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-delta-timeout",
+                knownStepCount = 2425,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                existingSteps = nearCached,
+                preferTailOnly = true,
+            )
+            assertEquals(12, recoveredTail.size)
+            assertEquals(2413, recoveredTail.first().stepIndex)
+            assertEquals(listOf(2410, 2413), mutex.withLock { requestedOffsets.toList() })
+            assertEquals(0, client.transportPoolResetCount, "Trajectory read timeout must NEVER tear down the healthy HTTP/2 unary pool")
         }
     }
 }

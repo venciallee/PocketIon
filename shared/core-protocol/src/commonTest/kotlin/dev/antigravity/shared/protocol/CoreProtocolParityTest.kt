@@ -2075,17 +2075,24 @@ class CoreProtocolParityTest {
         assertTrue("ReadDir" in AntigravityKmpRpcClient.IDEMPOTENT_READ_ONLY_PROXY_METHODS)
         assertTrue("SearchFiles" in AntigravityKmpRpcClient.BEST_EFFORT_SEARCH_PROXY_METHODS)
         assertTrue("SearchWorkspaceFiles" in AntigravityKmpRpcClient.BEST_EFFORT_SEARCH_PROXY_METHODS)
+        assertTrue("ReadDir" in AntigravityKmpRpcClient.BEST_EFFORT_SEARCH_PROXY_METHODS)
 
+        var searchFilesCalls = 0
+        var readDirCalls = 0
         var failReadDir = false
         val mockEngine = MockEngine { request ->
             val path = request.url.encodedPath
             when {
-                path.endsWith("/SearchFiles") -> respond(
-                    content = "ProxyCommand/SearchFiles timed out",
-                    status = HttpStatusCode.GatewayTimeout,
-                    headers = headersOf(HttpHeaders.ContentType, "text/plain"),
-                )
+                path.endsWith("/SearchFiles") -> {
+                    searchFilesCalls += 1
+                    respond(
+                        content = "ProxyCommand/SearchFiles timed out",
+                        status = HttpStatusCode.GatewayTimeout,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                }
                 path.endsWith("/ReadDir") -> {
+                    readDirCalls += 1
                     if (failReadDir) {
                         respond(
                             content = "ProxyCommand/ReadDir timed out",
@@ -2121,12 +2128,21 @@ class CoreProtocolParityTest {
         assertFalse(fallback.isHostUnsupported)
         assertTrue(fallback.files.any { it.displayName == "src/" && it.isDirectory })
         assertTrue(fallback.files.any { it.displayName == "README.md" && !it.isDirectory })
+        assertEquals(1, searchFilesCalls)
         assertFalse(
             client.capabilityProfile().isMethodKnownUnsupported("SearchFiles"),
             "Transient 504 must not permanently mark SearchFiles unsupported",
         )
 
-        // 2. When both SearchFiles and ReadDir time out, surface plain-language guidance instead of raw HTTP 504
+        // 2. Subsequent keystrokes within 60s cooldown filter cached ReadDir entries without re-hitting SearchFiles
+        val readDirCallsAfterFirst = readDirCalls
+        val filtered = client.searchWorkspaceFiles(query = "read", workspaceUri = "file:///Users/dev/app")
+        assertNull(filtered.errorMessage)
+        assertEquals(listOf("README.md"), filtered.files.map { it.displayName })
+        assertEquals(1, searchFilesCalls, "Active 60s timeout cooldown must skip redundant slow SearchFiles calls")
+        assertEquals(readDirCallsAfterFirst, readDirCalls, "60s ReadDir cache must serve filtered keystrokes with zero extra RPCs")
+
+        // 3. When both SearchFiles and ReadDir time out, surface plain-language guidance instead of raw HTTP 504
         failReadDir = true
         val failed = client.searchWorkspaceFiles(query = "missing", workspaceUri = "file:///Users/dev/other-app")
         assertTrue(failed.files.isEmpty())

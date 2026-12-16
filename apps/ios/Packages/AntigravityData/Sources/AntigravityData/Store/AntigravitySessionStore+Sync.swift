@@ -4090,7 +4090,7 @@ extension AntigravitySessionStore {
         let earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
         let anchorPos = min(existingSteps.count - 1, earliestNonTerminalPos ?? (existingSteps.count - 1))
         let deltaOffset = baseIndex + anchorPos
-        let maxIncrementalDeltaGap = (activeHost.channel == .cloudRelay) ? 80 : 250
+        let maxIncrementalDeltaGap = (activeHost.channel == .cloudRelay) ? 24 : 250
         if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
             return nil
         }

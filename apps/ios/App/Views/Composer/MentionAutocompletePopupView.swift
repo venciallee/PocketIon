@@ -25,6 +25,7 @@ public struct MentionAutocompletePopupView: View {
     public var onSelectBrowseFilter: (MentionBrowseCategory?) -> Void
     public var onSelectCandidate: (ContextCandidateItem) -> Void
     public var onSelectGoogleDrive: (() -> Void)?
+    public var onRetryHostSearch: (() -> Void)?
     public var onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -45,6 +46,7 @@ public struct MentionAutocompletePopupView: View {
         onSelectBrowseFilter: @escaping (MentionBrowseCategory?) -> Void,
         onSelectCandidate: @escaping (ContextCandidateItem) -> Void,
         onSelectGoogleDrive: (() -> Void)? = nil,
+        onRetryHostSearch: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.query = query
@@ -60,6 +62,7 @@ public struct MentionAutocompletePopupView: View {
         self.onSelectBrowseFilter = onSelectBrowseFilter
         self.onSelectCandidate = onSelectCandidate
         self.onSelectGoogleDrive = onSelectGoogleDrive
+        self.onRetryHostSearch = onRetryHostSearch
         self.onDismiss = onDismiss
     }
 
@@ -233,7 +236,7 @@ public struct MentionAutocompletePopupView: View {
                 }
 
                 if let notice = resolvedHostNoticeBanner {
-                    HStack(spacing: PocketIonSpacing.s6) {
+                    HStack(spacing: PocketIonSpacing.s8) {
                         Image(systemName: "info.circle.fill")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
@@ -241,6 +244,25 @@ public struct MentionAutocompletePopupView: View {
                             .pocketIonFont(.caption1, maxPointSize: 14)
                             .foregroundStyle(AntigravityTheme.inkReading)
                             .lineLimit(2)
+                        if notice.accessibilityId == "mention-host-error-banner",
+                           let onRetryHostSearch,
+                           !isSearchingHostFiles {
+                            Spacer(minLength: PocketIonSpacing.s4)
+                            Button(action: onRetryHostSearch) {
+                                Text(language.t("Retry", "重试"))
+                                    .pocketIonFont(.caption1, maxPointSize: 13)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(PocketIonAccentSlot.ionBlue.textColor)
+                                    .padding(.horizontal, PocketIonSpacing.s10)
+                                    .padding(.vertical, PocketIonSpacing.s4)
+                                    .background(
+                                        PocketIonAccentSlot.ionBlue.softCarrierFill,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.85))
+                            .accessibilityIdentifier("mention-host-retry-button")
+                        }
                     }
                     .padding(.horizontal, PocketIonSpacing.s10)
                     .padding(.vertical, PocketIonSpacing.s6)
@@ -513,6 +535,7 @@ public struct ComposerMentionAutocompleteHostView: View {
     @State private var mentionBrowseFilter: MentionBrowseCategory? = nil
     @State private var mentionHostSearchResult: WorkspaceFileSearchResult = .empty
     @State private var isSearchingMentionHostFiles: Bool = false
+    @State private var mentionSearchRetryNonce: Int = 0
 
     public init(
         store: AntigravitySessionStore,
@@ -541,7 +564,7 @@ public struct ComposerMentionAutocompleteHostView: View {
     }
 
     private var searchTaskKey: String {
-        "\(isCloudSession ? "cloud" : "local")|\(workspaceUri)|\(instanceUuidOverride ?? "")|\(mentionContext.query)"
+        "\(isCloudSession ? "cloud" : "local")|\(workspaceUri)|\(instanceUuidOverride ?? "")|\(mentionContext.query)|\(mentionSearchRetryNonce)"
     }
 
     public var body: some View {
@@ -568,6 +591,7 @@ public struct ComposerMentionAutocompleteHostView: View {
             onSelectBrowseFilter: { mentionBrowseFilter = $0 },
             onSelectCandidate: onSelectCandidate,
             onSelectGoogleDrive: onSelectGoogleDrive,
+            onRetryHostSearch: { mentionSearchRetryNonce += 1 },
             onDismiss: onDismiss
         )
         .task(id: searchTaskKey) {

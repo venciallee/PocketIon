@@ -121,6 +121,7 @@ public actor AntigravityRPCClient {
         let fetchedAt: Date
     }
     internal var readDirWorkspaceFileCache: [String: ReadDirWorkspaceFileCacheEntry] = [:]
+    internal var searchFilesTimeoutCooldownByWorkspaceKey: [String: Date] = [:]
     internal var consecutiveTransientProbeFailuresByUuid: [String: Int] = [:]
     internal var deadInstanceUntilByUuid: [String: Date] = [:]
     internal var deadInstanceStrikesByUuid: [String: Int] = [:]
@@ -1095,7 +1096,8 @@ public actor AntigravityRPCClient {
         "ReadProject",
         "GetSlashCommands",
         "GetAllWorkflows",
-        "ListMcpPrompts"
+        "ListMcpPrompts",
+        "GetSidecars"
     ]
 
     /// Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
@@ -1103,7 +1105,8 @@ public actor AntigravityRPCClient {
     /// yet must not be shed with 503 during weak-network recovery like background metadata probes.
     internal static let bestEffortSearchProxyMethods: Set<String> = [
         "SearchFiles",
-        "SearchWorkspaceFiles"
+        "SearchWorkspaceFiles",
+        "ReadDir"
     ]
 
     public init(
@@ -2709,7 +2712,11 @@ public actor AntigravityRPCClient {
                 let elapsedMs = Int(Date().timeIntervalSince(callStartedAt) * 1000)
                 Self.logStepSyncDiagnostic("ProxyCommand fail method=\(method) target=\(String(initialTargetUuid.prefix(8))) err=\(errTag) t=\(elapsedMs)ms")
             }
-            if isTransportTimeout && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout {
+            if isTransportTimeout
+                && !isNonCriticalMetadataRpc
+                && !isBestEffortSearchRpc
+                && !isTightBudgetTimeout
+                && !Self.trajectoryReadMethods.contains(method) {
                 self.resetTransportConnectionPool(
                     reason: "proxy_timeout_\(method)",
                     force: false,

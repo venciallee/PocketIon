@@ -7,6 +7,7 @@ import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CascadeSummaryTitleResolver
+import dev.antigravity.shared.model.ConversationSearchMatcher
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.ProjectRuntimeTarget
@@ -2161,28 +2162,50 @@ public class ConversationSyncStore(
         knownLocalHosts: List<RemoteHostInstance> = emptyList(),
         activeHost: RemoteHostInstance? = null,
     ): List<CascadeSummary> {
-        val q = searchQuery.trim().lowercase()
-        return _state.value.summaries.filter { s ->
-            if (!includeArchived && s.isArchived) return@filter false
+        val tokens = ConversationSearchMatcher.tokenize(searchQuery)
+        val normalizedQuery = tokens.joinToString(" ")
+        val snapshot = _state.value
+        val filtered = snapshot.summaries.mapNotNull { s ->
+            if (!includeArchived && s.isArchived) return@mapNotNull null
             val matchesScope = summaryMatchesHostScope(
                 summary = s,
                 hostScope = hostScope,
                 knownLocalHosts = knownLocalHosts,
                 activeHost = activeHost,
             )
-            if (!matchesScope) return@filter false
+            if (!matchesScope) return@mapNotNull null
             val matchesFilter = when (quickFilter) {
                 AgentsQuickFilter.ALL -> true
                 AgentsQuickFilter.RUNNING -> s.status == CortexStepStatus.IN_PROGRESS || s.status == CortexStepStatus.PENDING
                 AgentsQuickFilter.NEEDS_YOU -> s.status == CortexStepStatus.WAITING || s.status == CortexStepStatus.BLOCKED
                 AgentsQuickFilter.UNREAD -> s.isUnread
             }
-            if (!matchesFilter) return@filter false
-            if (q.isNotEmpty()) {
-                s.title.lowercase().contains(q) || s.projectSlug.lowercase().contains(q)
+            if (!matchesFilter) return@mapNotNull null
+            if (tokens.isEmpty()) {
+                s to ConversationSearchMatcher.SCORE_EMPTY_QUERY
             } else {
-                true
+                val resolvedProjectName = ConversationSearchMatcher.resolveProjectDisplayName(
+                    summary = s,
+                    projects = snapshot.projects,
+                )
+                val score = ConversationSearchMatcher.scoreConversationTokens(
+                    title = s.title,
+                    projectDisplayName = resolvedProjectName,
+                    normalizedQuery = normalizedQuery,
+                    tokens = tokens,
+                ) ?: return@mapNotNull null
+                s to score
             }
+        }
+        return if (tokens.isEmpty()) {
+            filtered.map { it.first }
+        } else {
+            filtered
+                .sortedWith(
+                    compareByDescending<Pair<CascadeSummary, Int>> { it.second }
+                        .thenByDescending { it.first.updatedAtEpochMs },
+                )
+                .map { it.first }
         }
     }
 

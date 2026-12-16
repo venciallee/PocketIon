@@ -2302,6 +2302,7 @@ extension AntigravityRPCClient {
         }
         let clampedLimit = max(1, min(limit, 50))
         let hostKey = capabilityHostKey(for: instanceUuidOverride)
+        let workspaceCacheKey = Self.workspaceFileSearchCacheKey(hostKey: hostKey, workspaceUri: cleanedWorkspace)
         let currentProfile = capabilityProfile(forHostKey: hostKey)
         if currentProfile.isMethodKnownUnsupported("SearchFiles")
             && currentProfile.isMethodKnownUnsupported("SearchWorkspaceFiles") {
@@ -2320,13 +2321,27 @@ extension AntigravityRPCClient {
                 unsupportedMessage: currentProfile.userFacingUnsupportedMessage(for: .workspaceFileSearch)
             )
         }
+        if let workspaceCacheKey, isSearchFilesTimeoutCooldownActive(for: workspaceCacheKey) {
+            if let fallbackItems = await searchWorkspaceFilesViaReadDir(
+                query: query,
+                workspaceUri: cleanedWorkspace,
+                limit: clampedLimit,
+                hostKey: hostKey,
+                instanceUuidOverride: instanceUuidOverride
+            ) {
+                return WorkspaceFileSearchResult(files: fallbackItems)
+            }
+            searchFilesTimeoutCooldownByWorkspaceKey.removeValue(forKey: workspaceCacheKey)
+        }
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searchTimeout: TimeInterval = (trimmedQuery.isEmpty && !cleanedWorkspace.isEmpty) ? 6.0 : 8.0
         var searchFilesBody: [String: JSONValue] = [
-            "query": .string(query.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "query": .string(trimmedQuery),
             "maxResults": .int(clampedLimit),
             "includeDirectories": .bool(true)
         ]
         var legacyBody: [String: JSONValue] = [
-            "query": .string(query.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "query": .string(trimmedQuery),
             "limit": .int(clampedLimit)
         ]
         if !cleanedWorkspace.isEmpty {
@@ -2341,7 +2356,7 @@ extension AntigravityRPCClient {
                     body: legacyBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 8.0
+                    timeoutInterval: searchTimeout
                 )
             } else {
                 do {
@@ -2350,7 +2365,7 @@ extension AntigravityRPCClient {
                         body: searchFilesBody,
                         instanceUuidOverride: instanceUuidOverride,
                         allowCrossHostFailover: false,
-                        timeoutInterval: 8.0
+                        timeoutInterval: searchTimeout
                     )
                 } catch is CancellationError {
                     throw CancellationError()
@@ -2367,12 +2382,12 @@ extension AntigravityRPCClient {
                         body: legacyBody,
                         instanceUuidOverride: instanceUuidOverride,
                         allowCrossHostFailover: false,
-                        timeoutInterval: 8.0
+                        timeoutInterval: searchTimeout
                     )
                 }
             }
             let items = Self.parseSearchWorkspaceFilesResponse(res, workspaceUri: cleanedWorkspace)
-            if items.isEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cleanedWorkspace.isEmpty {
+            if items.isEmpty && trimmedQuery.isEmpty && !cleanedWorkspace.isEmpty {
                 if let fallbackItems = await searchWorkspaceFilesViaReadDir(
                     query: query,
                     workspaceUri: cleanedWorkspace,
@@ -2409,7 +2424,19 @@ extension AntigravityRPCClient {
                     unsupportedMessage: updatedProfile.userFacingUnsupportedMessage(for: .workspaceFileSearch)
                 )
             }
+            let isOfflineOrUnregistered: Bool = {
+                if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+                    return true
+                }
+                if case let AntigravityRPCError.httpError(code, body) = error,
+                   code == 503,
+                   body.localizedCaseInsensitiveContains("host is offline") {
+                    return true
+                }
+                return false
+            }()
             let isTimeout: Bool = {
+                guard !isOfflineOrUnregistered else { return false }
                 if let urlErr = error as? URLError, urlErr.code == .timedOut {
                     return true
                 }
@@ -2422,6 +2449,7 @@ extension AntigravityRPCClient {
                 return lowerDesc.contains("timed out") || lowerDesc.contains("-1001")
             }()
             let isTransientRelayFailure: Bool = {
+                guard !isOfflineOrUnregistered else { return false }
                 if isTimeout { return true }
                 if case let AntigravityRPCError.httpError(code, _) = error {
                     return code == 502 || code == 503 || code == 504
@@ -2429,7 +2457,9 @@ extension AntigravityRPCClient {
                 return false
             }()
             if isTransientRelayFailure {
-                // Fall back to bounded ReadDir without permanently marking SearchFiles unsupported.
+                // Fall back to bounded ReadDir without permanently marking SearchFiles unsupported,
+                // and cool down SearchFiles for 60s (matching ReadDir cache TTL) so subsequent
+                // keystrokes filter cached workspace entries instantaneously instead of re-timing out.
                 if let fallbackItems = await searchWorkspaceFilesViaReadDir(
                     query: query,
                     workspaceUri: cleanedWorkspace,
@@ -2437,6 +2467,9 @@ extension AntigravityRPCClient {
                     hostKey: hostKey,
                     instanceUuidOverride: instanceUuidOverride
                 ) {
+                    if let workspaceCacheKey {
+                        recordSearchFilesTimeoutCooldown(for: workspaceCacheKey)
+                    }
                     return WorkspaceFileSearchResult(files: fallbackItems)
                 }
             }
@@ -2450,6 +2483,33 @@ extension AntigravityRPCClient {
                 errorMessage: userMessage
             )
         }
+    }
+
+    private static func workspaceFileSearchCacheKey(hostKey: String, workspaceUri: String) -> String? {
+        guard !workspaceUri.isEmpty, !workspaceUri.hasPrefix("cloud://") else { return nil }
+        var path = RemoteFolderPathUtils.fileUriToPath(workspaceUri)
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        guard !path.isEmpty else { return nil }
+        return "\(hostKey)|\(path.lowercased())"
+    }
+
+    private func isSearchFilesTimeoutCooldownActive(for cacheKey: String) -> Bool {
+        guard let recordedAt = searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] else { return false }
+        let elapsed = Date().timeIntervalSince(recordedAt)
+        if elapsed >= 0 && elapsed < 60.0 {
+            return true
+        }
+        searchFilesTimeoutCooldownByWorkspaceKey.removeValue(forKey: cacheKey)
+        return false
+    }
+
+    private func recordSearchFilesTimeoutCooldown(for cacheKey: String) {
+        if searchFilesTimeoutCooldownByWorkspaceKey.count >= 24,
+           searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] == nil,
+           let firstKey = searchFilesTimeoutCooldownByWorkspaceKey.keys.first {
+            searchFilesTimeoutCooldownByWorkspaceKey.removeValue(forKey: firstKey)
+        }
+        searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] = Date()
     }
 
     private func searchWorkspaceFilesViaReadDir(

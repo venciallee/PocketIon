@@ -1476,7 +1476,7 @@ public struct CascadeChatViewController: View {
                         isPendingDraftSendBlocked: isPendingDraftSendBlocked
                     )
                     .padding(.horizontal, 14)
-                    .padding(.top, 6)
+                    .padding(.top, PocketIonSpacing.s12)
                     .padding(.bottom, 2)
                 }
             }
@@ -1952,6 +1952,22 @@ public struct CascadeChatViewController: View {
         )
     }
 
+    private var activeChatMentionInstanceUuidOverride: String? {
+        if let draftUuid = activePendingDraft?.originInstanceUuid, !draftUuid.isEmpty {
+            return draftUuid
+        }
+        if let summaryUuid = store.activeSummary?.originInstanceUuid, !summaryUuid.isEmpty {
+            return summaryUuid
+        }
+        if let projectUuid = activeProjectWorkspace?.originInstanceUuid, !projectUuid.isEmpty {
+            return projectUuid
+        }
+        if case let .localHost(id, _) = store.selectedHostScope, !id.isEmpty {
+            return id
+        }
+        return nil
+    }
+
     private var chatAutocompleteOverlay: some View {
         CascadeAutocompleteOverlay(
             store: store,
@@ -1959,7 +1975,7 @@ public struct CascadeChatViewController: View {
             isActiveSessionCloud: isActiveSessionCloud,
             isNewConversation: activePendingDraft != nil,
             workspaceUri: activeChatMentionWorkspaceUri,
-            instanceUuidOverride: activePendingDraft?.originInstanceUuid ?? store.activeSummary?.originInstanceUuid,
+            instanceUuidOverride: activeChatMentionInstanceUuidOverride,
             lang: lang
         )
         .antigravityReadableContentWidth()
@@ -2758,7 +2774,7 @@ public struct CascadeChatViewController: View {
                                         isPendingDraftSendBlocked: isPendingDraftSendBlocked
                                     )
                                     .padding(.horizontal, 14)
-                                    .padding(.top, 6)
+                                    .padding(.top, PocketIonSpacing.s12)
                                     .padding(.bottom, 2)
                                 }
                             }
@@ -2772,7 +2788,7 @@ public struct CascadeChatViewController: View {
                         isActiveSessionCloud: isActiveSessionCloud,
                         isNewConversation: activePendingDraft != nil,
                         workspaceUri: activeChatMentionWorkspaceUri,
-                        instanceUuidOverride: activePendingDraft?.originInstanceUuid ?? store.activeSummary?.originInstanceUuid,
+                        instanceUuidOverride: activeChatMentionInstanceUuidOverride,
                         lang: lang
                     )
                     .antigravityReadableContentWidth()
@@ -2796,6 +2812,9 @@ public struct CascadeChatViewController: View {
                     isPendingDraft: activePendingDraft != nil,
                     isHeaderOffline: isHeaderOffline,
                     isNoInternet: store.hasPairedBackend && !store.isDeviceNetworkReachable,
+                    isUncachedEmpty: activePendingDraft == nil
+                        && !store.isBrandNewEmptyCascade(store.activeCascadeId)
+                        && store.activeSteps.isEmpty,
                     hostDisplayName: activeHostDisplayName,
                     hasDockedApproval: bottomDockedApproval != nil,
                     floatingLoadingPill: floatingPill,
@@ -3341,77 +3360,12 @@ public struct CascadeChatViewController: View {
         } else {
             let isNoInternet = store.hasPairedBackend && !store.isDeviceNetworkReachable
             let isOfflinePaired = (!isActiveSessionCloud && store.hasPairedBackend && !isActiveSessionHostOnline)
+            let isHeaderOffline = store.hasPairedBackend && (!store.isDeviceNetworkReachable || !isActiveSessionHostOnline)
             let isBrandNewEmpty = activePendingDraft != nil || store.isBrandNewEmptyCascade(store.activeCascadeId)
-            let hasFailedSend = store.activeFailedSend != nil
-            if (isNoInternet || isOfflinePaired) && !isBrandNewEmpty && store.activeSteps.isEmpty && !hasFailedSend {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: isNoInternet ? "wifi.slash" : "desktopcomputer")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.statusWaiting)
-                        Text(
-                            isNoInternet
-                                ? lang.t("No internet connection", "无网络连接")
-                                : lang.t("\(activeHostDisplayName) is offline", "\(activeHostDisplayName) 已离线")
-                        )
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                    }
-                    Text(
-                        isNoInternet
-                            ? lang.t(
-                                "This conversation isn't cached on this device yet. History will load automatically when you're back online.",
-                                "此对话尚未缓存在当前设备，网络恢复后将自动加载历史记录。"
-                            )
-                            : lang.t(
-                                "This conversation isn't cached on this device yet. History will load automatically when \(activeHostDisplayName) reconnects.",
-                                "此对话尚未缓存在当前设备，\(activeHostDisplayName) 重新上线后将自动加载历史记录。"
-                            )
-                    )
-                        .font(.system(size: 13))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .lineSpacing(2)
-                    HStack(spacing: 12) {
-                        Button {
-                            triggerRetryOrReconnect()
-                        } label: {
-                            HStack(spacing: 6) {
-                                if store.isRefreshingRelayHosts {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .tint(AntigravityTheme.accentPeriwinkle)
-                                }
-                                Text(lang.t("Check Again", "重新检测"))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(AntigravityTheme.surfaceElevated)
-                            .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(store.isRefreshingRelayHosts)
-                        .accessibilityIdentifier("btn-chat-reload-empty")
-
-                        if !isNoInternet && store.activeHost.channel == .cloudRelay {
-                            Text(lang.t("Waiting for reconnect…", "等待重连…"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(AntigravityTheme.inkMuted)
-                        }
-                    }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.top, 12)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("chat-empty-history-card")
+            if isHeaderOffline || isNoInternet || isOfflinePaired {
+                // Offline state is surfaced exclusively by the floating top PocketIonOfflineBanner
+                // (Board 049) so the message canvas stays clean without a duplicate offline card or pill.
+                EmptyView()
             } else if (store.hasPairedBackend || store.isLiveBackendConnected), let err = store.stepLoadErrorText {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
@@ -3447,33 +3401,6 @@ public struct CascadeChatViewController: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .padding(.top, 12)
-            } else if isNoInternet || isOfflinePaired {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(AntigravityTheme.statusWaiting)
-                        .frame(width: 7, height: 7)
-                    Text(
-                        isNoInternet
-                            ? lang.t("No internet · Messages will queue", "无网络 · 消息将排队等待发送")
-                            : (store.pendingOutboxCount > 0
-                                ? lang.t("Host offline · \(store.pendingOutboxCount) queued", "主机离线 · \(store.pendingOutboxCount) 条排队中")
-                                : lang.t("Host offline · Messages will send on reconnect", "主机离线 · 重连后自动发送"))
-                    )
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(AntigravityTheme.surfaceCard)
-                .overlay(
-                    Capsule()
-                        .stroke(AntigravityTheme.cardBorder, lineWidth: 1)
-                )
-                .clipShape(Capsule())
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.top, 16)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("chat-offline-status-pill")
             } else if (store.hasPairedBackend || store.isLiveBackendConnected) && !isBrandNewEmpty {
                 let rawStepCount = store.activeSteps.count
                 VStack(alignment: .leading, spacing: 10) {
@@ -6202,6 +6129,7 @@ private struct ChatFloatingTopStatusStrip: View {
     let isPendingDraft: Bool
     let isHeaderOffline: Bool
     let isNoInternet: Bool
+    let isUncachedEmpty: Bool
     let hostDisplayName: String
     let hasDockedApproval: Bool
     let floatingLoadingPill: (title: String, accessibilityId: String)?
@@ -6257,9 +6185,19 @@ private struct ChatFloatingTopStatusStrip: View {
                 let title = isNoInternet
                     ? lang.t("No internet connection", "无网络连接")
                     : lang.t("\(cleanHostName.isEmpty ? "Host" : cleanHostName) is offline", "\(cleanHostName.isEmpty ? "主机" : cleanHostName) 已离线")
-                let subtitle = isNoInternet
-                    ? lang.t("Reconnecting… messages will queue until you’re back online", "正在重连…消息将在恢复联网后自动发送")
-                    : lang.t("Reconnecting… the agent keeps running on the host", "正在重连…代理仍在主机上继续运行")
+                let subtitle: String = {
+                    if isNoInternet {
+                        return isUncachedEmpty
+                            ? lang.t("Not cached on this device · history loads when back online", "当前设备未缓存 · 恢复联网后自动加载历史")
+                            : lang.t("Reconnecting… messages will queue until you’re back online", "正在重连…消息将在恢复联网后自动发送")
+                    } else if isUncachedEmpty {
+                        return lang.t("Not cached on this device · history loads on reconnect", "当前设备未缓存 · 重连后自动加载历史")
+                    } else if store.pendingOutboxCount > 0 {
+                        return lang.t("Reconnecting… \(store.pendingOutboxCount) queued for reconnect", "正在重连…\(store.pendingOutboxCount) 条消息将在重连后发送")
+                    } else {
+                        return lang.t("Reconnecting… the agent keeps running on the host", "正在重连…代理仍在主机上继续运行")
+                    }
+                }()
 
                 PocketIonOfflineBanner(
                     title: title,

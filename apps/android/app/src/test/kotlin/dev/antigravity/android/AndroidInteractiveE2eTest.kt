@@ -1634,13 +1634,22 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // Must render calm offline waiting card, NOT the red "Could not load trajectory steps" error card
-        composeRule.onNodeWithTag("chat-empty-history-card").assertIsDisplayed()
-        composeRule.onAllNodesWithText("mbp01a2b3c-dark-ray is offline").onFirst().assertIsDisplayed()
-        composeRule.onNodeWithText("Check Again").assertIsDisplayed()
+        // Must render ONLY the single top floating offline banner — NO duplicate inline offline card or red error card
+        composeRule.onNodeWithTag("chat-offline-status-banner").assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("mbp01a2b3c-dark-ray is offline", useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
+        )
+        composeRule.onNodeWithText(
+            "Not cached on this device · history loads on reconnect",
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-step-load-error-card").fetchSemanticsNodes().size)
 
-        composeRule.onNodeWithTag("btn-chat-reload-empty").performClick()
+        composeRule.onNodeWithTag("btn-offline-banner-retry").performClick()
         assertEquals(1, checkAgainTapped)
     }
 
@@ -2434,13 +2443,14 @@ class AndroidInteractiveE2eTest {
             }
         }
 
-        // 1. When online & empty, canvas stays clean with NO "Ready for Prompt" / "Unassigned conversation" card or offline pill
+        // 1. When online & empty, canvas stays clean with NO offline banner, pill, or placeholder card
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-banner").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Ready for Prompt", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Unassigned conversation", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Recents · $hostUuid", useUnmergedTree = true).assertIsDisplayed()
 
-        // 2. When host goes offline with 1 queued message, header shows Offline prefix and canvas shows only a compact pill
+        // 2. When host goes offline with 1 queued message, header shows Offline prefix and ONLY the single top offline banner surfaces queued count (no duplicate canvas pill)
         coordinator.connectionStore.markInstanceOffline(
             instanceUuid = hostUuid,
             errorMessage = "Antigravity Desktop is offline or unregistered on Cloud Relay.",
@@ -2462,8 +2472,10 @@ class AndroidInteractiveE2eTest {
         coordinator.chatStore.setActiveCascade(emptyDraftId)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("chat-offline-status-pill").assertIsDisplayed()
-        composeRule.onNodeWithText("Host offline · 1 queued", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-offline-status-banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Reconnecting… 1 queued for reconnect", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-offline-status-pill").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Recents · Offline · $hostUuid", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Unassigned conversation", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
@@ -3540,14 +3552,23 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-chat-reload-empty").performClick()
         assertEquals(2, retryTapCount)
 
-        // 3. When mobile device loses internet, Cloud conversation truthfully shows No internet connection + Retry
+        // 3. When mobile device loses internet, Cloud conversation truthfully shows ONLY the single top No internet banner + Retry (no duplicate empty-history offline card)
         coordinator.connectionStore.onNetworkStatusChanged(
             dev.antigravity.shared.platform.NetworkReachabilityStatus.Unsatisfied
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-empty-history-card").assertIsDisplayed()
-        composeRule.onAllNodesWithText("No internet connection", useUnmergedTree = true).onFirst().assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-chat-reload-empty").performClick()
+        composeRule.onNodeWithTag("chat-offline-status-banner").assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("No internet connection", useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
+        )
+        composeRule.onNodeWithText(
+            "Not cached on this device · history loads when back online",
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat-empty-history-card").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn-offline-banner-retry").performClick()
         assertEquals(3, retryTapCount)
     }
 
@@ -6806,6 +6827,54 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("global-search-sheet").assertDoesNotExist()
         composeRule.onNodeWithTag("composer-text-input").assertIsDisplayed()
+
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun atc63b_globalSearchSeparatesProjectsAndRejectsStatusSubtitleAndSlugNoise() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn-search").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("global-search-sheet").assertIsDisplayed()
+
+        // 1. statusSubtitle noise ("Walkthrough" in "Done · Walkthrough ready") must NOT match chats
+        composeRule.onNodeWithTag("search-input").performTextInput("Walkthrough")
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("search-result-cas-upgrade-go").fetchSemanticsNodes().size)
+
+        // 2. Project-name query surfaces Projects section without flooding Chats with unrelated chats
+        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-input").performTextInput("ledger-svc")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-project-ledger-svc").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("search-result-cas-rate-limiter").fetchSemanticsNodes().size)
+
+        // 3. Multi-token non-contiguous title query matches accurately
+        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-input").performTextInput("rate transfers")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-result-cas-rate-limiter").assertIsDisplayed()
+
+        // 4. Selecting a project match closes search and selects the project
+        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-input").performTextInput("web-console")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-project-web-console").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("global-search-sheet").assertDoesNotExist()
+        assertEquals("web-console", coordinator.workspaceStore.state.value.selectedProjectId)
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }

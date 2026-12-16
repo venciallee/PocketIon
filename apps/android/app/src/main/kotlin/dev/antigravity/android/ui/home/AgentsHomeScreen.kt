@@ -198,6 +198,7 @@ import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppLocalizationFormatter
 import dev.antigravity.shared.model.CascadeSummary
+import dev.antigravity.shared.model.ConversationSearchMatcher
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.DeviceGroupingHelper
@@ -544,6 +545,7 @@ fun AgentsHomeScreen(
     var mentionBrowseFilter by remember { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
     var mentionHostSearchResult by remember { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
     var isSearchingMentionHostFiles by remember { mutableStateOf(false) }
+    var mentionSearchRetryNonce by remember { mutableStateOf(0) }
     var homeComposerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
@@ -1386,8 +1388,7 @@ fun AgentsHomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = spacing.s16)
-                                        .padding(bottom = spacing.s12),
+                                        .padding(horizontal = spacing.s16),
                                     verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                 ) {
                                     Text(
@@ -1508,8 +1509,7 @@ fun AgentsHomeScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s16)
-                                            .padding(bottom = spacing.s12),
+                                            .padding(horizontal = spacing.s16),
                                         verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                     ) {
                                         Text(
@@ -1569,6 +1569,7 @@ fun AgentsHomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(top = spacing.s12)
                                 .padding(horizontal = 14.dp)
                                 .padding(bottom = 14.dp)
                                 .onSizeChanged { size ->
@@ -2326,7 +2327,16 @@ fun AgentsHomeScreen(
                     }
                     }
 
-                    LaunchedEffect(homeMentionContext?.query, selectedProject?.workspaceUri, isSelectedProjectCloud, selectedProject?.originInstanceUuid) {
+                    val effectiveHomeMentionOriginUuid = selectedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
+                        ?: (hostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+
+                    LaunchedEffect(
+                        homeMentionContext?.query,
+                        selectedProject?.workspaceUri,
+                        isSelectedProjectCloud,
+                        effectiveHomeMentionOriginUuid,
+                        mentionSearchRetryNonce,
+                    ) {
                         val ctx = homeMentionContext
                         if (ctx == null || isSelectedProjectCloud) {
                             isSearchingMentionHostFiles = false
@@ -2345,7 +2355,7 @@ fun AgentsHomeScreen(
                                 query = ctx.query,
                                 workspaceUri = selectedProject?.workspaceUri,
                                 isCloudSession = isSelectedProjectCloud,
-                                instanceUuidOverride = selectedProject?.originInstanceUuid,
+                                instanceUuidOverride = effectiveHomeMentionOriginUuid,
                             )
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -2439,6 +2449,7 @@ fun AgentsHomeScreen(
                                 }
                             },
                             onDismiss = { isMentionPopupDismissed = true },
+                            onRetryHostSearch = { mentionSearchRetryNonce += 1 },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(
@@ -2514,9 +2525,14 @@ fun AgentsHomeScreen(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
                 summaries = scopedSummaries,
+                projects = allProjects,
                 onSelectConversation = { cascadeId ->
                     isSearchOpen = false
                     onOpenConversation(cascadeId)
+                },
+                onSelectProject = { projectId ->
+                    isSearchOpen = false
+                    coordinator.selectProjectForCurrentScope(projectId)
                 },
                 onDismiss = { isSearchOpen = false },
             )
@@ -2691,13 +2707,21 @@ private fun HomePendingApprovalsSheet(
     }
 }
 
+private data class GlobalSearchResultPayload(
+    val chats: List<CascadeSummary> = emptyList(),
+    val projects: List<ProjectWorkspace> = emptyList(),
+    val projectNamesById: Map<String, String> = emptyMap(),
+)
+
 @Composable
 private fun GlobalSearchModalSheet(
     coordinator: AntigravityCoreCoordinator,
     query: String,
     onQueryChange: (String) -> Unit,
     summaries: List<CascadeSummary>,
+    projects: List<ProjectWorkspace>,
     onSelectConversation: (String) -> Unit,
+    onSelectProject: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2715,54 +2739,104 @@ private fun GlobalSearchModalSheet(
         initialValue = remember(coordinator) { coordinator.chatState.value.retryingOutboxByCascadeId.keys },
     )
     val trimmedQuery = query.trim()
-    fun computeFilteredSummaries(snapshot: List<CascadeSummary>, qRaw: String): List<CascadeSummary> {
-        val q = qRaw.lowercase()
+    fun computeSearchResults(
+        snapshot: List<CascadeSummary>,
+        projectSnapshot: List<ProjectWorkspace>,
+        qRaw: String,
+    ): GlobalSearchResultPayload {
         val nonArchived = snapshot
             .distinctBy { it.cascadeId }
             .filter { !it.isArchived && !coordinator.isUnsentLocalNewConversation(it.cascadeId) }
-        return if (q.isEmpty()) {
-            nonArchived.take(12)
-        } else {
-            nonArchived.filter { s ->
-                coordinator.displayTitleForSummary(s).lowercase().contains(q) ||
-                    s.projectSlug.lowercase().contains(q) ||
-                    s.statusSubtitle.lowercase().contains(q)
+        val resolvedProjectNames = HashMap<String, String>(nonArchived.size)
+        for (s in nonArchived) {
+            ConversationSearchMatcher.resolveProjectDisplayName(s, projectSnapshot)?.let {
+                resolvedProjectNames[s.cascadeId] = it
             }
         }
+        val tokens = ConversationSearchMatcher.tokenize(qRaw)
+        if (tokens.isEmpty()) {
+            return GlobalSearchResultPayload(
+                chats = nonArchived.take(12),
+                projects = emptyList(),
+                projectNamesById = resolvedProjectNames,
+            )
+        }
+        val normalizedQuery = tokens.joinToString(" ")
+        val matchedChats = nonArchived.mapNotNull { s ->
+            val score = ConversationSearchMatcher.scoreConversationTokens(
+                title = coordinator.displayTitleForSummary(s),
+                projectDisplayName = resolvedProjectNames[s.cascadeId],
+                normalizedQuery = normalizedQuery,
+                tokens = tokens,
+            ) ?: return@mapNotNull null
+            s to score
+        }.sortedWith(
+            compareByDescending<Pair<CascadeSummary, Int>> { it.second }
+                .thenByDescending { it.first.updatedAtEpochMs }
+                .thenBy { it.first.cascadeId },
+        ).map { it.first }
+
+        val matchedProjects = projectSnapshot
+            .filter { !it.isNoProject }
+            .mapNotNull { proj ->
+                val score = ConversationSearchMatcher.scoreProjectTokens(
+                    name = proj.name,
+                    normalizedQuery = normalizedQuery,
+                    tokens = tokens,
+                ) ?: return@mapNotNull null
+                proj to score
+            }
+            .sortedWith(
+                compareByDescending<Pair<ProjectWorkspace, Int>> { it.second }
+                    .thenBy { it.first.name.lowercase() }
+                    .thenBy { it.first.id },
+            )
+            .map { it.first }
+
+        return GlobalSearchResultPayload(
+            chats = matchedChats,
+            projects = matchedProjects,
+            projectNamesById = resolvedProjectNames,
+        )
     }
     val shouldOffloadSearch = !coordinator.isVerificationMode && (summaries.size > 40 || trimmedQuery.isNotEmpty())
-    val filtered by produceState(
+    val searchResults by produceState(
         initialValue = if (shouldOffloadSearch && trimmedQuery.isNotEmpty()) {
-            emptyList()
+            GlobalSearchResultPayload()
         } else {
-            computeFilteredSummaries(summaries, trimmedQuery)
+            computeSearchResults(summaries, projects, trimmedQuery)
         },
         key1 = summaries,
-        key2 = trimmedQuery,
-        key3 = coordinator.isVerificationMode,
+        key2 = projects,
+        key3 = trimmedQuery to coordinator.isVerificationMode,
     ) {
         val snapshot = summaries
+        val projectSnapshot = projects
         val q = trimmedQuery
         if (coordinator.isVerificationMode || (q.isEmpty() && snapshot.size <= 40)) {
-            value = computeFilteredSummaries(snapshot, q)
+            value = computeSearchResults(snapshot, projectSnapshot, q)
         } else {
             if (q.isNotEmpty()) {
                 delay(120)
             }
             value = withContext(Dispatchers.Default) {
-                computeFilteredSummaries(snapshot, q)
+                computeSearchResults(snapshot, projectSnapshot, q)
             }
         }
     }
+    val filtered = searchResults.chats
+    val matchedProjects = searchResults.projects
+    val visibleChatIds = remember(filtered) { filtered.mapTo(HashSet(filtered.size)) { it.cascadeId } }
     val listState = rememberLazyListState()
-    LaunchedEffect(listState, filtered, coordinator.isVerificationMode) {
+    LaunchedEffect(listState, visibleChatIds, coordinator.isVerificationMode) {
         if (coordinator.isVerificationMode) return@LaunchedEffect
         snapshotFlow { listState.isScrollInProgress }
             .collect { scrolling ->
                 if (!scrolling) {
                     for (item in listState.layoutInfo.visibleItemsInfo) {
-                        filtered.getOrNull(item.index)?.let {
-                            coordinator.prioritizeConversationPreload(it.cascadeId)
+                        val key = item.key as? String ?: continue
+                        if (key in visibleChatIds) {
+                            coordinator.prioritizeConversationPreload(key)
                         }
                     }
                 }
@@ -2792,7 +2866,7 @@ private fun GlobalSearchModalSheet(
                 .padding(bottom = spacing.s12),
         )
 
-        if (filtered.isEmpty()) {
+        if (filtered.isEmpty() && matchedProjects.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2804,29 +2878,13 @@ private fun GlobalSearchModalSheet(
                     title = if (trimmedQuery.isEmpty()) {
                         tr("No recent conversations", "暂无最近会话")
                     } else {
-                        tr("No results for \"$trimmedQuery\"", "未找到与“$trimmedQuery”匹配的会话")
+                        tr("No results for \"$trimmedQuery\"", "未找到与“$trimmedQuery”匹配的内容")
                     },
                     icon = Icons.Rounded.Search,
                     iconSlot = PocketIonAccentSlot.NEUTRAL,
                 )
             }
         } else {
-            Text(
-                text = if (trimmedQuery.isEmpty()) {
-                    tr("Recent", "最近")
-                } else {
-                    tr("Results (${filtered.size})", "匹配结果（${filtered.size}）")
-                },
-                style = style.typography.titleSmall,
-                color = colors.inkSecondary,
-                modifier = Modifier.padding(
-                    start = spacing.s20,
-                    end = spacing.s20,
-                    top = spacing.s4,
-                    bottom = spacing.s8,
-                ),
-            )
-
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -2839,63 +2897,125 @@ private fun GlobalSearchModalSheet(
                 ),
                 verticalArrangement = Arrangement.spacedBy(spacing.androidSegmentedRowGap),
             ) {
-                itemsIndexed(filtered, key = { _, item -> item.cascadeId }) { index, item ->
-                    val displayTitle = coordinator.displayTitleForSummary(item)
-                    val displayProject = AntigravityCloudDetector.displayProjectLabel(
-                        rawSlug = item.projectSlug,
-                        fallback = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
-                    )
-                    val segmentPos = PocketIonSegmentedPosition.forIndex(index, filtered.size)
+                if (matchedProjects.isNotEmpty()) {
+                    item(key = "section-projects") {
+                        Text(
+                            text = tr("Projects", "项目"),
+                            style = style.typography.titleSmall,
+                            color = colors.inkSecondary,
+                            modifier = Modifier.padding(
+                                start = spacing.s4,
+                                end = spacing.s4,
+                                top = spacing.s4,
+                                bottom = spacing.s6,
+                            ),
+                        )
+                    }
+                    itemsIndexed(matchedProjects, key = { _, proj -> "search-project-${proj.id}" }) { index, proj ->
+                        val segmentPos = PocketIonSegmentedPosition.forIndex(index, matchedProjects.size)
+                        PocketIonListRow(
+                            title = proj.name,
+                            subtitle = proj.pathDisplay,
+                            rhythm = PocketIonRowRhythm.ANDROID_M3,
+                            segmentPosition = segmentPos,
+                            showChevron = true,
+                            onClick = { onSelectProject(proj.id) },
+                            modifier = Modifier.testTag("search-project-${proj.id}"),
+                            leadingContent = {
+                                PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                                    Icon(
+                                        imageVector = if (proj.runtime == ProjectRuntimeTarget.CLOUD) {
+                                            Icons.Rounded.Cloud
+                                        } else {
+                                            Icons.Rounded.Folder
+                                        },
+                                        contentDescription = null,
+                                        tint = colors.inkSecondary,
+                                        modifier = Modifier.size(style.iconSizes.row),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
 
-                    PocketIonListRow(
-                        title = displayTitle,
-                        subtitle = "$displayProject · ${item.statusSubtitle}",
-                        trailingValue = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
-                        rhythm = PocketIonRowRhythm.ANDROID_M3,
-                        segmentPosition = segmentPos,
-                        onClick = { onSelectConversation(item.cascadeId) },
-                        modifier = Modifier.testTag("search-result-${item.cascadeId}"),
-                        leadingContent = {
-                            PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
-                                when {
-                                    item.cascadeId in failedCascadeIds -> {
-                                        DrawerFailedSendDot(
-                                            cascadeId = item.cascadeId,
-                                            tagPrefix = "search-failed-dot",
-                                            outerSize = style.iconSizes.row,
-                                        )
-                                    }
-                                    item.cascadeId in retryingCascadeIds -> {
-                                        PocketIonBrandRingSpinner(
-                                            size = style.iconSizes.row,
-                                            tint = colors.slotAmber,
-                                            animated = !coordinator.isVerificationMode,
-                                        )
-                                    }
-                                    item.status == CortexStepStatus.WAITING || item.status == CortexStepStatus.BLOCKED -> {
-                                        StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
-                                    }
-                                    item.status == CortexStepStatus.IN_PROGRESS || item.status == CortexStepStatus.PENDING -> {
-                                        PocketIonBrandRingSpinner(
-                                            size = style.iconSizes.row,
-                                            animated = !coordinator.isVerificationMode,
-                                        )
-                                    }
-                                    item.isUnread -> {
-                                        StatusDot(color = colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
-                                    }
-                                    else -> {
-                                        Icon(
-                                            imageVector = if (item.isCloud) Icons.Outlined.Cloud else Icons.Rounded.ChatBubbleOutline,
-                                            contentDescription = null,
-                                            tint = colors.inkSecondary,
-                                            modifier = Modifier.size(style.iconSizes.row),
-                                        )
+                if (filtered.isNotEmpty()) {
+                    item(key = "section-chats") {
+                        Text(
+                            text = if (trimmedQuery.isEmpty()) {
+                                tr("Recent", "最近")
+                            } else {
+                                tr("Chats (${filtered.size})", "对话（${filtered.size}）")
+                            },
+                            style = style.typography.titleSmall,
+                            color = colors.inkSecondary,
+                            modifier = Modifier.padding(
+                                start = spacing.s4,
+                                end = spacing.s4,
+                                top = if (matchedProjects.isNotEmpty()) spacing.s12 else spacing.s4,
+                                bottom = spacing.s6,
+                            ),
+                        )
+                    }
+                    itemsIndexed(filtered, key = { _, item -> item.cascadeId }) { index, item ->
+                        val displayTitle = coordinator.displayTitleForSummary(item)
+                        val displayProject = searchResults.projectNamesById[item.cascadeId]
+                            ?: AntigravityCloudDetector.displayProjectLabel(
+                                rawSlug = item.projectSlug,
+                                fallback = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
+                            )
+                        val segmentPos = PocketIonSegmentedPosition.forIndex(index, filtered.size)
+
+                        PocketIonListRow(
+                            title = displayTitle,
+                            subtitle = "$displayProject · ${item.statusSubtitle}",
+                            trailingValue = AppLocalizationFormatter.localizeRelativeTime(item.relativeTimeLabel, lang),
+                            rhythm = PocketIonRowRhythm.ANDROID_M3,
+                            segmentPosition = segmentPos,
+                            onClick = { onSelectConversation(item.cascadeId) },
+                            modifier = Modifier.testTag("search-result-${item.cascadeId}"),
+                            leadingContent = {
+                                PocketIonLeadingIconBox(slot = PocketIonAccentSlot.NEUTRAL) {
+                                    when {
+                                        item.cascadeId in failedCascadeIds -> {
+                                            DrawerFailedSendDot(
+                                                cascadeId = item.cascadeId,
+                                                tagPrefix = "search-failed-dot",
+                                                outerSize = style.iconSizes.row,
+                                            )
+                                        }
+                                        item.cascadeId in retryingCascadeIds -> {
+                                            PocketIonBrandRingSpinner(
+                                                size = style.iconSizes.row,
+                                                tint = colors.slotAmber,
+                                                animated = !coordinator.isVerificationMode,
+                                            )
+                                        }
+                                        item.status == CortexStepStatus.WAITING || item.status == CortexStepStatus.BLOCKED -> {
+                                            StatusDot(color = colors.slotAmber, size = style.metrics.statusDotSize, glow = false)
+                                        }
+                                        item.status == CortexStepStatus.IN_PROGRESS || item.status == CortexStepStatus.PENDING -> {
+                                            PocketIonBrandRingSpinner(
+                                                size = style.iconSizes.row,
+                                                animated = !coordinator.isVerificationMode,
+                                            )
+                                        }
+                                        item.isUnread -> {
+                                            StatusDot(color = colors.slotEmerald, size = style.metrics.statusDotSize, glow = false)
+                                        }
+                                        else -> {
+                                            Icon(
+                                                imageVector = if (item.isCloud) Icons.Outlined.Cloud else Icons.Rounded.ChatBubbleOutline,
+                                                contentDescription = null,
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(style.iconSizes.row),
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
         }

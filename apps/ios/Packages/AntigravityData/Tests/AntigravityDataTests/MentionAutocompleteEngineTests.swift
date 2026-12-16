@@ -518,27 +518,41 @@ final class MentionAutocompleteEngineTests: XCTestCase {
     func testSearchFilesTimeout504FallsBackToReadDirAndHomeEmptyWorkspaceResolvesRootFolders() async {
         final class ModeBox: @unchecked Sendable {
             private let lock = NSLock()
+            var searchFilesCalls = 0
+            var readDirCalls = 0
             var failReadDir = false
+            func recordSearchFiles() {
+                lock.lock()
+                searchFilesCalls += 1
+                lock.unlock()
+            }
+            func recordReadDir() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                readDirCalls += 1
+                return failReadDir
+            }
             func setFailReadDir(_ v: Bool) {
                 lock.lock()
                 failReadDir = v
                 lock.unlock()
             }
-            func shouldFailReadDir() -> Bool {
+            func snapshot() -> (searchFiles: Int, readDir: Int) {
                 lock.lock()
                 defer { lock.unlock() }
-                return failReadDir
+                return (searchFilesCalls, readDirCalls)
             }
         }
         let box = ModeBox()
         MentionMockURLProtocol.storage.setHandler { req in
             let url = req.url ?? URL(string: "http://127.0.0.1:8787/")!
             if url.path.hasSuffix("/SearchFiles") {
+                box.recordSearchFiles()
                 let resp = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
                 return (resp, Data("ProxyCommand/SearchFiles timed out".utf8))
             }
             if url.path.hasSuffix("/ReadDir") {
-                if box.shouldFailReadDir() {
+                if box.recordReadDir() {
                     let resp = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
                     return (resp, Data("ProxyCommand/ReadDir timed out".utf8))
                 }
@@ -571,17 +585,27 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertFalse(fallbackRes.isHostUnsupported)
         XCTAssertTrue(fallbackRes.files.contains(where: { $0.displayName == "src/" && $0.isDirectory }))
         XCTAssertTrue(fallbackRes.files.contains(where: { $0.displayName == "README.md" && !$0.isDirectory }))
+        let afterFirst = box.snapshot()
+        XCTAssertEqual(afterFirst.searchFiles, 1)
         let profileAfter504 = await client.capabilityProfile()
         XCTAssertFalse(profileAfter504.isMethodKnownUnsupported("SearchFiles"), "Transient 504 must not permanently mark SearchFiles unsupported")
 
-        // 2. When both SearchFiles and ReadDir time out, user sees plain human language (no raw HTTP 504/ProxyCommand)
+        // 2. Subsequent keystrokes within 60s cooldown filter cached ReadDir entries without re-hitting SearchFiles
+        let filteredRes = await client.searchWorkspaceFiles(query: "read", workspaceUri: "file:///Users/dev/app")
+        XCTAssertNil(filteredRes.errorMessage)
+        XCTAssertEqual(filteredRes.files.map(\.displayName), ["README.md"])
+        let afterSecond = box.snapshot()
+        XCTAssertEqual(afterSecond.searchFiles, 1, "60s cooldown must skip redundant SearchFiles calls")
+        XCTAssertEqual(afterSecond.readDir, afterFirst.readDir, "60s ReadDir cache must serve filtered queries without extra RPCs")
+
+        // 3. When both SearchFiles and ReadDir time out, user sees plain human language (no raw HTTP 504/ProxyCommand)
         box.setFailReadDir(true)
         let failedRes = await client.searchWorkspaceFiles(query: "missing", workspaceUri: "file:///Users/dev/other-app")
         XCTAssertTrue(failedRes.files.isEmpty)
         XCTAssertFalse(failedRes.isHostUnsupported)
         XCTAssertEqual(failedRes.errorMessage, "Workspace search timed out. Check your connection or tap Retry.")
 
-        // 3. Home empty workspaceUri falls back to known open workspace root folders when SearchFiles times out
+        // 4. Home empty workspaceUri falls back to known open workspace root folders when SearchFiles times out
         let liveStore = AntigravitySessionStore.makeLiveStore()
         liveStore.rpcClient = client
         liveStore.kmpEngine = nil

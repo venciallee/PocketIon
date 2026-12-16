@@ -275,6 +275,7 @@ public class AntigravityKmpRpcClient(
             "GetSlashCommands",
             "GetAllWorkflows",
             "ListMcpPrompts",
+            "GetSidecars",
         )
         private val TRAJECTORY_READ_METHODS: Set<String> = setOf(
             "GetCascadeTrajectorySteps",
@@ -287,6 +288,7 @@ public class AntigravityKmpRpcClient(
         internal val BEST_EFFORT_SEARCH_PROXY_METHODS: Set<String> = setOf(
             "SearchFiles",
             "SearchWorkspaceFiles",
+            "ReadDir",
         )
         internal val EXPLICIT_USER_INTERACTIVE_WRITE_METHODS: Set<String> = setOf(
             "HandleCascadeUserInteraction",
@@ -638,6 +640,7 @@ public class AntigravityKmpRpcClient(
         val fetchedAtMs: Long,
     )
     private val readDirWorkspaceFileCache = linkedMapOf<String, ReadDirWorkspaceFileCacheEntry>()
+    private val searchFilesTimeoutCooldownByWorkspaceKey = linkedMapOf<String, Long>()
     private val pinnedInstanceByCascadeId = linkedMapOf<String, String>()
     private val capabilityProfilesByHost = linkedMapOf<String, HostCapabilityProfile>()
     @kotlin.concurrent.Volatile
@@ -4357,7 +4360,12 @@ public class AntigravityKmpRpcClient(
                     "ProxyCommand fail method=$method target=${initialTargetUuid.take(8)} err=$errTag t=${currentTimeMillis() - callStartMs}ms"
                 )
             }
-            if (isTransportTimeout && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout) {
+            if (isTransportTimeout &&
+                !isNonCriticalMetadataRpc &&
+                !isBestEffortSearchRpc &&
+                !isTightBudgetTimeout &&
+                method !in TRAJECTORY_READ_METHODS
+            ) {
                 resetTransportConnectionPool(
                     reason = "proxy_timeout_$method",
                     force = false,
@@ -6468,6 +6476,7 @@ public class AntigravityKmpRpcClient(
         targetUuid: String?,
         allowNonCriticalRepair: Boolean = true,
         isBackgroundPreload: Boolean = false,
+        onTimedOut: (() -> Unit)? = null,
     ): List<CascadeStep>? {
         if (!CascadeStep.hasContiguousStepRange(existingSteps)) return null
         val baseIndex = existingSteps.first().stepIndex
@@ -6488,7 +6497,7 @@ public class AntigravityKmpRpcClient(
         // Never download a multi-hundred-step stale cache gap in one unpaginated RPC over Cloud Relay
         // (e.g. cached 0..15 vs server 320+ = multi-MB 10-30s stall). Defer to tail-first fast-paint
         // so the latest 48 steps paint in ~1.5s and earlier history pages on demand.
-        val maxIncrementalDeltaGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 80 else 250
+        val maxIncrementalDeltaGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 24 else 250
         if (knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap) {
             return null
         }
@@ -6501,7 +6510,7 @@ public class AntigravityKmpRpcClient(
                 instanceUuidOverride = targetUuid,
                 allowCrossHostFailover = false,
                 allowNonCriticalRepair = allowNonCriticalRepair,
-                perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 9_000L else null,
+                perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 7_000L else null,
             )
         } catch (e: AntigravityRpcError.Unauthorized) {
             throw e
@@ -6510,6 +6519,8 @@ public class AntigravityKmpRpcClient(
         } catch (e: Throwable) {
             if (isBinaryProtobufUnsupportedError(e)) {
                 recordBinaryProtobufStepsUnsupported(targetUuid)
+            } else if (isTransportTimeoutError(e)) {
+                onTimedOut?.invoke()
             }
             if (!isBackgroundPreload) {
                 logStepSyncDiag(
@@ -8653,6 +8664,7 @@ public class AntigravityKmpRpcClient(
 
         var primaryError: Throwable? = null
         if (channel != RemoteConnectionChannel.CLOUD_RELAY || primaryTarget != null) {
+            var deltaTimedOut = false
             if (!isRemoteCloud && existingSteps.size >= 2) {
                 try {
                     val incremental = tryFetchIncrementalBinaryDelta(
@@ -8662,6 +8674,7 @@ public class AntigravityKmpRpcClient(
                         targetUuid = primaryTarget,
                         allowNonCriticalRepair = if (channel == RemoteConnectionChannel.CLOUD_RELAY && preferTailOnly) false else allowNonCriticalRepair,
                         isBackgroundPreload = isBackgroundPreload,
+                        onTimedOut = { deltaTimedOut = true },
                     )
                     if (!incremental.isNullOrEmpty()) {
                         val wakeKey = "${primaryTarget ?: "direct"}|$cascadeId"
@@ -8673,7 +8686,7 @@ public class AntigravityKmpRpcClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    // Fall through to full fetch below
+                    // Fall through to compact tail / full fetch below
                 }
             }
             try {
@@ -8687,7 +8700,8 @@ public class AntigravityKmpRpcClient(
                     existingFirstStep = existingSteps.firstOrNull()?.takeIf { it.stepIndex == 0 },
                     isBackgroundPreload = isBackgroundPreload,
                     isPeerProbe = false,
-                    preferTailOnly = preferTailOnly,
+                    preferTailOnly = preferTailOnly || (deltaTimedOut && channel == RemoteConnectionChannel.CLOUD_RELAY),
+                    forceTailOnlyOnTimeout = deltaTimedOut && channel == RemoteConnectionChannel.CLOUD_RELAY,
                     onPartialSteps = onPartialSteps,
                 )
                 if (outcome.steps.isNotEmpty()) {
@@ -8950,6 +8964,7 @@ public class AntigravityKmpRpcClient(
         isBackgroundPreload: Boolean = false,
         isPeerProbe: Boolean = false,
         preferTailOnly: Boolean = false,
+        forceTailOnlyOnTimeout: Boolean = false,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
     ): SingleInstanceFetchOutcome {
         val fetchStartMs = currentTimeMillis()
@@ -9082,21 +9097,23 @@ public class AntigravityKmpRpcClient(
             // with on-demand earlier history rather than blocking on a multi-megabyte full download.
             val tailMinSteps = when {
                 channel != RemoteConnectionChannel.CLOUD_RELAY -> 80
+                forceTailOnlyOnTimeout -> 24
                 preferTailOnly -> 60
                 else -> 30
             }
             val tailWindow = when {
                 channel != RemoteConnectionChannel.CLOUD_RELAY -> 48
-                preferTailOnly && existingStepsCount == 0 && knownStepCount >= 300 -> 24
+                forceTailOnlyOnTimeout -> 12
+                preferTailOnly && knownStepCount >= 150 -> 20
                 preferTailOnly -> 48
                 else -> 24
             }
-            val maxIncrementalGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 80 else 250
+            val maxIncrementalGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 24 else 250
             val hasLargeStaleCacheGap = existingStepsCount > 0 &&
                 knownStepCount >= tailMinSteps &&
                 (knownStepCount - existingStepsCount) > maxIncrementalGap
-            val shouldAttemptTailFirst = (onPartialSteps != null || (preferTailOnly && channel == RemoteConnectionChannel.CLOUD_RELAY)) &&
-                (existingStepsCount == 0 || hasLargeStaleCacheGap) &&
+            val shouldAttemptTailFirst = (onPartialSteps != null || ((preferTailOnly || forceTailOnlyOnTimeout) && channel == RemoteConnectionChannel.CLOUD_RELAY)) &&
+                (existingStepsCount == 0 || hasLargeStaleCacheGap || forceTailOnlyOnTimeout) &&
                 knownStepCount >= tailMinSteps &&
                 !offsetIgnored
             if (shouldAttemptTailFirst) {
@@ -9111,7 +9128,7 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = allowNonCriticalRepair,
                         repairUnknownSteps = false,
-                        perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 9_000L else null,
+                        perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 7_000L else null,
                     )
                     if (tailSteps.isNotEmpty()) {
                         // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
@@ -9193,16 +9210,16 @@ public class AntigravityKmpRpcClient(
                 }
             }
 
-            // Adaptive tail shrink on timeout: on media/log-heavy 1000+ step sessions over Cloud Relay,
-            // even 48 steps can exceed several MB and time out. Immediately retry a compact 16-step tail
-            // (~2-3 recent turns) with a tight 8s deadline before falling back to streaming.
+            // Adaptive tail shrink on timeout: on media/log-heavy coding sessions over Cloud Relay,
+            // even 20 steps can exceed several MB and time out. Immediately retry a compact 10-step tail
+            // (~1-2 recent turns) with a tight 6s deadline before falling back to streaming.
             if (tailHitTimeout &&
                 channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !isBinaryProtobufStepsUnsupported(targetUuid) &&
                 knownStepCount >= 24 &&
-                tailWindow > 16
+                tailWindow > 10
             ) {
-                val compactTailWindow = 16
+                val compactTailWindow = 10
                 val compactTailOffset = max(0, knownStepCount - compactTailWindow)
                 val compactStartMs = currentTimeMillis()
                 try {
@@ -9214,7 +9231,7 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = false,
                         repairUnknownSteps = false,
-                        perCallTimeoutMs = 8_000L,
+                        perCallTimeoutMs = 6_000L,
                     )
                     if (compactSteps.isNotEmpty()) {
                         tailFastPainted = true
@@ -15784,38 +15801,106 @@ public class AntigravityKmpRpcClient(
         return emptyList<AutomationItem>() to false
     }
 
-    private fun decodeDesktopRemoteTriggerJson(
-        obj: JsonObject,
+    private suspend fun canQueryDesktopForRemoteTriggers(): Boolean =
+        channel != RemoteConnectionChannel.CLOUD_RELAY ||
+            selectReachableRelayUuid(null, allowCrossHostFailover = true) != null
+
+    /**
+     * Queries Cloud Automations (Remote Triggers) via Desktop `LanguageServerService/ListTriggers`
+     * (`backend = BACKEND_TYPE_REMOTE_AICODE`) when 1-hop Direct OnePlatform is unavailable,
+     * bypassed (Direct LAN), or returned 0 triggers while a Desktop host is online.
+     */
+    private suspend fun fetchDesktopRemoteTriggers(
         projectNameById: Map<String, String>,
         cloudProjectsById: Map<String, ProjectWorkspace>,
-        nowMs: Long = currentTimeMillis(),
+    ): Pair<List<AutomationItem>, Boolean> {
+        if (!canQueryDesktopForRemoteTriggers()) {
+            return emptyList<AutomationItem>() to false
+        }
+        val startMs = currentTimeMillis()
+        val combined = mutableListOf<AutomationItem>()
+        val seenIds = hashSetOf<String>()
+        var pageToken: String? = null
+        var succeeded = false
+        for (page in 0 until 2) {
+            val res = try {
+                callUnaryJson(
+                    method = "ListTriggers",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put("pageSize", 50)
+                        pageToken?.let { put("pageToken", it) }
+                    },
+                    allowCrossHostFailover = true,
+                    perCallTimeoutMs = 8_000L,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e is AntigravityRpcError.Unauthorized) throw e
+                logStepSyncDiag(
+                    "CloudTriggers(desktopFallback) err=${(e.message ?: e::class.simpleName ?: "error").take(80)} " +
+                        "t=${currentTimeMillis() - startMs}ms"
+                )
+                break
+            }
+            succeeded = true
+            val rawTriggers = res["triggers"] as? JsonArray
+            val nowMs = currentTimeMillis()
+            rawTriggers?.forEach { el ->
+                val obj = el as? JsonObject ?: return@forEach
+                decodeDesktopRemoteTriggerJson(
+                    obj = obj,
+                    cloudProjectsById = cloudProjectsById,
+                    projectNameById = projectNameById,
+                    nowEpochMs = nowMs,
+                )?.let { item ->
+                    if (seenIds.add(item.id)) combined.add(item)
+                }
+            }
+            pageToken = ((res["nextPageToken"] ?: res["next_page_token"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != pageToken }
+            if (pageToken == null) break
+        }
+        if (succeeded) {
+            stateMutex.withLock {
+                for (t in combined) cachedDirectCloudTriggerIds.add(t.id)
+            }
+            logStepSyncDiag("CloudTriggers(desktopFallback) OK count=${combined.size} t=${currentTimeMillis() - startMs}ms")
+            return combined to true
+        }
+        return emptyList<AutomationItem>() to false
+    }
+
+    internal fun decodeDesktopRemoteTriggerJson(
+        obj: JsonObject,
+        cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
+        projectNameById: Map<String, String> = emptyMap(),
+        nowEpochMs: Long = currentTimeMillis(),
     ): AutomationItem? {
-        val triggerId = ((obj["triggerId"] ?: obj["trigger_id"]) as? JsonPrimitive)
+        val triggerId = ((obj["triggerId"] ?: obj["trigger_id"] ?: obj["id"]) as? JsonPrimitive)
             ?.contentOrNull?.trim().orEmpty()
         if (triggerId.isEmpty()) return null
 
-        val stateRaw = (obj["state"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        val stateInt = stateRaw.toIntOrNull() ?: when {
-            stateRaw.contains("PAUSED", ignoreCase = true) -> 2
-            stateRaw.contains("EXPIRED", ignoreCase = true) -> 3
-            stateRaw.contains("COMPLETED", ignoreCase = true) -> 4
-            stateRaw.contains("ERROR", ignoreCase = true) -> 5
-            stateRaw.contains("ACTIVE", ignoreCase = true) -> 1
+        val rawState = (obj["state"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val state = rawState.toIntOrNull() ?: when (rawState.uppercase()) {
+            "TRIGGER_STATE_ACTIVE", "ACTIVE" -> 1
+            "TRIGGER_STATE_PAUSED", "PAUSED" -> 2
+            "TRIGGER_STATE_EXPIRED", "EXPIRED" -> 3
+            "TRIGGER_STATE_COMPLETED", "COMPLETED" -> 4
+            "TRIGGER_STATE_ERROR", "ERROR" -> 5
             else -> 0
         }
-        val displayName = ((obj["displayName"] ?: obj["display_name"]) as? JsonPrimitive)
-            ?.contentOrNull?.trim().orEmpty()
+        val displayName = ((obj["displayName"] ?: obj["display_name"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         val prompt = (obj["prompt"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        val workspaceUri = ((obj["workspaceUris"] ?: obj["workspace_uris"]) as? JsonArray)
+        val workspaceUris = ((obj["workspaceUris"] ?: obj["workspace_uris"]) as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            ?.firstOrNull()
             .orEmpty()
-        val optionId = ((obj["optionId"] ?: obj["option_id"]) as? JsonPrimitive)
-            ?.contentOrNull?.trim().orEmpty()
+        val workspaceUri = workspaceUris.firstOrNull().orEmpty()
+        val optionId = ((obj["optionId"] ?: obj["option_id"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         val summary = (obj["summary"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        val projectId = AntigravityCloudDetector.nonSentinelCloudProjectId(
-            ((obj["projectId"] ?: obj["project_id"]) as? JsonPrimitive)?.contentOrNull
-        )
+        val projectId = ((obj["projectId"] ?: obj["project_id"]) as? JsonPrimitive)?.contentOrNull
+            ?.let { AntigravityCloudDetector.nonSentinelCloudProjectId(it) }
         val interactionId = ((obj["interactionId"] ?: obj["interaction_id"]) as? JsonPrimitive)
             ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         val lastErrorCid = ((obj["lastErrorConversationId"] ?: obj["last_error_conversation_id"]) as? JsonPrimitive)
@@ -15826,244 +15911,129 @@ public class AntigravityKmpRpcClient(
         val lastFiredMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(
             obj["lastFiredTime"] ?: obj["last_fired_time"]
         )
-        val lastErrorRaw = ((obj["lastErrorCode"] ?: obj["last_error_code"]) as? JsonPrimitive)
-            ?.contentOrNull?.trim().orEmpty()
-        val lastErrorCode = lastErrorRaw.toIntOrNull() ?: if (
-            lastErrorRaw.isNotEmpty() &&
-            !lastErrorRaw.equals("OK", ignoreCase = true) &&
-            !lastErrorRaw.equals("0", ignoreCase = true)
-        ) {
-            1
-        } else {
-            0
+        val rawErrCode = ((obj["lastErrorCode"] ?: obj["last_error_code"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val lastErrorCode = rawErrCode.toIntOrNull() ?: when (rawErrCode.uppercase()) {
+            "", "OK", "0" -> 0
+            else -> 1
         }
-
-        val configOverrides = (obj["configOverrides"] ?: obj["config_overrides"]) as? JsonObject
+        val cfgObj = (obj["configOverrides"] ?: obj["config_overrides"]) as? JsonObject
         val modelLabel = run {
-            val rawModel = (configOverrides?.get("model") as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            val rawTier = ((configOverrides?.get("modelTier") ?: configOverrides?.get("tier")) as? JsonPrimitive)
-                ?.contentOrNull?.trim().orEmpty()
-            when {
-                rawModel.contains("FLASH_LITE", ignoreCase = true) -> "Flash Lite"
-                rawModel.contains("FLASH", ignoreCase = true) -> "Flash"
-                rawModel.contains("OPUS", ignoreCase = true) -> "Opus"
-                rawModel.contains("SONNET", ignoreCase = true) -> "Sonnet"
-                rawModel.contains("PRO", ignoreCase = true) -> "Pro"
-                rawModel.contains("NEON", ignoreCase = true) -> "Neon"
-                rawTier.contains("LITE", ignoreCase = true) || rawTier == "1" -> "Flash Lite"
-                rawTier.contains("FLASH", ignoreCase = true) || rawTier == "2" -> "Flash"
-                rawTier.contains("PRO", ignoreCase = true) || rawTier == "3" -> "Pro"
-                else -> null
+            val rawModel = (cfgObj?.get("model") as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val fromModel = rawModel.toIntOrNull()?.let { ProtobufStepCodec.modelEnumName(it) }
+                ?: rawModel.takeIf { it.isNotEmpty() && !it.equals("MODEL_UNSPECIFIED", ignoreCase = true) }
+            if (fromModel != null) {
+                DirectOnePlatformCodec.shortModelBadge(fromModel)
+            } else {
+                val rawTier = ((cfgObj?.get("modelTier") ?: cfgObj?.get("model_tier")) as? JsonPrimitive)
+                    ?.contentOrNull?.trim().orEmpty()
+                when (rawTier.uppercase()) {
+                    "1", "MODEL_TIER_FLASH_LITE", "FLASH_LITE" -> "Flash Lite"
+                    "2", "MODEL_TIER_FLASH", "FLASH" -> "Flash"
+                    "3", "MODEL_TIER_PRO", "PRO" -> "Pro"
+                    else -> null
+                }
             }
         }
-
         val fieldsMap = linkedMapOf<String, String>()
-        val fieldsObj = obj["fields"] as? JsonObject
-        if (fieldsObj != null) {
-            for ((k, v) in fieldsObj) {
-                val firstVal = when (v) {
-                    is JsonPrimitive -> v.contentOrNull?.trim()
-                    is JsonObject -> (v["values"] as? JsonArray)
-                        ?.firstOrNull()
-                        ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
-                    is JsonArray -> v.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
-                }
-                if (!firstVal.isNullOrEmpty()) {
-                    fieldsMap[k] = firstVal
-                }
+        (obj["fields"] as? JsonObject)?.forEach { (k, v) ->
+            val firstVal = when (v) {
+                is JsonObject -> ((v["values"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull
+                is JsonArray -> (v.firstOrNull() as? JsonPrimitive)?.contentOrNull
+                is JsonPrimitive -> v.contentOrNull
+            }?.trim()
+            if (k.isNotEmpty() && !firstVal.isNullOrEmpty()) {
+                fieldsMap[k] = firstVal
             }
         }
-
-        val isActive = stateInt == 1 || stateInt == 5 || stateInt == 0
-        val isCron = optionId.equals("cron", ignoreCase = true) || optionId.isEmpty() || fieldsMap.containsKey("expression")
-        val section = when {
-            !isActive -> AutomationSectionKind.PAUSED
-            isCron -> AutomationSectionKind.SCHEDULED
-            else -> AutomationSectionKind.ALWAYS_ON
-        }
-        val cronExpr = fieldsMap["expression"].orEmpty()
-        val timeZone = fieldsMap["time_zone"].orEmpty().ifEmpty { "UTC" }
-        val resolvedProject = projectId?.let { pid ->
-            cloudProjectsById[pid] ?: cloudProjectsById.values.firstOrNull {
-                it.cloudProjectId.equals(pid, ignoreCase = true) || it.id.equals(pid, ignoreCase = true)
+        val rawRecentRuns = ((obj["recentRuns"] ?: obj["recent_runs"]) as? JsonArray)?.mapNotNull { el ->
+            val rObj = el as? JsonObject ?: return@mapNotNull null
+            val runId = ((rObj["runId"] ?: rObj["run_id"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val rawRunStatus = (rObj["status"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val runStatus = rawRunStatus.toIntOrNull() ?: when (rawRunStatus.uppercase()) {
+                "TRIGGER_RUN_STATUS_PENDING", "PENDING" -> 1
+                "TRIGGER_RUN_STATUS_DELIVERED", "DELIVERED" -> 2
+                "TRIGGER_RUN_STATUS_IGNORED", "IGNORED" -> 3
+                "TRIGGER_RUN_STATUS_FAILED", "FAILED" -> 4
+                else -> 0
             }
-        }
-        val projectSlug = when {
-            resolvedProject != null -> resolvedProject.name
-            projectId != null && !projectNameById[projectId].isNullOrEmpty() -> projectNameById[projectId]!!
-            workspaceUri.isNotEmpty() -> AntigravityCloudDetector.extractCloudLocationLabel(workspaceUri)
-                ?: AntigravityCloudDetector.extractCloudLocationLabel(
-                    AntigravityCloudDetector.normalizeWorkspaceUri(workspaceUri, isCloud = true)
-                )
-                ?: "Antigravity Cloud"
-            else -> "Antigravity Cloud"
-        }
-        val resolvedTitle = displayName.ifEmpty { summary.ifEmpty { prompt.take(64).ifEmpty { triggerId } } }
-        val resolvedModel = modelLabel ?: "Flash"
-        val scheduleLabel = if (isCron) {
-            when {
-                cronExpr.isNotEmpty() -> DirectOnePlatformCodec.humanCronSummary(cronExpr)
-                summary.isNotEmpty() -> summary
-                else -> "Scheduled"
-            }
-        } else {
-            optionId.ifEmpty { "Event trigger" }
-        }
-        val scheduleSummaryText = if (summary.isNotEmpty() && cronExpr.isEmpty() && modelLabel == null) {
-            summary
-        } else {
-            "$projectSlug · $scheduleLabel · $resolvedModel"
-        }
-        val hasError = stateInt == 5 || lastErrorCode != 0
-        val parsedRecentRuns = ((obj["recentRuns"] ?: obj["recent_runs"]) as? JsonArray)?.mapIndexedNotNull { idx, el ->
-            val rObj = el as? JsonObject ?: return@mapIndexedNotNull null
-            val runId = ((rObj["runId"] ?: rObj["run_id"]) as? JsonPrimitive)?.contentOrNull?.trim()
-                ?.takeIf { it.isNotEmpty() } ?: "$triggerId-run-$idx"
-            val rStatusRaw = (rObj["status"] as? JsonPrimitive)?.contentOrNull?.uppercase().orEmpty()
-            val runStatus = when {
-                rStatusRaw.contains("FAIL") || rStatusRaw.contains("ERROR") -> AutomationRunStatus.FAILED
-                rStatusRaw.contains("RUN") -> AutomationRunStatus.RUNNING
-                rStatusRaw.contains("START") || rStatusRaw.contains("PENDING") -> AutomationRunStatus.STARTING
-                else -> AutomationRunStatus.SUCCEEDED
-            }
-            val tsMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(rObj["finishTime"] ?: rObj["finish_time"])
-                ?: JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(rObj["startTime"] ?: rObj["start_time"])
-                ?: 0L
-            val rel = if (tsMs > 0L) DirectOnePlatformCodec.formatRunRelativeTimeLabel(tsMs, nowMs) else "recently"
-            val convId = ((rObj["conversationId"] ?: rObj["conversation_id"]) as? JsonPrimitive)
+            val startMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(rObj["startTime"] ?: rObj["start_time"])
+            val finishMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(rObj["finishTime"] ?: rObj["finish_time"])
+            val cid = ((rObj["conversationId"] ?: rObj["conversation_id"]) as? JsonPrimitive)
                 ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            AutomationRunRecord(
-                id = runId,
+            if (runId.isEmpty() && cid == null && startMs == null && finishMs == null) return@mapNotNull null
+            DirectOnePlatformCodec.DecodedTriggerRunSummary(
+                runId = runId,
                 status = runStatus,
-                timestampLabel = "${runStatus.displayTitle} · $rel",
-                summary = if (runStatus == AutomationRunStatus.FAILED) "Cloud trigger run failed" else "Scheduled run completed",
-                canRetry = runStatus == AutomationRunStatus.FAILED,
-                cascadeId = convId,
+                startTimeMs = startMs,
+                finishTimeMs = finishMs,
+                conversationId = cid,
             )
         }.orEmpty()
-        val recentRuns = when {
-            parsedRecentRuns.isNotEmpty() -> parsedRecentRuns
-            hasError -> {
-                val rel = lastFiredMs?.let { DirectOnePlatformCodec.formatRunRelativeTimeLabel(it, nowMs) } ?: "recently"
-                listOf(
-                    AutomationRunRecord(
-                        id = "$triggerId-last-error",
-                        status = AutomationRunStatus.FAILED,
-                        timestampLabel = "Failed · $rel",
-                        summary = "Cloud trigger error ($lastErrorCode)",
-                        canRetry = true,
-                        cascadeId = lastErrorCid ?: interactionId,
-                    )
-                )
-            }
-            lastFiredMs != null -> {
-                val rel = DirectOnePlatformCodec.formatRunRelativeTimeLabel(lastFiredMs, nowMs)
-                listOf(
-                    AutomationRunRecord(
-                        id = "$triggerId-last-run",
-                        status = AutomationRunStatus.SUCCEEDED,
-                        timestampLabel = "Succeeded · $rel",
-                        summary = if (isCron) "Scheduled run completed" else "Event run completed",
-                        canRetry = false,
-                        cascadeId = interactionId,
-                    )
-                )
-            }
-            else -> emptyList()
-        }
-        val lastRunText = when {
-            hasError -> "Needs review"
-            !isActive -> if (stateInt == 3) "Expired" else "Paused"
-            lastFiredMs != null -> "Ran · ${DirectOnePlatformCodec.formatRunRelativeTimeLabel(lastFiredMs, nowMs)}"
-            else -> "Cloud · Ready"
-        }
-        val nextRunText = when {
-            !isActive -> if (stateInt == 3) "Expired" else "Paused"
-            isCron -> if (cronExpr.isEmpty()) "Active (Cloud)" else DirectOnePlatformCodec.humanCronSummary(cronExpr)
-            else -> "Listening"
-        }
-        return AutomationItem(
-            id = triggerId,
-            title = resolvedTitle,
-            projectSlug = projectSlug,
-            scheduleSummary = scheduleSummaryText,
-            section = section,
-            nextRunText = nextRunText,
-            lastRunText = lastRunText,
-            needsReview = hasError,
-            isRunningNow = false,
-            descriptionText = summary.ifEmpty { prompt },
-            prompt = prompt.ifEmpty { resolvedTitle },
-            cronExpression = cronExpr,
+
+        return DirectOnePlatformCodec.buildRemoteTriggerAutomationItem(
+            triggerId = triggerId,
+            state = state,
+            displayName = displayName,
+            prompt = prompt,
+            workspaceUri = workspaceUri,
+            optionId = optionId,
+            summary = summary,
             projectId = projectId,
-            allProjects = projectId == null && workspaceUri.isEmpty(),
-            modelLabel = resolvedModel,
-            lastRunCascadeId = lastErrorCid ?: interactionId ?: recentRuns.firstOrNull()?.cascadeId,
-            lastError = if (hasError) "Cloud trigger error ($lastErrorCode)" else null,
-            isEnabled = isActive,
-            isScheduleBuiltin = isCron,
-            originInstanceUuid = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID,
-            repeatsLabel = scheduleLabel,
-            timeLabel = DirectOnePlatformCodec.extractCronTimeLabel(cronExpr),
-            timezoneLabel = timeZone,
-            recentRuns = recentRuns,
-            optionId = optionId.ifEmpty { null },
-            credentialExpirationTimeEpochMs = credentialExpirationMs,
+            interactionId = interactionId,
+            lastErrorCid = lastErrorCid,
+            credentialExpirationMs = credentialExpirationMs,
+            lastFiredMs = lastFiredMs,
+            lastErrorCode = lastErrorCode,
+            modelLabel = modelLabel,
+            fieldsMap = fieldsMap,
+            rawRecentRuns = rawRecentRuns,
+            cloudProjectsById = cloudProjectsById,
+            projectNameById = projectNameById,
+            nowEpochMs = nowEpochMs,
         )
     }
 
-    /**
-     * Desktop `LanguageServerService/ListTriggers` (`backend: BACKEND_TYPE_REMOTE_AICODE`) fallback
-     * mirroring Antigravity Desktop 2.40+ when 1-hop Direct OnePlatform is unavailable or on Direct LAN.
-     */
-    private suspend fun fetchDesktopCloudTriggers(
-        targetUuid: String?,
-        projectNameById: Map<String, String>,
-        cloudProjectsById: Map<String, ProjectWorkspace>,
-    ): List<AutomationItem> {
-        val combined = mutableListOf<AutomationItem>()
-        val seenIds = hashSetOf<String>()
-        var pageToken: String? = null
-        val nowMs = currentTimeMillis()
-        for (page in 0 until 2) {
-            val res = try {
-                callUnaryJson(
-                    method = "ListTriggers",
-                    body = buildJsonObject {
-                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
-                        put("pageSize", 50)
-                        pageToken?.takeIf { it.isNotEmpty() }?.let { put("pageToken", it) }
-                    },
-                    instanceUuidOverride = targetUuid,
-                    allowCrossHostFailover = false,
-                    perCallTimeoutMs = 8_000L,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: AntigravityRpcError.Unauthorized) {
-                throw e
-            } catch (_: Throwable) {
-                break
-            }
-            val rawTriggers = (res["triggers"] as? JsonArray).orEmpty()
-            for (el in rawTriggers) {
-                val obj = el as? JsonObject ?: continue
-                val decoded = decodeDesktopRemoteTriggerJson(obj, projectNameById, cloudProjectsById, nowMs) ?: continue
-                if (seenIds.add(decoded.id)) {
-                    combined.add(decoded)
-                }
-            }
-            val next = ((res["nextPageToken"] ?: res["next_page_token"]) as? JsonPrimitive)
-                ?.contentOrNull?.trim().orEmpty()
-            pageToken = next.takeIf { it.isNotEmpty() && it != pageToken }
-            if (pageToken == null) break
+    private fun buildDesktopRemoteTriggerJson(
+        triggerId: String? = null,
+        state: String? = null,
+        displayName: String? = null,
+        prompt: String? = null,
+        optionId: String? = null,
+        cronExpression: String? = null,
+        timeZone: String? = null,
+        projectId: String? = null,
+    ): JsonObject = buildJsonObject {
+        triggerId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("triggerId", it) }
+        state?.trim()?.takeIf { it.isNotEmpty() }?.let { put("state", it) }
+        displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { put("displayName", it) }
+        prompt?.trim()?.takeIf { it.isNotEmpty() }?.let { put("prompt", it) }
+        optionId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("optionId", it) }
+        val hasCron = !cronExpression.isNullOrBlank()
+        val hasTz = !timeZone.isNullOrBlank()
+        if (hasCron || hasTz) {
+            put(
+                "fields",
+                buildJsonObject {
+                    if (hasCron) {
+                        put(
+                            "expression",
+                            buildJsonObject {
+                                put("values", buildJsonArray { add(JsonPrimitive(cronExpression!!.trim())) })
+                            },
+                        )
+                    }
+                    if (hasTz) {
+                        put(
+                            "time_zone",
+                            buildJsonObject {
+                                put("values", buildJsonArray { add(JsonPrimitive(timeZone!!.trim())) })
+                            },
+                        )
+                    }
+                },
+            )
         }
-        if (combined.isNotEmpty()) {
-            stateMutex.withLock {
-                for (t in combined) cachedDirectCloudTriggerIds.add(t.id)
-            }
-        }
-        return combined
+        projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("projectId", it) }
     }
 
     private suspend fun resolveProjectNamesByIds(
@@ -16164,7 +16134,13 @@ public class AntigravityKmpRpcClient(
         val permWorkspaceUris = ((agentPerms?.get("workspaceUris") ?: agentPerms?.get("workspace_uris")) as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
             .orEmpty()
-        val firstWorkspaceName = permWorkspaceUris.firstOrNull()
+        val firstWorkspaceName = permWorkspaceUris.firstOrNull { uri ->
+            val normalizedPath = uri.removePrefix("file://").trimEnd('/')
+            val base = normalizedPath.substringAfterLast('/')
+            base.isNotBlank() &&
+                !base.equals(sidecarId, ignoreCase = true) &&
+                !normalizedPath.contains("/sidecars/$sidecarId", ignoreCase = true)
+        }
             ?.removePrefix("file://")
             ?.trimEnd('/')
             ?.substringAfterLast('/')
@@ -16529,18 +16505,7 @@ public class AntigravityKmpRpcClient(
             cloudDeferred.await() to localDeferreds.map { it.await() }
         }
 
-        val (directCloudItems, directCloudSucceeded) = cloudResult
-        val cloudItems = if (directCloudSucceeded) {
-            directCloudItems
-        } else if (localTargetUuids.isNotEmpty()) {
-            fetchDesktopCloudTriggers(
-                targetUuid = localTargetUuids.firstOrNull(),
-                projectNameById = projectNames,
-                cloudProjectsById = cloudProjectsSnapshot,
-            )
-        } else {
-            emptyList()
-        }
+        val (directCloudItems, _) = cloudResult
         val localItems = mutableListOf<AutomationItem>()
         var firstLocalErr: Throwable? = null
         for (outcome in localOutcomes) {
@@ -16549,6 +16514,20 @@ public class AntigravityKmpRpcClient(
             } else if (firstLocalErr == null) {
                 firstLocalErr = outcome.exceptionOrNull()
             }
+        }
+        val cloudItems = if (directCloudItems.isNotEmpty()) {
+            directCloudItems
+        } else if (localTargetUuids.isNotEmpty() || canQueryDesktopForRemoteTriggers()) {
+            val latestProjectNames = stateMutex.withLock {
+                val m = LinkedHashMap<String, String>(cachedLocalProjectNameById)
+                for ((pid, proj) in cachedCloudProjectsById) {
+                    if (!m.containsKey(pid)) m[pid] = proj.name
+                }
+                m
+            }
+            fetchDesktopRemoteTriggers(latestProjectNames, cloudProjectsSnapshot).first
+        } else {
+            emptyList()
         }
         // Never swallow a real local Desktop `GetSidecars` failure into an empty list just because
         // Direct Cloud `ListTriggers` returned 0 cloud triggers (`cloudSucceeded == true`) or
@@ -16611,8 +16590,8 @@ public class AntigravityKmpRpcClient(
         val sidecarId = V233RpcPayloadCodec.makeSidecarId(trimmedTitle)
         val (cronExpr, humanSchedule) = V233RpcPayloadCodec.inferCronAndScheduleLabel(prompt)
 
-        // Route Cloud-scoped automations (or when no local host is online) 1-hop direct to OnePlatform `CreateTrigger`,
-        // falling back to Desktop `LanguageServerService/CreateTrigger` (`backend: BACKEND_TYPE_REMOTE_AICODE`).
+        // Route Cloud-scoped automations (or when no local Desktop host is online) 1-hop direct to OnePlatform `CreateTrigger`,
+        // falling back to Desktop `LanguageServerService/CreateTrigger` (`BACKEND_TYPE_REMOTE_AICODE`) when Direct Cloud is unavailable.
         val matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug)
         val hasReachableLocal = channel != RemoteConnectionChannel.CLOUD_RELAY ||
             selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover = true) != null
@@ -16669,33 +16648,29 @@ public class AntigravityKmpRpcClient(
                     else -> Unit
                 }
             }
-            if (hasReachableLocal) {
-                val triggerObj = buildJsonObject {
-                    put("state", "TRIGGER_STATE_ACTIVE")
-                    put("displayName", trimmedTitle)
-                    put("prompt", prompt.trim())
-                    put("optionId", "cron")
-                    put(
-                        "fields",
-                        buildJsonObject {
-                            put("expression", buildJsonObject { put("values", buildJsonArray { add(JsonPrimitive(cronExpr)) }) })
-                        },
-                    )
-                    matchedCloudProjId?.takeIf { it.isNotBlank() }?.let { put("projectId", it) }
-                }
-                val createResp = callUnaryJson(
+            if (canQueryDesktopForRemoteTriggers()) {
+                val res = callUnaryJson(
                     method = "CreateTrigger",
                     body = buildJsonObject {
                         put("backend", "BACKEND_TYPE_REMOTE_AICODE")
-                        put("trigger", triggerObj)
+                        put(
+                            "trigger",
+                            buildDesktopRemoteTriggerJson(
+                                state = "TRIGGER_STATE_ACTIVE",
+                                displayName = trimmedTitle,
+                                prompt = prompt.trim(),
+                                optionId = "cron",
+                                cronExpression = cronExpr,
+                                projectId = matchedCloudProjId,
+                            ),
+                        )
                     },
+                    allowCrossHostFailover = true,
                     perCallTimeoutMs = 15_000L,
                 )
-                val (cloudProjectsSnapshot, cachedLocalNames) = stateMutex.withLock {
-                    cachedCloudProjectsById.toMap() to cachedLocalProjectNameById.toMap()
-                }
-                val decoded = (createResp["trigger"] as? JsonObject)?.let {
-                    decodeDesktopRemoteTriggerJson(it, cachedLocalNames, cloudProjectsSnapshot)
+                val cloudProjectsSnapshot = stateMutex.withLock { cachedCloudProjectsById.toMap() }
+                val decoded = (res["trigger"] as? JsonObject)?.let {
+                    decodeDesktopRemoteTriggerJson(it, cloudProjectsById = cloudProjectsSnapshot)
                 }
                 val created = decoded ?: AutomationItem(
                     id = sidecarId,
@@ -16821,6 +16796,7 @@ public class AntigravityKmpRpcClient(
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
         if (isCloudTrigger) {
             val matchedCloudProjId = if (projectSlug.isNotBlank()) resolveCloudProjectIdForAutomation(projectSlug) else null
+            var notFoundDetail: String? = null
             if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !stateMutex.withLock { directOnePlatformCloudUnsupported }
             ) {
@@ -16845,54 +16821,48 @@ public class AntigravityKmpRpcClient(
                         return
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> {
-                        if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
-                            throw AntigravityRpcError.HttpError(404, res.detail)
-                        }
+                        notFoundDetail = res.detail
                     }
                     is DirectOnePlatformUnaryResult.Unavailable -> Unit
                 }
             }
-            val cleanId = DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId)
-            val mask = mutableListOf<String>()
-            val triggerObj = buildJsonObject {
-                put("triggerId", cleanId)
-                if (paused != null) {
-                    mask.add("state")
-                    put("state", if (paused) "TRIGGER_STATE_PAUSED" else "TRIGGER_STATE_ACTIVE")
-                }
-                if (displayName.isNotBlank()) {
-                    mask.add("display_name")
-                    put("displayName", displayName)
-                }
-                if (prompt.isNotBlank()) {
-                    mask.add("prompt")
-                    put("prompt", prompt)
-                }
-                if (cronExpression.isNotBlank()) {
-                    mask.add("fields")
-                    put("optionId", "cron")
-                    put(
-                        "fields",
-                        buildJsonObject {
-                            put("expression", buildJsonObject { put("values", buildJsonArray { add(JsonPrimitive(cronExpression.trim())) }) })
-                        },
-                    )
-                }
-                if (!matchedCloudProjId.isNullOrBlank()) {
-                    mask.add("project_id")
-                    put("projectId", matchedCloudProjId)
-                }
+            if (canQueryDesktopForRemoteTriggers()) {
+                val cleanId = DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId)
+                val mask = mutableListOf<String>()
+                if (paused != null) mask.add("state")
+                if (displayName.isNotBlank()) mask.add("display_name")
+                if (prompt.isNotBlank()) mask.add("prompt")
+                if (cronExpression.isNotBlank()) mask.add("fields")
+                if (matchedCloudProjId != null) mask.add("project_id")
+                callUnaryJson(
+                    method = "UpdateTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put(
+                            "trigger",
+                            buildDesktopRemoteTriggerJson(
+                                triggerId = cleanId,
+                                state = paused?.let { if (it) "TRIGGER_STATE_PAUSED" else "TRIGGER_STATE_ACTIVE" },
+                                displayName = displayName.takeIf { it.isNotBlank() },
+                                prompt = prompt.takeIf { it.isNotBlank() },
+                                optionId = if (cronExpression.isNotBlank()) "cron" else null,
+                                cronExpression = cronExpression.takeIf { it.isNotBlank() },
+                                projectId = matchedCloudProjId,
+                            ),
+                        )
+                        put("updateMask", buildJsonArray { mask.forEach { add(JsonPrimitive(it)) } })
+                    },
+                    allowCrossHostFailover = true,
+                    perCallTimeoutMs = 12_000L,
+                )
+                return
             }
-            callUnaryJson(
-                method = "UpdateTrigger",
-                body = buildJsonObject {
-                    put("backend", "BACKEND_TYPE_REMOTE_AICODE")
-                    put("trigger", triggerObj)
-                    put("updateMask", buildJsonArray { mask.forEach { add(JsonPrimitive(it)) } })
-                },
-                perCallTimeoutMs = 12_000L,
-            )
-            return
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger update unavailable")
+            }
         }
 
         val relayUuid = instanceUuidOverride?.takeIf { it != DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID }
@@ -16939,6 +16909,7 @@ public class AntigravityKmpRpcClient(
         val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
         if (isCloudTrigger) {
+            var notFoundDetail: String? = null
             if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !stateMutex.withLock { directOnePlatformCloudUnsupported }
             ) {
@@ -16959,30 +16930,37 @@ public class AntigravityKmpRpcClient(
                         return
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> {
-                        if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
-                            throw AntigravityRpcError.HttpError(404, res.detail)
-                        }
+                        notFoundDetail = res.detail
                     }
                     is DirectOnePlatformUnaryResult.Unavailable -> Unit
                 }
             }
-            val cleanId = DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId)
-            callUnaryJson(
-                method = "UpdateTrigger",
-                body = buildJsonObject {
-                    put("backend", "BACKEND_TYPE_REMOTE_AICODE")
-                    put(
-                        "trigger",
-                        buildJsonObject {
-                            put("triggerId", cleanId)
-                            put("state", if (paused) "TRIGGER_STATE_PAUSED" else "TRIGGER_STATE_ACTIVE")
-                        },
-                    )
-                    put("updateMask", buildJsonArray { add(JsonPrimitive("state")) })
-                },
-                perCallTimeoutMs = 12_000L,
-            )
-            return
+            if (canQueryDesktopForRemoteTriggers()) {
+                val cleanId = DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId)
+                callUnaryJson(
+                    method = "UpdateTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put(
+                            "trigger",
+                            buildDesktopRemoteTriggerJson(
+                                triggerId = cleanId,
+                                state = if (paused) "TRIGGER_STATE_PAUSED" else "TRIGGER_STATE_ACTIVE",
+                            ),
+                        )
+                        put("updateMask", buildJsonArray { add(JsonPrimitive("state")) })
+                    },
+                    allowCrossHostFailover = true,
+                    perCallTimeoutMs = 10_000L,
+                )
+                return
+            }
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger update unavailable")
+            }
         }
 
         val relayUuid = instanceUuidOverride?.takeIf { it != DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID }
@@ -17022,6 +17000,7 @@ public class AntigravityKmpRpcClient(
         val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
         if (isCloudTrigger) {
+            var notFoundDetail: String? = null
             if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !stateMutex.withLock { directOnePlatformCloudUnsupported }
             ) {
@@ -17039,22 +17018,29 @@ public class AntigravityKmpRpcClient(
                         return
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> {
-                        if (instanceUuidOverride == "cloud:aicode") {
-                            throw AntigravityRpcError.HttpError(404, res.detail)
-                        }
+                        notFoundDetail = res.detail
                     }
                     is DirectOnePlatformUnaryResult.Unavailable -> Unit
                 }
             }
-            callUnaryJson(
-                method = "RunTrigger",
-                body = buildJsonObject {
-                    put("backend", "BACKEND_TYPE_REMOTE_AICODE")
-                    put("triggerId", DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId))
-                },
-                perCallTimeoutMs = 15_000L,
-            )
-            return
+            if (canQueryDesktopForRemoteTriggers()) {
+                callUnaryJson(
+                    method = "RunTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put("triggerId", DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId))
+                    },
+                    allowCrossHostFailover = true,
+                    perCallTimeoutMs = 10_000L,
+                )
+                return
+            }
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger run unavailable")
+            }
         }
 
         val relayUuid = instanceUuidOverride?.takeIf { it != "cloud:aicode" }
@@ -17099,6 +17085,7 @@ public class AntigravityKmpRpcClient(
         val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
         if (isCloudTrigger) {
+            var notFoundDetail: String? = null
             if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !stateMutex.withLock { directOnePlatformCloudUnsupported }
             ) {
@@ -17117,23 +17104,31 @@ public class AntigravityKmpRpcClient(
                         return
                     }
                     is DirectOnePlatformUnaryResult.NotFound -> {
-                        if (instanceUuidOverride == "cloud:aicode") {
-                            throw AntigravityRpcError.HttpError(404, res.detail)
-                        }
+                        notFoundDetail = res.detail
                     }
                     is DirectOnePlatformUnaryResult.Unavailable -> Unit
                 }
             }
-            callUnaryJson(
-                method = "DeleteTrigger",
-                body = buildJsonObject {
-                    put("backend", "BACKEND_TYPE_REMOTE_AICODE")
-                    put("triggerId", DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId))
-                },
-                perCallTimeoutMs = 12_000L,
-            )
-            stateMutex.withLock { cachedDirectCloudTriggerIds.remove(automationId) }
-            return
+            if (canQueryDesktopForRemoteTriggers()) {
+                callUnaryJson(
+                    method = "DeleteTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put("triggerId", DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId))
+                        put("abortActiveRuns", true)
+                    },
+                    allowCrossHostFailover = true,
+                    perCallTimeoutMs = 10_000L,
+                )
+                stateMutex.withLock { cachedDirectCloudTriggerIds.remove(automationId) }
+                return
+            }
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger delete unavailable")
+            }
         }
 
         val relayUuid = instanceUuidOverride?.takeIf { it != "cloud:aicode" }
@@ -17190,7 +17185,9 @@ public class AntigravityKmpRpcClient(
                         "CloudTriggerOptions(directCloud) OK options=${decoded.options.size} " +
                             "consentRequired=${decoded.oauthConsentRequired} t=${currentTimeMillis() - startMs}ms"
                     )
-                    return decoded
+                    if (decoded.options.isNotEmpty() || decoded.oauthConsentRequired || !canQueryDesktopForRemoteTriggers()) {
+                        return decoded
+                    }
                 }
                 is DirectOnePlatformUnaryResult.NotFound -> {
                     stateMutex.withLock { unsupportedDirectOnePlatformMethods.add("ListTriggerOptions") }
@@ -17199,9 +17196,7 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        val canQueryDesktop = channel != RemoteConnectionChannel.CLOUD_RELAY ||
-            selectReachableRelayUuid(null, allowCrossHostFailover = true) != null
-        if (!canQueryDesktop) {
+        if (!canQueryDesktopForRemoteTriggers()) {
             return CloudTriggerAuthState()
         }
 
@@ -17212,6 +17207,7 @@ public class AntigravityKmpRpcClient(
                     put("backend", "BACKEND_TYPE_REMOTE_AICODE")
                     agentId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("agentId", it) }
                 },
+                allowCrossHostFailover = true,
                 perCallTimeoutMs = 8_000L,
             )
         } catch (e: CancellationException) {
@@ -17284,6 +17280,7 @@ public class AntigravityKmpRpcClient(
                 }
                 agentId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("agentId", it) }
             },
+            allowCrossHostFailover = true,
             perCallTimeoutMs = 15_000L,
         )
         val renewed = ((res["renewedCount"] ?: res["renewed_count"]) as? JsonPrimitive)?.intOrNull ?: 0
@@ -17839,6 +17836,7 @@ public class AntigravityKmpRpcClient(
         }
         val clampedLimit = limit.coerceIn(1, 50)
         val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+        val workspaceCacheKey = workspaceFileSearchCacheKey(hostKey = hostKey, workspaceUri = cleanedWorkspace)
         val currentProfile = capabilityProfile(hostKey = hostKey)
         if (currentProfile.isMethodKnownUnsupported("SearchFiles") &&
             currentProfile.isMethodKnownUnsupported("SearchWorkspaceFiles")
@@ -17858,8 +17856,22 @@ public class AntigravityKmpRpcClient(
                 unsupportedMessage = currentProfile.userFacingUnsupportedMessage(HostCapability.WORKSPACE_FILE_SEARCH),
             )
         }
+        if (workspaceCacheKey != null && isSearchFilesTimeoutCooldownActive(workspaceCacheKey)) {
+            searchWorkspaceFilesViaReadDir(
+                query = query,
+                workspaceUri = cleanedWorkspace,
+                limit = clampedLimit,
+                hostKey = hostKey,
+                instanceUuidOverride = instanceUuidOverride,
+            )?.let { fallbackItems ->
+                return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = fallbackItems)
+            }
+            clearSearchFilesTimeoutCooldown(workspaceCacheKey)
+        }
+        val trimmedQuery = query.trim()
+        val searchTimeoutMs = if (trimmedQuery.isEmpty() && cleanedWorkspace.isNotEmpty()) 6_000L else 8_000L
         val searchFilesBody = buildJsonObject {
-            put("query", query.trim())
+            put("query", trimmedQuery)
             if (cleanedWorkspace.isNotEmpty()) {
                 put("workspaceUri", cleanedWorkspace)
             }
@@ -17867,7 +17879,7 @@ public class AntigravityKmpRpcClient(
             put("includeDirectories", true)
         }
         val legacyBody = buildJsonObject {
-            put("query", query.trim())
+            put("query", trimmedQuery)
             if (cleanedWorkspace.isNotEmpty()) {
                 put("workspaceUri", cleanedWorkspace)
             }
@@ -17879,7 +17891,7 @@ public class AntigravityKmpRpcClient(
                     method = "SearchWorkspaceFiles",
                     body = legacyBody,
                     instanceUuidOverride = instanceUuidOverride,
-                    perCallTimeoutMs = 8_000L,
+                    perCallTimeoutMs = searchTimeoutMs,
                 )
             } else {
                 try {
@@ -17887,7 +17899,7 @@ public class AntigravityKmpRpcClient(
                         method = "SearchFiles",
                         body = searchFilesBody,
                         instanceUuidOverride = instanceUuidOverride,
-                        perCallTimeoutMs = 8_000L,
+                        perCallTimeoutMs = searchTimeoutMs,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -17901,7 +17913,7 @@ public class AntigravityKmpRpcClient(
                         method = "SearchWorkspaceFiles",
                         body = legacyBody,
                         instanceUuidOverride = instanceUuidOverride,
-                        perCallTimeoutMs = 8_000L,
+                        perCallTimeoutMs = searchTimeoutMs,
                     )
                 }
             }
@@ -17909,7 +17921,7 @@ public class AntigravityKmpRpcClient(
                 resp = res,
                 workspaceUri = cleanedWorkspace,
             )
-            if (items.isEmpty() && query.trim().isEmpty() && cleanedWorkspace.isNotEmpty()) {
+            if (items.isEmpty() && trimmedQuery.isEmpty() && cleanedWorkspace.isNotEmpty()) {
                 searchWorkspaceFilesViaReadDir(
                     query = query,
                     workspaceUri = cleanedWorkspace,
@@ -17948,12 +17960,20 @@ public class AntigravityKmpRpcClient(
                     unsupportedMessage = updatedProfile.userFacingUnsupportedMessage(HostCapability.WORKSPACE_FILE_SEARCH),
                 )
             } else {
-                val isTimeout = isTransportTimeoutError(e) ||
-                    (e is AntigravityRpcError.HttpError && e.statusCode == 408)
-                val isTransientRelayFailure = isTimeout ||
-                    (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
+                val isOfflineOrUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e) ||
+                    (e is AntigravityRpcError.HttpError &&
+                        e.statusCode == 503 &&
+                        e.body.contains("host is offline", ignoreCase = true))
+                val isTimeout = !isOfflineOrUnregistered &&
+                    (isTransportTimeoutError(e) ||
+                        (e is AntigravityRpcError.HttpError && e.statusCode == 408))
+                val isTransientRelayFailure = !isOfflineOrUnregistered &&
+                    (isTimeout ||
+                        (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504)))
                 if (isTransientRelayFailure) {
-                    // Fall back to bounded ReadDir without permanently marking SearchFiles unsupported.
+                    // Fall back to bounded ReadDir without permanently marking SearchFiles unsupported,
+                    // and cool down SearchFiles for 60s (matching ReadDir cache TTL) so subsequent
+                    // keystrokes filter cached workspace entries instantaneously instead of re-timing out.
                     searchWorkspaceFilesViaReadDir(
                         query = query,
                         workspaceUri = cleanedWorkspace,
@@ -17961,6 +17981,9 @@ public class AntigravityKmpRpcClient(
                         hostKey = hostKey,
                         instanceUuidOverride = instanceUuidOverride,
                     )?.let { fallbackItems ->
+                        if (workspaceCacheKey != null) {
+                            recordSearchFilesTimeoutCooldown(workspaceCacheKey)
+                        }
                         return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = fallbackItems)
                     }
                 }
@@ -17974,6 +17997,46 @@ public class AntigravityKmpRpcClient(
                     errorMessage = userMessage,
                 )
             }
+        }
+    }
+
+    private fun workspaceFileSearchCacheKey(hostKey: String, workspaceUri: String): String? {
+        if (workspaceUri.isEmpty() || workspaceUri.startsWith("cloud://")) return null
+        val workspacePath = RemoteFolderPathUtils.fileUriToPath(workspaceUri).trimEnd('/')
+        if (workspacePath.isEmpty()) return null
+        return "$hostKey|${workspacePath.lowercase()}"
+    }
+
+    private suspend fun isSearchFilesTimeoutCooldownActive(cacheKey: String): Boolean {
+        val nowMs = currentTimeMillis()
+        return stateMutex.withLock {
+            val recordedAt = searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] ?: return@withLock false
+            if (nowMs - recordedAt in 0L until 60_000L) {
+                true
+            } else {
+                searchFilesTimeoutCooldownByWorkspaceKey.remove(cacheKey)
+                false
+            }
+        }
+    }
+
+    private suspend fun recordSearchFilesTimeoutCooldown(cacheKey: String) {
+        val nowMs = currentTimeMillis()
+        stateMutex.withLock {
+            if (searchFilesTimeoutCooldownByWorkspaceKey.size >= 24 &&
+                !searchFilesTimeoutCooldownByWorkspaceKey.containsKey(cacheKey)
+            ) {
+                searchFilesTimeoutCooldownByWorkspaceKey.keys.firstOrNull()?.let {
+                    searchFilesTimeoutCooldownByWorkspaceKey.remove(it)
+                }
+            }
+            searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] = nowMs
+        }
+    }
+
+    private suspend fun clearSearchFilesTimeoutCooldown(cacheKey: String) {
+        stateMutex.withLock {
+            searchFilesTimeoutCooldownByWorkspaceKey.remove(cacheKey)
         }
     }
 
