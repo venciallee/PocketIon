@@ -216,6 +216,17 @@ public data class ConnectionState(
             !hasPairedBackend -> "unpaired"
             !isDeviceNetworkReachable -> "no-network"
             activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY && requiresCloudSignIn -> "reauth"
+            isConnecting && !isConnected -> {
+                val pendingTarget = cleanedExplicit.ifEmpty {
+                    when (val scope = selectedHostScope) {
+                        is AgentsHostFilterScope.LocalHost -> scope.id
+                        else -> activeHost?.instanceId
+                            ?.takeIf { !activeIsSyntheticCloud && it.isNotBlank() && it != "unpaired" }
+                            ?: "all"
+                    }
+                }
+                "connecting:$pendingTarget"
+            }
             activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY -> {
                 if (cleanedExplicit.isNotEmpty()) {
                     val reachable = resolveReachableRelayInstance(cleanedExplicit, null)

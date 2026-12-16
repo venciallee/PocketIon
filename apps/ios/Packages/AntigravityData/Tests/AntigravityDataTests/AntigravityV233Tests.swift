@@ -2658,6 +2658,361 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertNotEqual(connectingKey, onlineKey)
     }
 
+    @MainActor
+    func testPluginsAvoid503WhenKmpEngineClientIsNotYetActiveAndAutoReloadsOnHandshakeCompletion() async {
+        final class LockedBool: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: Bool
+            init(_ initial: Bool) { value = initial }
+            func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+            func set(_ next: Bool) { lock.lock(); value = next; lock.unlock() }
+        }
+
+        actor PluginsReadinessMockEngine: AntigravityKmpEnginePort {
+            private let activeBox = LockedBool(false)
+            private(set) var fetchCatalogCalls: Int = 0
+            private(set) var fetchSlashCalls: Int = 0
+            private(set) var toggleCalls: Int = 0
+            private let hostUuid: String
+            private let hostName: String
+
+            init(hostUuid: String, hostName: String) {
+                self.hostUuid = hostUuid
+                self.hostName = hostName
+            }
+
+            nonisolated var engineName: String { "PluginsReadinessMockEngine" }
+            nonisolated var supportsNativeCustomizations: Bool { true }
+            nonisolated var hasActiveBackendClient: Bool { activeBox.get() }
+
+            func setActiveClient(_ active: Bool) {
+                activeBox.set(active)
+            }
+
+            func fetchCustomizationsCatalog(
+                workspaceUris: [String],
+                instanceUuidOverride: String?
+            ) async throws -> CustomizationsCatalog {
+                fetchCatalogCalls += 1
+                guard activeBox.get() else {
+                    throw AntigravityRPCError.httpError(
+                        statusCode: 503,
+                        body: "No connected Antigravity Desktop host."
+                    )
+                }
+                return CustomizationsCatalog(
+                    skills: [],
+                    rules: [],
+                    customAgents: [],
+                    mcpServers: [],
+                    plugins: [
+                        PluginCatalogItem(
+                            id: "plugin-kmp-ready",
+                            name: "GitHub",
+                            provider: "GitHub",
+                            description: "GitHub integration",
+                            isInstalled: true,
+                            isEnabled: true
+                        )
+                    ],
+                    loadedTokensLabel: ""
+                )
+            }
+
+            func fetchSlashCommands(
+                workspaceUris: [String],
+                cascadeId: String?,
+                instanceUuidOverride: String?
+            ) async throws -> [SlashCommandItem]? {
+                fetchSlashCalls += 1
+                return nil
+            }
+
+            func togglePlugin(
+                pluginId: String,
+                isEnabled: Bool,
+                instanceUuidOverride: String?
+            ) async throws {
+                toggleCalls += 1
+            }
+
+            func connectDirectLan(
+                endpointURLString: String,
+                csrfToken: String,
+                certSHA256: String?,
+                hostName: String,
+                isRestoringSavedSession: Bool
+            ) async throws -> BackendHandshakeResult {
+                throw AntigravityRPCError.httpError(statusCode: 501, body: "unused")
+            }
+
+            func refreshWorkspacesAndSummaries(
+                hostScope: AgentsHostFilterScope,
+                skipRelayListRefresh: Bool
+            ) async throws -> KmpFederatedSyncResult {
+                KmpFederatedSyncResult(
+                    workspaces: [],
+                    summaries: [],
+                    availableRelayInstances: []
+                )
+            }
+
+            func startConversation(
+                workspaceUri: String,
+                initialPrompt: String,
+                modelId: String,
+                cloudProjectId: String?,
+                isCloud: Bool,
+                instanceUuidOverride: String?
+            ) async throws -> String {
+                "cascade-mock"
+            }
+
+            func sendMessage(
+                cascadeId: String,
+                message: String,
+                workspaceUri: String,
+                attachments: [ComposerAttachmentChip],
+                modelId: String,
+                effort: ThinkingEffortLevel,
+                mode: CascadeExecutionMode,
+                agentPersona: String,
+                isCloud: Bool,
+                cloudProjectId: String?,
+                permissionPreset: AgentPermissionPreset?,
+                instanceUuidOverride: String?,
+                isOptimisticDraft: Bool
+            ) async throws -> KmpSendMessageResult {
+                KmpSendMessageResult(resolvedCascadeId: cascadeId, dispatchedLive: true, queuedInOutbox: false)
+            }
+
+            func syncSteps(
+                cascadeId: String,
+                knownStepCount: Int,
+                isCloud: Bool,
+                instanceUuidOverride: String?
+            ) async throws -> [CascadeStep] {
+                []
+            }
+
+            func resolveWaitingInteraction(
+                step: CascadeStep,
+                decision: InteractionDecision,
+                workspaceUri: String?,
+                instanceUuidOverride: String?
+            ) async throws -> CascadeUserInteractionPayload {
+                throw AntigravityRPCError.httpError(statusCode: 501, body: "unused")
+            }
+
+            func cancelActiveTurn(cascadeId: String, instanceUuidOverride: String?) async throws {}
+
+            func replayPendingOutbox(
+                modelId: String,
+                effort: ThinkingEffortLevel,
+                mode: CascadeExecutionMode
+            ) async -> Int {
+                0
+            }
+
+            func switchToRelayInstance(_ instance: RelayInstanceInfo) async {}
+
+            nonisolated func summaryUpdatesStream() -> AsyncStream<[CascadeSummary]> {
+                AsyncStream { $0.finish() }
+            }
+
+            nonisolated func onBackground() {}
+            func onForeground() async {}
+            func disconnectAndClearCredentials() async {}
+
+            func probeHostReachability(allowCrossHostFallback: Bool) async throws -> HostReachabilityProbeResult {
+                HostReachabilityProbeResult(
+                    latencyMs: 12,
+                    availableRelayInstances: [
+                        RelayInstanceInfo(
+                            uuid: hostUuid,
+                            name: hostName,
+                            version: "2.39.0",
+                            status: .connected
+                        )
+                    ],
+                    isSelectedHostOnline: true,
+                    isCloudReachable: true
+                )
+            }
+
+            func connectCloudRelay(
+                relayURLString: String,
+                sessionCookie: String,
+                authUser: String?,
+                resolvedInstanceUuid: String?,
+                relayApiKey: String?,
+                hostName: String,
+                isRestoringSavedSession: Bool,
+                strictTargetMatch: Bool
+            ) async throws -> BackendHandshakeResult {
+                activeBox.set(true)
+                return BackendHandshakeResult(
+                    latencyMs: 12,
+                    workspaces: [],
+                    summaries: [],
+                    serverVersion: "2.39.0",
+                    resolvedHostname: self.hostName,
+                    resolvedInstanceUuid: self.hostUuid,
+                    resolvedAuthUser: authUser ?? "0",
+                    resolvedRelayApiKey: relayApiKey,
+                    availableRelayInstances: [
+                        RelayInstanceInfo(
+                            uuid: self.hostUuid,
+                            name: self.hostName,
+                            version: "2.39.0",
+                            status: .connected
+                        )
+                    ],
+                    isSelectedHostOnline: true,
+                    isCloudReachable: true
+                )
+            }
+        }
+
+        let hostUuid = "aaaaaaaa-1111-4222-8333-444444444444"
+        let hostName = "dev-macbook-bright-sky"
+        let relayURL = URL(string: "https://antigravity.google.com/r/\(hostUuid)")!
+        let host = RemoteHostInstance(
+            instanceId: hostUuid,
+            hostname: hostName,
+            version: "2.39.0",
+            channel: .cloudRelay,
+            endpointURL: relayURL,
+            isOnline: true
+        )
+        let secretStore = InMemorySecretStore()
+        await secretStore.saveCredentials(
+            SavedBackendCredentials(
+                endpointURLString: relayURL.absoluteString,
+                channel: .cloudRelay,
+                hostname: hostName,
+                sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+                authUser: "0",
+                resolvedInstanceUuid: hostUuid,
+                relayApiKey: "AI" + "zaSyIOSPLUGIN503GUARD00000000000000"
+            )
+        )
+
+        let engine = PluginsReadinessMockEngine(hostUuid: hostUuid, hostName: hostName)
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            secretStore: secretStore,
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            createInitialRPCClient: false
+        )
+        store.kmpEngine = engine
+        store.hasPairedBackend = true
+        store.isDeviceNetworkReachable = true
+        store.hosts = [host]
+        store.selectedHostScope = .allHosts
+        // Simulate mid-handshake `onRelayResolved`: relay instance list already reports `.connected`,
+        // while KMP `replaceClient(candidate)` has NOT run yet (`hasActiveBackendClient == false`).
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: hostUuid, name: hostName, version: "2.39.0", status: .connected)
+        ]
+        store.isLiveBackendConnected = false
+        store.isConnectingToBackend = true
+
+        // 1. Mid-handshake must stay `.connecting` / `.loading` and NEVER issue a doomed 503 RPC.
+        let connectingKey = store.customizationsConnectivityKey(for: .global)
+        XCTAssertTrue(connectingKey.contains("connecting:"), "Mid-handshake key must stay connecting, got: \(connectingKey)")
+        await store.refreshCustomizations(scope: .global)
+        XCTAssertEqual(store.customizationsLoadPhase, .loading)
+        XCTAssertNil(store.customizationsErrorMessage)
+        let callsWhileConnecting = await engine.fetchCatalogCalls
+        XCTAssertEqual(callsWhileConnecting, 0, "Must not invoke KMP fetchCustomizationsCatalog while activeClient is nil")
+
+        // 2. If handshake ended without populating KMP activeClient (and rpcClient == nil),
+        //    resolve as retryable `.disconnected` (never 503) and let Retry restore KMP + load plugins.
+        store.isConnectingToBackend = false
+        store.connectionLifecyclePhase = .disconnected
+        let offlineKey = store.customizationsConnectivityKey(for: .global)
+        XCTAssertTrue(offlineKey.contains("offline:"), "Inactive KMP client without rpcClient must report offline, got: \(offlineKey)")
+        await store.refreshCustomizations(scope: .global, probeIfOffline: false)
+        XCTAssertEqual(store.customizationsLoadPhase, .disconnected)
+        let callsWhileInactive = await engine.fetchCatalogCalls
+        XCTAssertEqual(callsWhileInactive, 0)
+
+        await store.refreshCustomizations(scope: .global, probeIfOffline: true)
+        XCTAssertEqual(store.customizationsLoadPhase, .loaded)
+        XCTAssertEqual(store.customizations.plugins.map(\.name), ["GitHub"])
+        let onlineKey = store.customizationsConnectivityKey(for: .global)
+        XCTAssertEqual(onlineKey, "global|online:\(hostUuid)")
+        XCTAssertNotEqual(connectingKey, onlineKey)
+        XCTAssertNotEqual(offlineKey, onlineKey)
+
+        // 3. If a live Swift `rpcClient` is connected while a newly attached KMP engine still has
+        //    `hasActiveBackendClient == false`, customizations & slash commands fall back to `rpcClient`
+        //    instead of hitting the uninitialized KMP engine with HTTP 503.
+        PluginSyncMockURLProtocol.storage.set { req in
+            let urlStr = req.url?.absoluteString ?? ""
+            let body = PluginSyncMockURLProtocol.readBody(req)
+            if urlStr.contains("ApiService/ProxyCommand") {
+                let inner: String
+                if body.contains("GetAllPlugins") {
+                    inner = """
+                    {"plugins":[{"name":"github-sync","displayName":"GitHub","description":"Repo tools","path":"/Users/dev/.antigravity/plugins/github-sync","isGlobal":true,"disabled":false}]}
+                    """
+                } else if body.contains("GetAllCustomAgentConfigs") {
+                    inner = #"{"configs":[]}"#
+                } else {
+                    inner = "{}"
+                }
+                let b64 = Data(inner.utf8).base64EncodedString()
+                let wrapped = #"["\#(b64)",[["content-type","application/json"]]]"#
+                let resp = HTTPURLResponse(
+                    url: req.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json+protobuf"]
+                )!
+                return (resp, Data(wrapped.utf8))
+            }
+            let resp = HTTPURLResponse(
+                url: req.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json+protobuf"]
+            )!
+            return (resp, Data("{}".utf8))
+        }
+        defer { PluginSyncMockURLProtocol.storage.set(nil) }
+
+        let swiftProtocolConfig = URLSessionConfiguration.ephemeral
+        swiftProtocolConfig.protocolClasses = [PluginSyncMockURLProtocol.self]
+
+        let swiftClient = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            authUser: "0",
+            resolvedInstanceUuid: hostUuid,
+            relayApiKey: "AI" + "zaSyIOSPLUGIN503FALLBACK00000000000",
+            urlSession: URLSession(configuration: swiftProtocolConfig)
+        )
+        await engine.setActiveClient(false)
+        let kmpCallsBeforeFallback = await engine.fetchCatalogCalls
+        store.rpcClient = swiftClient
+        store.isLiveBackendConnected = true
+        store.isConnectingToBackend = false
+
+        await store.refreshCustomizations(scope: .global)
+        XCTAssertEqual(store.customizationsLoadPhase, .loaded)
+        XCTAssertEqual(store.customizations.plugins.map(\.name), ["GitHub"])
+        let kmpCallsAfterFallback = await engine.fetchCatalogCalls
+        XCTAssertEqual(
+            kmpCallsAfterFallback,
+            kmpCallsBeforeFallback,
+            "Inactive KMP engine must fall back to live Swift rpcClient instead of throwing 503"
+        )
+    }
+
     // MARK: - Artifact Preview File Types
 
     func testEmbedPreviewTextDecodeRejectsBinaryPayloads() {
