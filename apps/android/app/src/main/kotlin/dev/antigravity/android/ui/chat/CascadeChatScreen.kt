@@ -5626,11 +5626,12 @@ private fun ChatComposerCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = if (isComposerExpanded) 44.dp else 56.dp)
+                        .defaultMinSize(minHeight = 56.dp)
                         .padding(
                             start = if (isComposerExpanded) 18.dp else 4.dp,
                             end = if (isComposerExpanded) 18.dp else 4.dp,
                             top = if (isComposerExpanded) 10.dp else 0.dp,
+                            bottom = if (isComposerExpanded) 4.dp else 0.dp,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -5674,6 +5675,7 @@ private fun ChatComposerCard(
                             .padding(vertical = if (isComposerExpanded) 2.dp else 0.dp),
                         contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                     ) {
+                        val inputMinHeight = if (isComposerExpanded) 48.dp else 40.dp
                         BasicTextField(
                             value = draftText,
                             onValueChange = onDraftChange,
@@ -5683,7 +5685,7 @@ private fun ChatComposerCard(
                             maxLines = 6,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = if (isComposerExpanded) 32.dp else 40.dp)
+                                .defaultMinSize(minHeight = inputMinHeight)
                                 .focusRequester(inputFocusRequester)
                                 .onFocusChanged { isInputFocused = it.isFocused }
                                 .testTag("composer-text-input"),
@@ -5691,7 +5693,7 @@ private fun ChatComposerCard(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = if (isComposerExpanded) 32.dp else 40.dp),
+                                        .defaultMinSize(minHeight = inputMinHeight),
                                     contentAlignment = if (isComposerExpanded) Alignment.TopStart else Alignment.CenterStart,
                                 ) {
                                     if (draftText.isEmpty()) {

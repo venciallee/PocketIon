@@ -8212,6 +8212,69 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun expandedChatComposerWithImagePreservesGenerousInputTapTargetAndFocusesOnEmptySpace() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        val samplePngBase64 =
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        val photoChip = dev.antigravity.shared.model.ComposerAttachmentChip(
+            id = "photo-tap-1",
+            kind = dev.antigravity.shared.model.ComposerAttachmentChip.Kind.IMAGE_SCREENSHOT,
+            label = "photo-1.png",
+            targetUri = "attachment://photo/photo-tap-1/photo-1.png",
+            mimeType = "image/png",
+            inlinePayload = samplePngBase64,
+        )
+        coordinator.workspaceStore.addComposerChip(photoChip)
+
+        composeRule.setContent {
+            dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                dev.antigravity.android.ui.chat.CascadeChatScreen(
+                    coordinator = coordinator,
+                    onBack = {},
+                    onOpenDiffReview = {},
+                    onOpenPlanReview = {},
+                    onOpenAddContext = {},
+                    onOpenModelAndMode = {},
+                    onOpenPermissionsPreset = {},
+                    onOpenOverview = {},
+                    onOpenSideQuestion = {},
+                    onOpenSwarmBoard = {},
+                    onOpenVoiceMode = {},
+                    onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("composer-image-chip-photo-tap-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-text-input").assertIsNotFocused()
+
+        val expandedInputBounds = composeRule.onNodeWithTag("composer-text-input").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expanded Chat input with attached image should be >= 46dp tall, got ${expandedInputBounds.bottom - expandedInputBounds.top}",
+            (expandedInputBounds.bottom - expandedInputBounds.top) >= 46.dp,
+        )
+
+        // Tapping empty space inside the expanded composer shell (to the right of the image thumbnail)
+        // focuses the text input so the keyboard pops up effortlessly.
+        composeRule.onNodeWithTag("chat-composer-shell").performTouchInput {
+            click(Offset(width * 0.78f, height * 0.22f))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer-text-input").assertIsFocused()
+
+        // Tapping the image thumbnail itself still opens the full-screen preview lightbox.
+        composeRule.onNodeWithTag("composer-image-preview-photo-tap-1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("image-preview-lightbox").assertIsDisplayed()
+
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
     fun atc72_homeProjectPickerSupportsNoProjectSelectionAndHidesBranchPicker() {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,

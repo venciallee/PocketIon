@@ -2084,6 +2084,7 @@ fun AgentsHomeScreen(
                                         chipBgColor = homeInputSlashPalette.fill,
                                     )
                                 }
+                                val homeInputMinHeight = if (workspaceState.attachedComposerChips.isNotEmpty()) 48.dp else 42.dp
                                 BasicTextField(
                                     value = draftText,
                                     onValueChange = { updated ->
@@ -2098,7 +2099,7 @@ fun AgentsHomeScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(homeEditHighlightBg)
                                         .padding(horizontal = 2.dp, vertical = 2.dp)
-                                        .defaultMinSize(minHeight = 42.dp)
+                                        .defaultMinSize(minHeight = homeInputMinHeight)
                                         .focusRequester(homeInputFocusRequester)
                                         .onFocusChanged { isHomeInputFocused = it.isFocused }
                                         .testTag("home-composer-input"),
@@ -2113,7 +2114,7 @@ fun AgentsHomeScreen(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .defaultMinSize(minHeight = 42.dp),
+                                                .defaultMinSize(minHeight = homeInputMinHeight),
                                             contentAlignment = Alignment.TopStart,
                                         ) {
                                             if (draftText.isEmpty()) {
