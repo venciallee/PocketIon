@@ -5536,9 +5536,11 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("effort-chip-extra").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("effort-chip-medium").performScrollTo().performClick()
         composeRule.waitForIdle()
+        val activeChatCascadeId = coordinator.chatState.value.activeCascadeId
+        assertTrue(activeChatCascadeId.isNotBlank())
         val settingsAfterChatPick = coordinator.settingsStore.state.value
-        assertEquals("MODEL_CLAUDE_5_5_OPUS_THINKING", settingsAfterChatPick.effectiveModelIdFor("cas-rate-limiter"))
-        assertEquals(ThinkingEffortLevel.MEDIUM, settingsAfterChatPick.effectiveEffortFor("cas-rate-limiter"))
+        assertEquals("MODEL_CLAUDE_5_5_OPUS_THINKING", settingsAfterChatPick.effectiveModelIdFor(activeChatCascadeId))
+        assertEquals(ThinkingEffortLevel.MEDIUM, settingsAfterChatPick.effectiveEffortFor(activeChatCascadeId))
         assertEquals("MODEL_ORCHESTRATOR_CARBON", settingsAfterChatPick.selectedModelId)
         assertEquals("MODEL_ORCHESTRATOR_CARBON", settingsAfterChatPick.effectiveModelIdFor("cas-other"))
 
