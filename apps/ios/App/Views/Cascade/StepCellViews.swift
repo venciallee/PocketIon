@@ -1737,7 +1737,8 @@ private struct ExecutedCommandExpandableView: View {
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                                 .padding(.bottom, 2)
                             }
-                            ForEach(Array(tail.tailLines.enumerated()), id: \.offset) { _, line in
+                            ForEach(tail.tailLines.indices, id: \.self) { idx in
+                                let line = tail.tailLines[idx]
                                 Text(line.isEmpty ? " " : line)
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
@@ -1955,7 +1956,8 @@ public struct CommandOutputFullScreenSheetView: View {
                     ScrollViewReader { scrollProxy in
                         ScrollView(isWrapped ? .vertical : [.vertical, .horizontal]) {
                             LazyVStack(alignment: .leading, spacing: 2) {
-                                ForEach(Array(allLines.enumerated()), id: \.offset) { idx, line in
+                                ForEach(allLines.indices, id: \.self) { idx in
+                                    let line = allLines[idx]
                                     HStack(alignment: .top, spacing: 10) {
                                         Text("\(idx + 1)")
                                             .font(.system(size: 11, design: .monospaced))
@@ -1964,7 +1966,7 @@ public struct CommandOutputFullScreenSheetView: View {
                                             .frame(width: gutterWidth, alignment: .trailing)
                                         Text(line.isEmpty ? " " : line)
                                             .font(.system(size: 11.5, design: .monospaced))
-                                            .foregroundStyle(AntigravityTheme.inkBody)
+                                            .foregroundStyle(AntigravityTheme.inkReading)
                                             .lineLimit(isWrapped ? nil : 1)
                                             .fixedSize(horizontal: !isWrapped, vertical: true)
                                             .frame(maxWidth: isWrapped ? .infinity : nil, alignment: .leading)
