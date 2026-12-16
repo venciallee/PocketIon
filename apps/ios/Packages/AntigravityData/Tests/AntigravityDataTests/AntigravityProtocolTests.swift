@@ -10619,5 +10619,127 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(recorder.snapshot(), [2410, 2413])
         XCTAssertEqual(resets2, 0, "Trajectory read timeout must never reset healthy HTTP/2 unary pool")
     }
+
+    @MainActor
+    func testWorkedForExpandedMetadataTailPreviewStepCapAndFailedCommandDefault() {
+        let cid = "cas-v2-worked-for"
+        let editA = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 1,
+            type: .codeAction,
+            status: .done,
+            codeAction: CodeActionPayload(targetFileUri: "file:///Users/dev/demo/ratelimit.go", description: "edit", additions: 96, deletions: 4)
+        )
+        let editADup = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 2,
+            type: .codeAction,
+            status: .done,
+            codeAction: CodeActionPayload(targetFileUri: "file:///Users/dev/demo/ratelimit.go", description: "edit", additions: 4, deletions: 1)
+        )
+        let editB = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 3,
+            type: .codeAction,
+            status: .done,
+            codeAction: CodeActionPayload(targetFileUri: "file:///Users/dev/demo/router.go", description: "edit", additions: 12, deletions: 2)
+        )
+        let longOutput = (1...20).map { "line-\($0)" }.joined(separator: "\n")
+        let failedCmd = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 4,
+            type: .runCommand,
+            status: .done,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-fail",
+                commandLine: "go test ./...",
+                cwd: "/Users/dev/demo",
+                exitCode: 1,
+                outputPreview: longOutput,
+                durationMs: 2_400
+            )
+        )
+        let okCmd = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 5,
+            type: .runCommand,
+            status: .done,
+            runCommand: RunCommandPayload(
+                commandId: "cmd-ok",
+                commandLine: "go vet ./...",
+                cwd: "/Users/dev/demo",
+                exitCode: 0,
+                outputPreview: "ok",
+                durationMs: 450
+            )
+        )
+
+        let items = CascadeDisplayItem.buildDisplayItems(from: [editA, editADup, editB, failedCmd, okCmd])
+        XCTAssertEqual(items.count, 1)
+        if case .evidenceGroup(_, _, let meta) = items[0] {
+            XCTAssertEqual(meta.changedFileCount, 2)
+            XCTAssertEqual(meta.failedCommandCount, 1)
+        } else {
+            XCTFail("Expected single evidenceGroup")
+        }
+
+        let tail = RunCommandPayload.tailOutputPreview(longOutput, maxTailLines: 7)
+        XCTAssertEqual(tail.totalLines, 20)
+        XCTAssertEqual(tail.hiddenAboveCount, 13)
+        XCTAssertEqual(tail.tailLines, (14...20).map { "line-\($0)" })
+        XCTAssertEqual(RunCommandPayload.formatDuration(ms: 2_400), "2.4s")
+        XCTAssertEqual(RunCommandPayload.formatDuration(ms: 450), "450ms")
+        XCTAssertNil(RunCommandPayload.formatDuration(ms: nil))
+
+        // Failed command expands by default and toggles cleanly; exit 0 starts collapsed.
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        XCTAssertTrue(store.isTerminalOutputExpanded(for: failedCmd))
+        XCTAssertFalse(store.isTerminalOutputExpanded(for: okCmd))
+        store.toggleTerminalOutputExpanded(for: failedCmd)
+        XCTAssertFalse(store.isTerminalOutputExpanded(for: failedCmd))
+        store.toggleTerminalOutputExpanded(for: failedCmd)
+        XCTAssertTrue(store.isTerminalOutputExpanded(for: failedCmd))
+        store.toggleTerminalOutputExpanded(for: okCmd)
+        XCTAssertTrue(store.isTerminalOutputExpanded(for: okCmd))
+
+        // Groups with > 30 steps cap at 30 + Show N more until revealed.
+        let fortyTwoSteps = (1...42).map { i in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: i,
+                type: .viewFile,
+                status: .done,
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo/File\(i).swift", startLine: 1, endLine: 20)
+            )
+        }
+        let cappedItems = CascadeDisplayItem.buildDisplayItems(from: fortyTwoSteps)
+        let groupId = cappedItems[0].id
+        let cappedRows = CascadeTimelineRow.flatten(
+            items: cappedItems,
+            expandedEvidenceGroupIds: [groupId],
+            revealedFullEvidenceGroupIds: [],
+            initialExpandedStepLimit: 30
+        )
+        XCTAssertEqual(cappedRows.count, 1 + 30 + 1)
+        if case .evidenceStepRow(_, _, let pos30) = cappedRows[30] {
+            XCTAssertEqual(pos30, .middle)
+        } else {
+            XCTFail("Expected 30th step row to be middle before show-more footer")
+        }
+        if case .evidenceShowMoreRow(let showMoreGroupId, let remaining) = cappedRows[31] {
+            XCTAssertEqual(showMoreGroupId, groupId)
+            XCTAssertEqual(remaining, 12)
+        } else {
+            XCTFail("Expected trailing .evidenceShowMoreRow")
+        }
+
+        let revealedRows = CascadeTimelineRow.flatten(
+            items: cappedItems,
+            expandedEvidenceGroupIds: [groupId],
+            revealedFullEvidenceGroupIds: [groupId],
+            initialExpandedStepLimit: 30
+        )
+        XCTAssertEqual(revealedRows.count, 1 + 42)
+    }
 }
 

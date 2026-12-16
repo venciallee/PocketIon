@@ -954,6 +954,80 @@ class CoreModelParityTest {
         assertEquals(EvidenceRowPosition.FIRST, firstEvRow.position)
         assertEquals(EvidenceRowPosition.MIDDLE, midEvRow.position)
         assertEquals(EvidenceRowPosition.LAST, lastEvRow.position)
+
+        // Step cap (30) emits first 30 rows + EvidenceShowMoreRow(remainingCount = 90) until revealed
+        val cappedMany = CascadeTimelineRow.flatten(
+            items = manyDisplayItems,
+            expandedEvidenceGroupIds = setOf(bigGroup.id),
+            revealedFullEvidenceGroupIds = emptySet(),
+            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
+        )
+        assertEquals(1 + 1 + 30 + 1, cappedMany.size)
+        val row30 = cappedMany[31] as CascadeTimelineRow.EvidenceStepRow
+        assertEquals(EvidenceRowPosition.MIDDLE, row30.position)
+        val showMore = cappedMany[32] as CascadeTimelineRow.EvidenceShowMoreRow
+        assertEquals(bigGroup.id, showMore.groupId)
+        assertEquals(90, showMore.remainingCount)
+
+        val revealedMany = CascadeTimelineRow.flatten(
+            items = manyDisplayItems,
+            expandedEvidenceGroupIds = setOf(bigGroup.id),
+            revealedFullEvidenceGroupIds = setOf(bigGroup.id),
+            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
+        )
+        assertEquals(1 + 1 + 120, revealedMany.size)
+
+        // EvidenceGroup changedFileCount / failedCommandCount and RunCommandPayload tail preview
+        val editAndCmdItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                CascadeStep(
+                    cid,
+                    1,
+                    CortexStepType.CODE_ACTION,
+                    CortexStepStatus.DONE,
+                    codeAction = CodeActionPayload("file:///Users/dev/demo/A.kt", "edit", 10, 2),
+                ),
+                CascadeStep(
+                    cid,
+                    2,
+                    CortexStepType.CODE_ACTION,
+                    CortexStepStatus.DONE,
+                    codeAction = CodeActionPayload("file:///Users/dev/demo/A.kt", "edit2", 3, 1),
+                ),
+                CascadeStep(
+                    cid,
+                    3,
+                    CortexStepType.CODE_ACTION,
+                    CortexStepStatus.DONE,
+                    codeAction = CodeActionPayload("file:///Users/dev/demo/B.kt", "edit", 5, 0),
+                ),
+                CascadeStep(
+                    cid,
+                    4,
+                    CortexStepType.RUN_COMMAND,
+                    CortexStepStatus.DONE,
+                    runCommand = RunCommandPayload(
+                        commandId = "c-fail",
+                        commandLine = "go test ./...",
+                        cwd = ".",
+                        exitCode = 1,
+                        outputPreview = (1..20).joinToString("\n") { "out-$it" },
+                        durationMs = 2_400,
+                    ),
+                ),
+            ),
+        )
+        val summaryGroup = editAndCmdItems.single() as CascadeDisplayItem.EvidenceGroup
+        assertEquals(2, summaryGroup.changedFileCount)
+        assertEquals(1, summaryGroup.failedCommandCount)
+
+        val tail = RunCommandPayload.tailOutputPreview((1..20).joinToString("\n") { "out-$it" }, maxTailLines = 7)
+        assertEquals(20, tail.totalLines)
+        assertEquals(13, tail.hiddenAboveCount)
+        assertEquals((14..20).map { "out-$it" }, tail.tailLines)
+        assertEquals("2.4s", RunCommandPayload.formatDuration(2_400))
+        assertEquals("450ms", RunCommandPayload.formatDuration(450))
+        assertEquals(null, RunCommandPayload.formatDuration(null))
     }
 
     @Test

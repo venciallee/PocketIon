@@ -282,6 +282,12 @@ public data class PlannerResponsePayload(
     public val referencedFiles: List<String> = emptyList(),
 )
 
+public data class CommandOutputTailPreview(
+    public val totalLines: Int,
+    public val hiddenAboveCount: Int,
+    public val tailLines: List<String>,
+)
+
 @Serializable
 public data class RunCommandPayload(
     public val commandId: String,
@@ -291,7 +297,55 @@ public data class RunCommandPayload(
     public val exitCode: Int? = null,
     public val outputPreview: String? = null,
     public val durationMs: Int? = null,
-)
+) {
+    public val isFailedExit: Boolean
+        get() = exitCode != null && exitCode != 0
+
+    public companion object {
+        public fun formatDuration(ms: Int?): String? {
+            if (ms == null || ms <= 0) return null
+            if (ms < 1_000) return "${ms}ms"
+            if (ms < 60_000) {
+                val tenths = (ms + 50) / 100
+                return "${tenths / 10}.${tenths % 10}s"
+            }
+            return CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(ms / 1_000)
+        }
+
+        public fun splitOutputLines(rawOutput: String): List<String> {
+            val trimmed = rawOutput.trimEnd('\n', '\r')
+            if (trimmed.isEmpty()) return emptyList()
+            return trimmed.replace("\r\n", "\n").split('\n')
+        }
+
+        public fun tailOutputPreview(
+            rawOutput: String,
+            maxTailLines: Int = 7,
+        ): CommandOutputTailPreview {
+            val lines = splitOutputLines(rawOutput)
+            if (lines.isEmpty()) {
+                return CommandOutputTailPreview(
+                    totalLines = 0,
+                    hiddenAboveCount = 0,
+                    tailLines = emptyList(),
+                )
+            }
+            val limit = maxTailLines.coerceAtLeast(1)
+            if (lines.size <= limit) {
+                return CommandOutputTailPreview(
+                    totalLines = lines.size,
+                    hiddenAboveCount = 0,
+                    tailLines = lines,
+                )
+            }
+            return CommandOutputTailPreview(
+                totalLines = lines.size,
+                hiddenAboveCount = lines.size - limit,
+                tailLines = lines.takeLast(limit),
+            )
+        }
+    }
+}
 
 @Serializable
 public data class CodeActionPayload(
@@ -1885,6 +1939,25 @@ public sealed interface CascadeDisplayItem {
                 it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
             }
 
+        public val changedFileCount: Int
+            get() {
+                val uniqueFiles = LinkedHashSet<String>()
+                var anonymousCount = 0
+                for (step in steps) {
+                    val ca = step.codeAction ?: continue
+                    val uri = ca.targetFileUri.trim()
+                    if (uri.isNotEmpty()) {
+                        uniqueFiles.add(uri)
+                    } else {
+                        anonymousCount += 1
+                    }
+                }
+                return uniqueFiles.size + anonymousCount
+            }
+
+        public val failedCommandCount: Int
+            get() = steps.count { it.runCommand?.isFailedExit == true }
+
         public fun resolveWorkedDurationSeconds(): Int {
             cachedWorkedDurationSeconds?.takeIf { it > 0 }?.let { return it }
             return computeWorkedDurationSeconds(
@@ -2230,11 +2303,22 @@ public sealed interface CascadeTimelineRow {
         override val id: String get() = "$groupId-step-${step.id}"
     }
 
+    public data class EvidenceShowMoreRow(
+        public val groupId: String,
+        public val remainingCount: Int,
+    ) : CascadeTimelineRow {
+        override val id: String get() = "$groupId-show-more"
+    }
+
     public companion object {
+        public const val DEFAULT_INITIAL_EXPANDED_STEP_LIMIT: Int = 30
+
         public fun flatten(
             items: List<CascadeDisplayItem>,
             expandedEvidenceGroupIds: Set<String>,
             trailingDisplayItemId: String? = items.lastOrNull()?.id,
+            revealedFullEvidenceGroupIds: Set<String> = emptySet(),
+            initialExpandedStepLimit: Int? = null,
         ): List<CascadeTimelineRow> {
             val out = ArrayList<CascadeTimelineRow>(items.size)
             for (item in items) {
@@ -2255,8 +2339,14 @@ public sealed interface CascadeTimelineRow {
                         )
                         if (isExpanded) {
                             val total = item.steps.size
-                            for (idx in 0 until total) {
+                            val shouldTruncate = initialExpandedStepLimit != null &&
+                                initialExpandedStepLimit > 0 &&
+                                total > initialExpandedStepLimit &&
+                                item.id !in revealedFullEvidenceGroupIds
+                            val displayedCount = if (shouldTruncate) initialExpandedStepLimit!! else total
+                            for (idx in 0 until displayedCount) {
                                 val pos = when {
+                                    shouldTruncate -> if (idx == 0) EvidenceRowPosition.FIRST else EvidenceRowPosition.MIDDLE
                                     total == 1 -> EvidenceRowPosition.ONLY
                                     idx == 0 -> EvidenceRowPosition.FIRST
                                     idx == total - 1 -> EvidenceRowPosition.LAST
@@ -2267,6 +2357,14 @@ public sealed interface CascadeTimelineRow {
                                         groupId = item.id,
                                         step = item.steps[idx],
                                         position = pos,
+                                    )
+                                )
+                            }
+                            if (shouldTruncate) {
+                                out.add(
+                                    EvidenceShowMoreRow(
+                                        groupId = item.id,
+                                        remainingCount = total - displayedCount,
                                     )
                                 )
                             }

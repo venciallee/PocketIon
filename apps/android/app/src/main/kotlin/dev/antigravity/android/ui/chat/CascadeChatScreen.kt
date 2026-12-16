@@ -833,6 +833,12 @@ fun CascadeChatScreen(
     var approvalCommandDetailPreview by remember(activeCascadeId) {
         mutableStateOf<ApprovalCommandDetailPreview?>(null)
     }
+    var fullScreenCommandOutputPreview by remember(activeCascadeId) {
+        mutableStateOf<CommandOutputFullScreenPreview?>(null)
+    }
+    val terminalExpansionOverrides = remember(activeCascadeId) {
+        androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    }
     var activeQuestionSheetStep by remember(activeCascadeId) {
         mutableStateOf<CascadeStep?>(null)
     }
@@ -3523,6 +3529,7 @@ fun CascadeChatScreen(
                     shouldOffloadRowFlatten,
                     renderedItems,
                     chatState.expandedEvidenceGroupIds,
+                    chatState.revealedFullEvidenceGroupIds,
                     trailingDisplayItemId,
                 ) {
                     if (shouldOffloadRowFlatten) {
@@ -3532,6 +3539,8 @@ fun CascadeChatScreen(
                             items = renderedItems,
                             expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
                             trailingDisplayItemId = trailingDisplayItemId,
+                            revealedFullEvidenceGroupIds = chatState.revealedFullEvidenceGroupIds,
+                            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
                         )
                     }
                 }
@@ -3539,13 +3548,14 @@ fun CascadeChatScreen(
                     initialValue = syncFlattenedRows.orEmpty(),
                     key1 = shouldOffloadRowFlatten,
                     key2 = renderedItems,
-                    key3 = chatState.expandedEvidenceGroupIds,
+                    key3 = chatState.expandedEvidenceGroupIds to chatState.revealedFullEvidenceGroupIds,
                 ) {
                     if (!shouldOffloadRowFlatten) {
                         value = syncFlattenedRows.orEmpty()
                         return@produceState
                     }
                     val expandedIds = chatState.expandedEvidenceGroupIds
+                    val revealedIds = chatState.revealedFullEvidenceGroupIds
                     val trailingId = trailingDisplayItemId
                     val itemsSnapshot = renderedItems
                     value = withContext(Dispatchers.Default) {
@@ -3553,6 +3563,8 @@ fun CascadeChatScreen(
                             items = itemsSnapshot,
                             expandedEvidenceGroupIds = expandedIds,
                             trailingDisplayItemId = trailingId,
+                            revealedFullEvidenceGroupIds = revealedIds,
+                            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
                         )
                     }
                 }
@@ -3862,6 +3874,8 @@ fun CascadeChatScreen(
                             items = addedDisplayItems,
                             expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
                             trailingDisplayItemId = trailingDisplayItemId,
+                            revealedFullEvidenceGroupIds = chatState.revealedFullEvidenceGroupIds,
+                            initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
                         ).size
                         val sentinelRemoved = nextHidden == 0
                         anchoredTopItemId = nextAnchorId
@@ -4171,6 +4185,7 @@ fun CascadeChatScreen(
                                     row.step.runCommand != null -> "evidence_row_cmd"
                                     else -> "evidence_row_generic"
                                 }
+                                is CascadeTimelineRow.EvidenceShowMoreRow -> "evidence_show_more"
                                 is CascadeTimelineRow.SingleStep -> {
                                     val resp = row.step.plannerResponse?.response
                                     if (resp != null && (
@@ -4213,11 +4228,35 @@ fun CascadeChatScreen(
                             }
 
                             is CascadeTimelineRow.EvidenceStepRow -> {
+                                val stepCmd = row.step.runCommand
+                                val isCmdExpanded = if (stepCmd != null) {
+                                    terminalExpansionOverrides[row.step.id] ?: stepCmd.isFailedExit
+                                } else {
+                                    false
+                                }
                                 EvidenceStepVirtualizedRow(
                                     step = row.step,
                                     position = row.position,
                                     onOpenFileDiff = onOpenFileDiff,
                                     onOpenPlanReview = onOpenPlanReview,
+                                    isTerminalExpanded = isCmdExpanded,
+                                    onToggleTerminalExpanded = {
+                                        terminalExpansionOverrides[row.step.id] = !isCmdExpanded
+                                    },
+                                    onOpenFullScreenCommand = { preview ->
+                                        fullScreenCommandOutputPreview = preview
+                                    },
+                                    hostLabel = cleanHostLabel,
+                                )
+                            }
+
+                            is CascadeTimelineRow.EvidenceShowMoreRow -> {
+                                EvidenceShowMoreVirtualizedRow(
+                                    groupId = row.groupId,
+                                    remainingCount = row.remainingCount,
+                                    onShowMore = {
+                                        coordinator.chatStore.revealAllEvidenceSteps(row.groupId)
+                                    },
                                 )
                             }
 
@@ -4442,6 +4481,19 @@ fun CascadeChatScreen(
                                             }
                                         }
                                     },
+                                    isTerminalExpanded = step.runCommand?.let { cmd ->
+                                        terminalExpansionOverrides[step.id] ?: cmd.isFailedExit
+                                    },
+                                    onToggleTerminalExpanded = step.runCommand?.let { cmd ->
+                                        {
+                                            val current = terminalExpansionOverrides[step.id] ?: cmd.isFailedExit
+                                            terminalExpansionOverrides[step.id] = !current
+                                        }
+                                    },
+                                    onOpenFullScreenCommand = { preview ->
+                                        fullScreenCommandOutputPreview = preview
+                                    },
+                                    hostLabel = cleanHostLabel,
                                 )
                                 }
                             }
@@ -5075,6 +5127,13 @@ fun CascadeChatScreen(
         ApprovalCommandDetailBottomSheet(
             preview = preview,
             onDismiss = { approvalCommandDetailPreview = null },
+        )
+    }
+
+    fullScreenCommandOutputPreview?.let { preview ->
+        CommandOutputFullScreenDialog(
+            preview = preview,
+            onDismiss = { fullScreenCommandOutputPreview = null },
         )
     }
 

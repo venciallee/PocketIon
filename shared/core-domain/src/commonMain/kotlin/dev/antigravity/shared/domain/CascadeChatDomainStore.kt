@@ -116,6 +116,7 @@ public data class CascadeChatState(
     public val activeQuestionStepIndex: Int = 1,
     public val expandedThinkingStepIds: Set<String> = emptySet(),
     public val expandedEvidenceGroupIds: Set<String> = emptySet(),
+    public val revealedFullEvidenceGroupIds: Set<String> = emptySet(),
     public val expandedStepPlanGroupIds: Set<String> = emptySet(),
     public val draftInputText: String = "",
     public val homeDraftInputText: String = "",
@@ -936,6 +937,16 @@ public class CascadeChatDomainStore(
                 prev.expandedEvidenceGroupIds + groupId
             }
             prev.copy(expandedEvidenceGroupIds = next)
+        }
+    }
+
+    public fun revealAllEvidenceSteps(groupId: String) {
+        _state.update { prev ->
+            if (groupId in prev.revealedFullEvidenceGroupIds) {
+                prev
+            } else {
+                prev.copy(revealedFullEvidenceGroupIds = prev.revealedFullEvidenceGroupIds + groupId)
+            }
         }
     }
 

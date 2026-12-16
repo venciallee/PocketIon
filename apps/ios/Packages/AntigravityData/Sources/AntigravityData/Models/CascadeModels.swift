@@ -400,6 +400,50 @@ public struct RunCommandPayload: Codable, Sendable, Equatable {
         self.outputPreview = outputPreview
         self.durationMs = durationMs
     }
+
+    public var isFailedExit: Bool {
+        guard let exitCode else { return false }
+        return exitCode != 0
+    }
+
+    public static func formatDuration(ms: Int?) -> String? {
+        guard let ms, ms > 0 else { return nil }
+        if ms < 1_000 {
+            return "\(ms)ms"
+        }
+        if ms < 60_000 {
+            let seconds = Double(ms) / 1_000.0
+            let roundedTenths = (seconds * 10.0).rounded() / 10.0
+            return String(format: "%.1fs", locale: Locale(identifier: "en_US_POSIX"), roundedTenths)
+        }
+        return CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(ms / 1_000)
+    }
+
+    public static func splitOutputLines(_ rawOutput: String) -> [String] {
+        var trimmed = rawOutput
+        while trimmed.hasSuffix("\n") || trimmed.hasSuffix("\r") {
+            trimmed.removeLast()
+        }
+        guard !trimmed.isEmpty else { return [] }
+        return trimmed
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+    }
+
+    public static func tailOutputPreview(
+        _ rawOutput: String,
+        maxTailLines: Int = 7
+    ) -> (totalLines: Int, hiddenAboveCount: Int, tailLines: [String]) {
+        let lines = splitOutputLines(rawOutput)
+        guard !lines.isEmpty else { return (0, 0, []) }
+        let limit = Swift.max(1, maxTailLines)
+        if lines.count <= limit {
+            return (lines.count, 0, lines)
+        }
+        let hidden = lines.count - limit
+        return (lines.count, hidden, Array(lines.suffix(limit)))
+    }
 }
 
 public struct CodeActionPayload: Codable, Sendable, Equatable {
@@ -2277,6 +2321,8 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
     public var stepPlan: StepPlanPayload?
     public var hasActiveWork: Bool
     public var cachedWorkedDurationSeconds: Int?
+    public var changedFileCount: Int
+    public var failedCommandCount: Int
 
     public static let empty = CascadeEvidenceGroupMetadata()
 
@@ -2287,7 +2333,9 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         latestFocus: String? = nil,
         stepPlan: StepPlanPayload? = nil,
         hasActiveWork: Bool = false,
-        cachedWorkedDurationSeconds: Int? = nil
+        cachedWorkedDurationSeconds: Int? = nil,
+        changedFileCount: Int = 0,
+        failedCommandCount: Int = 0
     ) {
         self.absorbedThinkingSeconds = absorbedThinkingSeconds
         self.startedAt = startedAt
@@ -2296,6 +2344,28 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         self.stepPlan = stepPlan
         self.hasActiveWork = hasActiveWork
         self.cachedWorkedDurationSeconds = cachedWorkedDurationSeconds
+        self.changedFileCount = changedFileCount
+        self.failedCommandCount = failedCommandCount
+    }
+
+    public static func computeEvidenceCounts(in steps: [CascadeStep]) -> (changedFileCount: Int, failedCommandCount: Int) {
+        var uniqueFiles = Set<String>()
+        var anonymousCodeActions = 0
+        var failedCommands = 0
+        for step in steps {
+            if let ca = step.codeAction {
+                let uri = ca.targetFileUri.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !uri.isEmpty {
+                    uniqueFiles.insert(uri)
+                } else {
+                    anonymousCodeActions += 1
+                }
+            }
+            if let cmd = step.runCommand, cmd.isFailedExit {
+                failedCommands += 1
+            }
+        }
+        return (uniqueFiles.count + anonymousCodeActions, failedCommands)
     }
 
     public static func formatWorkedDurationSeconds(_ seconds: Int) -> String {
@@ -2424,13 +2494,16 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 }
                 latestPlanGroupResultIdxInTurn = result.count
             }
+            let counts = CascadeEvidenceGroupMetadata.computeEvidenceCounts(in: bufferSteps)
             let rawMetadata = CascadeEvidenceGroupMetadata(
                 absorbedThinkingSeconds: bufferAbsorbedThinkingSec,
                 startedAt: bufferStart,
                 endedAt: bufferEnd,
                 latestFocus: bufferFocus,
                 stepPlan: plan,
-                hasActiveWork: bufferHasActiveWork
+                hasActiveWork: bufferHasActiveWork,
+                changedFileCount: counts.changedFileCount,
+                failedCommandCount: counts.failedCommandCount
             )
             let cachedDuration = bufferSteps.resolveWorkedDurationSeconds(metadata: rawMetadata)
             var metadata = rawMetadata
@@ -2632,6 +2705,10 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         step: CascadeStep,
         position: EvidenceRowPosition
     )
+    case evidenceShowMoreRow(
+        groupId: String,
+        remainingCount: Int
+    )
 
     public var id: String {
         switch self {
@@ -2641,13 +2718,19 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return groupId
         case .evidenceStepRow(let groupId, let step, _):
             return "\(groupId)-step-\(step.id)"
+        case .evidenceShowMoreRow(let groupId, _):
+            return "\(groupId)-show-more"
         }
     }
+
+    public static let defaultInitialExpandedStepLimit: Int = 30
 
     public static func flatten(
         items: [CascadeDisplayItem],
         expandedEvidenceGroupIds: Set<String>,
-        trailingDisplayItemId: String? = nil
+        trailingDisplayItemId: String? = nil,
+        revealedFullEvidenceGroupIds: Set<String> = [],
+        initialExpandedStepLimit: Int? = nil
     ) -> [CascadeTimelineRow] {
         let effectiveTrailingId = trailingDisplayItemId ?? items.last?.id
         var rows: [CascadeTimelineRow] = []
@@ -2668,6 +2751,11 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 if resolvedMetadata.cachedWorkedDurationSeconds == nil {
                     resolvedMetadata.cachedWorkedDurationSeconds = steps.resolveWorkedDurationSeconds(metadata: metadata)
                 }
+                if resolvedMetadata.changedFileCount == 0 && resolvedMetadata.failedCommandCount == 0 && !steps.isEmpty {
+                    let counts = CascadeEvidenceGroupMetadata.computeEvidenceCounts(in: steps)
+                    resolvedMetadata.changedFileCount = counts.changedFileCount
+                    resolvedMetadata.failedCommandCount = counts.failedCommandCount
+                }
                 rows.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
@@ -2680,9 +2768,24 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 )
                 if isExpanded {
                     let total = visibleSteps.count
-                    for (idx, step) in visibleSteps.enumerated() {
+                    let shouldTruncate: Bool
+                    let displayedCount: Int
+                    if let limit = initialExpandedStepLimit,
+                       limit > 0,
+                       total > limit,
+                       !revealedFullEvidenceGroupIds.contains(groupId) {
+                        shouldTruncate = true
+                        displayedCount = limit
+                    } else {
+                        shouldTruncate = false
+                        displayedCount = total
+                    }
+                    for idx in 0..<displayedCount {
+                        let step = visibleSteps[idx]
                         let position: EvidenceRowPosition
-                        if total == 1 {
+                        if shouldTruncate {
+                            position = (idx == 0) ? .first : .middle
+                        } else if total == 1 {
                             position = .only
                         } else if idx == 0 {
                             position = .first
@@ -2692,6 +2795,9 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                             position = .middle
                         }
                         rows.append(.evidenceStepRow(groupId: groupId, step: step, position: position))
+                    }
+                    if shouldTruncate {
+                        rows.append(.evidenceShowMoreRow(groupId: groupId, remainingCount: total - displayedCount))
                     }
                 }
             }

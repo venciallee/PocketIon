@@ -2455,6 +2455,12 @@ extension AntigravitySessionStore {
         timelineInteractionRevision &+= 1
     }
 
+    public func revealAllEvidenceSteps(groupId: String) {
+        guard !revealedFullEvidenceGroupIds.contains(groupId) else { return }
+        revealedFullEvidenceGroupIds.insert(groupId)
+        timelineInteractionRevision &+= 1
+    }
+
     public func toggleStepPlanExpanded(groupId: String) {
         if expandedStepPlanGroupIds.contains(groupId) {
             expandedStepPlanGroupIds.remove(groupId)
@@ -2462,6 +2468,26 @@ extension AntigravitySessionStore {
             expandedStepPlanGroupIds.insert(groupId)
         }
         timelineInteractionRevision &+= 1
+    }
+
+    public func isTerminalOutputExpanded(for step: CascadeStep) -> Bool {
+        if step.runCommand?.isFailedExit == true {
+            return !collapsedFailedTerminalStepIds.contains(step.id)
+        }
+        return expandedTerminalStepIds.contains(step.id)
+    }
+
+    public func toggleTerminalOutputExpanded(for step: CascadeStep) {
+        if step.runCommand?.isFailedExit == true {
+            if collapsedFailedTerminalStepIds.contains(step.id) {
+                collapsedFailedTerminalStepIds.remove(step.id)
+            } else {
+                collapsedFailedTerminalStepIds.insert(step.id)
+            }
+            timelineInteractionRevision &+= 1
+        } else {
+            toggleTerminalOutputExpanded(stepId: step.id)
+        }
     }
 
     public func toggleTerminalOutputExpanded(stepId: String) {

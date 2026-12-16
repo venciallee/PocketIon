@@ -3092,9 +3092,15 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Expand the 100-step live work group
+        // Expand the 100-step live work group (caps at 30 steps + "Show 70 more" until revealed)
         composeRule.onNodeWithTag("row-worked-for-$cid-group-1", useUnmergedTree = true)
             .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat-steps-list")
+            .performScrollToNode(hasTestTag("row-worked-for-show-more-$cid-group-1"))
+        composeRule.onNodeWithText("Show 70 more", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-worked-for-show-more-$cid-group-1", useUnmergedTree = true)
             .performClick()
         composeRule.waitForIdle()
 
@@ -11220,6 +11226,153 @@ class AndroidInteractiveE2eTest {
                 "Then rerun go test with -race.",
                 userInputs.lastOrNull(),
             )
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun testWorkedForExpandedUnifiedCardFailedCommandTailFullScreenAndShowMoreCap() {
+        val coordinator = AntigravityCoreCoordinator(
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = dev.antigravity.shared.domain.InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+        )
+        try {
+            coordinator.isVerificationMode = false
+            val cid = "cas-v2-turn-expanded"
+            coordinator.conversationSyncStore.upsertSummary(
+                dev.antigravity.shared.model.CascadeSummary(
+                    cascadeId = cid,
+                    title = "Rate limiter load test",
+                    workspaceUri = "file:///Users/dev/demo-repo",
+                    originHostName = "demo-svc",
+                    status = CortexStepStatus.DONE,
+                    stepCount = 35,
+                ),
+            )
+            val longOutput = (1..20).joinToString("\n") { "test-line-$it" }
+            val steps = mutableListOf<CascadeStep>(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Add a rate limiter, then load test.",
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.CODE_ACTION,
+                    status = CortexStepStatus.DONE,
+                    codeAction = dev.antigravity.shared.model.CodeActionPayload(
+                        targetFileUri = "file:///Users/dev/demo/internal/middleware/ratelimit.go",
+                        description = "Add limiter",
+                        additions = 96,
+                        deletions = 4,
+                    ),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.DONE,
+                    runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                        commandId = "cmd-fail-1",
+                        commandLine = "go test -race ./internal/...",
+                        cwd = "/Users/dev/demo",
+                        exitCode = 1,
+                        outputPreview = longOutput,
+                        durationMs = 2_400,
+                    ),
+                ),
+            )
+            for (i in 3..34) {
+                steps.add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = i,
+                        type = CortexStepType.VIEW_FILE,
+                        status = CortexStepStatus.DONE,
+                        viewFile = dev.antigravity.shared.model.ViewFilePayload(
+                            fileUri = "file:///Users/dev/demo/File$i.go",
+                            startLine = 1,
+                            endLine = 25,
+                        ),
+                    ),
+                )
+            }
+            steps.add(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 35,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.DONE,
+                    plannerResponse = dev.antigravity.shared.model.PlannerResponsePayload(
+                        response = "Added token-bucket limiter.",
+                    ),
+                ),
+            )
+            coordinator.chatStore.seedFixtureSteps(
+                stepsByCascade = mapOf(cid to steps),
+                questions = emptyList(),
+            )
+            coordinator.chatStore.setActiveCascade(cid)
+
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.CascadeChatScreen(
+                        coordinator = coordinator,
+                        onBack = {},
+                        onOpenDiffReview = {},
+                        onOpenPlanReview = {},
+                        onOpenAddContext = {},
+                        onOpenModelAndMode = {},
+                        onOpenOverview = {},
+                        onOpenSideQuestion = {},
+                        onOpenSwarmBoard = {},
+                        onOpenVoiceMode = {},
+                        onBiometricPrompt = { _, _ -> },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // Summary row displays steps, changed files, and coral failed count
+            val groupId = "$cid-group-1"
+            composeRule.onNodeWithTag("chat-steps-list")
+                .performScrollToNode(hasTestTag("row-worked-for-$groupId"))
+            composeRule.onNodeWithText("34 steps · 1 file changed · 1 failed", useUnmergedTree = true)
+                .assertIsDisplayed()
+
+            // Expanding reveals failed command open by default with last 7 lines and no legacy buttons
+            composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Ran a command", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("··· 13 lines above", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("test-line-20", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("test-line-1", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("2.4s · 20 lines", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Expand command", useUnmergedTree = true).assertDoesNotExist()
+
+            // Full screen opens dialog with Wrap and Copy output controls
+            composeRule.onNodeWithText("Full screen", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("dialog-command-output-fullscreen").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-command-output-wrap").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-command-output-copy").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-command-output-close").performClick()
+            composeRule.waitForIdle()
+
+            // Over 30 steps shows "Show 4 more" as the last row and reveals remaining rows on tap
+            composeRule.onNodeWithTag("chat-steps-list")
+                .performScrollToNode(hasTestTag("row-worked-for-show-more-$groupId"))
+            composeRule.onNodeWithText("Show 4 more", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("row-worked-for-show-more-$groupId", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("chat-steps-list")
+                .performScrollToNode(hasText("File34.go"))
+            composeRule.onNodeWithText("File34.go", useUnmergedTree = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
