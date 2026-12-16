@@ -110,6 +110,7 @@ public actor AntigravityRPCClient {
     internal static let explicitVerifyRetryDelayNanoseconds: UInt64 = 1_000_000_000
     internal static let deadInstanceCooldownScheduleSeconds: [TimeInterval] = [4.0, 10.0, 25.0]
     internal static let deadInstanceCooldownSeconds: TimeInterval = 4.0
+    internal static let deadStrikeCoalesceWindowSeconds: TimeInterval = 3.0
     internal static let timedOutInstanceCooldownSeconds: TimeInterval = 10.0
     internal var transientTunnelRetryDelayNanoseconds: UInt64 = 1_600_000_000
     internal var postWakeSettleDelayNanoseconds: UInt64 = 250_000_000
@@ -125,6 +126,7 @@ public actor AntigravityRPCClient {
     internal var consecutiveTransientProbeFailuresByUuid: [String: Int] = [:]
     internal var deadInstanceUntilByUuid: [String: Date] = [:]
     internal var deadInstanceStrikesByUuid: [String: Int] = [:]
+    internal var lastDeadStrikeAtByUuid: [String: Date] = [:]
     internal var deadInstanceObservedUpdatedAtByUuid: [String: Date] = [:]
     internal var timedOutInstanceUntilByUuid: [String: Date] = [:]
     internal var targetHostName: String = ""
@@ -369,9 +371,17 @@ public actor AntigravityRPCClient {
         if reasonIsUnregistered {
             lastEndToEndVerifiedAtByUuid.removeValue(forKey: clean)
             consecutiveTransientProbeFailuresByUuid.removeValue(forKey: clean)
-            let nextStrike = (deadInstanceStrikesByUuid[clean] ?? 0) + 1
-            deadInstanceStrikesByUuid[clean] = nextStrike
-            deadInstanceUntilByUuid[clean] = now.addingTimeInterval(deadCooldownDurationSeconds(forStrike: nextStrike))
+            let withinBurstWindow: Bool = {
+                guard let prevAt = lastDeadStrikeAtByUuid[clean] else { return false }
+                let elapsed = now.timeIntervalSince(prevAt)
+                return elapsed >= 0 && elapsed < Self.deadStrikeCoalesceWindowSeconds
+            }()
+            if !withinBurstWindow || deadInstanceStrikesByUuid[clean] == nil {
+                let nextStrike = (deadInstanceStrikesByUuid[clean] ?? 0) + 1
+                deadInstanceStrikesByUuid[clean] = nextStrike
+                lastDeadStrikeAtByUuid[clean] = now
+                deadInstanceUntilByUuid[clean] = now.addingTimeInterval(deadCooldownDurationSeconds(forStrike: nextStrike))
+            }
             if let ts = cachedRelayInstances.first(where: { $0.uuid == clean })?.updatedAt {
                 deadInstanceObservedUpdatedAtByUuid[clean] = ts
             }
@@ -394,13 +404,14 @@ public actor AntigravityRPCClient {
     internal func clearRelayInstanceHealthCooldown(_ uuid: String) {
         let clean = uuid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let hadLocalDeadCooldown = deadInstanceUntilByUuid.removeValue(forKey: clean) != nil
+        deadInstanceUntilByUuid.removeValue(forKey: clean)
         deadInstanceStrikesByUuid.removeValue(forKey: clean)
+        lastDeadStrikeAtByUuid.removeValue(forKey: clean)
         deadInstanceObservedUpdatedAtByUuid.removeValue(forKey: clean)
         timedOutInstanceUntilByUuid.removeValue(forKey: clean)
         consecutiveTransientProbeFailuresByUuid.removeValue(forKey: clean)
         lastEndToEndVerifiedAtByUuid[clean] = Date()
-        if hadLocalDeadCooldown && cachedRelayInstances.contains(where: { $0.uuid == clean && !$0.status.isReachable }) {
+        if cachedRelayInstances.contains(where: { $0.uuid == clean && !$0.status.isReachable }) {
             cachedRelayInstances = cachedRelayInstances.map { inst in
                 inst.uuid == clean ? inst.withStatus(.connected) : inst
             }
@@ -435,6 +446,7 @@ public actor AntigravityRPCClient {
                    incoming > observed {
                     deadInstanceUntilByUuid.removeValue(forKey: inst.uuid)
                     deadInstanceStrikesByUuid.removeValue(forKey: inst.uuid)
+                    lastDeadStrikeAtByUuid.removeValue(forKey: inst.uuid)
                     deadInstanceObservedUpdatedAtByUuid.removeValue(forKey: inst.uuid)
                     return inst
                 }

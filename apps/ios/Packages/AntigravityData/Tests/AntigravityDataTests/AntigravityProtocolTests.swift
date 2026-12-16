@@ -10619,5 +10619,120 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(recorder.snapshot(), [2410, 2413])
         XCTAssertEqual(resets2, 0, "Trajectory read timeout must never reset healthy HTTP/2 unary pool")
     }
+
+    @MainActor
+    func testSameSlugUuidRotationDeadBurstCoalescingAndLiveSnapshotSelfHeal() async throws {
+        let oldUuid = "uuid-old-demo01a2b3c-swift"
+        let newUuid = "uuid-new-demo01a2b3c-swift"
+        let stalePlainUuid = "uuid-stale-plain-swift"
+        let livePlainUuid = "uuid-live-plain-swift"
+
+        // 1. Machine-unique Cloud Relay slug helper vs plain display names
+        XCTAssertTrue(RelayInstanceInfo.hasRelayMachineSlug("demo01a2b3c-dark-ray"))
+        XCTAssertFalse(RelayInstanceInfo.hasRelayMachineSlug("DemoUser"))
+        XCTAssertFalse(RelayInstanceInfo.hasRelayMachineSlug("MacBook Pro"))
+        XCTAssertFalse(RelayInstanceInfo.hasRelayMachineSlug("mac-mini"))
+
+        let store = AntigravitySessionStore.makeLiveStore()
+        store.isVerificationMode = false
+        store.hasPairedBackend = true
+        store.isLiveBackendConnected = true
+        store.isDeviceNetworkReachable = true
+        let oldHost = RemoteHostInstance(
+            instanceId: oldUuid,
+            hostname: "demo01a2b3c-dark-ray",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(oldUuid)")!,
+            isOnline: true
+        )
+        store.activeHost = oldHost
+        store.hosts = [oldHost]
+        store.selectedHostScope = .localHost(id: oldUuid, name: "demo01a2b3c-dark-ray")
+        store.availableRelayInstances = [
+            RelayInstanceInfo(uuid: oldUuid, name: "demo01a2b3c-dark-ray", status: .disconnected),
+            RelayInstanceInfo(uuid: newUuid, name: "demo01a2b3c-dark-ray", status: .connected),
+            RelayInstanceInfo(uuid: stalePlainUuid, name: "DemoUser", status: .disconnected),
+            RelayInstanceInfo(uuid: livePlainUuid, name: "DemoUser", status: .connected)
+        ]
+
+        XCTAssertTrue(
+            store.isLocalHostOnline(instanceId: oldUuid, hostname: "demo01a2b3c-dark-ray"),
+            "Same-slug Cloud Relay UUID rotation must report Online"
+        )
+        XCTAssertFalse(
+            store.isLocalHostOnline(instanceId: stalePlainUuid, hostname: "DemoUser"),
+            "Plain duplicate display names must retain strict per-UUID isolation"
+        )
+
+        // 2. applyKmpConnectionStateSnapshot heals stale `.disconnected` entry even when `wasOffline == false`
+        let singleStore = AntigravitySessionStore.makeLiveStore()
+        singleStore.isVerificationMode = false
+        singleStore.hasPairedBackend = true
+        singleStore.isLiveBackendConnected = true
+        singleStore.isDeviceNetworkReachable = true
+        singleStore.activeHost = oldHost
+        singleStore.hosts = [oldHost]
+        singleStore.selectedHostScope = .localHost(id: oldUuid, name: "demo01a2b3c-dark-ray")
+        singleStore.availableRelayInstances = [
+            RelayInstanceInfo(uuid: oldUuid, name: "demo01a2b3c-dark-ray", status: .disconnected)
+        ]
+        XCTAssertFalse(singleStore.isLocalHostOnline(instanceId: oldUuid, hostname: "demo01a2b3c-dark-ray"))
+        singleStore.applyKmpConnectionStateSnapshot(
+            KmpConnectionStateSnapshot(
+                hasPairedBackend: true,
+                isConnected: true,
+                isCloudOnline: true,
+                isConnecting: false,
+                requiresCloudSignIn: false,
+                statusText: "Connected · demo01a2b3c-dark-ray · 180ms",
+                errorText: nil,
+                activeHostInstanceId: oldUuid,
+                activeHostName: "demo01a2b3c-dark-ray",
+                activeHostIsOnline: true,
+                isCloudRelay: true,
+                availableRelayInstances: [],
+                lastPingLatencyMs: 180,
+                connectGeneration: 0
+            )
+        )
+        XCTAssertTrue(
+            singleStore.isLocalHostOnline(instanceId: oldUuid, hostname: "demo01a2b3c-dark-ray"),
+            "Online KMP snapshot must heal stale disconnected availableRelayInstances even when wasOffline is false"
+        )
+
+        // 3. Concurrent markRelayInstanceDead(unregistered: true) burst coalesces to strike 1 (4s),
+        //    and clearRelayInstanceHealthCooldown heals cachedRelayInstances even without dead cooldown.
+        let client = AntigravityRPCClient(
+            host: oldHost,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: oldUuid,
+            relayApiKey: "AI" + "zaSySWIFTBURST000000000000000000000"
+        )
+        await client.seedRelayState(
+            resolvedInstanceUuid: oldUuid,
+            authUser: "0",
+            relayApiKey: nil,
+            relayInstances: [
+                RelayInstanceInfo(uuid: oldUuid, name: "demo01a2b3c-dark-ray", status: .connected)
+            ]
+        )
+        for _ in 0..<4 {
+            await client.markRelayInstanceDead(oldUuid, reasonIsUnregistered: true)
+        }
+        let strikesAfterBurst = await client.deadInstanceStrikesByUuid[oldUuid]
+        XCTAssertEqual(strikesAfterBurst, 1, "4 concurrent dead marks within 3s must coalesce to 1 strike (4s)")
+
+        await client.seedRelayState(
+            resolvedInstanceUuid: oldUuid,
+            authUser: "0",
+            relayApiKey: nil,
+            relayInstances: [
+                RelayInstanceInfo(uuid: oldUuid, name: "demo01a2b3c-dark-ray", status: .disconnected)
+            ]
+        )
+        await client.clearRelayInstanceHealthCooldown(oldUuid)
+        let healedStatus = await client.cachedRelayInstances.first(where: { $0.uuid == oldUuid })?.status
+        XCTAssertEqual(healedStatus, .connected, "clearRelayInstanceHealthCooldown must heal DISCONNECTED cache even without dead cooldown")
+    }
 }
 

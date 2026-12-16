@@ -118,15 +118,15 @@ extension AntigravitySessionStore {
             if exact.status.isReachable {
                 return exact
             }
-            // Same physical machine after Desktop restart / Cloud Relay UUID+suffix rotation:
-            // Require a rotated name (`!= exactName`) so duplicate plain display names preserve strict per-UUID status.
+            // Same physical machine after Desktop restart / Cloud Relay UUID rotation
+            // (including suffix rotation or same machine-unique slug under a new UUID):
+            // `matchesRotatedFamily` preserves strict per-UUID status for plain duplicate display names.
             let exactName = exact.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let exactNameLower = exactName.lowercased()
             if !exactName.isEmpty,
                let rotated = availableRelayInstances.first(where: {
                    $0.uuid != exact.uuid && $0.status.isReachable
-                       && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != exactNameLower
-                       && $0.sameHostFamily(as: exactName)
+                       && $0.matchesRotatedFamily(as: exactName)
                }) {
                 return rotated
             }
@@ -134,8 +134,7 @@ extension AntigravitySessionStore {
             if !trimmedName.isEmpty && trimmedNameLower != exactNameLower,
                let rotated = availableRelayInstances.first(where: {
                    $0.uuid != exact.uuid && $0.status.isReachable
-                       && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != trimmedNameLower
-                       && $0.sameHostFamily(as: trimmedName)
+                       && $0.matchesRotatedFamily(as: trimmedName)
                }) {
                 return rotated
             }
@@ -699,13 +698,11 @@ extension AntigravitySessionStore {
 
         func rotatedOnlineFamilyReplacement(for referenceName: String, excludingUuid: String) -> RelayInstanceInfo? {
             let refTrimmed = referenceName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let refLower = refTrimmed.lowercased()
             guard !refTrimmed.isEmpty else { return nil }
             return availableRelayInstances.first(where: { inst in
                 inst.uuid != excludingUuid
                     && inst.status.isReachable
-                    && inst.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != refLower
-                    && inst.sameHostFamily(as: refTrimmed)
+                    && inst.matchesRotatedFamily(as: refTrimmed)
             })
         }
 

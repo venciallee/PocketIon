@@ -223,6 +223,7 @@ public class AntigravityKmpRpcClient(
         internal const val EXPLICIT_VERIFY_RETRY_DELAY_MS: Long = 1_000L
         internal val DEAD_INSTANCE_COOLDOWN_SCHEDULE_MS: LongArray = longArrayOf(4_000L, 10_000L, 25_000L)
         internal const val DEAD_INSTANCE_COOLDOWN_MS: Long = 4_000L
+        internal const val DEAD_STRIKE_COALESCE_WINDOW_MS: Long = 3_000L
         internal const val TIMED_OUT_INSTANCE_COOLDOWN_MS: Long = 10_000L
         internal const val CLOUD_STREAM_TIMEOUT_DIAGNOSTIC_PREFIX: String = "Cloud conversation stream timed out"
         internal val DIRECT_CLOUD_CONVERSATION_PREFIXES: List<String> = listOf(
@@ -619,10 +620,12 @@ public class AntigravityKmpRpcClient(
     private var earliestCookieExpiryAtMs: Long? = null
     internal var silentRenewalCooldownMs: Long = 60_000L
     private var cachedRelayInstances: List<RelayInstanceInfo> = emptyList()
+    private val locallyDowngradedRelayUuids = mutableSetOf<String>()
     private val lastEndToEndVerifiedAtMsByUuid = linkedMapOf<String, Long>()
     private val consecutiveTransientProbeFailuresByUuid = linkedMapOf<String, Int>()
     private val deadInstanceUntilMsByUuid = linkedMapOf<String, Long>()
     private val deadInstanceStrikesByUuid = linkedMapOf<String, Int>()
+    private val lastDeadStrikeAtMsByUuid = linkedMapOf<String, Long>()
     private val deadInstanceObservedUpdatedAtMsByUuid = linkedMapOf<String, Long>()
     private val timedOutInstanceUntilMsByUuid = linkedMapOf<String, Long>()
     private var preferredCloudInstanceUuid: String? = null
@@ -2112,6 +2115,7 @@ public class AntigravityKmpRpcClient(
                 targetInstanceIdentifier = trimmedUuid
                 deadInstanceUntilMsByUuid.remove(trimmedUuid)
                 deadInstanceStrikesByUuid.remove(trimmedUuid)
+                lastDeadStrikeAtMsByUuid.remove(trimmedUuid)
                 deadInstanceObservedUpdatedAtMsByUuid.remove(trimmedUuid)
                 timedOutInstanceUntilMsByUuid.remove(trimmedUuid)
             } else if (trimmedName.isNotEmpty()) {
@@ -2692,6 +2696,11 @@ public class AntigravityKmpRpcClient(
                 this.targetHostName = resolvedName
             }
             this.cachedRelayInstances = instances
+            for (inst in instances) {
+                if (inst.status.isReachable) {
+                    locallyDowngradedRelayUuids.remove(inst.uuid)
+                }
+            }
             recordRelayInstanceVersionsLocked(instances)
         }
     }
@@ -2732,6 +2741,7 @@ public class AntigravityKmpRpcClient(
                 ) {
                     deadInstanceUntilMsByUuid.remove(inst.uuid)
                     deadInstanceStrikesByUuid.remove(inst.uuid)
+                    lastDeadStrikeAtMsByUuid.remove(inst.uuid)
                     deadInstanceObservedUpdatedAtMsByUuid.remove(inst.uuid)
                     inst
                 } else {
@@ -2751,9 +2761,16 @@ public class AntigravityKmpRpcClient(
             if (reasonIsUnregistered) {
                 lastEndToEndVerifiedAtMsByUuid.remove(clean)
                 consecutiveTransientProbeFailuresByUuid.remove(clean)
-                val nextStrike = (deadInstanceStrikesByUuid[clean] ?: 0) + 1
-                deadInstanceStrikesByUuid[clean] = nextStrike
-                deadInstanceUntilMsByUuid[clean] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                val prevStrikeAt = lastDeadStrikeAtMsByUuid[clean]
+                val withinBurstWindow = prevStrikeAt != null &&
+                    nowMs >= prevStrikeAt &&
+                    (nowMs - prevStrikeAt) < DEAD_STRIKE_COALESCE_WINDOW_MS
+                if (!withinBurstWindow || deadInstanceStrikesByUuid[clean] == null) {
+                    val nextStrike = (deadInstanceStrikesByUuid[clean] ?: 0) + 1
+                    deadInstanceStrikesByUuid[clean] = nextStrike
+                    lastDeadStrikeAtMsByUuid[clean] = nowMs
+                    deadInstanceUntilMsByUuid[clean] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                }
                 cachedRelayInstances.firstOrNull { it.uuid == clean }?.updatedAtEpochMs?.let { ts ->
                     deadInstanceObservedUpdatedAtMsByUuid[clean] = ts
                 }
@@ -2761,6 +2778,7 @@ public class AntigravityKmpRpcClient(
                 cachedRelayInstances = cachedRelayInstances.map { inst ->
                     if (inst.uuid == clean) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
                 }
+                locallyDowngradedRelayUuids.add(clean)
             } else {
                 val failures = (consecutiveTransientProbeFailuresByUuid[clean] ?: 0) + 1
                 consecutiveTransientProbeFailuresByUuid[clean] = failures
@@ -2784,9 +2802,16 @@ public class AntigravityKmpRpcClient(
             for (uuid in uuids) {
                 lastEndToEndVerifiedAtMsByUuid.remove(uuid)
                 consecutiveTransientProbeFailuresByUuid.remove(uuid)
-                val nextStrike = (deadInstanceStrikesByUuid[uuid] ?: 0) + 1
-                deadInstanceStrikesByUuid[uuid] = nextStrike
-                deadInstanceUntilMsByUuid[uuid] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                val prevStrikeAt = lastDeadStrikeAtMsByUuid[uuid]
+                val withinBurstWindow = prevStrikeAt != null &&
+                    nowMs >= prevStrikeAt &&
+                    (nowMs - prevStrikeAt) < DEAD_STRIKE_COALESCE_WINDOW_MS
+                if (!withinBurstWindow || deadInstanceStrikesByUuid[uuid] == null) {
+                    val nextStrike = (deadInstanceStrikesByUuid[uuid] ?: 0) + 1
+                    deadInstanceStrikesByUuid[uuid] = nextStrike
+                    lastDeadStrikeAtMsByUuid[uuid] = nowMs
+                    deadInstanceUntilMsByUuid[uuid] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                }
                 cachedRelayInstances.firstOrNull { it.uuid == uuid }?.updatedAtEpochMs?.let { ts ->
                     deadInstanceObservedUpdatedAtMsByUuid[uuid] = ts
                 }
@@ -2796,20 +2821,31 @@ public class AntigravityKmpRpcClient(
                 if (inst.uuid in uuids) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
             }
             cachedRelayInstances = updated
+            locallyDowngradedRelayUuids.addAll(uuids)
             updated
         }
     }
 
-    private suspend fun markRelayInstanceVerified(uuid: String, nowMs: Long = currentTimeMillis()) {
+    internal suspend fun deadInstanceStrikeCountForTesting(uuid: String): Int =
+        stateMutex.withLock { deadInstanceStrikesByUuid[uuid] ?: 0 }
+
+    internal suspend fun markRelayInstanceVerified(
+        uuid: String,
+        nowMs: Long = currentTimeMillis(),
+    ) {
         if (uuid.isBlank()) return
         stateMutex.withLock {
             lastEndToEndVerifiedAtMsByUuid[uuid] = nowMs
             consecutiveTransientProbeFailuresByUuid.remove(uuid)
             val hadLocalDeadCooldown = deadInstanceUntilMsByUuid.remove(uuid) != null
+            val wasLocallyDowngraded = locallyDowngradedRelayUuids.remove(uuid) || hadLocalDeadCooldown
             deadInstanceStrikesByUuid.remove(uuid)
+            lastDeadStrikeAtMsByUuid.remove(uuid)
             deadInstanceObservedUpdatedAtMsByUuid.remove(uuid)
             timedOutInstanceUntilMsByUuid.remove(uuid)
-            if (hadLocalDeadCooldown && cachedRelayInstances.any { it.uuid == uuid && !it.status.isReachable }) {
+            if (wasLocallyDowngraded &&
+                cachedRelayInstances.any { it.uuid == uuid && !it.status.isReachable }
+            ) {
                 cachedRelayInstances = cachedRelayInstances.map { inst ->
                     if (inst.uuid == uuid) inst.copy(status = RelayInstanceStatus.CONNECTED) else inst
                 }
@@ -3530,6 +3566,7 @@ public class AntigravityKmpRpcClient(
                     selectedInst = nextSelected
                     if (!preserveLiveCacheOnOffline) {
                         updateRelayCache(resolution.matchedAuthUser, selectedInst.uuid, updatedInstances)
+                        stateMutex.withLock { locallyDowngradedRelayUuids.addAll(failedUuids) }
                     }
                 }
             }
@@ -4398,6 +4435,9 @@ public class AntigravityKmpRpcClient(
                     val refreshed = stateMutex.withLock {
                         val filtered = applyHealthCooldownsLocked(refreshedRaw, respectDeadCooldown = true)
                         cachedRelayInstances = filtered
+                        for (inst in refreshedRaw) {
+                            if (!inst.status.isReachable) locallyDowngradedRelayUuids.remove(inst.uuid)
+                        }
                         recordRelayInstanceVersionsLocked(filtered)
                         filtered
                     }
@@ -4744,6 +4784,9 @@ public class AntigravityKmpRpcClient(
                             respectDeadCooldown = targetInstanceUuid == null,
                         )
                         cachedRelayInstances = filtered
+                        for (inst in refreshedRaw) {
+                            if (!inst.status.isReachable) locallyDowngradedRelayUuids.remove(inst.uuid)
+                        }
                         recordRelayInstanceVersionsLocked(filtered)
                         filtered
                     }
@@ -8891,6 +8934,9 @@ public class AntigravityKmpRpcClient(
                     val refreshed = stateMutex.withLock {
                         val filtered = applyHealthCooldownsLocked(refreshedRaw, respectDeadCooldown = true)
                         cachedRelayInstances = filtered
+                        for (inst in refreshedRaw) {
+                            if (!inst.status.isReachable) locallyDowngradedRelayUuids.remove(inst.uuid)
+                        }
                         recordRelayInstanceVersionsLocked(filtered)
                         filtered
                     }

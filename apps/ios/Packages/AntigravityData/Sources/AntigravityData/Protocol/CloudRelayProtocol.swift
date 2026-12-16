@@ -117,6 +117,41 @@ public struct RelayInstanceInfo: Codable, Sendable, Equatable, Identifiable {
         }
         return false
     }
+
+    private static let genericMachinePrefixes: Set<String> = [
+        "antigravity", "localhost", "macbook", "desktop", "workspace"
+    ]
+
+    /// Returns `true` for machine-specific hyphenated Cloud Relay host slugs (e.g.
+    /// `demo01a2b3c-dark-ray`, `devstation-mac-mini-local-swift-vapor`) that carry a unique
+    /// machine prefix plus a 2-word relay suffix, and `false` for plain display names like
+    /// `"DemoUser"`, `"MacBook Pro"`, or `"mac-mini"`.
+    public static func hasRelayMachineSlug(_ rawName: String) -> Bool {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return false
+        }
+        let parts = trimmed.lowercased().split(separator: "-").map(String.init).filter { !$0.isEmpty }
+        guard parts.count >= 3 else { return false }
+        let leading = parts.dropLast(2).joined(separator: "-")
+        return leading.count >= 6 && !genericMachinePrefixes.contains(leading)
+    }
+
+    /// True when this instance is a rotated Cloud Relay UUID for the same physical machine as
+    /// `referenceName`: either the hostname suffix rotated (`mbp01a2b3c-dark-ray` ->
+    /// `mbp01a2b3c-bright-sky`), or the exact same machine-unique Cloud Relay slug
+    /// (`demo01a2b3c-dark-ray`) re-registered under a new UUID — while preserving strict per-UUID
+    /// isolation for plain/generic duplicate display names such as `"MacBook Pro"` or `"DemoUser"`.
+    public func matchesRotatedFamily(as referenceName: String) -> Bool {
+        let ref = referenceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ref.isEmpty, !candidate.isEmpty else { return false }
+        let isSameName = candidate.caseInsensitiveCompare(ref) == .orderedSame
+        if isSameName && !Self.hasRelayMachineSlug(ref) {
+            return false
+        }
+        return sameHostFamily(as: ref)
+    }
 }
 
 // MARK: - Google SAPISIDHASH & ApiService Header Builder
