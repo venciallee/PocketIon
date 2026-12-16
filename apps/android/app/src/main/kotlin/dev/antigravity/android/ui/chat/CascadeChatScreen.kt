@@ -2528,7 +2528,7 @@ fun CascadeChatScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
-                            .padding(top = 6.dp, bottom = 2.dp),
+                            .padding(top = 12.dp, bottom = 2.dp),
                     )
                 }
 

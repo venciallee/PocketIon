@@ -1386,8 +1386,7 @@ fun AgentsHomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = spacing.s16)
-                                        .padding(bottom = spacing.s12),
+                                        .padding(horizontal = spacing.s16),
                                     verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                 ) {
                                     Text(
@@ -1508,8 +1507,7 @@ fun AgentsHomeScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = spacing.s16)
-                                            .padding(bottom = spacing.s12),
+                                            .padding(horizontal = spacing.s16),
                                         verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                     ) {
                                         Text(
@@ -1569,6 +1567,7 @@ fun AgentsHomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(top = spacing.s12)
                                 .padding(horizontal = 14.dp)
                                 .padding(bottom = 14.dp)
                                 .onSizeChanged { size ->

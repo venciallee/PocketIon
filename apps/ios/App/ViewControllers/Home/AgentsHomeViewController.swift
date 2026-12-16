@@ -310,6 +310,19 @@ public struct AgentsHomeViewController: View {
                 }
                 .antigravitySoftVerticalScrollEdges()
                 .antigravityDismissKeyboardOnTap(isEnabled: !isAutocompleteOpen)
+                .overlay(alignment: .bottom) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 0.0),
+                            .init(color: AntigravityTheme.canvasObsidian.opacity(0.62), location: 0.55),
+                            .init(color: AntigravityTheme.canvasObsidian, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: PocketIonSpacing.s12)
+                    .allowsHitTesting(false)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .clipped()
@@ -355,6 +368,7 @@ public struct AgentsHomeViewController: View {
                 )
             }
             .padding(.horizontal, PocketIonSpacing.s14)
+            .padding(.top, PocketIonSpacing.s12)
             .padding(.bottom, PocketIonSpacing.s10)
             .antigravityReadableContentWidth()
         }
@@ -5696,7 +5710,6 @@ private struct HomeAutocompleteOverlay: View {
                     }
                 )
                 .padding(.horizontal, 14)
-                .padding(.bottom, 10)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let mentionContext {
                 ComposerMentionAutocompleteHostView(
@@ -5731,7 +5744,6 @@ private struct HomeAutocompleteOverlay: View {
                     }
                 )
                 .padding(.horizontal, 14)
-                .padding(.bottom, 10)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
