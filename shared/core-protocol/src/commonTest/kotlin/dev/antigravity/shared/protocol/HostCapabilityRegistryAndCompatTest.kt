@@ -1552,7 +1552,7 @@ class HostCapabilityRegistryAndCompatTest {
     }
 
     @Test
-    fun getRepoInfosAndCreateWorktreeCapabilityAndPayloadContract() = runTest {
+    fun getRepoInfosAndCreateWorktreeCapabilityAndPayloadContract() = kotlinx.coroutines.test.runTest {
         assertEquals(HostCapability.REPO_BRANCHES, HostCapability.capabilityForMethod("GetRepoInfos"))
         assertEquals(HostCapability.REPO_BRANCHES, HostCapability.capabilityForMethod("CreateWorktree"))
         assertTrue("GetRepoInfos" in HostCapability.allRegisteredMethods)

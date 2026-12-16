@@ -454,7 +454,7 @@ private struct BranchPickerRowView: View, Equatable {
     let language: AppLanguage
     let onTap: () -> Void
 
-    static func == (lhs: BranchPickerRowView, rhs: BranchPickerRowView) -> Bool {
+    nonisolated static func == (lhs: BranchPickerRowView, rhs: BranchPickerRowView) -> Bool {
         lhs.branch == rhs.branch
             && lhs.isSelected == rhs.isSelected
             && lhs.isDisabled == rhs.isDisabled
