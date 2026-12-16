@@ -251,6 +251,18 @@ public final class AntigravitySessionStore {
     public var workspaces: [WorkspaceInfo]
     public var selectedWorkspaceUri: String
 
+    // MARK: - On-Demand Single-Repo Branch Cache & Periodic Refresh
+    public var repoBranchesByKey: [String: RepoBranchesSnapshot] = [:]
+    public var loadingRepoBranchKeys: Set<String> = []
+    public var refreshingRepoBranchKeys: Set<String> = []
+    public var repoBranchErrorByKey: [String: String] = [:]
+    public var homeBranchSelectionByProjectId: [String: HomeBranchSelection] = [:]
+    @ObservationIgnored internal var pendingWorktreeBaseBranchByCascadeId: [String: String] = [:]
+    @ObservationIgnored internal var inFlightRepoBranchTasks: [String: Task<RepoBranchesSnapshot?, Never>] = [:]
+    @ObservationIgnored internal var repoBranchPeriodicRefreshTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var activePeriodicBranchRepoKey: String? = nil
+    @ObservationIgnored internal var activePeriodicBranchInterval: TimeInterval = 0
+
     // MARK: - Conversations, Automations & Context State (`UE01`, `UE06`, `UE06B`, `UE06C`, `UE08`)
     public internal(set) var cachedActiveSummary: CascadeSummary? = nil
     /// Non-observing snapshot of `activeSummary?.workspaceUri` so inline embed cards inside chat

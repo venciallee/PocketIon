@@ -71,6 +71,8 @@ import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.RepoBranchInfo
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.ThinkingEffortLevel
 import io.ktor.client.HttpClient
@@ -11041,22 +11043,26 @@ class AndroidInteractiveE2eTest {
                     .fetchSemanticsNodes().size,
             )
 
-            // Open branch menu: shows "main" and "New worktree", never "Repo default"
+            // Open branch picker sheet: shows "main" and pinned "New worktree" toggle, never "Repo default"
             composeRule.onNodeWithTag("home-branch-picker").performClick()
             composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-branch-picker-sheet").assertIsDisplayed()
             composeRule.onNodeWithTag("home-branch-option-main").assertIsDisplayed()
-            composeRule.onNodeWithTag("home-branch-option-New worktree").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-branch-new-worktree-toggle").assertIsDisplayed()
             assertEquals(
                 0,
                 composeRule.onAllNodesWithText("Repo default", substring = true, useUnmergedTree = true)
                     .fetchSemanticsNodes().size,
             )
 
-            // Pick "New worktree" on demo-main, then switch project to demo-develop -> resets to "develop"
-            composeRule.onNodeWithTag("home-branch-option-New worktree").performClick()
+            // Toggle "New worktree" on and tap "main" -> chip shows "main · new worktree",
+            // then switch project to demo-develop -> shows "develop"
+            composeRule.onNodeWithTag("home-branch-new-worktree-toggle").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-branch-option-main").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("home-branch-picker")
-                .assertTextContains("New worktree", substring = false)
+                .assertTextContains("main · new worktree", substring = false)
 
             composeRule.onNodeWithTag("home-project-picker").performClick()
             composeRule.waitForIdle()
@@ -11066,6 +11072,102 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("home-branch-picker")
                 .assertIsDisplayed()
                 .assertTextContains("develop", substring = false)
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun homeBranchPickerSheetSupportsSearchWorktreeToggleAndClientChunking() {
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        val repoUri = "file:///Users/dev/code/ledger-svc"
+        val seededProject = ProjectWorkspace(
+            id = "ledger-svc",
+            name = "ledger-svc",
+            pathDisplay = "~/code/ledger-svc",
+            workspaceUri = repoUri,
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "MacBook Pro",
+            activeBranch = "main",
+        )
+        val branches = buildList {
+            add(RepoBranchInfo(name = "main", isCurrentBranch = true))
+            add(RepoBranchInfo(name = "feat/tenant-quota-limits", isCurrentBranch = false, lastCommitAgeLabel = "12m"))
+            add(
+                RepoBranchInfo(
+                    name = "feat/rate-limiter-per-tenant",
+                    isCurrentBranch = false,
+                    worktreePath = "/Users/dev/code/ledger-svc-wt/rate-limiter",
+                    lastCommitAgeLabel = "5h",
+                ),
+            )
+            for (i in 1..60) {
+                add(RepoBranchInfo(name = "chore/branch-$i", isCurrentBranch = false))
+            }
+        }
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = listOf(seededProject),
+            summaries = emptyList(),
+        )
+        coordinator.workspaceStore.seedFixture(
+            projects = listOf(seededProject),
+            automations = emptyList(),
+            availableRepos = emptyList(),
+            contextCandidates = emptyList(),
+            selectedProjectId = "ledger-svc",
+        )
+        coordinator.workspaceStore.seedRepoBranchesForFixture(
+            RepoBranchesSnapshot(
+                repoUri = repoUri,
+                repoPath = "/Users/dev/code/ledger-svc",
+                repoName = "ledger-svc",
+                branches = branches,
+                fetchedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+        coordinator.isVerificationMode = true
+
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = null,
+                )
+            }
+            composeRule.waitForIdle()
+
+            // Open branch picker sheet
+            composeRule.onNodeWithTag("home-branch-picker").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-branch-picker-sheet").assertIsDisplayed()
+
+            // Branch checked out in another worktree is disabled while New worktree is OFF
+            composeRule.onNodeWithTag("home-branch-option-feat/rate-limiter-per-tenant")
+                .assertIsDisplayed()
+                .assertIsNotEnabled()
+
+            // Search filters all 63 cached branches instantly
+            composeRule.onNodeWithTag("branch-picker-search-input").performTextInput("tenant")
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-branch-option-feat/tenant-quota-limits").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-branch-option-feat/rate-limiter-per-tenant").assertIsDisplayed()
+
+            // Toggling New worktree ON enables selecting the branch in another worktree as base
+            composeRule.onNodeWithTag("home-branch-new-worktree-toggle").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-branch-option-feat/rate-limiter-per-tenant")
+                .assertIsEnabled()
+                .performClick()
+            composeRule.waitForIdle()
+
+            // Sheet closes and chip reflects "<branch> · new worktree"
+            composeRule.onNodeWithTag("home-branch-picker")
+                .assertIsDisplayed()
+                .assertTextContains("feat/rate-limiter-per-tenant · new worktree", substring = false)
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }

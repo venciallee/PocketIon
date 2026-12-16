@@ -711,6 +711,8 @@ extension AntigravitySessionStore {
 
             var didCallStartCascade = false
             var didAllocateServerCascade = false
+            let requestedWorktreeBaseBranch: String? = self?.pendingWorktreeBaseBranchByCascadeId.removeValue(forKey: targetCascadeId)
+            let requestedBranchName: String? = requestedWorktreeBaseBranch ?? currentSummary?.branchName.trimmingCharacters(in: .whitespacesAndNewlines)
             do {
                 if let engineRef {
                     let isOptimistic = targetCascadeId.isEmpty
@@ -731,7 +733,9 @@ extension AntigravitySessionStore {
                         isOptimisticDraft: isOptimistic,
                         localProjectId: summaryLocalProjId,
                         deliveryStrategy: resolvedDeliveryStrategy,
-                        clientMessageId: outboxEntry.clientMessageId
+                        clientMessageId: outboxEntry.clientMessageId,
+                        selectedBranchName: requestedBranchName,
+                        createNewWorktree: requestedWorktreeBaseBranch != nil
                     )
                     let resolvedId = outcome.resolvedCascadeId
                     if let self, !resolvedId.isEmpty && resolvedId != targetCascadeId {
@@ -852,14 +856,42 @@ extension AntigravitySessionStore {
                             directCloudAtomicSent = true
                             createdId = atomicCreatedId
                         } else {
+                            var startWorkspaceUri = workspaceUri
+                            var startLocalProjectId = summaryLocalProjId
+                            if !summaryIsCloud,
+                               let baseBranch = requestedWorktreeBaseBranch?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !baseBranch.isEmpty,
+                               !workspaceUri.isEmpty {
+                                let createdWorktree = try await clientRef.createWorktree(
+                                    repoUri: workspaceUri,
+                                    baseBranchName: baseBranch,
+                                    promptText: messageBody,
+                                    instanceUuidOverride: summaryOriginUuid
+                                )
+                                startWorkspaceUri = createdWorktree.worktreeDirUri
+                                startLocalProjectId = nil
+                                if let self {
+                                    if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                                        self.summaries[sumIdx].workspaceUri = createdWorktree.worktreeDirUri
+                                    }
+                                    self.invalidateRepoBranches(forRepoUri: workspaceUri, instanceUuid: summaryOriginUuid)
+                                    Task { @MainActor [weak self] in
+                                        _ = await self?.refreshRepoBranches(
+                                            repoUri: workspaceUri,
+                                            instanceUuidOverride: summaryOriginUuid,
+                                            forceRefresh: true
+                                        )
+                                    }
+                                }
+                            }
                             createdId = try await clientRef.startCascade(
-                                workspaceUri: workspaceUri,
+                                workspaceUri: startWorkspaceUri,
                                 initialPrompt: "",
                                 modelId: cfg.modelId,
                                 cloudProjectId: summaryCloudProjId,
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: summaryOriginUuid,
-                                localProjectId: summaryLocalProjId
+                                localProjectId: startLocalProjectId
                             )
                         }
                         if !createdId.isEmpty {
@@ -2077,14 +2109,41 @@ extension AntigravitySessionStore {
                             directCloudAtomicSent = true
                             createdId = atomicCreatedId
                         } else {
+                            var startWorkspaceUri = workspaceUri
+                            var startLocalProjectId = summaryLocalProjId
+                            if !summaryIsCloud,
+                               let baseBranch = self.pendingWorktreeBaseBranchByCascadeId.removeValue(forKey: targetCascadeId)?
+                                .trimmingCharacters(in: .whitespacesAndNewlines),
+                               !baseBranch.isEmpty,
+                               !workspaceUri.isEmpty {
+                                let createdWorktree = try await clientRef.createWorktree(
+                                    repoUri: workspaceUri,
+                                    baseBranchName: baseBranch,
+                                    promptText: messageBody,
+                                    instanceUuidOverride: summaryOriginUuid
+                                )
+                                startWorkspaceUri = createdWorktree.worktreeDirUri
+                                startLocalProjectId = nil
+                                if let sumIdx = self.summaries.firstIndex(where: { $0.cascadeId == targetCascadeId }) {
+                                    self.summaries[sumIdx].workspaceUri = createdWorktree.worktreeDirUri
+                                }
+                                self.invalidateRepoBranches(forRepoUri: workspaceUri, instanceUuid: summaryOriginUuid)
+                                Task { @MainActor [weak self] in
+                                    _ = await self?.refreshRepoBranches(
+                                        repoUri: workspaceUri,
+                                        instanceUuidOverride: summaryOriginUuid,
+                                        forceRefresh: true
+                                    )
+                                }
+                            }
                             createdId = try await clientRef.startCascade(
-                                workspaceUri: workspaceUri,
+                                workspaceUri: startWorkspaceUri,
                                 initialPrompt: "",
                                 modelId: cfg.modelId,
                                 cloudProjectId: summaryCloudProjId,
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: summaryOriginUuid,
-                                localProjectId: summaryLocalProjId
+                                localProjectId: startLocalProjectId
                             )
                         }
                         if !createdId.isEmpty {

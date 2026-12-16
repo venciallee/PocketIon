@@ -2,6 +2,7 @@ package dev.antigravity.shared.domain
 
 import dev.antigravity.shared.model.AgentDisplayOptions
 import dev.antigravity.shared.model.AgentsHostFilterScope
+import dev.antigravity.shared.model.AntigravityCloudDetector
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationSectionKind
 import dev.antigravity.shared.model.CloudTriggerAuthState
@@ -10,12 +11,15 @@ import dev.antigravity.shared.model.CloudTriggerRenewCredentialsResult
 import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ContextCandidateItem
 import dev.antigravity.shared.model.GitHubRepoItem
+import dev.antigravity.shared.model.HomeBranchSelection
 import dev.antigravity.shared.model.NewProjectDraft
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.RemoteDirectoryEntry
 import dev.antigravity.shared.model.RemoteFolderPathUtils
 import dev.antigravity.shared.model.RemotePathStat
+import dev.antigravity.shared.model.RepoBranchInfo
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.platform.InMemoryPreferencesStore
 import dev.antigravity.shared.platform.KeyValuePreferencesStore
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
@@ -23,6 +27,7 @@ import dev.antigravity.shared.protocol.HostCapability
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.currentTimeMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -30,6 +35,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.Throws
@@ -56,6 +63,11 @@ public data class WorkspaceAndAutomationState(
     public val cloudTriggerAuthNotice: String? = null,
     public val cloudTriggerAuthNoticeIsError: Boolean = false,
     public val lastCapabilityError: String? = null,
+    public val repoBranchesByKey: Map<String, RepoBranchesSnapshot> = emptyMap(),
+    public val loadingRepoBranchKeys: Set<String> = emptySet(),
+    public val refreshingRepoBranchKeys: Set<String> = emptySet(),
+    public val repoBranchErrorByKey: Map<String, String> = emptyMap(),
+    public val homeBranchSelectionByProjectId: Map<String, HomeBranchSelection> = emptyMap(),
 )
 
 /**
@@ -83,6 +95,8 @@ public class WorkspaceAndAutomationStore(
     )
     public val state: StateFlow<WorkspaceAndAutomationState> = _state.asStateFlow()
     private val verificationCreatedDirectories: MutableSet<String> = mutableSetOf()
+    private val branchFetchMutex = Mutex()
+    private val inFlightBranchFetches: MutableMap<String, CompletableDeferred<RepoBranchesSnapshot?>> = mutableMapOf()
 
     public fun seedFixture(
         projects: List<ProjectWorkspace>,
@@ -1307,6 +1321,259 @@ public class WorkspaceAndAutomationStore(
 
     public fun clearCapabilityError() {
         _state.update { it.copy(lastCapabilityError = null) }
+    }
+
+    public fun setHomeBranchSelection(
+        projectId: String,
+        branchName: String,
+        createNewWorktree: Boolean,
+    ) {
+        val trimmedProjectId = projectId.trim()
+        val trimmedBranch = branchName.trim()
+        if (trimmedProjectId.isEmpty() || trimmedBranch.isEmpty()) return
+        val next = HomeBranchSelection(
+            projectId = trimmedProjectId,
+            branchName = trimmedBranch,
+            createNewWorktree = createNewWorktree,
+        )
+        _state.update { prev ->
+            if (prev.homeBranchSelectionByProjectId[trimmedProjectId] == next) {
+                prev
+            } else {
+                prev.copy(
+                    homeBranchSelectionByProjectId = prev.homeBranchSelectionByProjectId + (trimmedProjectId to next),
+                )
+            }
+        }
+    }
+
+    public fun clearHomeBranchSelection(projectId: String) {
+        val trimmedProjectId = projectId.trim()
+        if (trimmedProjectId.isEmpty()) return
+        _state.update { prev ->
+            if (trimmedProjectId !in prev.homeBranchSelectionByProjectId) {
+                prev
+            } else {
+                prev.copy(
+                    homeBranchSelectionByProjectId = prev.homeBranchSelectionByProjectId - trimmedProjectId,
+                )
+            }
+        }
+    }
+
+    public fun cachedRepoBranches(repoUri: String, instanceUuid: String? = null): RepoBranchesSnapshot? {
+        val key = RepoBranchesSnapshot.cacheKey(repoUri, instanceUuid)
+        return _state.value.repoBranchesByKey[key]
+            ?: _state.value.repoBranchesByKey[RepoBranchesSnapshot.cacheKey(repoUri, null)]
+    }
+
+    public fun seedRepoBranchesForFixture(
+        snapshot: RepoBranchesSnapshot,
+        instanceUuid: String? = null,
+    ) {
+        val key = RepoBranchesSnapshot.cacheKey(snapshot.repoUri, instanceUuid)
+        _state.update { prev ->
+            prev.copy(
+                repoBranchesByKey = prev.repoBranchesByKey + (key to snapshot),
+                repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+            )
+        }
+    }
+
+    public fun invalidateRepoBranches(repoUri: String, instanceUuid: String? = null) {
+        val key = RepoBranchesSnapshot.cacheKey(repoUri, instanceUuid)
+        _state.update { prev ->
+            val existing = prev.repoBranchesByKey[key] ?: return@update prev
+            prev.copy(
+                repoBranchesByKey = prev.repoBranchesByKey + (key to existing.copy(fetchedAtEpochMs = 0L)),
+            )
+        }
+    }
+
+    public fun resetRepoBranchesCache() {
+        _state.update { prev ->
+            if (prev.repoBranchesByKey.isEmpty() &&
+                prev.loadingRepoBranchKeys.isEmpty() &&
+                prev.refreshingRepoBranchKeys.isEmpty() &&
+                prev.repoBranchErrorByKey.isEmpty() &&
+                prev.homeBranchSelectionByProjectId.isEmpty()
+            ) {
+                prev
+            } else {
+                prev.copy(
+                    repoBranchesByKey = emptyMap(),
+                    loadingRepoBranchKeys = emptySet(),
+                    refreshingRepoBranchKeys = emptySet(),
+                    repoBranchErrorByKey = emptyMap(),
+                    homeBranchSelectionByProjectId = emptyMap(),
+                )
+            }
+        }
+    }
+
+    /**
+     * On-demand single-repository branch loader backed by `LanguageServerService/GetRepoInfos`.
+     * - Serves fresh cache within [freshTtlMs] immediately when [forceRefresh] is false.
+     * - Deduplicates concurrent requests for the same `(instanceUuid, repoUri)`.
+     * - When cached branches already exist, refreshes quietly without clearing cached rows.
+     */
+    @Throws(Throwable::class)
+    public suspend fun fetchRepoBranches(
+        client: AntigravityKmpRpcClient?,
+        repoUri: String,
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+        freshTtlMs: Long = RepoBranchesSnapshot.DEFAULT_CACHE_FRESH_TTL_MS,
+        isVerificationMode: Boolean = false,
+    ): RepoBranchesSnapshot? {
+        val trimmedUri = repoUri.trim()
+        if (trimmedUri.isEmpty() || AntigravityCloudDetector.isCloudWorkspaceUri(trimmedUri)) {
+            return null
+        }
+        val key = RepoBranchesSnapshot.cacheKey(trimmedUri, instanceUuidOverride)
+        val cached = _state.value.repoBranchesByKey[key]
+        val nowMs = currentTimeMillis()
+        if (!forceRefresh && cached != null && cached.fetchedAtEpochMs > 0L && (nowMs - cached.fetchedAtEpochMs) < freshTtlMs) {
+            return cached
+        }
+        if (isVerificationMode || client == null) {
+            return cached
+        }
+
+        val (deferred, isOwner) = branchFetchMutex.withLock {
+            val existing = inFlightBranchFetches[key]
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<RepoBranchesSnapshot?>()
+                inFlightBranchFetches[key] = created
+                created to true
+            }
+        }
+        if (!isOwner) {
+            return deferred.await()
+        }
+
+        val hasCached = cached != null
+        _state.update { prev ->
+            prev.copy(
+                loadingRepoBranchKeys = if (hasCached) prev.loadingRepoBranchKeys else prev.loadingRepoBranchKeys + key,
+                refreshingRepoBranchKeys = if (hasCached) prev.refreshingRepoBranchKeys + key else prev.refreshingRepoBranchKeys,
+                repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+            )
+        }
+
+        try {
+            val repos = client.getRepoInfos(
+                repoUris = listOf(trimmedUri),
+                instanceUuidOverride = instanceUuidOverride,
+            )
+            val normalizedTarget = AntigravityCloudDetector.normalizeWorkspaceUri(trimmedUri, isCloud = false).lowercase()
+            val matched = repos.firstOrNull {
+                AntigravityCloudDetector.normalizeWorkspaceUri(it.repoUri, isCloud = false).lowercase() == normalizedTarget
+            } ?: repos.firstOrNull()
+
+            if (matched != null) {
+                val normalizedSnapshot = matched.copy(
+                    repoUri = AntigravityCloudDetector.normalizeWorkspaceUri(trimmedUri, isCloud = false),
+                )
+                _state.update { prev ->
+                    val prior = prev.repoBranchesByKey[key]
+                    val nextMap = prev.repoBranchesByKey + (key to normalizedSnapshot)
+                    val updatedProjects = syncProjectBranchMetadataFromSnapshot(
+                        projects = prev.projects,
+                        snapshot = normalizedSnapshot,
+                        instanceUuid = instanceUuidOverride,
+                    )
+                    val sameData = prior != null &&
+                        prior.branches == normalizedSnapshot.branches &&
+                        prior.headCommit == normalizedSnapshot.headCommit &&
+                        updatedProjects == prev.projects
+                    prev.copy(
+                        projects = if (sameData) prev.projects else updatedProjects,
+                        repoBranchesByKey = nextMap,
+                        loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
+                        refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
+                        repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                    )
+                }
+                deferred.complete(normalizedSnapshot)
+                return normalizedSnapshot
+            } else {
+                val fallbackSnapshot = RepoBranchesSnapshot(
+                    repoUri = AntigravityCloudDetector.normalizeWorkspaceUri(trimmedUri, isCloud = false),
+                    branches = cached?.branches.orEmpty(),
+                    fetchedAtEpochMs = currentTimeMillis(),
+                )
+                _state.update { prev ->
+                    prev.copy(
+                        repoBranchesByKey = if (cached != null) prev.repoBranchesByKey + (key to fallbackSnapshot) else prev.repoBranchesByKey,
+                        loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
+                        refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
+                        repoBranchErrorByKey = prev.repoBranchErrorByKey - key,
+                    )
+                }
+                deferred.complete(cached)
+                return cached
+            }
+        } catch (e: CancellationException) {
+            _state.update { prev ->
+                prev.copy(
+                    loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
+                    refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
+                )
+            }
+            deferred.cancel(e)
+            throw e
+        } catch (e: Throwable) {
+            val message = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                .ifBlank { e.message ?: "Couldn't load branches" }
+            _state.update { prev ->
+                prev.copy(
+                    loadingRepoBranchKeys = prev.loadingRepoBranchKeys - key,
+                    refreshingRepoBranchKeys = prev.refreshingRepoBranchKeys - key,
+                    repoBranchErrorByKey = prev.repoBranchErrorByKey + (key to message),
+                )
+            }
+            deferred.complete(cached)
+            return cached
+        } finally {
+            branchFetchMutex.withLock {
+                if (inFlightBranchFetches[key] === deferred) {
+                    inFlightBranchFetches.remove(key)
+                }
+            }
+        }
+    }
+
+    private fun syncProjectBranchMetadataFromSnapshot(
+        projects: List<ProjectWorkspace>,
+        snapshot: RepoBranchesSnapshot,
+        instanceUuid: String?,
+    ): List<ProjectWorkspace> {
+        val currentBranch = snapshot.currentBranchName ?: return projects
+        val targetUri = AntigravityCloudDetector.normalizeWorkspaceUri(snapshot.repoUri, isCloud = false).lowercase()
+        val branchNames = snapshot.orderedBranches(defaultBranchHint = currentBranch).map { it.name }
+        var changed = false
+        val updated = projects.map { project ->
+            if (project.runtime == ProjectRuntimeTarget.CLOUD || project.isNoProject) return@map project
+            val projUri = AntigravityCloudDetector.normalizeWorkspaceUri(project.workspaceUri, isCloud = false).lowercase()
+            val hostMatches = instanceUuid.isNullOrBlank() ||
+                project.originInstanceUuid.isNullOrBlank() ||
+                project.originInstanceUuid.equals(instanceUuid, ignoreCase = true)
+            if (projUri == targetUri && hostMatches) {
+                val nextWorktrees = if (branchNames.isNotEmpty()) branchNames else project.worktrees
+                if (project.activeBranch != currentBranch || project.worktrees != nextWorktrees) {
+                    changed = true
+                    project.copy(activeBranch = currentBranch, worktrees = nextWorktrees)
+                } else {
+                    project
+                }
+            } else {
+                project
+            }
+        }
+        return if (changed) updated else projects
     }
 
     private fun recordCapabilityError(message: String) {

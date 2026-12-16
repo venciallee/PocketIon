@@ -13,6 +13,7 @@ import dev.antigravity.shared.model.ComposerAttachmentChip
 import dev.antigravity.shared.model.ConversationTurnSummary
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.CreateWorktreeResult
 import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.InteractionDecision
@@ -2421,6 +2422,8 @@ public class CascadeChatDomainStore(
         onCascadeIdAllocated: ((oldId: String, newId: String) -> Unit)? = null,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
         clientMessageId: String? = null,
+        createWorktreeBaseBranch: String? = null,
+        onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
     ): SendMessageOutcome = sendMessageWithDeferredClient(
         client = client,
         cascadeId = cascadeId,
@@ -2446,6 +2449,8 @@ public class CascadeChatDomainStore(
         onCascadeIdAllocated = onCascadeIdAllocated,
         onInFlightSendReadyForStream = onInFlightSendReadyForStream,
         clientMessageId = clientMessageId,
+        createWorktreeBaseBranch = createWorktreeBaseBranch,
+        onWorktreeCreated = onWorktreeCreated,
     )
 
     @Throws(Throwable::class)
@@ -2474,6 +2479,8 @@ public class CascadeChatDomainStore(
         onCascadeIdAllocated: ((oldId: String, newId: String) -> Unit)? = null,
         onInFlightSendReadyForStream: ((String) -> Unit)? = null,
         clientMessageId: String? = null,
+        createWorktreeBaseBranch: String? = null,
+        onWorktreeCreated: ((CreateWorktreeResult) -> Unit)? = null,
         resolveClient: (suspend () -> AntigravityKmpRpcClient?)? = null,
         isDeviceNetworkReachableProvider: (() -> Boolean)? = null,
     ): SendMessageOutcome {
@@ -2842,14 +2849,28 @@ public class CascadeChatDomainStore(
                             directCloudAtomicSent = true
                             atomicCreatedId
                         } else {
+                            var startWorkspaceUri = workspaceUri
+                            var startLocalProjectId = if (isCloud) null else localProjectId
+                            val wtBranch = createWorktreeBaseBranch?.trim()?.takeIf { it.isNotEmpty() }
+                            if (!isCloud && wtBranch != null && workspaceUri.isNotBlank()) {
+                                val createdWorktree = resolvedClient.createWorktree(
+                                    repoUri = workspaceUri,
+                                    baseBranchName = wtBranch,
+                                    promptText = effectiveMessage,
+                                    instanceUuidOverride = instanceUuidOverride,
+                                )
+                                startWorkspaceUri = createdWorktree.worktreeDirUri
+                                startLocalProjectId = null
+                                onWorktreeCreated?.invoke(createdWorktree)
+                            }
                             resolvedClient.startCascade(
-                                workspaceUri = workspaceUri,
+                                workspaceUri = startWorkspaceUri,
                                 initialPrompt = "",
                                 modelId = modelId,
                                 cloudProjectId = cloudProjectId,
                                 isCloud = isCloud,
                                 instanceUuidOverride = instanceUuidOverride,
-                                localProjectId = if (isCloud) null else localProjectId,
+                                localProjectId = startLocalProjectId,
                             )
                         }
                         if (createdId.isNotEmpty()) {

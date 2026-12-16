@@ -1550,4 +1550,66 @@ class HostCapabilityRegistryAndCompatTest {
         }
         assertEquals(listOf("ForkConversation"), cloudMethodsCalled)
     }
+
+    @Test
+    fun getRepoInfosAndCreateWorktreeCapabilityAndPayloadContract() = runTest {
+        assertEquals(HostCapability.REPO_BRANCHES, HostCapability.capabilityForMethod("GetRepoInfos"))
+        assertEquals(HostCapability.REPO_BRANCHES, HostCapability.capabilityForMethod("CreateWorktree"))
+        assertTrue("GetRepoInfos" in HostCapability.allRegisteredMethods)
+        assertTrue("CreateWorktree" in HostCapability.allRegisteredMethods)
+        assertTrue(HostCapability.shouldNegativeCacheOnUnimplemented("CreateWorktree"))
+
+        val recordedPaths = mutableListOf<String>()
+        val recordedBodies = mutableListOf<JsonObject>()
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            recordedPaths.add(path)
+            val bodyObj = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+            recordedBodies.add(bodyObj)
+            when {
+                path.endsWith("/GetRepoInfos") -> respond(
+                    content = """{"repos":[{"name":"demo-svc","repoPath":"/Users/dev/code/demo-svc","repoUri":"file:///Users/dev/code/demo-svc","headCommit":"deadbeef","branches":[{"name":"main","isCurrentBranch":true},{"name":"feat/tenant-quota-limits","isCurrentBranch":false},{"name":"feat/rate-limiter","isCurrentBranch":false,"worktreePath":"/Users/dev/code/demo-svc-wt/rate-limiter"}]}]}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                path.endsWith("/CreateWorktree") -> respond(
+                    content = """{"worktreeDirUri":"file:///Users/dev/code/demo-svc-wt/quota","worktreeName":"quota"}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+                else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val client = AntigravityKmpRpcClient(
+            host = RemoteHostInstance(
+                instanceId = "demo-mac-branches",
+                hostname = "demo-mac",
+                version = "2.38.0",
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                endpointUrl = "http://127.0.0.1:42119",
+                isOnline = true,
+            ),
+            csrfToken = "csrf-branches",
+            httpClientOverride = HttpClient(engine),
+        )
+
+        val repos = client.getRepoInfos(repoUris = listOf("file:///Users/dev/code/demo-svc"))
+        assertEquals(1, repos.size)
+        assertEquals("main", repos[0].currentBranchName)
+        assertEquals(3, repos[0].branches.size)
+        assertEquals("~/code/demo-svc-wt/rate-limiter", repos[0].branches[2].displayWorktreePath)
+
+        val wt = client.createWorktree(
+            repoUri = "file:///Users/dev/code/demo-svc",
+            baseBranchName = "feat/tenant-quota-limits",
+            promptText = "Implement quota check",
+        )
+        assertEquals("file:///Users/dev/code/demo-svc-wt/quota", wt.worktreeDirUri)
+        assertEquals("quota", wt.worktreeName)
+        assertTrue(recordedPaths.any { it.endsWith("/GetRepoInfos") })
+        assertTrue(recordedPaths.any { it.endsWith("/CreateWorktree") })
+        val wtBody = recordedBodies.last()
+        assertEquals("feat/tenant-quota-limits", wtBody["baseBranchName"]?.jsonPrimitive?.content)
+        assertEquals("file:///Users/dev/code/demo-svc", wtBody["repoUri"]?.jsonPrimitive?.content)
+    }
 }

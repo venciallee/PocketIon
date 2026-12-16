@@ -1084,6 +1084,36 @@ class CoreModelParityTest {
             activeBranch = "develop",
         )
         assertEquals(listOf("develop"), wsInfo.worktrees)
+
+        val current = RepoBranchInfo(name = "feat/tenant-quota-limits", isCurrentBranch = true)
+        assertEquals("feat/", current.prefixSegment)
+        assertEquals("tenant-quota-limits", current.shortBranchName)
+        assertFalse(current.isCheckedOutInAnotherWorktree)
+
+        val otherWt = RepoBranchInfo(
+            name = "feat/rate-limiter",
+            isCurrentBranch = false,
+            worktreePath = "/Users/dev/code/demo-wt/rate-limiter",
+        )
+        assertTrue(otherWt.isCheckedOutInAnotherWorktree)
+        assertEquals("~/code/demo-wt/rate-limiter", otherWt.displayWorktreePath)
+
+        val snapshot = RepoBranchesSnapshot(
+            repoUri = "file:///Users/dev/code/demo",
+            repoName = "demo",
+            branches = listOf(
+                RepoBranchInfo(name = "chore/bump-go"),
+                RepoBranchInfo(name = "main"),
+                otherWt,
+                current,
+                RepoBranchInfo(name = "main"),
+            ),
+        )
+        assertEquals(
+            listOf("feat/tenant-quota-limits", "main", "chore/bump-go", "feat/rate-limiter"),
+            snapshot.orderedBranches(defaultBranchHint = "main").map { it.name },
+        )
+        assertEquals("feat/tenant-quota-limits", snapshot.currentBranchName)
     }
 
     @Test

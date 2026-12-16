@@ -19,12 +19,14 @@ import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
+import dev.antigravity.shared.model.CreateWorktreeResult
 import dev.antigravity.shared.model.CustomizationsCatalog
 import dev.antigravity.shared.model.CustomizationsLoadPhase
 import dev.antigravity.shared.model.FilePatchDiff
 import dev.antigravity.shared.model.ForkConversationResult
 import dev.antigravity.shared.model.ForkConversationTarget
 import dev.antigravity.shared.model.GitHubPullRequestInfo
+import dev.antigravity.shared.model.HomeBranchSelection
 import dev.antigravity.shared.model.InteractionDecision
 import dev.antigravity.shared.model.LiveModelCatalogResult
 import dev.antigravity.shared.model.LiveProgressAgentSummary
@@ -40,6 +42,8 @@ import dev.antigravity.shared.model.ProjectWorkspace
 import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
+import dev.antigravity.shared.model.RepoBranchInfo
+import dev.antigravity.shared.model.RepoBranchesSnapshot
 import dev.antigravity.shared.model.EmbedResourceSource
 import dev.antigravity.shared.model.ResolvedEmbedResource
 import dev.antigravity.shared.model.RevertPreviewResult
@@ -199,6 +203,9 @@ public class AntigravityCoreCoordinator(
     private var outboxAutoReplayJob: Job? = null
     internal var outboxBackoffDelaysMs: List<Long> = OutboxRetryPolicy.BACKOFF_DELAYS_MS
     private var cloudTriggerOAuthPollJob: Job? = null
+    private var repoBranchPeriodicRefreshJob: Job? = null
+    private var activePeriodicBranchRepoKey: String? = null
+    private var activePeriodicBranchIntervalMs: Long = 0L
     private var summaryStreamEnabled: Boolean = true
     private var lastBackendActivityAtMs: Long = 0L
     private var lastRelayTopologyProbeAtMs: Long = 0L
@@ -4560,6 +4567,8 @@ public class AntigravityCoreCoordinator(
         deliveryStrategy: MessageDeliveryStrategy = MessageDeliveryStrategy.UNSPECIFIED,
         preserveDraftInput: Boolean = false,
         clientMessageId: String? = null,
+        selectedBranchName: String? = null,
+        createNewWorktree: Boolean = false,
     ): SendMessageOutcome {
         if (cascadeId.isNotBlank()) {
             clearNotificationStateForCascade(cascadeId)
@@ -4635,12 +4644,38 @@ public class AntigravityCoreCoordinator(
         if (!effectiveIsCloud) {
             activeLocalSendCount.update { it + 1 }
         }
+        val trimmedSelectedBranch = selectedBranchName?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedWorktreeBaseBranch: String? = if (isBrandNewConversation && !effectiveIsCloud && workspaceUri.isNotBlank()) {
+            val cachedBranches = workspaceStore.cachedRepoBranches(workspaceUri, instanceUuidOverride)
+            val currentCheckoutBranch = cachedBranches?.currentBranchName
+                ?: resolveActiveBranchForWorkspace(workspaceUri, instanceUuidOverride)
+            val shouldCreateWorktree = createNewWorktree || (
+                trimmedSelectedBranch != null &&
+                    !currentCheckoutBranch.isNullOrBlank() &&
+                    trimmedSelectedBranch != currentCheckoutBranch.trim()
+                )
+            if (shouldCreateWorktree) {
+                trimmedSelectedBranch ?: currentCheckoutBranch ?: "main"
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val effectiveWorkspaceUriForSend = if (
+            resolvedWorktreeBaseBranch != null && (isVerificationMode || immediateClient == null)
+        ) {
+            val slug = resolvedWorktreeBaseBranch.replace(Regex("[^A-Za-z0-9._-]+"), "-").trim('-').ifEmpty { "worktree" }
+            "${workspaceUri.trimEnd('/')}-wt/$slug"
+        } else {
+            workspaceUri
+        }
         val outcome = try {
             chatStore.sendMessageWithDeferredClient(
             client = immediateClient,
             cascadeId = cascadeId,
             message = message,
-            workspaceUri = workspaceUri,
+            workspaceUri = effectiveWorkspaceUriForSend,
             attachments = attachments,
             modelId = resolvedModelId,
             effort = effort,
@@ -4648,7 +4683,7 @@ public class AntigravityCoreCoordinator(
             agentPersona = agentPersona,
             isCloud = effectiveIsCloud,
             cloudProjectId = cloudProjectId,
-            localProjectId = effectiveLocalProjectId,
+            localProjectId = if (resolvedWorktreeBaseBranch != null) null else effectiveLocalProjectId,
             permissionPreset = resolvedPermissionPreset,
             instanceUuidOverride = instanceUuidOverride,
             isDeviceNetworkReachable = isReachable,
@@ -4698,6 +4733,23 @@ public class AntigravityCoreCoordinator(
                 )
             },
             clientMessageId = clientMessageId,
+            createWorktreeBaseBranch = if (!isVerificationMode && immediateClient != null) resolvedWorktreeBaseBranch else null,
+            onWorktreeCreated = { createdWorktree ->
+                workspaceStore.invalidateRepoBranches(workspaceUri, instanceUuidOverride)
+                scope.launch {
+                    try {
+                        refreshRepoBranches(
+                            repoUri = workspaceUri,
+                            instanceUuidOverride = instanceUuidOverride,
+                            forceRefresh = true,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Best-effort refresh after creating a new worktree.
+                    }
+                }
+            },
             resolveClient = if (shouldAwaitClient) ({ awaitActiveClientIfConnecting() }) else null,
             isDeviceNetworkReachableProvider = { connectionStore.state.value.isDeviceNetworkReachable },
         )
@@ -6521,6 +6573,153 @@ public class AntigravityCoreCoordinator(
         )
     }
 
+    public fun setHomeBranchSelection(
+        projectId: String,
+        branchName: String,
+        createNewWorktree: Boolean,
+    ) {
+        workspaceStore.setHomeBranchSelection(
+            projectId = projectId,
+            branchName = branchName,
+            createNewWorktree = createNewWorktree,
+        )
+    }
+
+    public fun clearHomeBranchSelection(projectId: String) {
+        workspaceStore.clearHomeBranchSelection(projectId)
+    }
+
+    /**
+     * Fetches Git branches for a single local repository on demand (`GetRepoInfos`) with TTL caching
+     * and in-flight deduplication. Cloud workspaces are skipped because Direct Cloud has no branch-list RPC.
+     */
+    @Throws(Throwable::class)
+    public suspend fun refreshRepoBranches(
+        repoUri: String,
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+        freshTtlMs: Long = RepoBranchesSnapshot.DEFAULT_CACHE_FRESH_TTL_MS,
+    ): RepoBranchesSnapshot? = workspaceStore.fetchRepoBranches(
+        client = connectionStore.activeClient(),
+        repoUri = repoUri,
+        instanceUuidOverride = instanceUuidOverride,
+        forceRefresh = forceRefresh,
+        freshTtlMs = freshTtlMs,
+        isVerificationMode = isVerificationMode,
+    )
+
+    /**
+     * Starts a periodic background refresh loop for a single selected local repository's branch catalog.
+     * Automatically cancels any previous repo's loop when switching projects or sheets.
+     */
+    public fun startPeriodicRepoBranchRefresh(
+        repoUri: String,
+        instanceUuidOverride: String? = null,
+        intervalMs: Long = RepoBranchesSnapshot.DEFAULT_PERIODIC_REFRESH_INTERVAL_MS,
+        immediateIfStale: Boolean = true,
+    ) {
+        val trimmedUri = repoUri.trim()
+        if (isVerificationMode || trimmedUri.isEmpty() || AntigravityCloudDetector.isCloudWorkspaceUri(trimmedUri) || intervalMs <= 0L) {
+            stopPeriodicRepoBranchRefresh()
+            return
+        }
+        val key = RepoBranchesSnapshot.cacheKey(trimmedUri, instanceUuidOverride)
+        if (activePeriodicBranchRepoKey == key &&
+            activePeriodicBranchIntervalMs == intervalMs &&
+            repoBranchPeriodicRefreshJob?.isActive == true
+        ) {
+            return
+        }
+        stopPeriodicRepoBranchRefresh()
+        activePeriodicBranchRepoKey = key
+        activePeriodicBranchIntervalMs = intervalMs
+        repoBranchPeriodicRefreshJob = scope.launch {
+            if (immediateIfStale && connectionStore.state.value.isDeviceNetworkReachable) {
+                try {
+                    refreshRepoBranches(
+                        repoUri = trimmedUri,
+                        instanceUuidOverride = instanceUuidOverride,
+                        forceRefresh = false,
+                        freshTtlMs = RepoBranchesSnapshot.DEFAULT_CACHE_FRESH_TTL_MS,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Errors are captured in workspaceStore.state.repoBranchErrorByKey.
+                }
+            }
+            while (isActive) {
+                delay(intervalMs)
+                if (!isActive) break
+                val conn = connectionStore.state.value
+                if (!isAppInForegroundState.value || !conn.isDeviceNetworkReachable || connectionStore.activeClient() == null) {
+                    continue
+                }
+                try {
+                    refreshRepoBranches(
+                        repoUri = trimmedUri,
+                        instanceUuidOverride = instanceUuidOverride,
+                        forceRefresh = true,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    // Preserve cached branches on transient periodic refresh failures.
+                }
+            }
+        }
+    }
+
+    public fun stopPeriodicRepoBranchRefresh() {
+        repoBranchPeriodicRefreshJob?.cancel()
+        repoBranchPeriodicRefreshJob = null
+        activePeriodicBranchRepoKey = null
+        activePeriodicBranchIntervalMs = 0L
+    }
+
+    /**
+     * Creates an isolated Git worktree from [baseBranchName] via `LanguageServerService/CreateWorktree`
+     * and refreshes the repository branch cache.
+     */
+    @Throws(Throwable::class)
+    public suspend fun createWorktreeForBranch(
+        repoUri: String,
+        baseBranchName: String,
+        repoPath: String? = null,
+        worktreeName: String? = null,
+        promptText: String? = null,
+        instanceUuidOverride: String? = null,
+    ): CreateWorktreeResult {
+        val client = connectionStore.activeClient()
+            ?: throw AntigravityRpcError.HttpError(503, "Host not connected.")
+        val result = client.createWorktree(
+            repoUri = repoUri,
+            baseBranchName = baseBranchName,
+            repoPath = repoPath,
+            worktreeName = worktreeName,
+            promptText = promptText,
+            instanceUuidOverride = instanceUuidOverride,
+        )
+        workspaceStore.invalidateRepoBranches(repoUri, instanceUuidOverride)
+        return result
+    }
+
+    private fun resolveActiveBranchForWorkspace(
+        workspaceUri: String,
+        instanceUuidOverride: String?,
+    ): String? {
+        val target = AntigravityCloudDetector.normalizeWorkspaceUri(workspaceUri, isCloud = false).lowercase()
+        val combined = workspaceStore.state.value.projects + conversationSyncStore.state.value.projects
+        return combined.firstOrNull { project ->
+            project.runtime != ProjectRuntimeTarget.CLOUD &&
+                !project.isNoProject &&
+                AntigravityCloudDetector.normalizeWorkspaceUri(project.workspaceUri, isCloud = false).lowercase() == target &&
+                (instanceUuidOverride.isNullOrBlank() ||
+                    project.originInstanceUuid.isNullOrBlank() ||
+                    project.originInstanceUuid.equals(instanceUuidOverride, ignoreCase = true))
+        }?.activeBranch?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     public fun reconcileSelectedProjectForScope(
         targetScope: AgentsHostFilterScope,
         isHostScopeSwitch: Boolean = false,
@@ -7996,6 +8195,8 @@ public class AntigravityCoreCoordinator(
         settingsStore.resetModelCatalogForSignOut()
         settingsStore.resetCustomizations()
         workspaceStore.resetCloudTriggerAuthState()
+        stopPeriodicRepoBranchRefresh()
+        workspaceStore.resetRepoBranchesCache()
         connectionStore.disconnectAndClearCredentials()
     }
 
@@ -8006,6 +8207,7 @@ public class AntigravityCoreCoordinator(
         outboxAutoReplayJob = null
         cloudTriggerOAuthPollJob?.cancel()
         cloudTriggerOAuthPollJob = null
+        stopPeriodicRepoBranchRefresh()
         postConnectSyncJob?.cancel()
         postConnectSyncJob = null
         cloudBackfillJob?.cancel()

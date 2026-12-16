@@ -11869,6 +11869,155 @@ class CoreDomainStoreTest {
             }
         }
     }
+
+    @Test
+    fun testOnDemandRepoBranchCacheAndCreateWorktreeBeforeStartCascade() = runTest {
+        withContext(Dispatchers.Default) {
+            val stateLock = Mutex()
+            var getRepoInfosCalls = 0
+            var failNextRepoInfos = false
+            val createWorktreeBodies = mutableListOf<String>()
+            val startCascadeBodies = mutableListOf<String>()
+
+            val mockEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val body = request.body.toByteArray().decodeToString()
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/code/demo-svc","displayName":"demo-svc","activeBranch":"main"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetRepoInfos") -> {
+                        val shouldFail = stateLock.withLock {
+                            getRepoInfosCalls += 1
+                            val f = failNextRepoInfos
+                            failNextRepoInfos = false
+                            f
+                        }
+                        if (shouldFail) {
+                            respond(
+                                content = """{"message":"temporary failure"}""",
+                                status = HttpStatusCode.ServiceUnavailable,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        } else {
+                            respond(
+                                content = """{"repos":[{"name":"demo-svc","repoPath":"/Users/dev/code/demo-svc","repoUri":"file:///Users/dev/code/demo-svc","branches":[{"name":"main","isCurrentBranch":true},{"name":"feat/tenant-quota","isCurrentBranch":false}]}]}""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        }
+                    }
+                    path.endsWith("/CreateWorktree") -> {
+                        stateLock.withLock { createWorktreeBodies.add(body) }
+                        respond(
+                            content = """{"worktreeDirUri":"file:///Users/dev/code/demo-svc-wt/tenant-quota","worktreeName":"tenant-quota"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/StartCascade") -> {
+                        stateLock.withLock { startCascadeBodies.add(body) }
+                        respond(
+                            content = """{"cascadeId":"cas-live-wt-1"}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                    path.endsWith("/SendUserCascadeMessage") -> respond(
+                        content = """{}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(mockEngine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:8799",
+                    csrfToken = "csrf-branch-domain",
+                    hostName = "Dev-Mac",
+                    startSummaryStream = false,
+                )
+
+                val snap1 = coordinator.refreshRepoBranches(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    forceRefresh = false,
+                    freshTtlMs = 60_000L,
+                )
+                assertNotNull(snap1)
+                assertEquals(2, snap1.branches.size)
+                assertEquals(1, stateLock.withLock { getRepoInfosCalls })
+
+                // Second call within TTL hits cache without network round-trip
+                val snap2 = coordinator.refreshRepoBranches(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    forceRefresh = false,
+                    freshTtlMs = 60_000L,
+                )
+                assertNotNull(snap2)
+                assertEquals(1, stateLock.withLock { getRepoInfosCalls })
+
+                // Failed force refresh retains cached branches & surfaces error
+                stateLock.withLock { failNextRepoInfos = true }
+                val snapAfterFail = coordinator.refreshRepoBranches(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    forceRefresh = true,
+                )
+                assertEquals(2, snapAfterFail?.branches?.size)
+                val cacheKey = dev.antigravity.shared.model.RepoBranchesSnapshot.cacheKey(
+                    repoUri = "file:///Users/dev/code/demo-svc",
+                    instanceUuid = null,
+                )
+                assertNotNull(coordinator.workspaceStore.state.value.repoBranchErrorByKey[cacheKey])
+
+                // Sending with selectedBranchName != currentBranch dispatches CreateWorktree then StartCascade(worktreeDirUri)
+                val outcome = coordinator.sendMessage(
+                    cascadeId = "cas-draft-wt",
+                    message = "Run quota check",
+                    workspaceUri = "file:///Users/dev/code/demo-svc",
+                    isOptimisticDraft = true,
+                    selectedBranchName = "feat/tenant-quota",
+                    createNewWorktree = true,
+                )
+                assertTrue(outcome.dispatchedLive)
+                assertEquals("cas-live-wt-1", outcome.resolvedCascadeId)
+                val wtCalls = stateLock.withLock { createWorktreeBodies.toList() }
+                val startCalls = stateLock.withLock { startCascadeBodies.toList() }
+                assertEquals(1, wtCalls.size)
+                assertTrue(wtCalls[0].contains("feat/tenant-quota"))
+                assertEquals(1, startCalls.size)
+                assertTrue(startCalls[0].contains("file:///Users/dev/code/demo-svc-wt/tenant-quota"))
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 
