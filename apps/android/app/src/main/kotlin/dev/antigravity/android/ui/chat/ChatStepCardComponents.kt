@@ -2365,6 +2365,7 @@ internal fun EvidenceStepVirtualizedRow(
                 var localExpanded by remember(ev.id) { mutableStateOf(cmd.isFailedExit) }
                 val effectiveExpanded = isTerminalExpanded ?: localExpanded
                 val isCmdRunning = ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
+                val fallbackCommandTitle = tr("Command", "命令")
                 ExpandableCommandRowContent(
                     command = cmd,
                     isRunning = isCmdRunning,
@@ -2392,7 +2393,7 @@ internal fun EvidenceStepVirtualizedRow(
                         } else {
                             onOpenCommandDetail?.invoke(
                                 ApprovalCommandDetailPreview(
-                                    title = tr("Command", "命令"),
+                                    title = fallbackCommandTitle,
                                     detail = cmd.commandLine,
                                     reason = null,
                                     cwd = cmd.cwd,
