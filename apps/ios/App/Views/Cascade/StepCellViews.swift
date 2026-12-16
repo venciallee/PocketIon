@@ -1795,7 +1795,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             stepCount: stepCount,
             filesChangedCount: metadata.filesChangedCount,
             failedCommandCount: metadata.failedCommandCount,
-            isChinese: lang == .chinese
+            isChinese: lang.isChinese
         )
     }
 
@@ -1943,7 +1943,7 @@ private struct InlineExecutedCommandView: View {
         let metaLine = CommandOutputFormatter.formatMetadataLine(
             durationMs: command.durationMs,
             totalLineCount: tail.totalLineCount,
-            isChinese: lang == .chinese
+            isChinese: lang.isChinese
         )
 
         VStack(alignment: .leading, spacing: 0) {

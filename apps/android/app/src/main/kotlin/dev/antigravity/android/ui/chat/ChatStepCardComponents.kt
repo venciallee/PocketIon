@@ -1867,6 +1867,7 @@ internal fun EvidenceStepVirtualizedRow(
                     exitCode = cmd.exitCode,
                     isToggled = isTerminalToggled,
                 )
+                val ranCommandTitle = tr("Ran a command", "运行了命令")
                 InlineExecutedCommandBlock(
                     command = cmd,
                     isRunning = isStepRunning,
@@ -1888,7 +1889,7 @@ internal fun EvidenceStepVirtualizedRow(
                         } else {
                             onOpenCommandDetail?.invoke(
                                 ApprovalCommandDetailPreview(
-                                    title = tr("Ran a command", "运行了命令"),
+                                    title = ranCommandTitle,
                                     detail = cmd.commandLine,
                                     reason = null,
                                     cwd = cmd.cwd,

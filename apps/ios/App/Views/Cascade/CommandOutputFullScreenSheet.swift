@@ -91,7 +91,7 @@ public struct CommandOutputFullScreenSheet: View {
                     let meta = CommandOutputFormatter.formatMetadataLine(
                         durationMs: durationMs,
                         totalLineCount: parsed.totalLineCount,
-                        isChinese: lang == .chinese
+                        isChinese: lang.isChinese
                     )
                     if !meta.isEmpty {
                         if exitCode != nil {
