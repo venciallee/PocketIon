@@ -175,7 +175,7 @@ public final class AntigravitySessionStore {
         }
     }
 
-    private static func hostHasSemanticDifference(_ lhs: RemoteHostInstance, _ rhs: RemoteHostInstance) -> Bool {
+    internal static func hostHasSemanticDifference(_ lhs: RemoteHostInstance, _ rhs: RemoteHostInstance) -> Bool {
         lhs.instanceId != rhs.instanceId
             || lhs.hostname != rhs.hostname
             || lhs.version != rhs.version
@@ -185,7 +185,7 @@ public final class AntigravitySessionStore {
             || lhs.certificateFingerprintSHA256 != rhs.certificateFingerprintSHA256
     }
 
-    private static func hostsHaveSemanticDifference(_ lhs: [RemoteHostInstance], _ rhs: [RemoteHostInstance]) -> Bool {
+    internal static func hostsHaveSemanticDifference(_ lhs: [RemoteHostInstance], _ rhs: [RemoteHostInstance]) -> Bool {
         guard lhs.count == rhs.count else { return true }
         for (a, b) in zip(lhs, rhs) where hostHasSemanticDifference(a, b) {
             return true
@@ -193,11 +193,30 @@ public final class AntigravitySessionStore {
         return false
     }
 
-    private static func relayInstancesHaveSemanticDifference(_ lhs: [RelayInstanceInfo], _ rhs: [RelayInstanceInfo]) -> Bool {
+    internal static func relayInstancesHaveSemanticDifference(_ lhs: [RelayInstanceInfo], _ rhs: [RelayInstanceInfo]) -> Bool {
         guard lhs.count == rhs.count else { return true }
+        var sameOrder = true
         for (a, b) in zip(lhs, rhs) {
-            if a.uuid != b.uuid
-                || a.name != b.name
+            if a.uuid != b.uuid {
+                sameOrder = false
+                break
+            }
+            if a.name != b.name
+                || a.version != b.version
+                || a.supportsChunking != b.supportsChunking
+                || a.status != b.status {
+                return true
+            }
+        }
+        if sameOrder { return false }
+        var rhsByUuid: [String: RelayInstanceInfo] = Dictionary(minimumCapacity: rhs.count)
+        for item in rhs {
+            rhsByUuid[item.uuid] = item
+        }
+        guard rhsByUuid.count == lhs.count else { return true }
+        for a in lhs {
+            guard let b = rhsByUuid[a.uuid] else { return true }
+            if a.name != b.name
                 || a.version != b.version
                 || a.supportsChunking != b.supportsChunking
                 || a.status != b.status {
@@ -411,9 +430,21 @@ public final class AntigravitySessionStore {
     internal var hasModifiedDisplayOptionsInSession: Bool = false
 
     internal func recordKnownCloudIds(from items: [CascadeSummary]) {
+        var missing: [String] = []
         for s in items where s.isCloud && !s.cascadeId.isEmpty {
-            knownCloudCascadeIds.insert(s.cascadeId)
-            knownCloudCascadeIds.insert(AntigravityCloudDetector.bareCascadeIdentifier(s.cascadeId))
+            if !_knownCloudCascadeIds.contains(s.cascadeId) {
+                missing.append(s.cascadeId)
+            }
+            let bare = AntigravityCloudDetector.bareCascadeIdentifier(s.cascadeId)
+            if bare != s.cascadeId && !_knownCloudCascadeIds.contains(bare) {
+                missing.append(bare)
+            }
+        }
+        guard !missing.isEmpty else { return }
+        withMutation(keyPath: \.knownCloudCascadeIds) {
+            for id in missing {
+                _knownCloudCascadeIds.insert(id)
+            }
         }
     }
 
@@ -1003,17 +1034,17 @@ public final class AntigravitySessionStore {
     public var isNetworkingSuspended: Bool = false
     public var recentConnectionDiagnostics: [ConnectionDiagnosticEvent] = []
     internal var isSwiftSummaryStreamInShortPollingFallback: Bool = false
-    internal var consecutiveSwiftSummaryStreamErrors: Int = 0
-    internal var nextSwiftSummaryStreamRetryAt: Date = .distantPast
-    internal var pendingBackgroundSuspensionTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var consecutiveSwiftSummaryStreamErrors: Int = 0
+    @ObservationIgnored internal var nextSwiftSummaryStreamRetryAt: Date = .distantPast
+    @ObservationIgnored internal var pendingBackgroundSuspensionTask: Task<Void, Never>? = nil
     internal var shortBackgroundGraceSeconds: TimeInterval = ConnectionPowerPolicy.shortBackgroundGraceSeconds
     internal var softOfflineConfirmDelaySeconds: TimeInterval = ConnectionPowerPolicy.softOfflineRecheckDelaySeconds
     internal var networkHandoffSettleSeconds: TimeInterval = ConnectionPowerPolicy.networkHandoffSettleSeconds
-    internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
+    @ObservationIgnored internal var lastPassiveOfflineRecoveryAttemptAt: Date = .distantPast
     /// Cascade IDs whose fetched/preloaded steps confirmed an unresolved `.waiting`/`.blocked` step
     /// at the tail of the latest turn, protecting their `.waiting` badge from being clobbered by a
     /// stale remote `CASCADE_RUN_STATUS_IDLE` summary at equal `stepCount`.
-    internal var stepConfirmedWaitingCascadeIds: Set<String> = []
+    @ObservationIgnored internal var stepConfirmedWaitingCascadeIds: Set<String> = []
 
     /// `true` when the summary push stream degraded after repeated weak-network failures and
     /// unary HTTP short-polling fallback is actively keeping conversations synchronized.
@@ -1298,15 +1329,27 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var preloadAttemptedAtByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var preloadPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
-    internal var hostSwitchTask: Task<Void, Never>? = nil
-    internal var hostSwitchGeneration: UInt64 = 0
-    internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
-    internal var activeRefreshCount: Int = 0
-    internal var locallyViewedAtByCascadeId: [String: Date] = [:]
+    @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
+    @ObservationIgnored internal var hostSwitchGeneration: UInt64 = 0
+    @ObservationIgnored internal var inFlightHostRefreshTasks: [String: Task<Bool, Never>] = [:]
+    @ObservationIgnored internal var activeRefreshCount: Int = 0
+    @ObservationIgnored internal var locallyViewedAtByCascadeId: [String: Date] = [:]
     internal var optimisticActiveUntilByCascadeId: [String: Date] = [:]
-    internal var recentlyCreatedCascadeExpiryById: [String: Date] = [:]
-    internal var knownCloudCascadeIds: Set<String> = []
-    internal var selectedProjectIsFallback: Bool = false
+    @ObservationIgnored internal var recentlyCreatedCascadeExpiryById: [String: Date] = [:]
+    @ObservationIgnored private var _knownCloudCascadeIds: Set<String> = []
+    internal var knownCloudCascadeIds: Set<String> {
+        get {
+            access(keyPath: \.knownCloudCascadeIds)
+            return _knownCloudCascadeIds
+        }
+        set {
+            guard _knownCloudCascadeIds != newValue else { return }
+            withMutation(keyPath: \.knownCloudCascadeIds) {
+                _knownCloudCascadeIds = newValue
+            }
+        }
+    }
+    @ObservationIgnored internal var selectedProjectIsFallback: Bool = false
     @ObservationIgnored internal var migratedCascadeIdByDraftId: [String: String] = [:]
 
     /// Returns `true` when an existing local summary should be preserved across summary refreshes
@@ -2127,7 +2170,7 @@ public final class AntigravitySessionStore {
                 guard allowPromotion else { return nil }
                 return candidate
             }()
-            if snapshot.availableRelayInstances != availableRelayInstances
+            if Self.relayInstancesHaveSemanticDifference(snapshot.availableRelayInstances, availableRelayInstances)
                 || (preferredActive != nil && preferredActive?.uuid != activeHost.instanceId) {
                 syncRelayInstancesToHosts(
                     snapshot.availableRelayInstances,
@@ -2138,7 +2181,7 @@ public final class AntigravitySessionStore {
             }
         }
 
-        if let kmpLatency = snapshot.lastPingLatencyMs, kmpLatency > 0 {
+        if let kmpLatency = snapshot.lastPingLatencyMs, kmpLatency > 0, lastPingLatencyMs != kmpLatency {
             lastPingLatencyMs = kmpLatency
         }
 

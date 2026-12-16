@@ -103,11 +103,30 @@ public object UserPromptCapsuleParser {
         "@drive:" to PromptCapsuleKind.FILE,
     )
 
+    private fun mayContainInlineCapsuleSyntax(text: String): Boolean {
+        var idx = 0
+        val len = text.length
+        while (idx < len && (text[idx] == ' ' || text[idx] == '\t')) {
+            idx += 1
+        }
+        if (idx < len && text[idx] == '/') return true
+        return text.indexOf('@', startIndex = idx) >= 0
+    }
+
     public fun parse(
         promptText: String?,
         attachedMentions: List<String> = emptyList(),
     ): ParsedUserPrompt {
         val text = promptText.orEmpty()
+        if (text.isEmpty() && attachedMentions.isEmpty()) {
+            return ParsedUserPrompt(segments = emptyList(), remainingChips = emptyList())
+        }
+        if (attachedMentions.isEmpty() && !mayContainInlineCapsuleSyntax(text)) {
+            return ParsedUserPrompt(
+                segments = listOf(UserPromptInlineSegment.Text(text)),
+                remainingChips = emptyList(),
+            )
+        }
         val consumedKeys = mutableSetOf<String>()
 
         fun recordConsumed(capsule: PromptCapsule) {

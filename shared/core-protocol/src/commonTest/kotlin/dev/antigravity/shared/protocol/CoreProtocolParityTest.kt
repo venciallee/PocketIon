@@ -2267,4 +2267,21 @@ class CoreProtocolParityTest {
         assertNull(unsupported)
         client.close()
     }
+
+    @Test
+    fun testFastIntAndLongOrNullHandleEnumsStringsAndNullsWithoutThrowing() {
+        assertEquals(42, Json.parseToJsonElement("42").jsonPrimitive.fastIntOrNull())
+        assertEquals(-7, Json.parseToJsonElement("-7").jsonPrimitive.fastIntOrNull())
+        assertEquals(123, Json.parseToJsonElement("\"123\"").jsonPrimitive.fastIntOrNull())
+        assertNull(Json.parseToJsonElement("\"CASCADE_RUN_STATUS_IDLE\"").jsonPrimitive.fastIntOrNull())
+        assertNull(Json.parseToJsonElement("\"CORTEX_STEP_TYPE_PLANNER_RESPONSE\"").jsonPrimitive.fastIntOrNull())
+        assertNull(Json.parseToJsonElement("null").jsonPrimitive.fastIntOrNull())
+        assertNull(Json.parseToJsonElement("true").jsonPrimitive.fastIntOrNull())
+        assertNull(Json.parseToJsonElement("3.14").jsonPrimitive.fastIntOrNull())
+
+        assertEquals(1_700_000_000L, Json.parseToJsonElement("1700000000").jsonPrimitive.fastLongOrNull())
+        assertEquals(1_700_000_000L, Json.parseToJsonElement("\"1700000000\"").jsonPrimitive.fastLongOrNull())
+        assertNull(Json.parseToJsonElement("\"2026-01-01T00:00:00Z\"").jsonPrimitive.fastLongOrNull())
+        assertNull(Json.parseToJsonElement("null").jsonPrimitive.fastLongOrNull())
+    }
 }

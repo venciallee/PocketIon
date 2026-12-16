@@ -109,11 +109,87 @@ public enum UserPromptCapsuleParser {
         ("@drive:", .file),
     ]
 
+    private struct ParseCacheKey: Hashable, Sendable {
+        let promptText: String
+        let attachedMentions: [String]
+    }
+
+    private final class ParseCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [ParseCacheKey: ParsedUserPrompt] = [:]
+        private let maxEntries = 256
+
+        func get(_ key: ParseCacheKey) -> ParsedUserPrompt? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries[key]
+        }
+
+        func set(_ value: ParsedUserPrompt, for key: ParseCacheKey) {
+            lock.lock()
+            defer { lock.unlock() }
+            if entries.count >= maxEntries {
+                entries.removeAll(keepingCapacity: true)
+            }
+            entries[key] = value
+        }
+    }
+
+    private static let parseCache = ParseCache()
+
+    /// Fast O(N) byte/code-unit scan avoiding `Array<Character>` allocation when a plain prompt has
+    /// neither a leading `/` command nor any `@` mention token.
+    private static func mayContainInlineCapsuleSyntax(_ text: String) -> Bool {
+        if let result = text.utf8.withContiguousStorageIfAvailable({ buf -> Bool in
+            var leadingCheckDone = false
+            for b in buf {
+                if !leadingCheckDone {
+                    if b == 0x20 || b == 0x09 { continue }
+                    if b == 0x2F { return true } // '/'
+                    leadingCheckDone = true
+                }
+                if b == 0x40 { return true } // '@'
+            }
+            return false
+        }) {
+            return result
+        }
+        var leadingCheckDone = false
+        for u in text.utf16 {
+            if !leadingCheckDone {
+                if u == 0x20 || u == 0x09 { continue }
+                if u == 0x2F { return true } // '/'
+                leadingCheckDone = true
+            }
+            if u == 0x40 { return true } // '@'
+        }
+        return false
+    }
+
     public static func parse(
         promptText: String?,
         attachedMentions: [String] = []
     ) -> ParsedUserPrompt {
         let text = promptText ?? ""
+        if text.isEmpty && attachedMentions.isEmpty {
+            return ParsedUserPrompt(segments: [], remainingChips: [])
+        }
+        if attachedMentions.isEmpty && !mayContainInlineCapsuleSyntax(text) {
+            return ParsedUserPrompt(segments: [.text(text)], remainingChips: [])
+        }
+        let cacheKey = ParseCacheKey(promptText: text, attachedMentions: attachedMentions)
+        if let cached = parseCache.get(cacheKey) {
+            return cached
+        }
+        let parsed = parseUncached(text: text, attachedMentions: attachedMentions)
+        parseCache.set(parsed, for: cacheKey)
+        return parsed
+    }
+
+    private static func parseUncached(
+        text: String,
+        attachedMentions: [String]
+    ) -> ParsedUserPrompt {
         var consumedKeys = Set<String>()
 
         func recordConsumed(_ capsule: PromptCapsule) {

@@ -1153,7 +1153,7 @@ extension AntigravitySessionStore {
         lastRelayTopologyProbeAt = Date()
         let previousActiveId = activeHost.instanceId
         let previousActiveHostname = activeHost.hostname
-        if availableRelayInstances != relayInstances {
+        if Self.relayInstancesHaveSemanticDifference(availableRelayInstances, relayInstances) {
             availableRelayInstances = relayInstances
         }
 
@@ -1235,10 +1235,10 @@ extension AntigravitySessionStore {
             }
         }
 
-        if updatedHosts != hosts {
+        if Self.hostsHaveSemanticDifference(updatedHosts, hosts) {
             hosts = updatedHosts
         }
-        if nextActiveHost != activeHost {
+        if Self.hostHasSemanticDifference(nextActiveHost, activeHost) {
             activeHost = nextActiveHost
         }
         if activeHost.channel == .cloudRelay && !activeHost.isOnline && isLiveBackendConnected {

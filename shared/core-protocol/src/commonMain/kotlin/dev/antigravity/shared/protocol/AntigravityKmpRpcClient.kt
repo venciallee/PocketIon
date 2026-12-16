@@ -100,7 +100,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlin.Throws
 import kotlin.math.max
@@ -409,7 +408,7 @@ public class AntigravityKmpRpcClient(
         internal fun extractJsonTruncationCeiling(response: JsonObject, fallbackStepCount: Int): Int? {
             val truncatedPrim = response["truncatedAt"] as? JsonPrimitive
             if (truncatedPrim != null && truncatedPrim !is JsonNull) {
-                val parsed = truncatedPrim.intOrNull ?: truncatedPrim.contentOrNull?.toIntOrNull()
+                val parsed = truncatedPrim.fastIntOrNull()
                 if (parsed != null) {
                     if (parsed > 0) return parsed
                 } else if (truncatedPrim.booleanOrNull == true) {
@@ -2962,7 +2961,7 @@ public class AntigravityKmpRpcClient(
             cleaned = cleaned.drop(4).trim()
         }
         val arr = runCatching { json.parseToJsonElement(cleaned) as? JsonArray }.getOrNull() ?: return null
-        return (arr.firstOrNull() as? JsonPrimitive)?.intOrNull
+        return (arr.firstOrNull() as? JsonPrimitive)?.fastIntOrNull()
     }
 
     private suspend fun probeRelayInstanceLiveness(
@@ -14111,10 +14110,10 @@ public class AntigravityKmpRpcClient(
                 ?: (res["newWorkspaceDisplayName"] as? JsonPrimitive)?.contentOrNull
                 ?: (res["new_workspace_display_name"] as? JsonPrimitive)?.contentOrNull
             )?.trim().orEmpty()
-        val forkedAt = (res["forkedAtStepIndex"] as? JsonPrimitive)?.intOrNull
-            ?: (res["forked_at_step_index"] as? JsonPrimitive)?.intOrNull
-            ?: (res["forkedStepIndex"] as? JsonPrimitive)?.intOrNull
-            ?: (res["forked_step_index"] as? JsonPrimitive)?.intOrNull
+        val forkedAt = (res["forkedAtStepIndex"] as? JsonPrimitive)?.fastIntOrNull()
+            ?: (res["forked_at_step_index"] as? JsonPrimitive)?.fastIntOrNull()
+            ?: (res["forkedStepIndex"] as? JsonPrimitive)?.fastIntOrNull()
+            ?: (res["forked_step_index"] as? JsonPrimitive)?.fastIntOrNull()
             ?: forkAtStepIndex
         val newProjectId = (
             (res["newProjectId"] as? JsonPrimitive)?.contentOrNull
@@ -15258,7 +15257,7 @@ public class AntigravityKmpRpcClient(
 
     private fun isDirectoryFileType(element: JsonElement?): Boolean {
         val prim = element as? JsonPrimitive ?: return false
-        prim.intOrNull?.let { return it == 2 }
+        prim.fastIntOrNull()?.let { return it == 2 }
         val text = prim.contentOrNull?.trim()?.uppercase() ?: return false
         return text == "2" || text == "FILE_TYPE_DIRECTORY" || text == "DIRECTORY"
     }
@@ -17330,8 +17329,8 @@ public class AntigravityKmpRpcClient(
             allowCrossHostFailover = true,
             perCallTimeoutMs = 15_000L,
         )
-        val renewed = ((res["renewedCount"] ?: res["renewed_count"]) as? JsonPrimitive)?.intOrNull ?: 0
-        val total = ((res["triggerCount"] ?: res["trigger_count"]) as? JsonPrimitive)?.intOrNull ?: 0
+        val renewed = ((res["renewedCount"] ?: res["renewed_count"]) as? JsonPrimitive)?.fastIntOrNull() ?: 0
+        val total = ((res["triggerCount"] ?: res["trigger_count"]) as? JsonPrimitive)?.fastIntOrNull() ?: 0
         val refreshReq = ((res["agentCredentialRefreshRequired"] ?: res["agent_credential_refresh_required"]) as? JsonPrimitive)
             ?.booleanOrNull == true
         return CloudTriggerRenewCredentialsResult(

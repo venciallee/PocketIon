@@ -52,7 +52,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 
@@ -2482,7 +2481,7 @@ internal object V233RpcPayloadCodec {
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
     private fun JsonObject.int(key: String): Int? =
-        (this[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
+        (this[key] as? JsonPrimitive)?.fastIntOrNull()
     private fun JsonObject.dbl(key: String): Double? =
         (this[key] as? JsonPrimitive)?.let { it.doubleOrNull ?: it.contentOrNull?.toDoubleOrNull() }
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject

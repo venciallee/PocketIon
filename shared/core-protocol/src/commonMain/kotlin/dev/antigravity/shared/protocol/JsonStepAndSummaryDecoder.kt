@@ -47,9 +47,33 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.longOrNull
 import kotlin.math.max
+
+/**
+ * Zero-exception integer parse for [JsonPrimitive].
+ *
+ * `kotlinx.serialization.json.JsonPrimitive.intOrNull` parses via `StringJsonLexer`, which throws
+ * and catches a `JsonDecodingException` (capturing a full native stack trace on Kotlin/Native iOS)
+ * on every ProtoJSON string enum such as `"CASCADE_RUN_STATUS_IDLE"` or
+ * `"CORTEX_STEP_TYPE_PLANNER_RESPONSE"`.
+ */
+internal fun JsonPrimitive.fastIntOrNull(): Int? {
+    if (this is JsonNull) return null
+    val raw = content
+    if (raw.isEmpty()) return null
+    val first = raw[0]
+    if (first != '-' && first != '+' && first !in '0'..'9') return null
+    return raw.toIntOrNull()
+}
+
+internal fun JsonPrimitive.fastLongOrNull(): Long? {
+    if (this is JsonNull) return null
+    val raw = content
+    if (raw.isEmpty()) return null
+    val first = raw[0]
+    if (first != '-' && first != '+' && first !in '0'..'9') return null
+    return raw.toLongOrNull()
+}
 
 /**
  * Pure Kotlin Multiplatform JSON decoders for Antigravity Desktop / Companion / Cloud Relay
@@ -260,7 +284,7 @@ public object JsonStepAndSummaryDecoder {
 
         val statusEl = obj["status"] ?: obj["runStatus"] ?: obj["cascadeRunStatus"]
         val statusRaw = (statusEl as? JsonPrimitive)?.contentOrNull ?: "CASCADE_RUN_STATUS_IDLE"
-        var status = when (val code = (statusEl as? JsonPrimitive)?.intOrNull) {
+        var status = when (val code = (statusEl as? JsonPrimitive)?.fastIntOrNull()) {
             null -> CortexStepStatus.fromJsonName(statusRaw)
             else -> CortexStepStatus.fromCascadeRunStatusCode(code)
         }
@@ -669,7 +693,7 @@ public object JsonStepAndSummaryDecoder {
             obj.bool("isDeleted") == true
         val statusEl = obj["status"] ?: obj["runStatus"] ?: obj["cascadeRunStatus"]
         val statusRaw = (statusEl as? JsonPrimitive)?.contentOrNull ?: ""
-        val status = when (val code = (statusEl as? JsonPrimitive)?.intOrNull) {
+        val status = when (val code = (statusEl as? JsonPrimitive)?.fastIntOrNull()) {
             null -> if (statusRaw.isNotEmpty()) CortexStepStatus.fromJsonName(statusRaw) else CortexStepStatus.UNSPECIFIED
             else -> CortexStepStatus.fromCascadeRunStatusCode(code)
         }
@@ -948,7 +972,7 @@ public object JsonStepAndSummaryDecoder {
         val indices = stepsUpdate?.arr("indices")
             ?.mapNotNull { el ->
                 val prim = el as? JsonPrimitive ?: return@mapNotNull null
-                prim.intOrNull ?: prim.contentOrNull?.toIntOrNull()
+                prim.fastIntOrNull()
             }
             .orEmpty()
 
@@ -1066,7 +1090,7 @@ public object JsonStepAndSummaryDecoder {
                 val subRawSteps = subStepsUpdate?.arr("steps") ?: subObj.arr("steps")
                 val subIndices = subStepsUpdate?.arr("indices")?.mapNotNull { el ->
                     val prim = el as? JsonPrimitive ?: return@mapNotNull null
-                    prim.intOrNull ?: prim.contentOrNull?.toIntOrNull()
+                    prim.fastIntOrNull()
                 }.orEmpty()
                 val scannedWaiting = mutableListOf<CascadeStep>()
                 if (subRawSteps != null) {
@@ -1925,7 +1949,7 @@ public object JsonStepAndSummaryDecoder {
             ?: 0L
 
         val resolvedRawTypeName: String? = if (stepType == CortexStepType.UNSPECIFIED) {
-            val rawInt = rawTypePrim?.intOrNull
+            val rawInt = rawTypePrim?.fastIntOrNull()
             val rawStr = nonEmpty(rawTypePrim?.contentOrNull)
             when {
                 rawInt != null && rawInt != 0 -> "STEP_TYPE_$rawInt"
@@ -2065,7 +2089,7 @@ public object JsonStepAndSummaryDecoder {
             val persistEl = perm["persistSuggestionType"] ?: perm["persist_suggestion_type"]
             val persistType = when (val prim = persistEl as? JsonPrimitive) {
                 null -> PersistSuggestionType.SUGGESTED
-                else -> prim.intOrNull?.let { PersistSuggestionType.fromRaw(it) } ?: when (prim.contentOrNull?.uppercase()) {
+                else -> prim.fastIntOrNull()?.let { PersistSuggestionType.fromRaw(it) } ?: when (prim.contentOrNull?.uppercase()) {
                     "PERSIST_SUGGESTION_TYPE_BLOCKED", "BLOCKED" -> PersistSuggestionType.BLOCKED
                     "PERSIST_SUGGESTION_TYPE_UNSPECIFIED", "UNSPECIFIED" -> PersistSuggestionType.UNSPECIFIED
                     else -> PersistSuggestionType.SUGGESTED
@@ -2377,9 +2401,9 @@ public object JsonStepAndSummaryDecoder {
     public fun parseProtoTimestampEpochMs(element: JsonElement?): Long? {
         if (element == null) return null
         if (element is JsonObject) {
-            val secs = (element["seconds"] as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() }
+            val secs = (element["seconds"] as? JsonPrimitive)?.fastLongOrNull()
                 ?: return null
-            val nanos = (element["nanos"] as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() }
+            val nanos = (element["nanos"] as? JsonPrimitive)?.fastLongOrNull()
                 ?: 0L
             return secs * 1000L + (nanos / 1_000_000L)
         }
@@ -2475,7 +2499,7 @@ public object JsonStepAndSummaryDecoder {
 
     private fun resolveStepType(el: JsonElement?): CortexStepType {
         val prim = el as? JsonPrimitive ?: return CortexStepType.UNSPECIFIED
-        prim.intOrNull?.let { return ProtobufStepCodec.decodeStepType(it) }
+        prim.fastIntOrNull()?.let { return ProtobufStepCodec.decodeStepType(it) }
         val raw = prim.contentOrNull?.trim()?.uppercase() ?: return CortexStepType.UNSPECIFIED
         if (raw.isEmpty()) return CortexStepType.UNSPECIFIED
         CortexStepType.entries.firstOrNull { it.jsonName == raw || it.name == raw }?.let { return it }
@@ -2515,7 +2539,7 @@ public object JsonStepAndSummaryDecoder {
 
     private fun resolveStepStatus(el: JsonElement?): CortexStepStatus {
         val prim = el as? JsonPrimitive ?: return CortexStepStatus.DONE
-        prim.intOrNull?.let { return ProtobufStepCodec.decodeStepStatus(it) }
+        prim.fastIntOrNull()?.let { return ProtobufStepCodec.decodeStepStatus(it) }
         val raw = prim.contentOrNull?.trim()
         return if (!raw.isNullOrEmpty()) CortexStepStatus.fromJsonName(raw) else CortexStepStatus.DONE
     }
@@ -2681,7 +2705,7 @@ public object JsonStepAndSummaryDecoder {
     public fun parseAgentPermissionPreset(element: JsonElement?): AgentPermissionPreset? {
         val prim = element as? JsonPrimitive ?: return null
         if (prim is JsonNull) return null
-        val intVal = prim.intOrNull
+        val intVal = prim.fastIntOrNull()
         if (intVal != null) {
             return AgentPermissionPreset.fromProtoValue(rawInt = intVal)
         }
@@ -2714,7 +2738,7 @@ public object JsonStepAndSummaryDecoder {
 
         val autoExecEl = userSettings["autoExecutionPolicy"] ?: userSettings["auto_execution_policy"]
         val autoExecPrim = autoExecEl as? JsonPrimitive
-        val autoExecInt = autoExecPrim?.intOrNull ?: autoExecPrim?.contentOrNull?.toIntOrNull()
+        val autoExecInt = autoExecPrim?.fastIntOrNull()
         val autoExecStr = autoExecPrim?.contentOrNull?.trim()?.uppercase().orEmpty()
 
         return when {
@@ -2758,7 +2782,7 @@ public object JsonStepAndSummaryDecoder {
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
     private fun JsonObject.int(key: String): Int? =
-        (this[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
+        (this[key] as? JsonPrimitive)?.fastIntOrNull()
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
     private fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
 

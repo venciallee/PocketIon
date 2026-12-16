@@ -102,4 +102,19 @@ final class UserPromptCapsuleParserTests: XCTestCase {
             ]
         )
     }
+
+    func testPlainPromptFastPathAndRepeatedCachedParseAreConsistent() {
+        let plain = "Just a regular multi-line prompt\nwith no slash command or at mention."
+        let fastParsed = UserPromptCapsuleParser.parse(promptText: plain)
+        XCTAssertEqual(fastParsed.segments, [.text(plain)])
+        XCTAssertTrue(fastParsed.remainingChips.isEmpty)
+        XCTAssertFalse(fastParsed.hasInlineCapsules)
+
+        // Repeated calls with capsules hit the bounded parse cache and return identical output.
+        let complex = "/plan inspect @file:AGENTS.md and @rule:coding-style"
+        let first = UserPromptCapsuleParser.parse(promptText: complex, attachedMentions: ["@AGENTS.md"])
+        let second = UserPromptCapsuleParser.parse(promptText: complex, attachedMentions: ["@AGENTS.md"])
+        XCTAssertEqual(first, second)
+        XCTAssertTrue(first.hasInlineCapsules)
+    }
 }

@@ -685,6 +685,39 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    private static func connectionSnapshotsSemanticallyEqual(
+        _ lhs: AntigravityData.KmpConnectionStateSnapshot,
+        _ rhs: AntigravityData.KmpConnectionStateSnapshot?
+    ) -> Bool {
+        guard let rhs else { return false }
+        guard lhs.hasPairedBackend == rhs.hasPairedBackend,
+              lhs.isConnected == rhs.isConnected,
+              lhs.isCloudOnline == rhs.isCloudOnline,
+              lhs.isConnecting == rhs.isConnecting,
+              lhs.requiresCloudSignIn == rhs.requiresCloudSignIn,
+              lhs.statusText == rhs.statusText,
+              lhs.errorText == rhs.errorText,
+              lhs.activeHostInstanceId == rhs.activeHostInstanceId,
+              lhs.activeHostName == rhs.activeHostName,
+              lhs.activeHostIsOnline == rhs.activeHostIsOnline,
+              lhs.isCloudRelay == rhs.isCloudRelay,
+              lhs.connectGeneration == rhs.connectGeneration,
+              lhs.availableRelayInstances.count == rhs.availableRelayInstances.count else {
+            return false
+        }
+        // Ignore heartbeat `updatedAt` and `lastPingLatencyMs`-only churn when topology & reachability are identical.
+        for (a, b) in zip(lhs.availableRelayInstances, rhs.availableRelayInstances) {
+            if a.uuid != b.uuid
+                || a.name != b.name
+                || a.version != b.version
+                || a.supportsChunking != b.supportsChunking
+                || a.status != b.status {
+                return false
+            }
+        }
+        return true
+    }
+
     public func connectionStateUpdatesStream() -> AsyncStream<AntigravityData.KmpConnectionStateSnapshot> {
         return AsyncStream { continuation in
             let task = Task.detached(priority: .userInitiated) { [self] in
@@ -711,7 +744,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
                         lastPingLatencyMs: connState.lastPingLatencyMs.map { Int($0.int32Value) },
                         connectGeneration: connState.connectGeneration
                     )
-                    if snapshot != lastYielded {
+                    if !Self.connectionSnapshotsSemanticallyEqual(snapshot, lastYielded) {
                         lastYielded = snapshot
                         continuation.yield(snapshot)
                     }

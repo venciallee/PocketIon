@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 
@@ -1184,7 +1183,7 @@ public object CloudRelayJspbCodec {
 
         fun decodeStatus(el: JsonElement?): RelayInstanceStatus {
             val prim = el as? JsonPrimitive ?: return RelayInstanceStatus.UNKNOWN
-            prim.intOrNull?.let { return RelayInstanceStatus.fromRawCode(it) }
+            prim.fastIntOrNull()?.let { return RelayInstanceStatus.fromRawCode(it) }
             val upper = prim.contentOrNull?.uppercase().orEmpty()
             return when {
                 upper.contains("DISCONNECTED") || upper.contains("OFFLINE") -> RelayInstanceStatus.DISCONNECTED
@@ -1248,7 +1247,7 @@ public object CloudRelayJspbCodec {
                             (metadataObj["supports_chunking"] as JsonPrimitive).booleanOrNull!!
                         else -> when (val chunkEl = metadataArr?.getOrNull(2) as? JsonPrimitive) {
                             null -> true
-                            else -> chunkEl.booleanOrNull ?: ((chunkEl.intOrNull ?: 1) != 0)
+                            else -> chunkEl.booleanOrNull ?: ((chunkEl.fastIntOrNull() ?: 1) != 0)
                         }
                     }
 

@@ -264,10 +264,10 @@ public struct CascadeChatViewController: View {
     private var streamingFollowSignature: Int {
         let lastStep = store.activeSteps.last
         let lastStepIdx = lastStep?.stepIndex ?? -1
-        let proseLen = lastStep?.plannerResponse?.response.count ?? 0
-        let thoughtLen = lastStep?.plannerResponse?.thinking?.count ?? 0
-        let userLen = lastStep?.userInput?.count ?? 0
-        let cmdLen = lastStep?.runCommand?.outputPreview?.count ?? 0
+        let proseLen = lastStep?.plannerResponse?.response.utf16.count ?? 0
+        let thoughtLen = lastStep?.plannerResponse?.thinking?.utf16.count ?? 0
+        let userLen = lastStep?.userInput?.utf16.count ?? 0
+        let cmdLen = lastStep?.runCommand?.outputPreview?.utf16.count ?? 0
         let statusRaw = lastStep?.status.rawValue ?? 0
         let waitingIdx = store.pendingWaitingStep?.stepIndex ?? -1
         let subagentWaitingHash = store.activeSubagentWaitingSteps.map(\.waitingInteractionKey).joined(separator: ",").hashValue
