@@ -1934,9 +1934,12 @@ extension AntigravitySessionStore {
                 var serverProbeSucceeded = false
                 var probeSteps: [CascadeStep] = []
                 if let engine = kmpEngine {
-                    let knownCount = max((entryBaseline ?? 0) + 1, confirmedServerSteps(for: targetCascadeId).count)
+                    let knownCount = max(
+                        (entryBaseline ?? 0) + 1,
+                        CascadeStep.coveredStepExtent(in: confirmedServerSteps(for: targetCascadeId))
+                    )
                     do {
-                        probeSteps = try await engine.forceSyncSteps(
+                        probeSteps = try await engine.syncSteps(
                             cascadeId: targetCascadeId,
                             knownStepCount: knownCount,
                             isCloud: summaryIsCloud,
@@ -1972,11 +1975,14 @@ extension AntigravitySessionStore {
                         do {
                             probeSteps = try await clientRef.fetchAllTrajectorySteps(
                                 cascadeId: targetCascadeId,
-                                knownStepCount: max((entryBaseline ?? 0) + 1, existingConfirmed.count),
+                                knownStepCount: max(
+                                    (entryBaseline ?? 0) + 1,
+                                    CascadeStep.coveredStepExtent(in: existingConfirmed)
+                                ),
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: summaryOriginUuid,
                                 existingSteps: existingConfirmed,
-                                preferTailOnly: entryBaseline == nil
+                                preferTailOnly: true
                             )
                             serverProbeSucceeded = true
                         } catch is CancellationError {
@@ -2715,7 +2721,7 @@ extension AntigravitySessionStore {
         if let engine = kmpEngine {
             let summary = summaries.first(where: { $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid) })
             let isCloud = resolveEffectiveCloudRuntime(for: targetCid, summary: summary)
-            if let fetched = try? await engine.forceSyncSteps(
+            if let fetched = try? await engine.syncSteps(
                 cascadeId: targetCid,
                 knownStepCount: summary?.stepCount ?? 0,
                 isCloud: isCloud,
@@ -2731,8 +2737,10 @@ extension AntigravitySessionStore {
             let isCloud = resolveEffectiveCloudRuntime(for: targetCid, summary: summary)
             if let fetched = try? await client.fetchAllTrajectorySteps(
                 cascadeId: targetCid,
+                knownStepCount: summary?.stepCount ?? 0,
                 isCloud: isCloud,
-                instanceUuidOverride: summary?.originInstanceUuid
+                instanceUuidOverride: summary?.originInstanceUuid,
+                preferTailOnly: true
             ), !fetched.isEmpty {
                 stepsByCascadeId[targetCid] = fetched
                 if activeCascadeId == targetCid {
@@ -2949,7 +2957,7 @@ extension AntigravitySessionStore {
         if targetStep == nil && isLive {
             let isCloud = resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
             if let engine = kmpEngine {
-                if let fetched = try? await engine.forceSyncSteps(
+                if let fetched = try? await engine.syncSteps(
                     cascadeId: resolvedCid,
                     knownStepCount: summary?.stepCount ?? 0,
                     isCloud: isCloud,
@@ -2961,8 +2969,10 @@ extension AntigravitySessionStore {
             } else if let client = rpcClient {
                 if let fetched = try? await client.fetchAllTrajectorySteps(
                     cascadeId: resolvedCid,
+                    knownStepCount: summary?.stepCount ?? 0,
                     isCloud: isCloud,
-                    instanceUuidOverride: summary?.originInstanceUuid
+                    instanceUuidOverride: summary?.originInstanceUuid,
+                    preferTailOnly: true
                 ), !fetched.isEmpty {
                     stepsByCascadeId[resolvedCid] = fetched
                     targetStep = waitingStep(forCascadeId: resolvedCid, preferredStepIndex: preferredStepIndex)
@@ -3111,7 +3121,7 @@ extension AntigravitySessionStore {
         if isLive {
             let isCloud = resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
             if let engine = kmpEngine {
-                if let fetched = try? await engine.forceSyncSteps(
+                if let fetched = try? await engine.syncSteps(
                     cascadeId: resolvedCid,
                     knownStepCount: summary?.stepCount ?? 0,
                     isCloud: isCloud,
@@ -3122,8 +3132,10 @@ extension AntigravitySessionStore {
             } else if let client = rpcClient {
                 if let fetched = try? await client.fetchAllTrajectorySteps(
                     cascadeId: resolvedCid,
+                    knownStepCount: summary?.stepCount ?? 0,
                     isCloud: isCloud,
-                    instanceUuidOverride: summary?.originInstanceUuid
+                    instanceUuidOverride: summary?.originInstanceUuid,
+                    preferTailOnly: true
                 ), !fetched.isEmpty {
                     stepsByCascadeId[resolvedCid] = fetched
                 }

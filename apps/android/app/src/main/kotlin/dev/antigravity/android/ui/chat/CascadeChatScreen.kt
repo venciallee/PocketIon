@@ -2554,6 +2554,7 @@ fun CascadeChatScreen(
         var lastTotalDisplayItemCount by remember(activeCascadeId) { mutableIntStateOf(0) }
         var isLoadingOlderMessages by remember(activeCascadeId) { mutableStateOf(false) }
         var isLoadingEarlierServerHistory by remember(activeCascadeId) { mutableStateOf(false) }
+        var isSilentIdlePreloadingEarlierHistory by remember(activeCascadeId) { mutableStateOf(false) }
         var failedEarlierServerHistoryBeforeStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
         var earlierServerHistoryErrorMessage by remember(activeCascadeId) { mutableStateOf<String?>(null) }
         var isPullRefreshing by remember(activeCascadeId) { mutableStateOf(false) }
@@ -2639,15 +2640,22 @@ fun CascadeChatScreen(
         fun triggerEarlierServerHistoryLoad(isBackgroundPreload: Boolean = false) {
             val targetCid = activeCascadeId
             val beforeIdx = coordinator.chatState.value.activeSteps.firstOrNull()?.stepIndex ?: 0
-            if (targetCid.isBlank() || beforeIdx <= 0 || isLoadingEarlierServerHistory || isPullRefreshing) {
+            if (targetCid.isBlank() ||
+                beforeIdx <= 0 ||
+                isLoadingEarlierServerHistory ||
+                isSilentIdlePreloadingEarlierHistory ||
+                isPullRefreshing
+            ) {
                 return
             }
             if (!isBackgroundPreload) {
                 isAutoScrollPinnedToBottom = false
                 failedEarlierServerHistoryBeforeStepIndex = null
                 earlierServerHistoryErrorMessage = null
+                isLoadingEarlierServerHistory = true
+            } else {
+                isSilentIdlePreloadingEarlierHistory = true
             }
-            isLoadingEarlierServerHistory = true
             val summaryNow = activeSummary
             val isCloudNow = coordinator.isSummaryCloudRuntime(targetCid, summaryNow)
             scope.launch {
@@ -2683,7 +2691,11 @@ fun CascadeChatScreen(
                                 ?: "Failed to load earlier messages"
                     }
                 } finally {
-                    isLoadingEarlierServerHistory = false
+                    if (isBackgroundPreload) {
+                        isSilentIdlePreloadingEarlierHistory = false
+                    } else {
+                        isLoadingEarlierServerHistory = false
+                    }
                 }
             }
         }
@@ -3707,6 +3719,7 @@ fun CascadeChatScreen(
 
                 LaunchedEffect(activeCascadeId, topPrependAnchorToRestore) {
                     val anchor = topPrependAnchorToRestore ?: return@LaunchedEffect
+                    if (listState.isScrollInProgress) return@LaunchedEffect
                     val (_, newListIndex, anchorViewportOffset) = anchor
                     programmaticScrollDepth += 1
                     try {
@@ -3776,7 +3789,7 @@ fun CascadeChatScreen(
                             revealedFullEvidenceGroupIds = chatState.revealedFullEvidenceGroupIds,
                             initialExpandedStepLimit = CascadeTimelineRow.DEFAULT_INITIAL_EXPANDED_STEP_LIMIT,
                         ).size
-                        val sentinelRemoved = nextHidden == 0
+                        val sentinelRemoved = nextHidden == 0 && !hasUnloadedServerHistoryPrefix
                         anchoredTopItemId = nextAnchorId
                         anchoredHiddenPrefixCount = nextHidden
                         lastTotalDisplayItemCount = displayItems.size
@@ -3881,11 +3894,19 @@ fun CascadeChatScreen(
                     isCascadeStreaming,
                     chatState.isLoadingSteps,
                     isLoadingEarlierServerHistory,
+                    isSilentIdlePreloadingEarlierHistory,
+                    isLoadingOlderMessages,
+                    isPullRefreshing,
                     isAwaitingHistoricalPrefix,
                     connectionState.isDeviceNetworkReachable,
+                    connectionState.isNetworkingSuspended,
+                    connectionState.isNetworkExpensiveOrConstrained,
                     hasIdlePreloadedEarlierServerHistory,
                     failedEarlierServerHistoryBeforeStepIndex,
                 ) {
+                    if (connectionState.isNetworkExpensiveOrConstrained) {
+                        return@LaunchedEffect
+                    }
                     val isLowPowerNow = runCatching {
                         chatContext.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
                     }.getOrDefault(false)
@@ -3897,7 +3918,7 @@ fun CascadeChatScreen(
                             firstStepIndex = activeFirstStepIndex,
                             isCascadeStreaming = isCascadeStreaming,
                             isLoadingSteps = chatState.isLoadingSteps,
-                            isLoadingEarlierServerHistory = isLoadingEarlierServerHistory,
+                            isLoadingEarlierServerHistory = isLoadingEarlierServerHistory || isSilentIdlePreloadingEarlierHistory,
                             isLoadingOlderMessages = isLoadingOlderMessages,
                             isPullRefreshing = isPullRefreshing,
                             isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
@@ -3912,25 +3933,29 @@ fun CascadeChatScreen(
                         return@LaunchedEffect
                     }
                     delay(CHAT_EARLIER_SERVER_IDLE_PRELOAD_DELAY_MS)
+                    val isLowPowerAfterDelay = runCatching {
+                        chatContext.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true
+                    }.getOrDefault(false)
                     val settledFirstIdx = coordinator.chatState.value.activeSteps.firstOrNull()?.stepIndex ?: 0
-                    val stillEligible = shouldIdlePreloadEarlierServerHistory(
-                        hasSettledInitialScroll = hasSettledInitialScroll,
-                        hiddenPrefixCount = hiddenPrefixCount,
-                        hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
-                        firstStepIndex = settledFirstIdx,
-                        isCascadeStreaming = isCascadeStreaming,
-                        isLoadingSteps = chatState.isLoadingSteps,
-                        isLoadingEarlierServerHistory = isLoadingEarlierServerHistory,
-                        isLoadingOlderMessages = isLoadingOlderMessages,
-                        isPullRefreshing = isPullRefreshing,
-                        isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
-                        isNetworkReachable = connectionState.isDeviceNetworkReachable && !connectionState.isNetworkingSuspended,
-                        isLowPowerMode = isLowPowerNow,
-                        isVerificationMode = coordinator.isVerificationMode,
-                        isCloudSession = isCloudNow,
-                        hasAlreadyIdlePreloaded = hasIdlePreloadedEarlierServerHistory,
-                        failedBeforeStepIndex = failedEarlierServerHistoryBeforeStepIndex,
-                    )
+                    val stillEligible = !connectionState.isNetworkExpensiveOrConstrained &&
+                        shouldIdlePreloadEarlierServerHistory(
+                            hasSettledInitialScroll = hasSettledInitialScroll,
+                            hiddenPrefixCount = hiddenPrefixCount,
+                            hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix,
+                            firstStepIndex = settledFirstIdx,
+                            isCascadeStreaming = isCascadeStreaming,
+                            isLoadingSteps = chatState.isLoadingSteps,
+                            isLoadingEarlierServerHistory = isLoadingEarlierServerHistory || isSilentIdlePreloadingEarlierHistory,
+                            isLoadingOlderMessages = isLoadingOlderMessages,
+                            isPullRefreshing = isPullRefreshing,
+                            isAwaitingHistoricalPrefix = isAwaitingHistoricalPrefix,
+                            isNetworkReachable = connectionState.isDeviceNetworkReachable && !connectionState.isNetworkingSuspended,
+                            isLowPowerMode = isLowPowerAfterDelay,
+                            isVerificationMode = coordinator.isVerificationMode,
+                            isCloudSession = isCloudNow,
+                            hasAlreadyIdlePreloaded = hasIdlePreloadedEarlierServerHistory,
+                            failedBeforeStepIndex = failedEarlierServerHistoryBeforeStepIndex,
+                        )
                     if (stillEligible) {
                         hasIdlePreloadedEarlierServerHistory = true
                         triggerEarlierServerHistoryLoad(isBackgroundPreload = true)

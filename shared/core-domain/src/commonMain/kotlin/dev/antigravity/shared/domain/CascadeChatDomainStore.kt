@@ -1991,12 +1991,37 @@ public class CascadeChatDomainStore(
     public fun seedCachedSteps(cascadeId: String, steps: List<CascadeStep>) {
         if (cascadeId.isEmpty() || steps.isEmpty()) return
         val existing = _state.value.stepsByCascadeId[cascadeId].orEmpty()
-        if (existing.size >= steps.size) return
-        val confirmedSeed = steps.filterNot { it.isQueuedInOutbox }
+        val incomingCanonical = CascadeStep.canonicalizeSteps(steps)
+        if (incomingCanonical.isEmpty()) return
+        if (existing.isNotEmpty()) {
+            val existingExtent = CascadeStep.coveredStepExtent(existing)
+            val incomingExtent = CascadeStep.coveredStepExtent(incomingCanonical)
+            val existingFirst = existing.first().stepIndex
+            val incomingFirst = incomingCanonical.first().stepIndex
+            // Skip only if existing already covers both an equal-or-earlier start and equal-or-greater extent.
+            if (existingFirst <= incomingFirst && existingExtent >= incomingExtent && existing.size >= incomingCanonical.size) {
+                return
+            }
+        }
+        val combinedRaw = if (existing.isEmpty()) {
+            incomingCanonical
+        } else {
+            mergeServerPrefix(existingConfirmed = incomingCanonical, incoming = existing)
+                .let { existingWins ->
+                    val existingExtent = CascadeStep.coveredStepExtent(existing)
+                    val incomingExtent = CascadeStep.coveredStepExtent(incomingCanonical)
+                    if (incomingExtent > existingExtent) {
+                        mergeServerPrefix(existingConfirmed = existing, incoming = incomingCanonical)
+                    } else {
+                        existingWins
+                    }
+                }
+        }
+        val confirmedSeed = combinedRaw.filterNot { it.isQueuedInOutbox }
         if (confirmedSeed.isNotEmpty()) {
             confirmedServerStepsByCascadeId.update { it + (cascadeId to confirmedSeed) }
         }
-        val merged = mergeRemoteStepsPreservingOptimisticTurn(cascadeId, steps)
+        val merged = mergeRemoteStepsPreservingOptimisticTurn(cascadeId, combinedRaw)
         putSteps(cascadeId, merged)
     }
 
@@ -2156,19 +2181,28 @@ public class CascadeChatDomainStore(
         if (cascadeId.isEmpty() || steps.isEmpty()) return
         flushResolvedFailedSendDiskCleanup(cascadeId)
         val canonical = CascadeStep.canonicalizeSteps(steps)
-        // Never overwrite disk cache with a tail-only partial slice (`first().stepIndex > 0`)
-        // or a corrupted/non-monotonic snapshot.
-        if ((canonical.firstOrNull()?.stepIndex ?: 0) > 0) return
-        val inMemory = _state.value.stepsByCascadeId[cascadeId].orEmpty()
-        val persisted = if (inMemory.isNotEmpty()) {
-            StepMediaAttachment.preserveLocalMediaAcrossSync(inMemory, canonical)
+        if (canonical.isEmpty() || CascadeStep.hasSuspiciousStepOrdering(canonical)) return
+        val existingDisk = runCatching { projectionStorage.loadSteps(cascadeId) }.getOrNull().orEmpty()
+        val combined = if (existingDisk.isNotEmpty() && canonical.first().stepIndex > 0) {
+            // Preserve any contiguous earlier persisted prefix on disk when saving a tail or paged slice,
+            // while letting newer canonical steps win and avoiding unpageable middle gaps.
+            mergeServerPrefix(
+                existingConfirmed = existingDisk.filterNot { it.isQueuedInOutbox },
+                incoming = canonical,
+            )
         } else {
             canonical
+        }
+        val inMemory = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+        val persisted = if (inMemory.isNotEmpty()) {
+            StepMediaAttachment.preserveLocalMediaAcrossSync(inMemory, combined)
+        } else {
+            combined
         }
         saveStepsToDisk(cascadeId, persisted)
         if (!hasPendingOptimisticUserTurn(cascadeId)) {
             val nextMarker = SyncedTrajectoryMarker(
-                stepCount = CascadeStep.coveredStepExtent(canonical),
+                stepCount = CascadeStep.coveredStepExtent(persisted),
                 summaryUpdatedAtEpochMs = summaryUpdatedAtEpochMs,
             )
             syncedMarkersByCascadeId.update { it + (cascadeId to nextMarker) }
@@ -4104,11 +4138,14 @@ public class CascadeChatDomainStore(
                                 withTimeoutOrNull(4_000L) {
                                     activeClient.fetchAllTrajectorySteps(
                                         cascadeId = targetCascadeId,
-                                        knownStepCount = maxOf((entryBaseline ?: 0) + 1, cachedConfirmed.size),
+                                        knownStepCount = maxOf(
+                                            (entryBaseline ?: 0) + 1,
+                                            CascadeStep.coveredStepExtent(cachedConfirmed),
+                                        ),
                                         isCloud = entry.isCloud,
                                         instanceUuidOverride = entry.instanceUuidOverride,
                                         existingSteps = cachedConfirmed,
-                                        preferTailOnly = entryBaseline == null,
+                                        preferTailOnly = true,
                                     )
                                 }
                             }
