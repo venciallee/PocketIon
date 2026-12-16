@@ -1437,7 +1437,7 @@ fun AntigravityAppRoot(
                     }
 
                     AppRoute.AddContext -> {
-                        val wsState = coordinator.workspaceStore.state.value
+                        val wsState by coordinator.workspaceStore.state.collectAsStateWithLifecycle()
                         val selectedHomeProject = wsState.projects.firstOrNull { it.id == wsState.selectedProjectId }
                         val isSelectedHomeProjectCloud =
                             selectedHomeProject?.runtime == dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD

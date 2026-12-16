@@ -5765,7 +5765,7 @@ private fun ChatComposerCard(
                             )
                         }
 
-                        if (!hasContent && !showStopAction) {
+                        if (!showStopAction) {
                             Box {
                                 Box(
                                     modifier = Modifier

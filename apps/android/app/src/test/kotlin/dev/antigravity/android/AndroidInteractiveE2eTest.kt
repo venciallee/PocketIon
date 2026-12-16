@@ -999,6 +999,9 @@ class AndroidInteractiveE2eTest {
         }
 
         composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
+        // Focus first so the two-state composer expands before measuring branch-picker stability on "@"
+        composeRule.onNodeWithTag("home-composer-input").performClick()
+        composeRule.waitForIdle()
         val branchBoundsBefore = composeRule.onNodeWithTag("home-branch-picker").fetchSemanticsNode().boundsInRoot
 
         // Typing "@" opens floating mention popup ABOVE home-composer-card (never pushing branch picker up)
@@ -4661,14 +4664,15 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
 
-        // 5. Tapping Stop cancels active turn, dismisses Working top strip, and restores disabled Send button
+        // 5. Tapping Stop cancels active turn, dismisses Working top strip, and restores idle Mic action
         composeRule.onNodeWithTag("composer-btn-stop").performClick()
         composeRule.waitForIdle()
         assertFalse(coordinator.isCascadeActivelyStreaming(cascadeId))
         composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
         composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("composer-btn-send").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-btn-stop").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer-btn-voice").assertIsDisplayed()
     }
 
     @Test
@@ -7461,7 +7465,9 @@ class AndroidInteractiveE2eTest {
             )
         }
 
-        // 1. Home bare `/` floats above branch picker, hides /compact & /new, shows Actions + Skills
+        // 1. Focus first so two-state composer expands, then bare `/` floats above branch picker without shifting it
+        composeRule.onNodeWithTag("home-composer-input").performClick()
+        composeRule.waitForIdle()
         val branchBoundsBefore = composeRule.onNodeWithTag("home-branch-picker").fetchSemanticsNode().boundsInRoot
         composeRule.onNodeWithTag("home-composer-input").performTextReplacement("/")
         composeRule.waitForIdle()
