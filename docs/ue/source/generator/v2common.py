@@ -311,7 +311,7 @@ def app_icon(theme, size=56, radius=None):
     else:
         st = 'background: #FFFFFF; border: 1px solid rgba(12,13,16,0.06); box-shadow: 0 4px 14px rgba(12,13,16,0.10)'
         c = '#0C0D10'
-    return f'<span style="width: {size}px; height: {size}px; border-radius: {radius}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {st}">{mark(round(size*0.56), c, sw=2.2)}</span>'
+    return f'<span style="width: {size}px; height: {size}px; border-radius: {radius}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {st}">{mark(round(size*0.75), c, sw=2.2)}</span>'
 
 
 # ---------------------------------------------------------------- open-source file-type icons
@@ -323,7 +323,7 @@ _LATTE = {'#7dc4e4': '#209fb5', '#ed8796': '#d20f39', '#f5a97f': '#fe640b', '#a6
 
 
 _ICONSETS = {}
-_ICON_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons')
+_ICON_ROOT = '/tmp/claude-0/s/428436126350/scratchpad/icons'
 _SETPATH = {'cat': 'iconify-json-catppuccin-1.2.17', 'mit': 'iconify-json-material-icon-theme-1.2.78',
             'vsc': 'iconify-json-vscode-icons-1.2.106', 'dev': 'iconify-json-devicon'}
 # PocketIon file-type key -> icon name per set
@@ -489,3 +489,33 @@ S.update({
     'thumb_up': '<path d="M7.5 10.5v9H4.5v-9zM7.5 10.5l3.6-6.3a1.6 1.6 0 0 1 3 .9l-.6 4h5a1.8 1.8 0 0 1 1.8 2.1l-1.2 6.6a2 2 0 0 1-2 1.7H7.5"/>',
     'thumb_down': '<path d="M7.5 13.5v-9H4.5v9zM7.5 13.5l3.6 6.3a1.6 1.6 0 0 0 3-.9l-.6-4h5a1.8 1.8 0 0 0 1.8-2.1l-1.2-6.6a2 2 0 0 0-2-1.7H7.5"/>',
 })
+
+
+# ---------------------------------------------------------------- composer with model chip (idle: a new turn can start)
+MODEL_NAME, MODEL_EFFORT = 'Gemini 4 Neon', 'High'
+
+
+def model_chip(theme, h=36, fs=14, href=None, pressed=False):
+    t = T[theme]
+    st = (f'height: {h}px; max-width: 210px; padding: 0 {round(h*0.28)}px 0 {round(h*0.36)}px; border-radius: {h//2}px; display: flex; align-items: center; gap: 5px; '
+          f'font-size: {fs}px; font-weight: 600; color: {t["ink"]}; text-decoration: none; box-sizing: border-box; flex: none; white-space: nowrap; '
+          + (f'background: {rgba(t["ink"], 0.16)}; border: 1px solid {rgba(t["ink"], 0.2)};' if pressed else glass_in(theme)))
+    inner = (f'<span style="overflow: hidden; text-overflow: ellipsis">{MODEL_NAME}</span><span style="color: {t["sec"]}; font-weight: 500">· {MODEL_EFFORT}</span>'
+             f'{ic("chev_d", round(fs*0.86), t["sec"], 2.4)}')
+    al = f'aria-label="Model: {MODEL_NAME}, thinking {MODEL_EFFORT}. Change model"'
+    return f'<a href="{href}" {al} style="{st}">{inner}</a>' if href else f'<button {al} style="{st}">{inner}</button>'
+
+
+def composer_idle(theme, text=None, placeholder='Ask anything, @ files, / actions', plus_href='v2-ios-sheet-context.dc.html',
+                  chip_href='v2-ios-sheet-model.dc.html', scale=1.0, pressed=False):
+    """iOS composer when a new turn can start: text on top, toolbar below (+, model chip, mic/send). Height 92."""
+    t = T[theme]
+    s = lambda v: round(v * scale, 1)
+    b = s(36)
+    txt = (f'<span style="color: {t["ink"]}">{text}</span>' if text else f'<span style="color: {t["muted"]}">{placeholder}</span>')
+    plus = f'<a href="{plus_href}" aria-label="Add context and permissions" style="width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none; box-sizing: border-box; {glass_in(theme)}">{ic("plus", s(20), sw=2)}</a>'
+    act = (f'<button aria-label="Send" style="width: {b}px; height: {b}px; border-radius: {b/2}px; display: flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; {glass_prominent(theme)}">{ic("up", s(18), sw=2.4)}</button>'
+           if text else f'<button aria-label="Dictate" style="width: {b}px; height: {b}px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; flex: none">{ic("mic", s(21))}</button>')
+    return (f'<div style="border-radius: {s(26)}px; padding: {s(12)}px {s(8)}px {s(8)}px; display: flex; flex-direction: column; gap: {s(8)}px; box-sizing: border-box; {glass(theme)}">'
+            f'<div style="padding: 0 {s(8)}px; min-height: {s(28)}px; display: flex; align-items: center; font-size: {s(16)}px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>'
+            f'<div style="display: flex; align-items: center; gap: {s(8)}px">{plus}{model_chip(theme, h=b, fs=s(14), href=chip_href, pressed=pressed)}<span style="flex: 1"></span>{act}</div></div>')

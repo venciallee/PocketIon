@@ -59,6 +59,28 @@ def input_bar(placeholder, running=True):
   </div>'''
 
 
+def model_chip_m3(pressed=False, href='v2-and-model.dc.html'):
+    """M3 assist chip with a dropdown arrow: current model + thinking level."""
+    bg = f'background: {rgba(t["ink"], 0.12)}; border: 1px solid transparent;' if pressed else f'border: 1px solid {OUTL};'
+    return (f'<a href="{href}" aria-label="Model: {MODEL_NAME}, thinking {MODEL_EFFORT}. Change model" style="height: 32px; max-width: 220px; padding: 0 8px 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: {t["ink"]}; text-decoration: none; box-sizing: border-box; flex: none; white-space: nowrap; {bg}">'
+            f'<span style="overflow: hidden; text-overflow: ellipsis">{MODEL_NAME}</span><span style="color: {t["sec"]}">· {MODEL_EFFORT}</span>{ic("chev_d", 18, t["sec"], 2.2)}</a>')
+
+
+def input_bar_idle(placeholder='Ask anything, @ files, / actions', text=None, pressed=False):
+    """Composer when a new turn can start: text field on top, toolbar (+, model chip, mic/send) below. Height 104."""
+    txt = f'<span style="color: {t["ink"]}">{text}</span>' if text else f'<span style="color: {t["muted"]}">{placeholder}</span>'
+    act = (f'<button aria-label="Send" style="width: 40px; height: 40px; border-radius: 20px; background: {t["cta_bg"]}; color: {t["cta_fg"]}; display: flex; align-items: center; justify-content: center; flex: none">{ic("up", 20, sw=2.4)}</button>'
+           if text else f'<button aria-label="Voice input" style="width: 40px; height: 40px; border-radius: 20px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; flex: none">{ic("mic", 22)}</button>')
+    return f'''
+  <div style="position: absolute; left: 12px; right: 12px; bottom: 24px; border-radius: 28px; background: {CONT_HI}; padding: 16px 8px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px">
+    <div style="padding: 0 12px; min-height: 24px; display: flex; align-items: center; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{txt}</div>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <a href="v2-and-add-context.dc.html" aria-label="Add context and permissions" style="width: 40px; height: 40px; border-radius: 20px; background: #2B2C2F; display: flex; align-items: center; justify-content: center; color: {t["ink"]}; flex: none">{ic('plus', 22, sw=2)}</a>
+      {model_chip_m3(pressed)}<span style="flex: 1"></span>{act}
+    </div>
+  </div>'''
+
+
 def and_title(dot_tone=None, pressed=False):
     pre = dot(tone(th, dot_tone), 7) if dot_tone else ''
     br = f'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">{S["branch"]}</svg>'
@@ -89,7 +111,7 @@ def chat():
     </div>
   </div>
 
-  <section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 96px; border-radius: 24px; background: {CONT_HI}; border: 1px solid {OUTL}; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+  <section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 96px; border-radius: 28px; background: {CONT_HI}; border: 1px solid {OUTL}; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
     <div style="display: flex; align-items: center; gap: 12px">
       {lead_box(fi('terminal', 20, tone(th,'amber')), rgba(tone(th,'amber'), 0.14))}
       <span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">Run this command?</span><span style="font-size: 13px; color: {t['sec']}">MacBook Pro · ledger-svc</span></span>
@@ -170,8 +192,8 @@ def home_many():
     {icon_btn(ic('menu', 24, sw=2), 'Open navigation drawer')}{m3chip(dot(tone(th,'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 16, t['sec'], 2.2), label='Host')}{icon_btn(ic('search', 22), 'Search')}</div>
   <div style="position: absolute; left: 20px; right: 20px; top: 118px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {t['sec']}">Welcome back, Alex</span><span style="font-size: 22px">5 things need you</span></span></div>
   <div style="position: absolute; left: 12px; right: 12px; top: 190px; display: flex; flex-direction: column; gap: 2px">
-    <span style="padding: 0 4px 8px; font-size: 14px; font-weight: 600; color: {t['sec']}">Needs you · 5 · oldest first</span>{items}
-    <span style="padding: 10px 4px 0; font-size: 13px; color: {t['sec']}; line-height: 1.45">Each one opens its conversation. There’s no “Approve all”.</span>
+    <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px 4px"><span style="font-size: 14px; font-weight: 600; color: {t['sec']}">Needs you · 5 · oldest first</span><a href="v2-and-review-asks.dc.html" style="height: 32px; padding: 0 14px; border-radius: 16px; background: #2B2C2F; display: flex; align-items: center; font-size: 14px; font-weight: 500; color: {t['ink']}; text-decoration: none">Approve all</a></div>{items}
+    <span style="padding: 10px 4px 0; font-size: 13px; color: {t['sec']}; line-height: 1.45">Approve all lists every command first. Risky ones stay off until you turn them on.</span>
     <span style="padding: 14px 4px 8px; font-size: 14px; font-weight: 600; color: {t['sec']}">Running · 2</span>
     {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Cloud · 2 of 5 done', ic('chev_r', 20, t['sec'], 2), 'only')}
   </div>
