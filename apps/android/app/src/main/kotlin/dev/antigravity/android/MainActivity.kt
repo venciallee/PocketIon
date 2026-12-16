@@ -212,6 +212,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (isChangingConfigurations) {
+            return
+        }
         AppGraph.isAppInForeground = false
         val coordinator = activeCoordinator ?: return
         coordinator.setAppForeground(false)

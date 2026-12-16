@@ -2338,7 +2338,9 @@ extension AntigravitySessionStore {
         }
         startSummarySubscriptionStream(preserveKmpStream: true)
 
-        if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty {
+        if case .cascadeChat(let cid) = activeRoute,
+           !cid.isEmpty,
+           inFlightStepSyncCascadeId != cid {
             syncStepsForCascade(
                 cid,
                 pollUntilIdle: true,

@@ -3728,6 +3728,7 @@ public class CascadeChatDomainStore(
         isModelAlias: Boolean = false,
         promotePersistentFailureToRetry: Boolean = false,
         incrementRetryOnSkippedUnreachable: Boolean = false,
+        respectRetrySchedule: Boolean = false,
         maxAutoRetries: Int = OutboxRetryPolicy.MAX_AUTO_RETRIES,
         backoffDelaysMs: List<Long> = OutboxRetryPolicy.BACKOFF_DELAYS_MS,
         shouldReplayEntry: ((DurableOutboxEntry) -> Boolean)? = null,
@@ -3842,6 +3843,17 @@ public class CascadeChatDomainStore(
                 hasInFlightSend(targetCascadeId) ||
                 hasInFlightSend(entry.cascadeId)
             if (isBlockedByEarlierCascadeEntry) {
+                if (replayChainKey.isNotEmpty()) blockedCascadeKeys.add(replayChainKey)
+                if (entry.cascadeId.isNotEmpty()) blockedCascadeKeys.add(entry.cascadeId)
+                if (targetCascadeId.isNotEmpty()) blockedCascadeKeys.add(targetCascadeId)
+                continue
+            }
+
+            if (respectRetrySchedule &&
+                !promotePersistentFailureToRetry &&
+                entry.nextRetryAtEpochMs > 0L &&
+                currentTimeMillis() < entry.nextRetryAtEpochMs
+            ) {
                 if (replayChainKey.isNotEmpty()) blockedCascadeKeys.add(replayChainKey)
                 if (entry.cascadeId.isNotEmpty()) blockedCascadeKeys.add(entry.cascadeId)
                 if (targetCascadeId.isNotEmpty()) blockedCascadeKeys.add(targetCascadeId)
@@ -4824,6 +4836,9 @@ public class CascadeChatDomainStore(
                 } else if (e.statusCode == 504 && isOnlineRequestTimeoutMessage(e.body)) {
                     false
                 } else {
+                    // Existing-chat 502/503/non-timeout-504/INSTANCE_NOT_REGISTERED entries are queued
+                    // with `wasDispatchedOnline = true` + `baselineMaxStepIndex` + `clientMessageId`,
+                    // so `replayPendingOutbox` ALWAYS runs the bounded reconciliation probe before retrying.
                     e.statusCode in setOf(502, 503, 504) ||
                         ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)
                 }

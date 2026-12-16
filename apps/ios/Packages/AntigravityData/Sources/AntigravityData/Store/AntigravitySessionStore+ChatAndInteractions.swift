@@ -751,10 +751,11 @@ extension AntigravitySessionStore {
                             || (outcome.errorMessage == "Waiting for earlier message to send")
                         if outcome.queuedInOutbox
                             && (!(summaryIsCloud && (self?.isDeviceNetworkReachable ?? true)) || allowQueuedBehindEarlier) {
-                            // KMP CascadeChatDomainStore already persisted the full DurableOutboxEntry
-                            // to disk (`KmpDiskFileBlobStore`); remove the duplicate Swift entry so
-                            // reconnect never dispatches the same turn twice.
-                            await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                            // Only remove from Swift outbox when Swift actually persisted an entry;
+                            // avoids spurious disk loads when KMP owns the durable outbox.
+                            if usesSwiftOutboxForInFlightSend {
+                                await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                            }
                             if let self {
                                 self.optimisticActiveUntilByCascadeId.removeValue(forKey: targetCascadeId)
                                 self.markStepQueuedInOutbox(cascadeId: targetCascadeId, stepIndex: nextIndex)
@@ -795,7 +796,9 @@ extension AntigravitySessionStore {
                             }
                             return
                         }
-                        await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                        if usesSwiftOutboxForInFlightSend {
+                            await storeRef.removeOutboxEntry(id: outboxEntry.id)
+                        }
                         if let self {
                             self.retryingOutboxByCascadeId.removeValue(forKey: targetCascadeId)
                             let swiftCount = await storeRef.loadPendingOutbox().count
@@ -1688,7 +1691,10 @@ extension AntigravitySessionStore {
             if kmpReplay.replayedCount > 0 {
                 lastBackendActivityAt = Date()
                 let refreshedExpiry = Date().addingTimeInterval(90)
-                for cid in Array(pendingOptimisticTurnsByCascadeId.keys) {
+                // Only clear `isQueuedInOutbox` on cascades that are NOT still retrying in KMP's
+                // durable outbox (partial replay must never clear queued flags on unrelated sessions).
+                let stillRetryingInKmp = Set(retryingOutboxByCascadeId.keys)
+                for cid in Array(pendingOptimisticTurnsByCascadeId.keys) where !stillRetryingInKmp.contains(cid) {
                     if var pendingTurns = pendingOptimisticTurnsByCascadeId[cid] {
                         for idx in pendingTurns.indices where pendingTurns[idx].step.isQueuedInOutbox {
                             pendingTurns[idx].step.isQueuedInOutbox = false
@@ -1697,7 +1703,7 @@ extension AntigravitySessionStore {
                         pendingOptimisticTurnsByCascadeId[cid] = pendingTurns
                     }
                 }
-                for cid in Array(stepsByCascadeId.keys) {
+                for cid in Array(stepsByCascadeId.keys) where !stillRetryingInKmp.contains(cid) {
                     if var steps = stepsByCascadeId[cid], steps.contains(where: \.isQueuedInOutbox) {
                         for idx in steps.indices where steps[idx].isQueuedInOutbox {
                             steps[idx].isQueuedInOutbox = false

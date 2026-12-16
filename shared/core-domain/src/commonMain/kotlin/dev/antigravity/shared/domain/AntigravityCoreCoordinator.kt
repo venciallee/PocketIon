@@ -459,8 +459,14 @@ public class AntigravityCoreCoordinator(
         val level = MemoryPressureLevel.fromCode(levelCode)
         if (level != MemoryPressureLevel.NORMAL) {
             scope.launch(workDispatcher) {
-                embedResourceCacheMutex.withLock {
-                    embedResourceCache.clear()
+                try {
+                    embedResourceCacheMutex.withLock {
+                        embedResourceCache.clear()
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    // Best-effort rebuildable embed cache cleanup under memory pressure.
                 }
             }
         }
@@ -6629,6 +6635,7 @@ public class AntigravityCoreCoordinator(
         mode: CascadeExecutionMode,
         promotePersistentFailureToRetry: Boolean,
         incrementRetryOnSkippedUnreachable: Boolean = false,
+        respectRetrySchedule: Boolean = false,
     ): OutboxReplayResult {
         val client = connectionStore.activeClient()
         if (client == null && !incrementRetryOnSkippedUnreachable && !promotePersistentFailureToRetry) {
@@ -6650,6 +6657,7 @@ public class AntigravityCoreCoordinator(
             isModelAlias = resolvedIsAlias,
             promotePersistentFailureToRetry = promotePersistentFailureToRetry,
             incrementRetryOnSkippedUnreachable = incrementRetryOnSkippedUnreachable,
+            respectRetrySchedule = respectRetrySchedule,
             maxAutoRetries = maxRetries,
             backoffDelaysMs = effectiveDelays,
             shouldReplayEntry = { entry ->
@@ -8419,9 +8427,21 @@ public class AntigravityCoreCoordinator(
             chatStore.setSyncingLatestSteps(foregroundCascadeId, true)
         }
 
+        val nowForegroundMs = currentTimeMillis()
+        val recentActivityAgeMs = if (lastBackendActivityAtMs > 0L) {
+            (nowForegroundMs - lastBackendActivityAtMs).coerceAtLeast(0L)
+        } else {
+            Long.MAX_VALUE
+        }
+        val canReuseHealthyPool = isBriefOnlineResume ||
+            (conn.isConnected &&
+                host?.isOnline == true &&
+                conn.isDeviceNetworkReachable &&
+                backgroundElapsedMs < 60_000L &&
+                (conversationSyncStore.state.value.isStreamHealthy || recentActivityAgeMs < 30_000L))
         try {
             if (client != null && conn.hasPairedBackend && conn.isDeviceNetworkReachable) {
-                if (!isBriefOnlineResume) {
+                if (!canReuseHealthyPool) {
                     client.resetTransportConnectionPool(reason = "foreground", force = false)
                 }
                 scheduleProactiveCloudRenewalIfStale()

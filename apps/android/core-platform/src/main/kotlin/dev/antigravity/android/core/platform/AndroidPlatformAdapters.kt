@@ -249,82 +249,89 @@ class AndroidNetworkReachabilityMonitor(
 
     @SuppressLint("MissingPermission")
     override fun start(onChange: (NetworkReachabilityStatus) -> Unit) {
+        var initialEmit: NetworkReachabilityStatus? = null
         synchronized(lock) {
             stopLocked()
-            val manager = connectivityManager ?: run {
+            val manager = connectivityManager
+            if (manager == null) {
                 lastEmittedStatus = NetworkReachabilityStatus.Unsatisfied
-                onChange(NetworkReachabilityStatus.Unsatisfied)
-                return
-            }
-
-            fun dispatchStatus(status: NetworkReachabilityStatus, allowDebounce: Boolean) {
-                var emitImmediately: NetworkReachabilityStatus? = null
-                synchronized(lock) {
-                    if (status.isSatisfied) {
-                        pendingUnsatisfiedRunnable?.let { debounceHandler.removeCallbacks(it) }
-                        pendingUnsatisfiedRunnable = null
-                        if (lastEmittedStatus != status) {
-                            lastEmittedStatus = status
-                            emitImmediately = status
-                        }
-                    } else if (!allowDebounce || lastEmittedStatus == null || unsatisfiedDebounceMs <= 0L) {
-                        pendingUnsatisfiedRunnable?.let { debounceHandler.removeCallbacks(it) }
-                        pendingUnsatisfiedRunnable = null
-                        if (lastEmittedStatus != status) {
-                            lastEmittedStatus = status
-                            emitImmediately = status
-                        }
-                    } else if (lastEmittedStatus != NetworkReachabilityStatus.Unsatisfied && pendingUnsatisfiedRunnable == null) {
-                        val runnable = Runnable {
-                            var shouldEmit = false
-                            synchronized(lock) {
-                                pendingUnsatisfiedRunnable = null
-                                if (activeCallback != null && lastEmittedStatus != NetworkReachabilityStatus.Unsatisfied) {
-                                    lastEmittedStatus = NetworkReachabilityStatus.Unsatisfied
-                                    shouldEmit = true
+                initialEmit = NetworkReachabilityStatus.Unsatisfied
+            } else {
+                fun dispatchStatus(status: NetworkReachabilityStatus, allowDebounce: Boolean) {
+                    var emitImmediately: NetworkReachabilityStatus? = null
+                    synchronized(lock) {
+                        if (status.isSatisfied) {
+                            pendingUnsatisfiedRunnable?.let { debounceHandler.removeCallbacks(it) }
+                            pendingUnsatisfiedRunnable = null
+                            if (lastEmittedStatus != status) {
+                                lastEmittedStatus = status
+                                emitImmediately = status
+                            }
+                        } else if (!allowDebounce || lastEmittedStatus == null || unsatisfiedDebounceMs <= 0L) {
+                            pendingUnsatisfiedRunnable?.let { debounceHandler.removeCallbacks(it) }
+                            pendingUnsatisfiedRunnable = null
+                            if (lastEmittedStatus != status) {
+                                lastEmittedStatus = status
+                                emitImmediately = status
+                            }
+                        } else if (lastEmittedStatus != NetworkReachabilityStatus.Unsatisfied && pendingUnsatisfiedRunnable == null) {
+                            val runnable = Runnable {
+                                var shouldEmit = false
+                                synchronized(lock) {
+                                    pendingUnsatisfiedRunnable = null
+                                    if (activeCallback != null && lastEmittedStatus != NetworkReachabilityStatus.Unsatisfied) {
+                                        lastEmittedStatus = NetworkReachabilityStatus.Unsatisfied
+                                        shouldEmit = true
+                                    }
+                                }
+                                if (shouldEmit) {
+                                    onChange(NetworkReachabilityStatus.Unsatisfied)
                                 }
                             }
-                            if (shouldEmit) {
-                                onChange(NetworkReachabilityStatus.Unsatisfied)
-                            }
+                            pendingUnsatisfiedRunnable = runnable
+                            debounceHandler.postDelayed(runnable, unsatisfiedDebounceMs)
                         }
-                        pendingUnsatisfiedRunnable = runnable
-                        debounceHandler.postDelayed(runnable, unsatisfiedDebounceMs)
+                    }
+                    emitImmediately?.let(onChange)
+                }
+
+                val snap = currentSnapshot(manager)
+                lastEmittedStatus = snap
+                initialEmit = snap
+
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        dispatchStatus(snapshotFor(network, manager.getNetworkCapabilities(network)), allowDebounce = true)
+                    }
+
+                    override fun onCapabilitiesChanged(
+                        network: Network,
+                        networkCapabilities: NetworkCapabilities,
+                    ) {
+                        dispatchStatus(snapshotFor(network, networkCapabilities), allowDebounce = true)
+                    }
+
+                    override fun onLost(network: Network) {
+                        dispatchStatus(currentSnapshot(manager, excludingNetwork = network), allowDebounce = true)
+                    }
+
+                    override fun onUnavailable() {
+                        dispatchStatus(NetworkReachabilityStatus.Unsatisfied, allowDebounce = true)
                     }
                 }
-                emitImmediately?.let(onChange)
-            }
 
-            dispatchStatus(currentSnapshot(manager), allowDebounce = false)
-
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    dispatchStatus(snapshotFor(network, manager.getNetworkCapabilities(network)), allowDebounce = true)
+                runCatching {
+                    manager.registerDefaultNetworkCallback(callback)
+                    activeCallback = callback
+                }.onFailure {
+                    val fallbackSnap = currentSnapshot(manager)
+                    lastEmittedStatus = fallbackSnap
+                    initialEmit = fallbackSnap
                 }
-
-                override fun onCapabilitiesChanged(
-                    network: Network,
-                    networkCapabilities: NetworkCapabilities,
-                ) {
-                    dispatchStatus(snapshotFor(network, networkCapabilities), allowDebounce = true)
-                }
-
-                override fun onLost(network: Network) {
-                    dispatchStatus(currentSnapshot(manager), allowDebounce = true)
-                }
-
-                override fun onUnavailable() {
-                    dispatchStatus(NetworkReachabilityStatus.Unsatisfied, allowDebounce = true)
-                }
-            }
-
-            runCatching {
-                manager.registerDefaultNetworkCallback(callback)
-                activeCallback = callback
-            }.onFailure {
-                dispatchStatus(currentSnapshot(manager), allowDebounce = false)
             }
         }
+        // Invoke initial callback strictly outside `synchronized(lock)` to avoid re-entrant deadlocks.
+        initialEmit?.let(onChange)
     }
 
     override fun stop() {
@@ -345,9 +352,15 @@ class AndroidNetworkReachabilityMonitor(
     }
 
     @SuppressLint("MissingPermission")
-    private fun currentSnapshot(manager: ConnectivityManager): NetworkReachabilityStatus {
+    private fun currentSnapshot(
+        manager: ConnectivityManager,
+        excludingNetwork: Network? = null,
+    ): NetworkReachabilityStatus {
         val active = runCatching { manager.activeNetwork }.getOrNull()
             ?: return NetworkReachabilityStatus.Unsatisfied
+        if (excludingNetwork != null && active == excludingNetwork) {
+            return NetworkReachabilityStatus.Unsatisfied
+        }
         val caps = runCatching { manager.getNetworkCapabilities(active) }.getOrNull()
         return snapshotFor(active, caps)
     }

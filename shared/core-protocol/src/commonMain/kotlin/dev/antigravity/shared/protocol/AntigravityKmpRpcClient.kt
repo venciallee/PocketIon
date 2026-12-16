@@ -12366,7 +12366,9 @@ public class AntigravityKmpRpcClient(
                             modelId = null,
                             isModelAlias = false,
                             deliveryStrategy = 0,
-                            clientMessageId = null,
+                            // Preserve stable clientMessageId across compatibility fallback so
+                            // upstream deduplication / reconciliation keeps the same message ID.
+                            clientMessageId = resolvedClientMessageId,
                             includeConfigOverrides = false,
                         )
                         try {
