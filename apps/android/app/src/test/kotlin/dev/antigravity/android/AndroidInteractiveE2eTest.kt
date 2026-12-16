@@ -353,7 +353,7 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertTrue(
             coordinator.chatState.value.steps.any { it.userInput?.contains("1000/s") == true } ||
-                coordinator.orchestrationState.value.queuedMessages.any { it.text.contains("1000/s") },
+                coordinator.orchestrationStore.state.value.queuedMessages.any { it.text.contains("1000/s") },
         )
     }
 
