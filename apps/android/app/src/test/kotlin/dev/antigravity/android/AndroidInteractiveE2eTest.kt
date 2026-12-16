@@ -2604,6 +2604,9 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-step-error-retry-102", useUnmergedTree = true).assertIsDisplayed()
         // Tapping the quiet coral error line expands diagnostic details + Copy button
         composeRule.onNodeWithTag("btn-step-error-toggle-102", useUnmergedTree = true).performClick()
+        if (listExists) {
+            composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("step-error-102"))
+        }
         composeRule.onNodeWithTag("btn-step-error-copy-102", useUnmergedTree = true).assertIsDisplayed()
     }
 

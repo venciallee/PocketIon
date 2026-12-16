@@ -262,44 +262,9 @@ internal fun CascadeStepItemView(
     val effectiveInteraction = if (isActiveWaiting) step.effectiveRequestedInteraction else null
 
     when {
-        // 0. Live waiting step docked directly above composer -> calm transcript status row
-        isDockedLiveApproval && isActiveWaiting && effectiveInteraction != null -> {
-            val isQuestionGate = effectiveInteraction.kind == RequestedInteraction.MemberKind.ASK_QUESTION ||
-                effectiveInteraction.kind == RequestedInteraction.MemberKind.ELICITATION
-            val activityTitle = if (isQuestionGate) {
-                effectiveInteraction.askQuestion?.question?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: effectiveInteraction.rawSummary?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: tr("Agent asked a clarifying question", "Agent 提出了一个确认问题")
-            } else {
-                effectiveInteraction.permission?.actionDescription?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: tr("Action pending approval", "等待操作审批")
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .testTag("row-step-waiting-status-${step.stepIndex}"),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = activityTitle,
-                    style = style.typography.secondary.copy(fontWeight = FontWeight.Medium),
-                    color = colors.inkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (isQuestionGate) {
-                        tr("Waiting for your answer.", "等待你的回答。")
-                    } else {
-                        tr("Waiting for user input.", "等待你的确认。")
-                    },
-                    style = style.typography.bodySmall,
-                    color = colors.inkMuted,
-                )
-            }
-        }
+        // 0. UE v3 Simple: docked approval / agent question above the composer is the sole waiting signal —
+        // never repeat a duplicate "Waiting for your approval/answer" row inside the transcript.
+        isDockedLiveApproval && isActiveWaiting && effectiveInteraction != null -> Unit
 
         // 1. Run Command Approval / Executed Command Card (v2-ds-turn-expanded & Boards 054, 055, 089)
         (step.type == CortexStepType.RUN_COMMAND &&
