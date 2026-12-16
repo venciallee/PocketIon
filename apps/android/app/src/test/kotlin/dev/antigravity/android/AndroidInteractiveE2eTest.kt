@@ -3145,8 +3145,15 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Expand the 100-step live work group
+        // Expand the 100-step live work group (initially capped at 30 steps + "Show 70 more")
         composeRule.onNodeWithTag("row-worked-for-$cid-group-1", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Reveal the remaining 70 steps via the "Show 70 more" row
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("btn-evidence-show-more-$cid-group-1"))
+        composeRule.onNodeWithTag("btn-evidence-show-more-$cid-group-1", useUnmergedTree = true)
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
