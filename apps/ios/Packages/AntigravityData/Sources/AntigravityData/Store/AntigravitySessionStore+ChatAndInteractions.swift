@@ -2727,28 +2727,6 @@ extension AntigravitySessionStore {
         return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
     }
 
-    /// Returns true when an approval failure message represents a transient transport/network error
-    /// eligible for one silent retry.
-    public static func isRetryableBatchApprovalTransportError(_ message: String) -> Bool {
-        let lower = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !lower.isEmpty else { return false }
-        let nonRetryableTokens = [
-            "400", "401", "403", "404", "unauthorized", "forbidden",
-            "schema", "unsupported", "missing conversation", "invalid",
-        ]
-        if nonRetryableTokens.contains(where: { lower.contains($0) }) {
-            return false
-        }
-        let transportTokens = [
-            "timed out", "timeout", "504", "503", "502", "network",
-            "offline", "unreachable", "connection", "reset", "refused",
-            "eof", "broken pipe", "socket", "didn't answer", "didn’t answer",
-            "did not answer", "did not respond", "could not connect",
-            "unable to reach", "dns", "lost", "transport", "host unavailable",
-        ]
-        return transportTokens.contains(where: { lower.contains($0) })
-    }
-
     /// Formats a batch approval failure reason into a concise single-line detail for the Home row.
     public static func conciseBatchApprovalFailureReason(_ rawReason: String, isChinese: Bool = false) -> String {
         let trimmed = rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3071,19 +3049,11 @@ extension AntigravitySessionStore {
 
     /// Verifies that the target conversation's pending step index and command preview have not
     /// changed since snapshot, then approves it through the same single-Allow path without mutating
-    /// `activeCascadeId`. Silently retries once on a transport error.
+    /// `activeCascadeId`. No automatic retry: failed rows expose an explicit per-row Retry action.
     public func resolveBatchApprovalItem(
         _ target: BatchApprovalTarget
     ) async -> BatchApprovalItemOutcome {
-        let firstAttempt = await resolveBatchApprovalItemOnce(target)
-        if case .failed(let reason) = firstAttempt,
-           Self.isRetryableBatchApprovalTransportError(reason) {
-            if !isVerificationMode {
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-            return await resolveBatchApprovalItemOnce(target)
-        }
-        return firstAttempt
+        return await resolveBatchApprovalItemOnce(target)
     }
 
     /// Approves each `BatchApprovalTarget` in parallel (up to `maxConcurrency`, default 4)

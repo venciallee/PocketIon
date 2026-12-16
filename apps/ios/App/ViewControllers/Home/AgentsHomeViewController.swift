@@ -34,14 +34,7 @@ public struct AgentsHomeViewController: View {
     @State private var isBatchApproving: Bool = false
     @State private var approvingCascadeIds: Set<String> = []
     @State private var failedApprovalReasonsByCascadeId: [String: String] = [:]
-    @State private var batchApprovalToast: HomeBatchApprovalToast? = nil
-    @State private var batchApprovalToastTask: Task<Void, Never>? = nil
     @State private var batchApprovalTask: Task<Void, Never>? = nil
-
-    private struct HomeBatchApprovalToast: Equatable {
-        let message: String
-        let isError: Bool
-    }
 
     private enum HomeModalSheet: String, Identifiable {
         case globalSearch
@@ -305,7 +298,7 @@ public struct AgentsHomeViewController: View {
         let isAutocompleteOpen = draftState.isAutocompletePopupVisible
         let pendingApprovals = waitingApprovalConversations
         let runningConversations = runningHomeConversations
-        let isCompactManyPending = pendingApprovals.count >= 2
+        let isCompactManyPending = pendingApprovals.count >= 2 || (pendingApprovals.count == 1 && runningConversations.count >= 2)
         let hasActiveHomeCards = !pendingApprovals.isEmpty || !runningConversations.isEmpty
 
         VStack(spacing: 0) {
@@ -395,32 +388,6 @@ public struct AgentsHomeViewController: View {
                     language: lang,
                     onDismissKeyboard: dismissHomeKeyboard
                 )
-            }
-            .overlay(alignment: .bottom) {
-                if let toast = batchApprovalToast {
-                    HStack(spacing: PocketIonSpacing.s8) {
-                        Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(
-                                toast.isError
-                                    ? PocketIonAccentSlot.coral.swatchColor
-                                    : PocketIonAccentSlot.emerald.swatchColor
-                            )
-                        Text(toast.message)
-                            .pocketIonFont(.subheadSemibold, maxPointSize: 16)
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                    }
-                    .padding(.leading, PocketIonSpacing.s14)
-                    .padding(.trailing, PocketIonSpacing.s16)
-                    .frame(height: 40)
-                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: false)
-                    .padding(.bottom, PocketIonSpacing.s10)
-                    .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("home-batch-approval-toast")
-                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -578,8 +545,6 @@ public struct AgentsHomeViewController: View {
             }
         }
         .onDisappear {
-            batchApprovalToastTask?.cancel()
-            batchApprovalToastTask = nil
             batchApprovalTask?.cancel()
             batchApprovalTask = nil
         }
@@ -758,11 +723,7 @@ public struct AgentsHomeViewController: View {
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
-                Text(
-                    summaries.count >= 2
-                        ? lang.t("Needs you · \(summaries.count) · oldest first", "待你处理 · \(summaries.count) · 最早优先")
-                        : lang.t("Needs you", "待你处理")
-                )
+                Text(lang.t("Needs you", "待你处理"))
                 .pocketIonFont(.eyebrow, maxPointSize: 16)
                 .foregroundStyle(AntigravityTheme.inkSecondary)
                 .lineLimit(1)
@@ -777,26 +738,17 @@ public struct AgentsHomeViewController: View {
                         triggerOneTapApproveAll(summaries)
                     } label: {
                         HStack(spacing: PocketIonSpacing.s6) {
-                            if isBatchApproving {
-                                AntigravityRunningArcIndicatorView(
-                                    isAnimated: isAnimated,
-                                    size: 13
-                                )
-                                Text(lang.t("Approving…", "正在批准…"))
-                                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                            } else {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                Text(lang.t("Approve all", "全部批准"))
-                                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                            }
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                            Text(lang.t("Approve all", "全部批准"))
+                                .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                                .foregroundStyle(AntigravityTheme.inkReading)
                         }
                         .padding(.horizontal, PocketIonSpacing.s12)
                         .frame(height: 30)
                         .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: !isBatchApproving)
+                        .opacity(isBatchApproving ? 0.42 : 1.0)
                     }
                     .disabled(isBatchApproving)
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
@@ -1023,19 +975,8 @@ public struct AgentsHomeViewController: View {
             approvingCascadeIds.subtract(targets.map(\.cascadeId))
             if failedCount > 0 {
                 AntigravityHaptics.errorNotification()
-                presentBatchApprovalToast(
-                    message: lang.t(
-                        "Approved \(approvedCount) · \(failedCount) failed",
-                        "已批准 \(approvedCount) 项 · \(failedCount) 项失败"
-                    ),
-                    isError: true
-                )
             } else if approvedCount > 0 {
                 AntigravityHaptics.successNotification()
-                presentBatchApprovalToast(
-                    message: lang.t("Approved \(approvedCount)", "已批准 \(approvedCount) 项"),
-                    isError: false
-                )
             }
         }
     }
@@ -1078,43 +1019,10 @@ public struct AgentsHomeViewController: View {
             switch outcome {
             case .approved:
                 AntigravityHaptics.successNotification()
-                presentBatchApprovalToast(
-                    message: lang.t("Approved 1", "已批准 1 项"),
-                    isError: false
-                )
             case .failed, .changed:
                 AntigravityHaptics.errorNotification()
-                presentBatchApprovalToast(
-                    message: lang.t("Approved 0 · 1 failed", "已批准 0 项 · 1 项失败"),
-                    isError: true
-                )
             case .skippedQuestion:
                 break
-            }
-        }
-    }
-
-    private func presentBatchApprovalToast(message: String, isError: Bool) {
-        batchApprovalToastTask?.cancel()
-        let toast = HomeBatchApprovalToast(message: message, isError: isError)
-        if reduceMotion {
-            batchApprovalToast = toast
-        } else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                batchApprovalToast = toast
-            }
-        }
-        batchApprovalToastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard !Task.isCancelled else { return }
-            if batchApprovalToast == toast {
-                if reduceMotion {
-                    batchApprovalToast = nil
-                } else {
-                    withAnimation(.easeIn(duration: 0.2)) {
-                        batchApprovalToast = nil
-                    }
-                }
             }
         }
     }

@@ -10273,7 +10273,7 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun homeOneTapApproveAllShowsProgressFoldsRowsAndSnackbar() {
+    fun homeOneTapApproveAllShowsProgressAndFoldsRowsWithoutSnackbar() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         val releaseGate = kotlinx.coroutines.CompletableDeferred<Unit>()
         try {
@@ -10285,11 +10285,11 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // v2 Home many-approvals: 2+ approvable asks show "Approve all" button in header
+            // v2 Home many-approvals: header is strictly "Needs you" (count is in the headline)
             composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
                 .assertIsDisplayed()
-                .assertTextContains("2", substring = true)
+                .assertTextEquals("Needs you")
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
 
@@ -10328,7 +10328,7 @@ class AndroidInteractiveE2eTest {
 
             coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
 
-            // Pause resolution via gate to verify Approving… progress state and row spinners
+            // Pause resolution via gate to verify disabled Approve all button (same label) and row spinners
             coordinator.batchApprovalItemHandlerForTesting = { target ->
                 releaseGate.await()
                 val approved = coordinator.resolveHomeApproval(
@@ -10344,20 +10344,29 @@ class AndroidInteractiveE2eTest {
                 }
             }
 
-            // One tap runs immediately (no sheet, no biometric prompt)
+            // One tap runs immediately (no sheet, no biometric prompt, no "Approving…" label swap)
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
             }
+            composeRule.onNodeWithTag("btn-approve-all-home")
+                .assertIsDisplayed()
+                .assertIsNotEnabled()
+            assertEquals(0, composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().size)
             composeRule.onNodeWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-overflow-spinner", useUnmergedTree = true).assertIsDisplayed()
 
-            // Release gate -> approved rows fold out of Needs you and move into Running; Snackbar displays
+            // Release gate -> approved rows fold out of Needs you and move into Running; NO Snackbar
             releaseGate.complete(Unit)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approved 4", substring = true).fetchSemanticsNodes().isNotEmpty()
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status ==
+                    CortexStepStatus.IN_PROGRESS &&
+                    composeRule.onAllNodesWithTag("btn-approve-all-home").fetchSemanticsNodes().isEmpty()
             }
             composeRule.waitForIdle()
+            assertEquals(0, composeRule.onAllNodesWithText("Approved 4", substring = true).fetchSemanticsNodes().size)
 
             // Active conversation must never switch during one-tap Approve all
             assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
@@ -10411,11 +10420,8 @@ class AndroidInteractiveE2eTest {
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approved 1 · 1 failed", substring = true)
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
-            }
+            // No toast or Snackbar on partial failure
+            assertEquals(0, composeRule.onAllNodesWithText("Approved 1", substring = true).fetchSemanticsNodes().size)
 
             // Retry only the failed ask -> succeeds and removes Retry button
             failRateLimiter = false

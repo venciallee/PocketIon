@@ -5591,23 +5591,12 @@ public class AntigravityCoreCoordinator(
     /**
      * Verifies that the target conversation's pending step index and command preview have not
      * changed since snapshot, then approves it through the same single-Allow path without changing
-     * `activeCascadeId`. Silently retries once on a transport error.
+     * `activeCascadeId`. No automatic retry: failed rows expose an explicit per-row Retry action.
      */
     @Throws(Throwable::class)
     public suspend fun resolveBatchApprovalItem(
         target: BatchApprovalTarget,
-    ): BatchApprovalItemOutcome {
-        val firstAttempt = resolveBatchApprovalItemOnce(target)
-        if (firstAttempt is BatchApprovalItemOutcome.Failed &&
-            ApprovalRiskClassifier.isRetryableTransportError(firstAttempt.message)
-        ) {
-            if (!isVerificationMode) {
-                delay(150L)
-            }
-            return resolveBatchApprovalItemOnce(target)
-        }
-        return firstAttempt
-    }
+    ): BatchApprovalItemOutcome = resolveBatchApprovalItemOnce(target)
 
     /**
      * Resolves each [BatchApprovalTarget] in parallel (up to [maxConcurrency], default 4)

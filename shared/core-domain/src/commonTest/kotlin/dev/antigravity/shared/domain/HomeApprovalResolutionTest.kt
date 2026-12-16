@@ -185,7 +185,7 @@ class HomeApprovalResolutionTest {
     }
 
     @Test
-    fun batchResolveCapsConcurrencyAtFourAndSilentlyRetriesTransportFailureOnce() = runTest {
+    fun batchResolveCapsConcurrencyAtFourWithoutAutoRetry() = runTest {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         try {
             val stateMutex = Mutex()
@@ -194,25 +194,19 @@ class HomeApprovalResolutionTest {
             val attemptsByCascade = mutableMapOf<String, Int>()
 
             coordinator.batchApprovalItemHandlerForTesting = { target ->
-                val attempt = stateMutex.withLock {
+                stateMutex.withLock {
                     inFlight += 1
                     if (inFlight > peakInFlight) peakInFlight = inFlight
                     val next = (attemptsByCascade[target.cascadeId] ?: 0) + 1
                     attemptsByCascade[target.cascadeId] = next
-                    next
                 }
                 yield()
                 yield()
                 stateMutex.withLock { inFlight -= 1 }
 
                 when (target.cascadeId) {
-                    "cas-transient-1" -> if (attempt == 1) {
-                        BatchApprovalItemOutcome.Failed("504 Gateway Timeout")
-                    } else {
-                        BatchApprovalItemOutcome.Approved
-                    }
-                    "cas-hard-fail" -> BatchApprovalItemOutcome.Failed("504 Gateway Timeout")
-                    "cas-non-retryable" -> BatchApprovalItemOutcome.Failed("HTTP 403 forbidden")
+                    "cas-timeout-fail" -> BatchApprovalItemOutcome.Failed("504 Gateway Timeout")
+                    "cas-forbidden-fail" -> BatchApprovalItemOutcome.Failed("HTTP 403 forbidden")
                     else -> BatchApprovalItemOutcome.Approved
                 }
             }
@@ -221,9 +215,9 @@ class HomeApprovalResolutionTest {
                 "cas-ok-1",
                 "cas-ok-2",
                 "cas-ok-3",
-                "cas-transient-1",
-                "cas-hard-fail",
-                "cas-non-retryable",
+                "cas-ok-4",
+                "cas-timeout-fail",
+                "cas-forbidden-fail",
             ).map { cid ->
                 BatchApprovalTarget(
                     cascadeId = cid,
@@ -243,14 +237,14 @@ class HomeApprovalResolutionTest {
             assertEquals(targets.size, resolvedOrder.size)
 
             assertEquals(BatchApprovalItemOutcome.Approved, outcomes["cas-ok-1"])
-            assertEquals(BatchApprovalItemOutcome.Approved, outcomes["cas-transient-1"])
-            assertEquals(2, attemptsByCascade["cas-transient-1"])
+            assertEquals(BatchApprovalItemOutcome.Approved, outcomes["cas-ok-4"])
 
-            assertEquals(BatchApprovalItemOutcome.Failed("504 Gateway Timeout"), outcomes["cas-hard-fail"])
-            assertEquals(2, attemptsByCascade["cas-hard-fail"])
+            // Failed items must NOT auto-retry (surface Retry on the Home row instead)
+            assertEquals(BatchApprovalItemOutcome.Failed("504 Gateway Timeout"), outcomes["cas-timeout-fail"])
+            assertEquals(1, attemptsByCascade["cas-timeout-fail"])
 
-            assertEquals(BatchApprovalItemOutcome.Failed("HTTP 403 forbidden"), outcomes["cas-non-retryable"])
-            assertEquals(1, attemptsByCascade["cas-non-retryable"])
+            assertEquals(BatchApprovalItemOutcome.Failed("HTTP 403 forbidden"), outcomes["cas-forbidden-fail"])
+            assertEquals(1, attemptsByCascade["cas-forbidden-fail"])
 
             assertEquals("host didn’t answer", ApprovalRiskClassifier.conciseFailureReason("504 Gateway Timeout", isChinese = false))
             assertEquals("主机未响应", ApprovalRiskClassifier.conciseFailureReason("504 Gateway Timeout", isChinese = true))

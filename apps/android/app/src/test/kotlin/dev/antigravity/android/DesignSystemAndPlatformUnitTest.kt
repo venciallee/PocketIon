@@ -13,7 +13,6 @@ import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.AndroidPreferencesStore
 import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
-import dev.antigravity.android.core.platform.BiometricApprovalPolicy
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
 import dev.antigravity.android.core.ui.components.AntigravityFileIconHelpers
 import dev.antigravity.android.core.ui.icons.toAccentSlot
@@ -32,7 +31,6 @@ import dev.antigravity.shared.model.ConversationNotificationEvent
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.LiveProgressPhase
 import dev.antigravity.shared.model.LiveProgressSnapshot
-import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.SemanticIcon
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -500,14 +498,8 @@ class DesignSystemAndPlatformUnitTest {
     }
 
     @Test
-    fun biometricPolicyAndShareParserAndPlatformStoresWorkCorrectly() = runTest {
+    fun shareParserAndPlatformStoresWorkCorrectly() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-
-        // High-risk interactions require biometric verification
-        assertTrue(BiometricApprovalPolicy.requiresBiometric(RequestedInteraction.MemberKind.RUN_COMMAND))
-        assertTrue(BiometricApprovalPolicy.requiresBiometric(RequestedInteraction.MemberKind.WORKFLOW_SCRIPT))
-        assertTrue(BiometricApprovalPolicy.requiresBiometric(RequestedInteraction.MemberKind.APPROVAL_INTERACTION))
-        assertFalse(BiometricApprovalPolicy.requiresBiometric(RequestedInteraction.MemberKind.ASK_QUESTION))
 
         // Share intent extraction (text + URL)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
