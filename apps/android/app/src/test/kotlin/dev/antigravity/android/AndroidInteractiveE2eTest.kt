@@ -1173,6 +1173,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("btn-features-back").performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
 
+        // Navigate into Open-Source Licenses, inspect detail sheet, and return
+        composeRule.onNodeWithTag("row-about-acknowledgements").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-licenses").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-license-mermaid").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn-license-homepage").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-close-license-detail").performClick()
+        composeRule.onNodeWithTag("btn-licenses-back").performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+
         // Trigger Check for Updates in verification mode (zero network, deterministic up-to-date)
         composeRule.onNodeWithTag("row-about-check-update").performScrollTo().performClick()
         composeRule.waitForIdle()

@@ -62,19 +62,18 @@ public struct AboutPocketIonView: View {
     private enum AboutModalSheet: Identifiable {
         case updateAvailable(AppUpdateCheckResult)
         case rateFallback
-        case acknowledgements
 
         var id: String {
             switch self {
             case .updateAvailable(let res): return "update-\(res.latestVersion ?? res.currentVersion)"
             case .rateFallback: return "rate-fallback"
-            case .acknowledgements: return "acknowledgements"
             }
         }
     }
 
     @Bindable public var store: AntigravitySessionStore
     public var onOpenFeatures: (() -> Void)?
+    public var onOpenLicenses: (() -> Void)?
     public var onBack: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -82,6 +81,7 @@ public struct AboutPocketIonView: View {
     @Environment(\.requestReview) private var requestReview
     @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
     @State private var isShowingFeaturesLocal: Bool = false
+    @State private var isShowingLicensesLocal: Bool = false
     @State private var activeModalSheet: AboutModalSheet? = nil
     @State private var feedbackToast: String? = nil
     @State private var feedbackToastTask: Task<Void, Never>? = nil
@@ -90,10 +90,12 @@ public struct AboutPocketIonView: View {
     public init(
         store: AntigravitySessionStore,
         onOpenFeatures: (() -> Void)? = nil,
+        onOpenLicenses: (() -> Void)? = nil,
         onBack: (() -> Void)? = nil
     ) {
         self.store = store
         self.onOpenFeatures = onOpenFeatures
+        self.onOpenLicenses = onOpenLicenses
         self.onBack = onBack
     }
 
@@ -170,6 +172,12 @@ public struct AboutPocketIonView: View {
                 onBack: { isShowingFeaturesLocal = false }
             )
         }
+        .navigationDestination(isPresented: $isShowingLicensesLocal) {
+            OpenSourceLicensesView(
+                store: store,
+                onBack: { isShowingLicensesLocal = false }
+            )
+        }
         .sheet(item: $activeModalSheet) { sheet in
             switch sheet {
             case .updateAvailable(let result):
@@ -178,9 +186,6 @@ public struct AboutPocketIonView: View {
             case .rateFallback:
                 rateFallbackSheet
                     .pocketIonModalSheetPresentation(preset: .compactLarge)
-            case .acknowledgements:
-                acknowledgementsSheet
-                    .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
         .onDisappear {
@@ -255,15 +260,16 @@ public struct AboutPocketIonView: View {
         PocketIonGroupedCard {
             Button {
                 AntigravityHaptics.selection()
-                activeModalSheet = .acknowledgements
+                if let onOpenLicenses {
+                    onOpenLicenses()
+                } else {
+                    isShowingLicensesLocal = true
+                }
             } label: {
                 PocketIonListRow(
                     leading: .badge(systemName: "doc.text.fill", slot: .neutral),
                     title: lang.t("Acknowledgements", "开源许可与致谢"),
-                    subtitle: lang.t(
-                        "Open-source licenses (Material Icon Theme · MIT, …)",
-                        "开源许可证（Material Icon Theme · MIT 等）"
-                    ),
+                    subtitle: PocketIonLicenseCatalog.summarySubtitle(for: .ios, lang: lang),
                     showsChevron: true
                 )
             }
@@ -481,33 +487,6 @@ public struct AboutPocketIonView: View {
                     "Unable to check for updates. Check your connection.",
                     "检查更新失败，请检查网络连接后重试"
                 ))
-            }
-        }
-    }
-
-    private var acknowledgementsSheet: some View {
-        PocketIonModalSheet(
-            title: lang.t("Acknowledgements", "开源许可与致谢"),
-            onClose: { activeModalSheet = nil }
-        ) {
-            PocketIonSheetNestedCard {
-                PocketIonListRow(
-                    leading: .badge(systemName: "doc.text.fill", slot: .neutral),
-                    title: "Material Icon Theme",
-                    subtitle: "MIT License · File-type vector icons"
-                )
-                PocketIonInsetDivider()
-                PocketIonListRow(
-                    leading: .badge(systemName: "swift", slot: .neutral),
-                    title: "Kotlin Multiplatform & SKIE",
-                    subtitle: "Apache 2.0 · Shared protocol & domain core"
-                )
-                PocketIonInsetDivider()
-                PocketIonListRow(
-                    leading: .badge(systemName: "chevron.left.forwardslash.chevron.right", slot: .neutral),
-                    title: "PocketIon",
-                    subtitle: "MIT License · \(PocketIonAppMetadata.githubOwner)/\(PocketIonAppMetadata.githubRepo)"
-                )
             }
         }
     }
@@ -773,5 +752,199 @@ public struct AboutFeaturesView: View {
         .navigationBarBackButtonHidden(true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen-about-features")
+    }
+}
+
+/// Categorized "Acknowledgements / Open-Source Licenses" (`开源许可与致谢`) subpage
+/// backed by `PocketIonLicenseCatalog` with tap-to-inspect full offline license texts.
+public struct OpenSourceLicensesView: View {
+    @Bindable public var store: AntigravitySessionStore
+    public var onBack: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.antigravityDuoLayoutProfile) private var duoLayout
+    @State private var selectedNotice: OpenSourceLicenseNotice? = nil
+
+    public init(store: AntigravitySessionStore, onBack: (() -> Void)? = nil) {
+        self.store = store
+        self.onBack = onBack
+    }
+
+    private var lang: AppLanguage {
+        store.appearancePreferences.language
+    }
+
+    private var sections: [OpenSourceLicenseSection] {
+        PocketIonLicenseCatalog.sections(for: .ios)
+    }
+
+    public var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: PocketIonSpacing.s16) {
+                Text(lang.t(
+                    "PocketIon is built with the open-source projects below. Tap any item to view its copyright notice and full license text.",
+                    "PocketIon 基于以下开源项目构建。点击任意条目可查看版权声明与完整许可证文本。"
+                ))
+                .pocketIonFont(.footnote, maxPointSize: 15)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, PocketIonSpacing.s4)
+
+                ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                        PocketIonSectionEyebrow(section.category.localizedTitle(for: lang))
+
+                        PocketIonGroupedCard {
+                            ForEach(Array(section.notices.enumerated()), id: \.element.id) { index, notice in
+                                Button {
+                                    AntigravityHaptics.selection()
+                                    selectedNotice = notice
+                                } label: {
+                                    PocketIonListRow(
+                                        leading: .badge(systemName: notice.sfSymbol, slot: .neutral),
+                                        title: notice.name,
+                                        subtitle: notice.localizedSummary(for: lang),
+                                        trailingValue: notice.licenseKind.shortLabel,
+                                        showsChevron: true
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("row-license-\(notice.id)")
+
+                                if index < section.notices.count - 1 {
+                                    PocketIonInsetDivider()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                PocketIonCapsuleButton(
+                    lang.t("View Full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
+                    systemImage: "arrow.up.right",
+                    role: .secondary,
+                    size: .regular,
+                    isFullWidth: true,
+                    accessibilityIdentifier: "btn-licenses-github-notice"
+                ) {
+                    if let url = URL(string: PocketIonAppMetadata.githubNoticeURLString) {
+                        openURL(url)
+                    }
+                }
+                .padding(.top, PocketIonSpacing.s4)
+            }
+            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.top, PocketIonSpacing.s4)
+            .padding(.bottom, PocketIonSpacing.s28)
+        }
+        .antigravitySoftTopScrollEdge()
+        .background(AntigravityTheme.canvasObsidian.ignoresSafeArea())
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !duoLayout.usesVerticalSystemBar {
+                ZStack {
+                    Text(lang.t("Acknowledgements", "开源许可与致谢"))
+                        .pocketIonFont(.headline, maxPointSize: 20)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+                        .padding(.horizontal, 56)
+                        .accessibilityAddTraits(.isHeader)
+
+                    HStack {
+                        AntigravityBackButton(
+                            diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                            accessibilityLabel: lang.t("Back", "返回"),
+                            accessibilityIdentifier: "btn-licenses-back"
+                        ) {
+                            if let onBack {
+                                onBack()
+                            } else {
+                                dismiss()
+                            }
+                        }
+                        Spacer()
+                    }
+                }
+                .padding(.horizontal, PocketIonSpacing.s12)
+                .padding(.top, PocketIonSpacing.s6)
+                .padding(.bottom, PocketIonSpacing.s6)
+                .antigravityTopChromeBackdrop(fadeHeight: 6)
+            }
+        }
+        .sheet(item: $selectedNotice) { notice in
+            licenseDetailSheet(for: notice)
+                .pocketIonModalSheetPresentation(preset: .mediumLarge)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("screen-about-licenses")
+    }
+
+    private func licenseDetailSheet(for notice: OpenSourceLicenseNotice) -> some View {
+        let metadataLine: String = {
+            if let version = notice.version, !version.isEmpty {
+                return "\(version) · \(notice.licenseKind.spdxId)"
+            }
+            return notice.licenseKind.spdxId
+        }()
+
+        return PocketIonModalSheet(
+            title: notice.name,
+            subtitle: metadataLine,
+            onClose: { selectedNotice = nil }
+        ) {
+            PocketIonSheetNestedCard {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    Text(notice.localizedSummary(for: lang))
+                        .pocketIonFont(.footnote, maxPointSize: 16)
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(notice.copyrightHolder)
+                        .pocketIonFont(.caption1, maxPointSize: 14)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(PocketIonSpacing.s14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let bundled = notice.localizedBundledNotices(for: lang), !bundled.isEmpty {
+                PocketIonSectionEyebrow(lang.t("Bundled sub-packages", "内置子依赖声明"))
+                PocketIonSheetNestedCard {
+                    Text(bundled)
+                        .pocketIonFont(.footnote, maxPointSize: 15)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(PocketIonSpacing.s14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            PocketIonSectionEyebrow(lang.t("License text", "许可证全文"))
+            PocketIonSheetNestedCard {
+                Text(notice.fullLicenseText())
+                    .pocketIonFont(.monoSmall, maxPointSize: 13)
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(PocketIonSpacing.s14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            PocketIonCapsuleButton(
+                lang.t("Open Project Website", "访问项目主页"),
+                systemImage: "arrow.up.right",
+                role: .secondary,
+                size: .regular,
+                isFullWidth: true,
+                accessibilityIdentifier: "btn-license-homepage"
+            ) {
+                if let url = URL(string: notice.homepageURLString) {
+                    openURL(url)
+                }
+            }
+        }
     }
 }
