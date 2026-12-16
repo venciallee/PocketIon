@@ -1927,6 +1927,28 @@ public actor AntigravityRPCClient {
         respectNegativeCache: Bool = true,
         allowStripUnknownFields: Bool = true
     ) async throws -> [String: JSONValue] {
+        try await callUnaryJSONInternal(
+            method: method,
+            body: body,
+            instanceUuidOverride: instanceUuidOverride,
+            allowCrossHostFailover: allowCrossHostFailover,
+            timeoutInterval: timeoutInterval,
+            respectNegativeCache: respectNegativeCache,
+            allowStripUnknownFields: allowStripUnknownFields,
+            allowTimeoutPoolResetRetry: true
+        )
+    }
+
+    internal func callUnaryJSONInternal(
+        method: String,
+        body: [String: JSONValue] = [:],
+        instanceUuidOverride: String? = nil,
+        allowCrossHostFailover: Bool = false,
+        timeoutInterval: TimeInterval? = nil,
+        respectNegativeCache: Bool = true,
+        allowStripUnknownFields: Bool = true,
+        allowTimeoutPoolResetRetry: Bool = true
+    ) async throws -> [String: JSONValue] {
         // Inverse-allowlist negative cache: fast-fail any non-core RPC previously rejected as
         // unimplemented by this host (even future optional RPCs not yet assigned a HostCapability).
         if respectNegativeCache,
@@ -1948,7 +1970,8 @@ public actor AntigravityRPCClient {
                 instanceUuidOverride: instanceUuidOverride,
                 allowCrossHostFailover: allowCrossHostFailover,
                 timeoutInterval: relayTimeout,
-                allowStripUnknownFields: allowStripUnknownFields
+                allowStripUnknownFields: allowStripUnknownFields,
+                allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
             )
         }
 
@@ -2039,7 +2062,8 @@ public actor AntigravityRPCClient {
         instanceUuidOverride: String? = nil,
         allowCrossHostFailover: Bool = false,
         timeoutInterval: TimeInterval? = nil,
-        allowStripUnknownFields: Bool = true
+        allowStripUnknownFields: Bool = true,
+        allowTimeoutPoolResetRetry: Bool = true
     ) async throws -> [String: JSONValue] {
         if Self.localDesktopOnlyMethods.contains(method) {
             mutateCapabilityProfile(for: instanceUuidOverride) { p in
@@ -2087,7 +2111,8 @@ public actor AntigravityRPCClient {
                     contentType: "application/json",
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: effectiveCrossHostFailover,
-                    timeoutInterval: timeoutInterval
+                    timeoutInterval: timeoutInterval,
+                    allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
                 )
                 rawRespData = res.payload
                 respHeaders = res.headers
@@ -2285,7 +2310,8 @@ public actor AntigravityRPCClient {
         instanceUuidOverride: String? = nil,
         allowCrossHostFailover: Bool = false,
         timeoutInterval: TimeInterval? = nil,
-        ignoreCachedOfflineStatus: Bool = false
+        ignoreCachedOfflineStatus: Bool = false,
+        allowTimeoutPoolResetRetry: Bool = true
     ) async throws -> (payload: Data, headers: [String: String], targetUuid: String) {
         if Self.nonCriticalMetadataRpcMethods.contains(method) && isMetadataSheddingActive() {
             shedMetadataRpcCount += 1
@@ -2384,7 +2410,8 @@ public actor AntigravityRPCClient {
                         instanceUuidOverride: instanceUuidOverride,
                         allowCrossHostFailover: allowCrossHostFailover,
                         timeoutInterval: timeoutInterval,
-                        ignoreCachedOfflineStatus: ignoreCachedOfflineStatus
+                        ignoreCachedOfflineStatus: ignoreCachedOfflineStatus,
+                        allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
                     )
                     self.clearInFlightCoalescedProxyTask(key: coalescingKey, id: taskId)
                     return result
@@ -2405,7 +2432,8 @@ public actor AntigravityRPCClient {
             instanceUuidOverride: instanceUuidOverride,
             allowCrossHostFailover: allowCrossHostFailover,
             timeoutInterval: timeoutInterval,
-            ignoreCachedOfflineStatus: ignoreCachedOfflineStatus
+            ignoreCachedOfflineStatus: ignoreCachedOfflineStatus,
+            allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
         )
     }
 
@@ -2417,7 +2445,8 @@ public actor AntigravityRPCClient {
         instanceUuidOverride: String?,
         allowCrossHostFailover: Bool,
         timeoutInterval: TimeInterval?,
-        ignoreCachedOfflineStatus: Bool
+        ignoreCachedOfflineStatus: Bool,
+        allowTimeoutPoolResetRetry: Bool = true
     ) async throws -> (payload: Data, headers: [String: String], targetUuid: String) {
         let isPreWarmLeader = await acquirePostResetPreWarmLeader()
         defer { releasePostResetPreWarmLeader(isPreWarmLeader) }
@@ -2493,18 +2522,19 @@ public actor AntigravityRPCClient {
                 (data, response) = try await self.urlSession.data(for: request)
             } catch let urlErr as URLError
                 where !didRetryTransportReset
-                    && ((isTimeoutRetryableMethod && urlErr.code == .timedOut)
+                    && ((allowTimeoutPoolResetRetry && isTimeoutRetryableMethod && urlErr.code == .timedOut)
                         || (isIdempotentReadMethod && urlErr.code == .networkConnectionLost)
                         || Self.isPreConnectTransportError(urlErr)) {
                 let isDnsGlitch = urlErr.code == .cannotFindHost || urlErr.code == .dnsLookupFailed
                 let isPreConnectWriteRetry = !isIdempotentReadMethod && Self.isPreConnectTransportError(urlErr)
+                let isTimeoutRetry = urlErr.code == .timedOut
                 self.resetTransportConnectionPool(
-                    reason: urlErr.code == .timedOut
+                    reason: isTimeoutRetry
                         ? "proxy_timeout_retry_\(method)"
                         : (isPreConnectWriteRetry
                             ? "proxy_preconnect_write_retry_\(method)"
                             : (isDnsGlitch ? "proxy_dns_retry_\(method)" : "proxy_transport_retry_\(method)")),
-                    force: true,
+                    force: !isTimeoutRetry,
                     includeStreaming: false
                 )
                 if isDnsGlitch && !self.hasCustomURLSessionOverride {
@@ -2712,7 +2742,8 @@ public actor AntigravityRPCClient {
                 let elapsedMs = Int(Date().timeIntervalSince(callStartedAt) * 1000)
                 Self.logStepSyncDiagnostic("ProxyCommand fail method=\(method) target=\(String(initialTargetUuid.prefix(8))) err=\(errTag) t=\(elapsedMs)ms")
             }
-            if isTransportTimeout
+            if allowTimeoutPoolResetRetry
+                && isTransportTimeout
                 && !isNonCriticalMetadataRpc
                 && !isBestEffortSearchRpc
                 && !isTightBudgetTimeout

@@ -588,13 +588,21 @@ class DesignSystemAndPlatformUnitTest {
         assertTrue(inspectJs.contains("authdomain"))
         assertFalse("Inspect script must split prefix instead of hardcoding AIza literal", inspectJs.contains("AI" + "za"))
 
-        // XHR/fetch capture hook uses strict allowlist rejecting Firebase & Feedback API keys
+        // XHR/fetch capture hook uses strict allowlist rejecting Firebase, Feedback, and non-Antigravity /$rpc/ hosts
         val captureJs = dev.antigravity.android.ui.pairing.ANDROID_API_KEY_CAPTURE_JS
         assertTrue(captureJs.contains("isAllowedRelayFallbackUrl"))
+        assertTrue(
+            "isApiServiceUrl must enforce isAllowedRelayFallbackUrl before matching /\$rpc/ paths",
+            captureJs.contains("function isApiServiceUrl(rawUrl) {\n    if (!isAllowedRelayFallbackUrl(rawUrl)) { return false; }"),
+        )
         assertTrue(captureJs.contains("jetskiremoteagentproxyservice"))
         assertTrue(captureJs.contains("firebase"))
         assertTrue(captureJs.contains("fcmregistrations"))
         assertTrue(captureJs.contains("feedback-pa"))
+        assertTrue(captureJs.contains("notifications-pa"))
+        assertTrue(captureJs.contains("addons-pa"))
+        assertTrue(captureJs.contains("onebar"))
+        assertTrue(captureJs.contains("clearcut"))
         assertTrue(captureJs.contains("aicode.clients6.google.com"))
 
         // Effective relay target resolves WebView finalUrl and canonicalizes vanity host

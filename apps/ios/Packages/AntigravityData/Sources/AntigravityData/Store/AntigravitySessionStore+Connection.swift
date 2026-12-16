@@ -4021,25 +4021,24 @@ extension AntigravitySessionStore {
             && (!handshake.initialSyncCompleted || hasIncompleteSummarySync || (handshake.summaries.isEmpty && handshake.workspaces.isEmpty))
         Task { [weak self] in
             guard let self else { return }
+            if !keysToPersist.isEmpty {
+                await self.persistHostProjections(refreshedHostKeys: keysToPersist)
+            }
+            // When initial handshake deferred workspaces/summaries sync, finish that critical sync first
+            // before saturating the single Cloud Relay Desktop WebChannel tunnel with non-critical
+            // background metadata RPCs (profile, permissions, model catalog, automations).
+            if needsDeferredInitialSync {
+                await self.refreshWorkspacesAndSummaries(
+                    forceFullSync: true,
+                    includeAutomations: false,
+                    skipRelayMetadataProbe: isCloudRelay,
+                    targetScope: hostOnline ? nil : .antigravityCloud
+                )
+            }
             await withTaskGroup(of: Void.self) { group in
-                if !keysToPersist.isEmpty {
-                    group.addTask { [weak self] in
-                        await self?.persistHostProjections(refreshedHostKeys: keysToPersist)
-                    }
-                }
                 if isCloudRelay {
                     group.addTask { [weak self] in
                         await self?.backfillNextCloudConversationsPageIfNeeded()
-                    }
-                }
-                if needsDeferredInitialSync {
-                    group.addTask { [weak self] in
-                        await self?.refreshWorkspacesAndSummaries(
-                            forceFullSync: true,
-                            includeAutomations: false,
-                            skipRelayMetadataProbe: isCloudRelay,
-                            targetScope: hostOnline ? nil : .antigravityCloud
-                        )
                     }
                 }
                 if hostOnline {

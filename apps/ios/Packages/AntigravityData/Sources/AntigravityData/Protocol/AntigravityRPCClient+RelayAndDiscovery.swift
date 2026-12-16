@@ -994,8 +994,8 @@ extension AntigravityRPCClient {
         )
         if channel == .cloudRelay {
             let resolveElapsed = max(0.0, Date().timeIntervalSince(start))
-            let remainingForSync = activeHandshakeDeadline?.timeIntervalSinceNow ?? 9.0
-            let rawSyncBudget = min(4.5, max(2.5, 9.0 - resolveElapsed))
+            let remainingForSync = activeHandshakeDeadline?.timeIntervalSinceNow ?? 11.0
+            let rawSyncBudget = min(6.0, max(4.0, 11.0 - resolveElapsed))
             let skipInitialSyncForBudget = activeHandshakeDeadline != nil && remainingForSync < 1.5
             let initialSyncBudget: TimeInterval = activeHandshakeDeadline != nil
                 ? min(rawSyncBudget, max(1.0, remainingForSync - 0.5))
@@ -1778,12 +1778,14 @@ extension AntigravityRPCClient {
                             async let wsOutcomeTask = self.fetchWorkspaceInfosOutcome(
                                 instanceUuidOverride: inst.uuid,
                                 originHostName: inst.name,
-                                timeoutInterval: instTimeout
+                                timeoutInterval: instTimeout,
+                                allowTimeoutPoolResetRetry: !isInitialHandshake
                             )
                             async let memTask = self.fetchTrajectoriesResult(
                                 instanceUuidOverride: inst.uuid,
                                 originHostName: inst.name,
-                                timeoutInterval: instTrajectoriesTimeout
+                                timeoutInterval: instTrajectoriesTimeout,
+                                allowTimeoutPoolResetRetry: !isInitialHandshake
                             )
                             async let jbLocalTask: JetboxSnapshotOutcome = shouldFetchLocalJetbox
                                 ? self.fetchJetboxSummariesSnapshotOutcome(
@@ -1937,7 +1939,7 @@ extension AntigravityRPCClient {
                 throw firstAuthError
             }
 
-            if targetInstanceUuid == nil && includeLocal && !anyInstanceSucceeded && cloudProjects.isEmpty && !reachableInstances.isEmpty {
+            if !isInitialHandshake && targetInstanceUuid == nil && includeLocal && !anyInstanceSucceeded && cloudProjects.isEmpty && !reachableInstances.isEmpty {
                 let ws = try await getWorkspaceInfosOptional(timeoutInterval: timeoutInterval)
                 let sums = try await getAllCascadeTrajectories(timeoutInterval: timeoutInterval)
                 if let fallbackUuid = resolvedInstanceUuid {
@@ -2053,13 +2055,15 @@ extension AntigravityRPCClient {
     private func fetchWorkspaceInfosOutcome(
         instanceUuidOverride: String?,
         originHostName: String?,
-        timeoutInterval: TimeInterval?
+        timeoutInterval: TimeInterval?,
+        allowTimeoutPoolResetRetry: Bool = true
     ) async -> (ok: Bool, ws: [WorkspaceInfo], isDefinitelyUnregistered: Bool, unauthorizedError: AntigravityRPCError?) {
         do {
-            let ws = try await getWorkspaceInfos(
+            let ws = try await getWorkspaceInfosInternal(
                 instanceUuidOverride: instanceUuidOverride,
                 originHostName: originHostName,
-                timeoutInterval: timeoutInterval
+                timeoutInterval: timeoutInterval,
+                allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
             )
             return (true, ws, false, nil)
         } catch let err as AntigravityRPCError {
@@ -2341,13 +2345,15 @@ extension AntigravityRPCClient {
     internal func fetchTrajectoriesResult(
         instanceUuidOverride: String?,
         originHostName: String?,
-        timeoutInterval: TimeInterval?
+        timeoutInterval: TimeInterval?,
+        allowTimeoutPoolResetRetry: Bool = true
     ) async -> Result<[CascadeSummary], Error> {
         do {
-            let list = try await getAllCascadeTrajectories(
+            let list = try await getAllCascadeTrajectoriesInternal(
                 instanceUuidOverride: instanceUuidOverride,
                 originHostName: originHostName,
-                timeoutInterval: timeoutInterval
+                timeoutInterval: timeoutInterval,
+                allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
             )
             return .success(list)
         } catch {

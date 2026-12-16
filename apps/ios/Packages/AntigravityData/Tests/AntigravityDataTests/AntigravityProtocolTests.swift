@@ -10619,5 +10619,59 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(recorder.snapshot(), [2410, 2413])
         XCTAssertEqual(resets2, 0, "Trajectory read timeout must never reset healthy HTTP/2 unary pool")
     }
+
+    func testInitialHandshakeTimeoutNeverResetsUnaryPool() async throws {
+        let instanceUuid = "11111111-2222-3333-4444-555555555599-v2"
+        final class HandshakeStub: URLProtocol {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                guard let url = request.url else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                if url.path.hasSuffix("/ListInstances") {
+                    let body = Data(")]}'\n[[[\"11111111-2222-3333-4444-555555555599-v2\",[\"demo-mac-fast\",\"2.40.0\",1],1,[1740000000,0]]],5]".utf8)
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json+protobuf"])!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: body)
+                    client?.urlProtocolDidFinishLoading(self)
+                    return
+                }
+                if url.path.hasSuffix("/ProxyCommand") {
+                    client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+                    return
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/x-protobuf"])!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data())
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [HandshakeStub.self]
+        let session = URLSession(configuration: cfg)
+        let host = RemoteHostInstance(
+            instanceId: instanceUuid,
+            hostname: "Antigravity Desktop",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(instanceUuid)")!
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: instanceUuid,
+            relayApiKey: "AI" + "zaSySWIFTHANDSHAKE00000000000000000",
+            urlSession: session
+        )
+        let handshake = try await client.verifyConnection(timeoutInterval: 2.0)
+        XCTAssertEqual(handshake.resolvedInstanceUuid, instanceUuid)
+        let unaryResets = await client.unaryPoolResetCount
+        let streamResets = await client.streamingPoolResetCount
+        XCTAssertEqual(unaryResets, 0, "Initial handshake timeout on ProxyCommand must never reset warm unary pool")
+        XCTAssertEqual(streamResets, 0)
+    }
 }
 

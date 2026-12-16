@@ -759,16 +759,6 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
           || host === '127.0.0.1'
           || host === 'localhost';
       }
-      function isApiServiceUrl(rawUrl) {
-        if (!rawUrl || typeof rawUrl !== 'string') { return false; }
-        var lower = rawUrl.toLowerCase();
-        return lower.indexOf('/$rpc/') !== -1
-          || lower.indexOf('/%24rpc/') !== -1
-          || lower.indexOf('devtools_jetski_boq_api_proto') !== -1
-          || lower.indexOf('apiservice/listinstances') !== -1
-          || lower.indexOf('apiservice/proxycommand') !== -1
-          || lower.indexOf('jetskiremoteagentproxyservice') !== -1;
-      }
       function extractQueryKey(rawUrl) {
         if (!rawUrl || typeof rawUrl !== 'string') { return ''; }
         var m = rawUrl.match(/[?&]key=([A-Za-z0-9_.-]{16,128})/i);
@@ -785,6 +775,9 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
           || lower.indexOf('ogads-pa') !== -1
           || lower.indexOf('waa-pa') !== -1
           || lower.indexOf('people-pa') !== -1
+          || lower.indexOf('notifications-pa') !== -1
+          || lower.indexOf('addons-pa') !== -1
+          || lower.indexOf('appsgrowthpromo-pa') !== -1
           || lower.indexOf('accounts.google.com') !== -1
           || lower.indexOf('apis.google.com') !== -1
           || lower.indexOf('csp.withgoogle.com') !== -1) {
@@ -806,6 +799,25 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
         } catch (_) {
           return rawUrl.charAt(0) === '/';
         }
+      }
+      function isApiServiceUrl(rawUrl) {
+        if (!isAllowedRelayFallbackUrl(rawUrl)) { return false; }
+        var lower = rawUrl.toLowerCase();
+        if (lower.indexOf('devtools_jetski_boq_api_proto') !== -1
+          || lower.indexOf('apiservice/listinstances') !== -1
+          || lower.indexOf('apiservice/proxycommand') !== -1
+          || lower.indexOf('jetskiremoteagentproxyservice') !== -1) {
+          return true;
+        }
+        if (lower.indexOf('/$rpc/') !== -1 || lower.indexOf('/%24rpc/') !== -1) {
+          return lower.indexOf('feedback') === -1
+            && lower.indexOf('onebar') === -1
+            && lower.indexOf('people') === -1
+            && lower.indexOf('notifications') === -1
+            && lower.indexOf('clearcut') === -1
+            && lower.indexOf('logservice') === -1;
+        }
+        return false;
       }
       function postSignal(kind, apiKey, authUser) {
         if (!isRelayHost()) { return; }
@@ -1613,10 +1625,14 @@ private final class CloudRelayWebAuthViewController: UIViewController, WKNavigat
             let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.count >= 8, trimmed.count <= 128 {
                 let normalized = SAPISIDHashGenerator.extractWebApiKey(from: trimmed) ?? trimmed
-                if kind == "apiServiceKey" || kind == "apiServiceVerified" {
-                    verifiedApiServiceKey = normalized
-                } else if fallbackRelayApiKey == nil {
-                    fallbackRelayApiKey = normalized
+                let isLoopback = SAPISIDHashGenerator.isLoopbackOrigin(webView?.url?.absoluteString ?? initialURL.absoluteString)
+                let keyAccepted = isLoopback || SAPISIDHashGenerator.isPlausibleGoogleApiKey(normalized)
+                if keyAccepted {
+                    if kind == "apiServiceKey" || kind == "apiServiceVerified" {
+                        verifiedApiServiceKey = normalized
+                    } else if fallbackRelayApiKey == nil {
+                        fallbackRelayApiKey = normalized
+                    }
                 }
             }
         }
@@ -2047,10 +2063,14 @@ private final class HeadlessWebRenewalSession: NSObject, WKNavigationDelegate, W
             let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.count >= 8, trimmed.count <= 128 {
                 let normalized = SAPISIDHashGenerator.extractWebApiKey(from: trimmed) ?? trimmed
-                if kind == "apiServiceKey" || kind == "apiServiceVerified" {
-                    verifiedApiKey = normalized
-                } else if fallbackApiKey == nil {
-                    fallbackApiKey = normalized
+                let isLoopback = SAPISIDHashGenerator.isLoopbackOrigin(webView?.url?.absoluteString ?? targetURL.absoluteString)
+                let keyAccepted = isLoopback || SAPISIDHashGenerator.isPlausibleGoogleApiKey(normalized)
+                if keyAccepted {
+                    if kind == "apiServiceKey" || kind == "apiServiceVerified" {
+                        verifiedApiKey = normalized
+                    } else if fallbackApiKey == nil {
+                        fallbackApiKey = normalized
+                    }
                 }
             }
         }

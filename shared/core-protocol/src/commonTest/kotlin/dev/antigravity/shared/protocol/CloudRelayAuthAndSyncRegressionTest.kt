@@ -3911,4 +3911,140 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testInitialHandshakeTimeoutNeverResetsUnaryPoolAndConcurrentProxyTimeoutsDebounce() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "11111111-2222-3333-4444-555555555599-v2"
+            val host = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "Antigravity Desktop",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+                isOnline = true,
+            )
+            val validKey = "AI" + "zaSyKMPFASTHANDSHAKE0000000000000000"
+
+            // 1. During initial handshake (after ListInstances just proved the unary pool is healthy),
+            //    stalling GetWorkspaceInfos + GetAllCascadeTrajectories past the soft sync budget must
+            //    defer cleanly WITHOUT triggering proxy_timeout_retry pool resets.
+            val handshakeEngine = MockEngine { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["devmac-fast-ray","2.40.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        // Stall past handshake soft-sync budget (~1.0s with 2.0s handshakeBudgetMs)
+                        delay(2_500L)
+                        respond(
+                            content = "{}",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond(
+                        content = ByteArray(0),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                    )
+                }
+            }
+            val handshakeClient = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=sap_live; SID=sid_live",
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(handshakeEngine),
+            )
+            handshakeClient.handshakeBudgetMs = 2_000L
+            handshakeClient.transportRetryDelayMs = 0L
+            val handshake = handshakeClient.verifyConnection()
+            assertEquals(hostUuid, handshake.resolvedInstanceUuid)
+            assertEquals(
+                0,
+                handshakeClient.unaryPoolResetCount,
+                "Initial handshake soft-sync timeout must never tear down the warm HTTP/2 unary pool",
+            )
+            assertEquals(0, handshakeClient.streamingPoolResetCount)
+            handshakeClient.close()
+
+            // 2. Outside initial handshake, parallel GetWorkspaceInfos + GetAllCascadeTrajectories
+            //    client timeouts coalesce into a single unary pool reset instead of resetting twice.
+            val counterMutex = Mutex()
+            var wsAttempts = 0
+            var trajAttempts = 0
+            val concurrentEngine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val bodyText = runCatching { req.body.toByteArray().decodeToString() }.getOrDefault("")
+                when {
+                    path.endsWith("/ProxyCommand") && bodyText.contains("GetWorkspaceInfos") -> {
+                        val attempt = counterMutex.withLock {
+                            wsAttempts += 1
+                            wsAttempts
+                        }
+                        if (attempt == 1) delay(250L)
+                        val payloadB64 = ByteString.of(*"""{"workspaceInfos":[]}""".encodeToByteArray()).base64()
+                        respond(
+                            content = """["$payloadB64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    path.endsWith("/ProxyCommand") && bodyText.contains("GetAllCascadeTrajectories") -> {
+                        val attempt = counterMutex.withLock {
+                            trajAttempts += 1
+                            trajAttempts
+                        }
+                        if (attempt == 1) delay(250L)
+                        val payloadB64 = ByteString.of(*"""{"trajectorySummaries":{}}""".encodeToByteArray()).base64()
+                        respond(
+                            content = """["$payloadB64",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond(
+                        content = "{}",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+            val concurrentClient = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=sap_live; SID=sid_live",
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(concurrentEngine),
+            )
+            concurrentClient.transportRetryDelayMs = 0L
+            concurrentClient.seedRelayState(
+                resolvedInstanceUuid = hostUuid,
+                authUser = "0",
+                relayApiKey = validKey,
+                relayInstances = listOf(
+                    RelayInstanceInfo(
+                        uuid = hostUuid,
+                        name = "devmac-fast-ray",
+                        version = "2.40.0",
+                        status = RelayInstanceStatus.CONNECTED,
+                    )
+                ),
+            )
+            val wsDef = async { concurrentClient.getWorkspaceInfos(perCallTimeoutMs = 80L) }
+            val trajDef = async { concurrentClient.getAllCascadeTrajectories(perCallTimeoutMs = 80L) }
+            assertEquals(0, wsDef.await().size)
+            assertEquals(0, trajDef.await().size)
+            assertEquals(2, counterMutex.withLock { wsAttempts })
+            assertEquals(2, counterMutex.withLock { trajAttempts })
+            assertEquals(
+                1,
+                concurrentClient.unaryPoolResetCount,
+                "Concurrent proxy timeout retries must debounce into 1 unary pool reset instead of resetting twice",
+            )
+            assertEquals(0, concurrentClient.streamingPoolResetCount)
+            concurrentClient.close()
+        }
+    }
 }

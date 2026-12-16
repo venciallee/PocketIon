@@ -5488,10 +5488,25 @@ extension AntigravityRPCClient {
         originHostName: String? = nil,
         timeoutInterval: TimeInterval? = nil
     ) async throws -> [CascadeSummary] {
-        let res = try await callUnaryJSON(
+        try await getAllCascadeTrajectoriesInternal(
+            instanceUuidOverride: instanceUuidOverride,
+            originHostName: originHostName,
+            timeoutInterval: timeoutInterval,
+            allowTimeoutPoolResetRetry: true
+        )
+    }
+
+    internal func getAllCascadeTrajectoriesInternal(
+        instanceUuidOverride: String? = nil,
+        originHostName: String? = nil,
+        timeoutInterval: TimeInterval? = nil,
+        allowTimeoutPoolResetRetry: Bool = true
+    ) async throws -> [CascadeSummary] {
+        let res = try await callUnaryJSONInternal(
             method: "GetAllCascadeTrajectories",
             instanceUuidOverride: instanceUuidOverride,
-            timeoutInterval: timeoutInterval
+            timeoutInterval: timeoutInterval,
+            allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
         )
         let now = Date()
         let allCloudProjects = Array(self.cachedCloudProjectsById.values)

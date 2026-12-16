@@ -1156,10 +1156,13 @@ class AndroidHeadlessCookieRenewer(
                             }
                             if (cleanKey.length in 8..128) {
                                 val extracted = SapisidHashGenerator.extractWebApiKey(cleanKey) ?: cleanKey
-                                if (cleanKind == "apiServiceKey" || cleanKind == "apiServiceVerified") {
-                                    verifiedApiKey = extracted
-                                } else if (fallbackApiKey == null) {
-                                    fallbackApiKey = extracted
+                                val isLoopback = SapisidHashGenerator.isLoopbackOrigin(wv.url ?: latestUrl)
+                                if (isLoopback || SapisidHashGenerator.isPlausibleGoogleApiKey(extracted)) {
+                                    if (cleanKind == "apiServiceKey" || cleanKind == "apiServiceVerified") {
+                                        verifiedApiKey = extracted
+                                    } else if (fallbackApiKey == null) {
+                                        fallbackApiKey = extracted
+                                    }
                                 }
                             }
                             if (cleanKind == "apiServiceVerified") {
@@ -1358,14 +1361,60 @@ class AndroidHeadlessCookieRenewer(
             (function() {
               if (window.__agHeadlessHookInstalled) { return; }
               window.__agHeadlessHookInstalled = true;
-              function isApiServiceUrl(rawUrl) {
+              function isAllowedRelayFallbackUrl(rawUrl) {
                 if (!rawUrl || typeof rawUrl !== 'string') { return false; }
                 var lower = rawUrl.toLowerCase();
-                return lower.indexOf('/${'$'}rpc/') !== -1
-                  || lower.indexOf('/%24rpc/') !== -1
-                  || lower.indexOf('devtools_jetski_boq_api_proto') !== -1
+                if (lower.indexOf('firebase') !== -1
+                  || lower.indexOf('fcmregistrations') !== -1
+                  || lower.indexOf('feedback-pa') !== -1
+                  || lower.indexOf('play.google.com') !== -1
+                  || lower.indexOf('ogs.google.com') !== -1
+                  || lower.indexOf('ogads-pa') !== -1
+                  || lower.indexOf('waa-pa') !== -1
+                  || lower.indexOf('people-pa') !== -1
+                  || lower.indexOf('notifications-pa') !== -1
+                  || lower.indexOf('addons-pa') !== -1
+                  || lower.indexOf('appsgrowthpromo-pa') !== -1
+                  || lower.indexOf('accounts.google.com') !== -1
+                  || lower.indexOf('apis.google.com') !== -1
+                  || lower.indexOf('csp.withgoogle.com') !== -1) {
+                  return false;
+                }
+                try {
+                  var parsed = new URL(rawUrl, window.location.href);
+                  var host = (parsed.hostname || '').toLowerCase();
+                  return host === 'antigravity.google.com'
+                    || host === 'antigravity.google'
+                    || host.endsWith('.antigravity.google.com')
+                    || host.endsWith('.antigravity.google')
+                    || host === 'aicode.clients6.google.com'
+                    || host === 'aicode.googleapis.com'
+                    || host === 'staging-aicode-googleapis.sandbox.google.com'
+                    || host === 'autopush-aicode-googleapis.sandbox.google.com'
+                    || host === '127.0.0.1'
+                    || host === 'localhost';
+                } catch (_) {
+                  return rawUrl.charAt(0) === '/';
+                }
+              }
+              function isApiServiceUrl(rawUrl) {
+                if (!isAllowedRelayFallbackUrl(rawUrl)) { return false; }
+                var lower = rawUrl.toLowerCase();
+                if (lower.indexOf('devtools_jetski_boq_api_proto') !== -1
                   || lower.indexOf('apiservice/listinstances') !== -1
-                  || lower.indexOf('jetskiremoteagentproxyservice') !== -1;
+                  || lower.indexOf('apiservice/proxycommand') !== -1
+                  || lower.indexOf('jetskiremoteagentproxyservice') !== -1) {
+                  return true;
+                }
+                if (lower.indexOf('/${'$'}rpc/') !== -1 || lower.indexOf('/%24rpc/') !== -1) {
+                  return lower.indexOf('feedback') === -1
+                    && lower.indexOf('onebar') === -1
+                    && lower.indexOf('people') === -1
+                    && lower.indexOf('notifications') === -1
+                    && lower.indexOf('clearcut') === -1
+                    && lower.indexOf('logservice') === -1;
+                }
+                return false;
               }
               function extractQueryKey(rawUrl) {
                 if (!rawUrl || typeof rawUrl !== 'string') { return ''; }

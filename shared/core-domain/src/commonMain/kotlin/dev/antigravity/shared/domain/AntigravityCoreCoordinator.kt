@@ -8901,6 +8901,94 @@ public class AntigravityCoreCoordinator(
                 startManagedSummaryStream(client, host)
             }
             if (enablePostConnectHydration) {
+                val launchPostConnectMetadata: () -> Unit = {
+                    scheduleQuietBackgroundAutomationsRefresh(force = workspaceStore.state.value.automations.isEmpty())
+                    val hasLocalHostForMetadata =
+                        host.channel != RemoteConnectionChannel.CLOUD_RELAY ||
+                            handshake.isSelectedHostOnline ||
+                            connectionStore.state.value.hasAnyOnlineLocalHost
+                    if (hasLocalHostForMetadata) {
+                        scope.launch {
+                            try {
+                                refreshModelCatalog()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                // Best-effort live model catalog hydration; sheet refreshes again on open.
+                            }
+                        }
+                        scope.launch {
+                            try {
+                                refreshSlashCommands(force = true)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                // Best-effort live slash commands hydration.
+                            }
+                        }
+                        scope.launch {
+                            try {
+                                refreshUserProfile()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                // Best-effort signed-in user profile hydration; greeting falls back cleanly without blocking handshake.
+                            }
+                        }
+                        scope.launch {
+                            try {
+                                refreshPermissionSettings()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                // Best-effort synced permission settings hydration; Settings refreshes again on open.
+                            }
+                        }
+                        if (host.channel != RemoteConnectionChannel.CLOUD_RELAY) {
+                            scope.launch {
+                                try {
+                                    refreshCustomizations()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    // Best-effort live skills/customizations hydration on direct hosts.
+                                }
+                            }
+                        }
+                    } else if (host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                        connectionStore.state.value.isCloudOnline &&
+                        !connectionStore.state.value.requiresCloudSignIn
+                    ) {
+                        scope.launch {
+                            try {
+                                refreshModelCatalog()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                // Best-effort Cloud-only model catalog hydration via ListAvailableModels.
+                            }
+                        }
+                    }
+                    scope.launch {
+                        try {
+                            if (projectionStorage.loadPendingOutbox().isNotEmpty()) {
+                                val liveConn = connectionStore.state.value
+                                if (liveConn.isConnected || liveConn.isCloudOnline) {
+                                    val settings = settingsStore.state.value
+                                    replayPendingOutbox(
+                                        modelId = settings.selectedModelId,
+                                        effort = settings.selectedEffort,
+                                        mode = settings.selectedMode,
+                                    )
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            // Best-effort outbox replay after reconnect; never crash process.
+                        }
+                    }
+                }
                 if (host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
                     (!handshake.initialSyncCompleted ||
                         conversationSyncStore.state.value.hasIncompleteSummarySync ||
@@ -9002,96 +9090,19 @@ public class AntigravityCoreCoordinator(
                                     wakeOfflineRecoveryLoopIfNeeded()
                                 }
                             }
-                        }
-                    }
-                } else if (handshake.isSelectedHostOnline) {
-                    scheduleConversationPreload()
-                }
-                scheduleQuietBackgroundAutomationsRefresh(force = workspaceStore.state.value.automations.isEmpty())
-                val hasLocalHostForMetadata =
-                    host.channel != RemoteConnectionChannel.CLOUD_RELAY ||
-                        handshake.isSelectedHostOnline ||
-                        connectionStore.state.value.hasAnyOnlineLocalHost
-                if (hasLocalHostForMetadata) {
-                    scope.launch {
-                        try {
-                            refreshModelCatalog()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort live model catalog hydration; sheet refreshes again on open.
-                        }
-                    }
-                    scope.launch {
-                        try {
-                            refreshSlashCommands(force = true)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort live slash commands hydration.
-                        }
-                    }
-                    scope.launch {
-                        try {
-                            refreshUserProfile()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort signed-in user profile hydration; greeting falls back cleanly without blocking handshake.
-                        }
-                    }
-                    scope.launch {
-                        try {
-                            refreshPermissionSettings()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort synced permission settings hydration; Settings refreshes again on open.
-                        }
-                    }
-                    if (host.channel != RemoteConnectionChannel.CLOUD_RELAY) {
-                        scope.launch {
-                            try {
-                                refreshCustomizations()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Throwable) {
-                                // Best-effort live skills/customizations hydration on direct hosts.
+                        } finally {
+                            // Launch non-critical post-connect metadata only after deferred workspace/summary
+                            // sync settles so projects & conversations never compete on the single Desktop tunnel.
+                            if (isActive && hostSwitchGeneration == generation && relayOfflineEpoch.value == offlineEpoch) {
+                                launchPostConnectMetadata()
                             }
                         }
                     }
-                } else if (host.channel == RemoteConnectionChannel.CLOUD_RELAY &&
-                    connectionStore.state.value.isCloudOnline &&
-                    !connectionStore.state.value.requiresCloudSignIn
-                ) {
-                    scope.launch {
-                        try {
-                            refreshModelCatalog()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort Cloud-only model catalog hydration via ListAvailableModels.
-                        }
+                } else {
+                    if (handshake.isSelectedHostOnline) {
+                        scheduleConversationPreload()
                     }
-                }
-                if (projectionStorage.loadPendingOutbox().isNotEmpty()) {
-                    scope.launch {
-                        try {
-                            val liveConn = connectionStore.state.value
-                            if (liveConn.isConnected || liveConn.isCloudOnline) {
-                                val settings = settingsStore.state.value
-                                replayPendingOutbox(
-                                    modelId = settings.selectedModelId,
-                                    effort = settings.selectedEffort,
-                                    mode = settings.selectedMode,
-                                )
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            // Best-effort outbox replay after reconnect; never crash process.
-                        }
-                    }
+                    launchPostConnectMetadata()
                 }
             }
         }

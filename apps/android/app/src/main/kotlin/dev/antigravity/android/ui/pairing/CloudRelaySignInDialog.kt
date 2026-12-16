@@ -1179,7 +1179,9 @@ private class CloudRelayWebCaptureState(
         handler: Handler,
     ) {
         if (didComplete) return
-        val cleanKey = apiKey.trim().takeIf { it.length in 16..128 }
+        val rawCleanKey = apiKey.trim().takeIf { it.length in 16..128 }
+        val isLoopback = SapisidHashGenerator.isLoopbackOrigin(latestUrl ?: "https://$targetHost")
+        val cleanKey = rawCleanKey?.takeIf { isLoopback || SapisidHashGenerator.isPlausibleGoogleApiKey(it) }
         val cleanUser = authUser.trim().takeIf { it.isNotEmpty() }
         if (cleanUser != null) {
             capturedAuthUser = cleanUser
@@ -1675,16 +1677,6 @@ internal const val ANDROID_API_KEY_CAPTURE_JS = """
       || host === '127.0.0.1'
       || host === 'localhost';
   }
-  function isApiServiceUrl(rawUrl) {
-    if (!rawUrl || typeof rawUrl !== 'string') { return false; }
-    var lower = rawUrl.toLowerCase();
-    return lower.indexOf('/${'$'}rpc/') !== -1
-      || lower.indexOf('/%24rpc/') !== -1
-      || lower.indexOf('devtools_jetski_boq_api_proto') !== -1
-      || lower.indexOf('apiservice/listinstances') !== -1
-      || lower.indexOf('apiservice/proxycommand') !== -1
-      || lower.indexOf('jetskiremoteagentproxyservice') !== -1;
-  }
   function extractQueryKey(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') { return ''; }
     var m = rawUrl.match(/[?&]key=([A-Za-z0-9_.-]{16,128})/i);
@@ -1701,6 +1693,9 @@ internal const val ANDROID_API_KEY_CAPTURE_JS = """
       || lower.indexOf('ogads-pa') !== -1
       || lower.indexOf('waa-pa') !== -1
       || lower.indexOf('people-pa') !== -1
+      || lower.indexOf('notifications-pa') !== -1
+      || lower.indexOf('addons-pa') !== -1
+      || lower.indexOf('appsgrowthpromo-pa') !== -1
       || lower.indexOf('accounts.google.com') !== -1
       || lower.indexOf('apis.google.com') !== -1
       || lower.indexOf('csp.withgoogle.com') !== -1) {
@@ -1722,6 +1717,25 @@ internal const val ANDROID_API_KEY_CAPTURE_JS = """
     } catch (_) {
       return rawUrl.charAt(0) === '/';
     }
+  }
+  function isApiServiceUrl(rawUrl) {
+    if (!isAllowedRelayFallbackUrl(rawUrl)) { return false; }
+    var lower = rawUrl.toLowerCase();
+    if (lower.indexOf('devtools_jetski_boq_api_proto') !== -1
+      || lower.indexOf('apiservice/listinstances') !== -1
+      || lower.indexOf('apiservice/proxycommand') !== -1
+      || lower.indexOf('jetskiremoteagentproxyservice') !== -1) {
+      return true;
+    }
+    if (lower.indexOf('/${'$'}rpc/') !== -1 || lower.indexOf('/%24rpc/') !== -1) {
+      return lower.indexOf('feedback') === -1
+        && lower.indexOf('onebar') === -1
+        && lower.indexOf('people') === -1
+        && lower.indexOf('notifications') === -1
+        && lower.indexOf('clearcut') === -1
+        && lower.indexOf('logservice') === -1;
+    }
+    return false;
   }
   function postSignal(kind, apiKey, authUser) {
     if (!isRelayHost()) { return; }

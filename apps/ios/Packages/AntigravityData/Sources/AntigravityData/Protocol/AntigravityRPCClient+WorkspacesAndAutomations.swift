@@ -9,10 +9,25 @@ extension AntigravityRPCClient {
         originHostName: String? = nil,
         timeoutInterval: TimeInterval? = nil
     ) async throws -> [WorkspaceInfo] {
-        let res = try await callUnaryJSON(
+        try await getWorkspaceInfosInternal(
+            instanceUuidOverride: instanceUuidOverride,
+            originHostName: originHostName,
+            timeoutInterval: timeoutInterval,
+            allowTimeoutPoolResetRetry: true
+        )
+    }
+
+    internal func getWorkspaceInfosInternal(
+        instanceUuidOverride: String? = nil,
+        originHostName: String? = nil,
+        timeoutInterval: TimeInterval? = nil,
+        allowTimeoutPoolResetRetry: Bool = true
+    ) async throws -> [WorkspaceInfo] {
+        let res = try await callUnaryJSONInternal(
             method: "GetWorkspaceInfos",
             instanceUuidOverride: instanceUuidOverride,
-            timeoutInterval: timeoutInterval
+            timeoutInterval: timeoutInterval,
+            allowTimeoutPoolResetRetry: allowTimeoutPoolResetRetry
         )
         let items = res["workspaces"]?.arrayValue ?? res["workspaceInfos"]?.arrayValue ?? []
         return items.compactMap { item -> WorkspaceInfo? in
