@@ -1601,14 +1601,6 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         onToggleExpanded()
     }
 
-    private var trimmedActiveFocus: String? {
-        guard let raw = metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else {
-            return nil
-        }
-        return raw
-    }
-
     public var body: some View {
         let plan = metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 8) {
