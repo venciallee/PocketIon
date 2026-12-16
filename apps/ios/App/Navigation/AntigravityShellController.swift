@@ -231,6 +231,7 @@ public struct AntigravityRootContainerView: View {
         case settings
         case aboutPocketIon
         case aboutFeatures
+        case aboutLicenses
         case planReview
         case turnDiffReview
     }
@@ -1146,12 +1147,22 @@ public struct AntigravityRootContainerView: View {
                 onOpenFeatures: {
                     navigationPath.append(.aboutFeatures)
                 },
+                onOpenLicenses: {
+                    navigationPath.append(.aboutLicenses)
+                },
                 onBack: {
                     popTopDestination()
                 }
             )
         case .aboutFeatures:
             AboutFeaturesView(
+                store: store,
+                onBack: {
+                    popTopDestination()
+                }
+            )
+        case .aboutLicenses:
+            OpenSourceLicensesView(
                 store: store,
                 onBack: {
                     popTopDestination()
@@ -1202,7 +1213,8 @@ public struct AntigravityRootContainerView: View {
             activeInspectorDestination = nil
             if navigationPath.last == .settings
                 || navigationPath.last == .aboutPocketIon
-                || navigationPath.last == .aboutFeatures {
+                || navigationPath.last == .aboutFeatures
+                || navigationPath.last == .aboutLicenses {
                 return
             }
             if let existingIndex = navigationPath.lastIndex(of: .settings) {
@@ -1308,7 +1320,7 @@ public struct AntigravityRootContainerView: View {
             if store.activeRoute != .rulesAndSkills {
                 store.activeRoute = .rulesAndSkills
             }
-        case .settings, .aboutPocketIon, .aboutFeatures:
+        case .settings, .aboutPocketIon, .aboutFeatures, .aboutLicenses:
             if store.activeRoute != .pairingSettings {
                 store.activeRoute = .pairingSettings
             }

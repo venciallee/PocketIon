@@ -2313,6 +2313,12 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public enum CascadeEvidenceGroupOutcome: String, Sendable, Equatable {
+    case completed
+    case stopped
+    case failed
+}
+
 public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
     public var absorbedThinkingSeconds: Int
     public var startedAt: Date?
@@ -2321,8 +2327,14 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
     public var stepPlan: StepPlanPayload?
     public var hasActiveWork: Bool
     public var cachedWorkedDurationSeconds: Int?
-    public var changedFileCount: Int
+    public var filesChangedCount: Int
     public var failedCommandCount: Int
+    public var outcome: CascadeEvidenceGroupOutcome
+
+    public var changedFileCount: Int {
+        get { filesChangedCount }
+        set { filesChangedCount = newValue }
+    }
 
     public static let empty = CascadeEvidenceGroupMetadata()
 
@@ -2334,8 +2346,9 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         stepPlan: StepPlanPayload? = nil,
         hasActiveWork: Bool = false,
         cachedWorkedDurationSeconds: Int? = nil,
-        changedFileCount: Int = 0,
-        failedCommandCount: Int = 0
+        filesChangedCount: Int = 0,
+        failedCommandCount: Int = 0,
+        outcome: CascadeEvidenceGroupOutcome = .completed
     ) {
         self.absorbedThinkingSeconds = absorbedThinkingSeconds
         self.startedAt = startedAt
@@ -2344,28 +2357,47 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         self.stepPlan = stepPlan
         self.hasActiveWork = hasActiveWork
         self.cachedWorkedDurationSeconds = cachedWorkedDurationSeconds
-        self.changedFileCount = changedFileCount
+        self.filesChangedCount = filesChangedCount
         self.failedCommandCount = failedCommandCount
+        self.outcome = outcome
     }
 
-    public static func computeEvidenceCounts(in steps: [CascadeStep]) -> (changedFileCount: Int, failedCommandCount: Int) {
-        var uniqueFiles = Set<String>()
-        var anonymousCodeActions = 0
-        var failedCommands = 0
+    public static func countDistinctChangedFiles(in steps: [CascadeStep]) -> Int {
+        var uniqueKeys = Set<String>()
+        var anonymousCount = 0
         for step in steps {
-            if let ca = step.codeAction {
-                let uri = ca.targetFileUri.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !uri.isEmpty {
-                    uniqueFiles.insert(uri)
-                } else {
-                    anonymousCodeActions += 1
-                }
-            }
-            if let cmd = step.runCommand, cmd.isFailedExit {
-                failedCommands += 1
+            guard let ca = step.codeAction else { continue }
+            let uri = ca.targetFileUri.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = ca.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = !uri.isEmpty ? uri : name
+            if !key.isEmpty {
+                uniqueKeys.insert(key)
+            } else {
+                anonymousCount += 1
             }
         }
-        return (uniqueFiles.count + anonymousCodeActions, failedCommands)
+        return uniqueKeys.count + anonymousCount
+    }
+
+    public static func countFailedCommands(in steps: [CascadeStep]) -> Int {
+        steps.reduce(into: 0) { count, step in
+            if let cmd = step.runCommand, cmd.isFailedExit {
+                count += 1
+            }
+        }
+    }
+
+    public static func formatClockElapsedSeconds(_ seconds: Int) -> String {
+        let s = Swift.max(0, seconds)
+        if s < 3600 {
+            let mins = s / 60
+            let rem = s % 60
+            return "\(mins):\(rem < 10 ? "0" : "")\(rem)"
+        }
+        let hours = s / 3600
+        let mins = (s % 3600) / 60
+        let rem = s % 60
+        return "\(hours):\(mins < 10 ? "0" : "")\(mins):\(rem < 10 ? "0" : "")\(rem)"
     }
 
     public static func formatWorkedDurationSeconds(_ seconds: Int) -> String {
@@ -2475,7 +2507,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             bufferHasActiveWork = false
         }
 
-        func flushBuffer() {
+        func flushBuffer(followingStandaloneStep: CascadeStep? = nil) {
             let plan = bufferStepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
             let shouldEmit = !bufferSteps.isEmpty || plan != nil || bufferHasActiveWork
             guard shouldEmit else {
@@ -2494,7 +2526,25 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 }
                 latestPlanGroupResultIdxInTurn = result.count
             }
-            let counts = CascadeEvidenceGroupMetadata.computeEvidenceCounts(in: bufferSteps)
+            let groupOutcome: CascadeEvidenceGroupOutcome = {
+                if let next = followingStandaloneStep {
+                    if next.isErrorMessageStep || next.status == .error {
+                        return .failed
+                    }
+                    if next.status == .cancelled {
+                        return .stopped
+                    }
+                }
+                if bufferSteps.contains(where: { $0.status == .error }) {
+                    return .failed
+                }
+                if bufferSteps.contains(where: { $0.status == .cancelled }) {
+                    return .stopped
+                }
+                return .completed
+            }()
+            let filesChangedCount = CascadeEvidenceGroupMetadata.countDistinctChangedFiles(in: bufferSteps)
+            let failedCommandCount = CascadeEvidenceGroupMetadata.countFailedCommands(in: bufferSteps)
             let rawMetadata = CascadeEvidenceGroupMetadata(
                 absorbedThinkingSeconds: bufferAbsorbedThinkingSec,
                 startedAt: bufferStart,
@@ -2502,8 +2552,9 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 latestFocus: bufferFocus,
                 stepPlan: plan,
                 hasActiveWork: bufferHasActiveWork,
-                changedFileCount: counts.changedFileCount,
-                failedCommandCount: counts.failedCommandCount
+                filesChangedCount: filesChangedCount,
+                failedCommandCount: failedCommandCount,
+                outcome: groupOutcome
             )
             let cachedDuration = bufferSteps.resolveWorkedDurationSeconds(metadata: rawMetadata)
             var metadata = rawMetadata
@@ -2551,7 +2602,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                     if thinkSec > 0 { bufferAbsorbedThinkingSec += thinkSec }
                 }
             } else if step.type == .taskBoundary {
-                flushBuffer()
+                flushBuffer(followingStandaloneStep: step)
                 result.append(.single(step))
             } else if (step.type.isGroupableEvidenceStep || step.isGenericToolStep || step.isUnrecognizedForwardStep)
                 && !step.isWaitingForUser
@@ -2564,12 +2615,67 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                     let thinkSec = Int(step.plannerResponse?.thinkingDurationSeconds ?? 0)
                     if thinkSec > 0 { bufferAbsorbedThinkingSec += thinkSec }
                 }
-                flushBuffer()
+                flushBuffer(followingStandaloneStep: step)
                 result.append(.single(step))
             }
         }
         flushBuffer()
         return result
+    }
+
+    /// Finds the last `.evidenceGroup` within the trailing turn (after the last confirmed `USER_INPUT`).
+    public static func activeTurnTrailingEvidenceGroup(
+        in items: [CascadeDisplayItem]
+    ) -> (id: String, steps: [CascadeStep], metadata: CascadeEvidenceGroupMetadata)? {
+        for item in items.reversed() {
+            switch item {
+            case .evidenceGroup(let id, let steps, let metadata):
+                return (id, steps, metadata)
+            case .single(let step):
+                if step.type == .userInput && !step.isQueuedInOutbox {
+                    return nil
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Host-supplied start timestamp for the active turn's clock (`now - startedAt`).
+    /// Reads the trailing evidence group's `metadata.startedAt` (never resets to `Date()` on view appear).
+    public static func activeTurnStartedAt(in items: [CascadeDisplayItem]) -> Date? {
+        if let trailingGroup = activeTurnTrailingEvidenceGroup(in: items) {
+            if let started = trailingGroup.metadata.startedAt,
+               started.timeIntervalSince1970 > 1_000_000_000 {
+                return started
+            }
+            if let earliestStepDate = trailingGroup.steps
+                .map(\.createdAt)
+                .filter({ $0.timeIntervalSince1970 > 1_000_000_000 })
+                .min() {
+                return earliestStepDate
+            }
+        }
+        for item in items.reversed() {
+            guard case .single(let step) = item else { continue }
+            if step.type == .userInput && !step.isQueuedInOutbox {
+                return step.createdAt.timeIntervalSince1970 > 1_000_000_000 ? step.createdAt : nil
+            }
+        }
+        return nil
+    }
+
+    /// Current activity detail for the top status strip: trailing evidence group's `latestFocus` only.
+    public static func activeTurnLatestFocus(in items: [CascadeDisplayItem]) -> String? {
+        guard let raw = activeTurnTrailingEvidenceGroup(in: items)?.metadata.latestFocus else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Active step plan (`update_steps`) for the trailing turn's evidence group, if any.
+    public static func activeTurnStepPlan(in items: [CascadeDisplayItem]) -> StepPlanPayload? {
+        activeTurnTrailingEvidenceGroup(in: items)?.metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
     }
 
     /// Returns the set of assistant step IDs (`CascadeStep.id`) eligible to render the
@@ -2697,6 +2803,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         stepCount: Int,
         hasActiveStep: Bool,
         metadata: CascadeEvidenceGroupMetadata,
+        currentStep: CascadeStep?,
         isExpanded: Bool,
         isTrailingItem: Bool
     )
@@ -2714,7 +2821,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         switch self {
         case .singleStep(let step, _):
             return "\(step.id)-\(step.type.rawValue)"
-        case .evidenceGroupHeader(let groupId, _, _, _, _, _):
+        case .evidenceGroupHeader(let groupId, _, _, _, _, _, _):
             return groupId
         case .evidenceStepRow(let groupId, let step, _):
             return "\(groupId)-step-\(step.id)"
@@ -2747,14 +2854,17 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 let isExpanded = expandedEvidenceGroupIds.contains(groupId) && !visibleSteps.isEmpty
                 let hasActiveStep = metadata.hasActiveWork
                     || steps.contains(where: { $0.status == .inProgress || $0.status == .pending })
+                let currentStep = visibleSteps.last(where: { $0.status == .inProgress || $0.status == .pending })
+                    ?? visibleSteps.last
                 var resolvedMetadata = metadata
                 if resolvedMetadata.cachedWorkedDurationSeconds == nil {
                     resolvedMetadata.cachedWorkedDurationSeconds = steps.resolveWorkedDurationSeconds(metadata: metadata)
                 }
-                if resolvedMetadata.changedFileCount == 0 && resolvedMetadata.failedCommandCount == 0 && !steps.isEmpty {
-                    let counts = CascadeEvidenceGroupMetadata.computeEvidenceCounts(in: steps)
-                    resolvedMetadata.changedFileCount = counts.changedFileCount
-                    resolvedMetadata.failedCommandCount = counts.failedCommandCount
+                if resolvedMetadata.filesChangedCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.filesChangedCount = CascadeEvidenceGroupMetadata.countDistinctChangedFiles(in: steps)
+                }
+                if resolvedMetadata.failedCommandCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.failedCommandCount = CascadeEvidenceGroupMetadata.countFailedCommands(in: steps)
                 }
                 rows.append(
                     .evidenceGroupHeader(
@@ -2762,6 +2872,7 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                         stepCount: visibleSteps.count,
                         hasActiveStep: hasActiveStep,
                         metadata: resolvedMetadata,
+                        currentStep: currentStep,
                         isExpanded: isExpanded,
                         isTrailingItem: isTrailing
                     )

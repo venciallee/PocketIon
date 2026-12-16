@@ -1166,9 +1166,14 @@ extension AntigravitySessionStore {
         // never fire per-instance `@Observable` invalidation storms on Home/Drawer views.
         var updatedHosts = hosts
         updatedHosts.removeAll { $0.instanceId == "unpaired" }
+        let existingLatencyById = Dictionary(
+            updatedHosts.map { ($0.instanceId, $0.latencyMs) },
+            uniquingKeysWith: { first, _ in first }
+        )
 
         for inst in relayInstances {
             let instURL = URL(string: "\(originPrefix)/r/\(inst.uuid)") ?? activeHost.endpointURL
+            let peerLatency = inst.status.isReachable ? effectiveLatency : (existingLatencyById[inst.uuid] ?? 0)
             let peerHost = RemoteHostInstance(
                 instanceId: inst.uuid,
                 hostname: inst.name,
@@ -1176,7 +1181,7 @@ extension AntigravitySessionStore {
                 channel: .cloudRelay,
                 endpointURL: instURL,
                 isOnline: inst.status.isReachable,
-                latencyMs: effectiveLatency
+                latencyMs: peerLatency
             )
             if let idx = updatedHosts.firstIndex(where: { $0.instanceId == inst.uuid }) {
                 updatedHosts[idx] = peerHost
@@ -1198,6 +1203,9 @@ extension AntigravitySessionStore {
         var nextActiveHost = activeHost
         if let activeInst = preferredActiveInstance {
             let nextURL = URL(string: "\(originPrefix)/r/\(activeInst.uuid)") ?? activeHost.endpointURL
+            let refreshedLatency = activeInst.status.isReachable
+                ? effectiveLatency
+                : (existingLatencyById[activeInst.uuid] ?? activeHost.latencyMs)
             let refreshedHost = RemoteHostInstance(
                 instanceId: activeInst.uuid,
                 hostname: activeInst.name,
@@ -1205,7 +1213,7 @@ extension AntigravitySessionStore {
                 channel: .cloudRelay,
                 endpointURL: nextURL,
                 isOnline: activeInst.status.isReachable,
-                latencyMs: effectiveLatency
+                latencyMs: refreshedLatency
             )
             nextActiveHost = refreshedHost
             if let idx = updatedHosts.firstIndex(where: { $0.instanceId == refreshedHost.instanceId }) {
@@ -1218,7 +1226,9 @@ extension AntigravitySessionStore {
                 nextActiveHost.hostname = matchedActive.name
                 nextActiveHost.version = matchedActive.version
                 nextActiveHost.isOnline = matchedActive.status.isReachable
-                nextActiveHost.latencyMs = effectiveLatency
+                if matchedActive.status.isReachable {
+                    nextActiveHost.latencyMs = effectiveLatency
+                }
             } else if nextActiveHost.instanceId != "unpaired" && !nextActiveHost.instanceId.isEmpty {
                 // Active Cloud Relay device disappeared from authoritative ListInstances roster -> mark offline cleanly.
                 nextActiveHost.isOnline = false
@@ -1246,7 +1256,13 @@ extension AntigravitySessionStore {
                 connectionStatusText = nextStatusText
             }
         } else if hasPairedBackend && !activeHost.isOnline {
-            let nextStatusText = "Offline · \(activeHost.hostname)"
+            let isLocalScope: Bool = {
+                if case .localHost = selectedHostScope { return true }
+                return false
+            }()
+            let nextStatusText = (activeHost.channel == .cloudRelay && isCloudOnline && !isCloudReauthRequired && !isLocalScope)
+                ? "Cloud Online · Local hosts offline"
+                : "Offline · \(activeHost.hostname)"
             if connectionStatusText != nextStatusText {
                 connectionStatusText = nextStatusText
             }
@@ -1476,7 +1492,11 @@ extension AntigravitySessionStore {
         _ probe: HostReachabilityProbeResult,
         allowCrossHostFallback: Bool
     ) {
-        lastPingLatencyMs = probe.latencyMs
+        if probe.isSelectedHostOnline || (activeHost.channel == .cloudRelay && probe.isCloudReachable) {
+            lastPingLatencyMs = probe.latencyMs
+        } else if lastPingLatencyMs != nil {
+            lastPingLatencyMs = nil
+        }
         let approvedActiveInst: RelayInstanceInfo? = {
             guard let activeInst = probe.activeRelayInstance else { return nil }
             let matchesCurrentOrFamily = activeInst.uuid == activeHost.instanceId
@@ -1537,10 +1557,15 @@ extension AntigravitySessionStore {
             }
         } else {
             var updatedHost = activeHost
-            updatedHost.latencyMs = probe.latencyMs
+            if probe.isSelectedHostOnline {
+                updatedHost.latencyMs = probe.latencyMs
+            }
             updatedHost.isOnline = probe.isSelectedHostOnline
-            activeHost = updatedHost
-            if let idx = hosts.firstIndex(where: { $0.instanceId == updatedHost.instanceId }) {
+            if updatedHost != activeHost {
+                activeHost = updatedHost
+            }
+            if let idx = hosts.firstIndex(where: { $0.instanceId == updatedHost.instanceId }),
+               hosts[idx] != updatedHost {
                 hosts[idx] = updatedHost
             }
         }
@@ -1942,7 +1967,7 @@ extension AntigravitySessionStore {
             }()
             if needsKmpClientRestore {
                 let priorAttempt = reconnectAttemptCount
-                _ = await restoreSavedBackendSession()
+                _ = await restoreSavedBackendSession(isBackgroundRecovery: true)
                 if isLiveBackendConnected && activeHost.isOnline {
                     return true
                 }

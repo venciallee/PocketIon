@@ -366,6 +366,7 @@ public class WorkspaceAndAutomationStore(
         client: AntigravityKmpRpcClient?,
         silent: Boolean = false,
         includeAllOnlineLocalHosts: Boolean = false,
+        targetInstanceUuid: String? = null,
     ): List<AutomationItem> {
         if (client == null) return _state.value.automations
         if (!silent) {
@@ -374,7 +375,10 @@ public class WorkspaceAndAutomationStore(
         return try {
             val (remote, optionsSnapshot) = coroutineScope {
                 val automationsDeferred = async {
-                    client.listAutomations(includeAllOnlineLocalHosts = includeAllOnlineLocalHosts)
+                    client.listAutomations(
+                        includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
+                        targetInstanceUuid = targetInstanceUuid,
+                    )
                 }
                 val optionsDeferred = async {
                     try {

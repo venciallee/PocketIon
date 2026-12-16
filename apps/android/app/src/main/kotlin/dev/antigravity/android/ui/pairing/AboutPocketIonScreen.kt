@@ -26,20 +26,32 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Help
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -99,8 +111,11 @@ import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.AppUpdateCheckResult
 import dev.antigravity.shared.model.AppUpdateStatus
+import dev.antigravity.shared.model.OpenSourceLicenseNotice
+import dev.antigravity.shared.model.OpenSourceLicensePlatform
 import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.PocketIonFeatureCatalog
+import dev.antigravity.shared.model.PocketIonLicenseCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -122,7 +137,7 @@ internal fun detectAndroidDistributionChannel(context: Context): AppDistribution
     }
 }
 
-private fun openPlayStoreListing(context: Context, openWebFallback: (String) -> Unit) {
+internal fun openPlayStoreListing(context: Context, openWebFallback: (String) -> Unit) {
     val marketIntent = Intent(
         Intent.ACTION_VIEW,
         Uri.parse(PocketIonAppMetadata.GOOGLE_PLAY_MARKET_URI),
@@ -208,8 +223,6 @@ fun PocketIonWordmark(
 private enum class AboutActiveSheet {
     NONE,
     UPDATE_AVAILABLE,
-    RATE_FALLBACK,
-    ACKNOWLEDGEMENTS,
 }
 
 /**
@@ -217,8 +230,8 @@ private enum class AboutActiveSheet {
  * - Standard 64dp TopAppBar (`About` / `关于`)
  * - Centered 72×72 r16 brand icon tile, PocketIon wordmark, and dynamic Android OS version line
  * - Android 16 M3 Expressive segmented cards (`2dp` gap, `20/4dp` corners, `40×40dp r12` neutral icon boxes)
- *   for Acknowledgements (MIT Material Icon Theme), Privacy policy, Source on GitHub, Send feedback,
- *   plus channel-aware Check for Updates, Features & What's New, and Rate PocketIon
+ *   for Acknowledgements (MIT Material Icon Theme), Privacy policy, Source on GitHub, Help & support,
+ *   plus channel-aware Check for Updates and Features & What's New
  * - App Store 5.2.2 trademark & independence compliance footer (`card-about-copyright`).
  */
 @Composable
@@ -241,6 +254,7 @@ fun AboutPocketIonScreen(
     val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
 
     var showFeaturesSubpage by rememberSaveable { mutableStateOf(false) }
+    var showLicensesSubpage by rememberSaveable { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var didPerformManualCheck by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf(AboutActiveSheet.NONE) }
@@ -266,6 +280,14 @@ fun AboutPocketIonScreen(
     if (showFeaturesSubpage) {
         AboutFeaturesScreen(
             onBack = { showFeaturesSubpage = false },
+            modifier = modifier,
+        )
+        return
+    }
+
+    if (showLicensesSubpage) {
+        OpenSourceLicensesScreen(
+            onBack = { showLicensesSubpage = false },
             modifier = modifier,
         )
         return
@@ -370,10 +392,10 @@ fun AboutPocketIonScreen(
                             // 2. Legal, Open-Source Acknowledgements & Links (Board 140 1:1 segmented group)
                             PocketIonSegmentedGroup {
                                 PocketIonListRow(
-                                    title = tr("Acknowledgements", "开源致谢"),
-                                    subtitle = tr(
-                                        "Open-source licenses (Material Icon Theme · MIT, …)",
-                                        "开源许可（Material Icon Theme · MIT 等）",
+                                    title = tr("Acknowledgements", "开源许可与致谢"),
+                                    subtitle = PocketIonLicenseCatalog.summarySubtitle(
+                                        platform = OpenSourceLicensePlatform.ANDROID,
+                                        lang = lang,
                                     ),
                                     segmentPosition = PocketIonSegmentedPosition.TOP,
                                     showChevron = true,
@@ -383,7 +405,7 @@ fun AboutPocketIonScreen(
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
-                                    onClick = { activeSheet = AboutActiveSheet.ACKNOWLEDGEMENTS },
+                                    onClick = { showLicensesSubpage = true },
                                     modifier = Modifier.testTag("row-about-acknowledgements"),
                                 )
                                 PocketIonListRow(
@@ -418,23 +440,23 @@ fun AboutPocketIonScreen(
                                     modifier = Modifier.testTag("btn-github-repo"),
                                 )
                                 PocketIonListRow(
-                                    title = tr("Send feedback", "问题反馈"),
+                                    title = tr("Help & support", "帮助与支持"),
                                     segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Notifications,
+                                            icon = Icons.AutoMirrored.Rounded.Help,
                                             slot = PocketIonAccentSlot.NEUTRAL,
                                         )
                                     },
                                     onClick = {
-                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.FEEDBACK_URL) }
+                                        runCatching { uriHandler.openUri(PocketIonAppMetadata.SUPPORT_URL) }
                                     },
-                                    modifier = Modifier.testTag("btn-about-feedback"),
+                                    modifier = Modifier.testTag("row-about-support"),
                                 )
                             }
 
-                            // 3. App Updates, Features & Rating (preserves channel-aware update flow & E2E tags)
+                            // 3. App Updates & Features (preserves channel-aware update flow & E2E tags)
                             PocketIonSegmentedGroup {
                                 PocketIonListRow(
                                     title = tr("Check for Updates", "版本更新"),
@@ -543,7 +565,7 @@ fun AboutPocketIonScreen(
                                 )
                                 PocketIonListRow(
                                     title = tr("Features & What's New", "功能介绍"),
-                                    segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                     showChevron = true,
                                     leadingContent = {
                                         PocketIonLeadingIconBox(
@@ -553,27 +575,6 @@ fun AboutPocketIonScreen(
                                     },
                                     onClick = { showFeaturesSubpage = true },
                                     modifier = Modifier.testTag("row-about-features"),
-                                )
-                                PocketIonListRow(
-                                    title = tr("Rate PocketIon", "去评分"),
-                                    segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                                    showChevron = true,
-                                    leadingContent = {
-                                        PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Star,
-                                            slot = PocketIonAccentSlot.NEUTRAL,
-                                        )
-                                    },
-                                    onClick = {
-                                        if (distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY) {
-                                            openPlayStoreListing(context) { url ->
-                                                runCatching { uriHandler.openUri(url) }
-                                            }
-                                        } else {
-                                            activeSheet = AboutActiveSheet.RATE_FALLBACK
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("row-about-rate"),
                                 )
                             }
                         }
@@ -606,43 +607,6 @@ fun AboutPocketIonScreen(
                             )
                         }
                     }
-                }
-            }
-        }
-
-        // Bottom Sheet: Open-Source Acknowledgements (MIT Material Icon Theme, Jetpack Compose, Kotlin)
-        if (activeSheet == AboutActiveSheet.ACKNOWLEDGEMENTS) {
-            PocketIonModalSheet(
-                title = tr("Acknowledgements", "开源致谢"),
-                subtitle = tr("Open-source projects powering PocketIon", "驱动 PocketIon 的开源项目"),
-                onDismiss = { activeSheet = AboutActiveSheet.NONE },
-                closeTestTag = "btn-close-acknowledgements",
-            ) {
-                PocketIonSegmentedGroup {
-                    PocketIonListRow(
-                        title = "Material Icon Theme",
-                        subtitle = tr("MIT License · File-type icon vectors", "MIT 许可证 · 文件类型矢量图标"),
-                        segmentPosition = PocketIonSegmentedPosition.TOP,
-                        containerColor = colors.surfacePopover,
-                    )
-                    PocketIonListRow(
-                        title = "Kotlin Multiplatform & Coroutines",
-                        subtitle = tr("Apache License 2.0 · JetBrains", "Apache 2.0 许可证 · JetBrains"),
-                        segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                        containerColor = colors.surfacePopover,
-                    )
-                    PocketIonListRow(
-                        title = "Jetpack Compose & Material 3",
-                        subtitle = tr("Apache License 2.0 · Android Open Source Project", "Apache 2.0 许可证 · Android 开源项目"),
-                        segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                        containerColor = colors.surfacePopover,
-                    )
-                    PocketIonListRow(
-                        title = "Ktor & kotlinx.serialization",
-                        subtitle = tr("Apache License 2.0 · JetBrains", "Apache 2.0 许可证 · JetBrains"),
-                        segmentPosition = PocketIonSegmentedPosition.BOTTOM,
-                        containerColor = colors.surfacePopover,
-                    )
                 }
             }
         }
@@ -734,44 +698,6 @@ fun AboutPocketIonScreen(
                             .testTag("btn-about-dismiss-update"),
                     )
                 }
-            }
-        }
-
-        // Bottom Sheet: Rate Fallback for Sideload APK builds
-        if (activeSheet == AboutActiveSheet.RATE_FALLBACK) {
-            PocketIonModalSheet(
-                title = tr("Enjoying PocketIon?", "喜欢 PocketIon 吗？"),
-                subtitle = tr(
-                    "Installed outside Google Play. Star PocketIon on GitHub or open the Play listing.",
-                    "当前安装包来自开源渠道（非 Google Play）。欢迎前往 GitHub 点亮 Star，或打开 Google Play 页面。",
-                ),
-                onDismiss = { activeSheet = AboutActiveSheet.NONE },
-            ) {
-                PocketIonPrimaryButton(
-                    text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
-                    leadingIcon = Icons.Rounded.Star,
-                    onClick = {
-                        activeSheet = AboutActiveSheet.NONE
-                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
-                    },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-about-rate-github"),
-                )
-                PocketIonSecondaryButton(
-                    text = tr("Open Google Play Listing", "打开 Google Play 商店"),
-                    onClick = {
-                        activeSheet = AboutActiveSheet.NONE
-                        openPlayStoreListing(context) { url ->
-                            runCatching { uriHandler.openUri(url) }
-                        }
-                    },
-                    size = PocketIonButtonSize.REGULAR_48,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn-about-rate-play"),
-                )
             }
         }
     }
@@ -953,4 +879,239 @@ private fun featureSlotForKey(key: String): PocketIonAccentSlot = when (key) {
     "diff" -> PocketIonAccentSlot.CYAN
     "automations" -> PocketIonAccentSlot.VIOLET
     else -> PocketIonAccentSlot.AMBER
+}
+
+/**
+ * Categorized "Acknowledgements / Open-Source Licenses" (`开源许可与致谢`) subpage
+ * backed by [PocketIonLicenseCatalog] with tap-to-inspect full offline license texts.
+ */
+@Composable
+fun OpenSourceLicensesScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val spacing = style.spacing
+    val radii = style.radii
+    val lang = LocalAppLanguage.current
+    val uriHandler = LocalUriHandler.current
+
+    val sections = remember { PocketIonLicenseCatalog.sectionsFor(OpenSourceLicensePlatform.ANDROID) }
+    var selectedNotice by remember { mutableStateOf<OpenSourceLicenseNotice?>(null) }
+
+    BackHandler {
+        if (selectedNotice != null) {
+            selectedNotice = null
+        } else {
+            onBack()
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("screen-about-licenses"),
+            containerColor = colors.canvasObsidian,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                PocketIonTopAppBar(
+                    title = tr("Acknowledgements", "开源许可与致谢"),
+                    navigationIcon = {
+                        AntigravityBackButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("btn-licenses-back"),
+                        )
+                    },
+                    modifier = Modifier.statusBarsPadding(),
+                )
+            },
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = spacing.s12)
+                    .padding(top = spacing.s8, bottom = spacing.s28),
+                verticalArrangement = Arrangement.spacedBy(spacing.s16),
+            ) {
+                Text(
+                    text = tr(
+                        "PocketIon is built with the open-source projects below. Tap any item to view its copyright notice and full license text.",
+                        "PocketIon 基于以下开源项目构建。点击任意条目可查看版权声明与完整许可证文本。",
+                    ),
+                    style = style.typography.secondary,
+                    color = colors.inkSecondary,
+                    modifier = Modifier.padding(horizontal = spacing.s4),
+                )
+
+                sections.forEach { section ->
+                    Column(verticalArrangement = Arrangement.spacedBy(spacing.s8)) {
+                        Text(
+                            text = section.category.localizedTitle(lang),
+                            style = style.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.inkSecondary,
+                            modifier = Modifier.padding(horizontal = spacing.s16),
+                        )
+
+                        PocketIonSegmentedGroup {
+                            section.notices.forEachIndexed { index, notice ->
+                                PocketIonListRow(
+                                    title = notice.name,
+                                    subtitle = notice.localizedSummary(lang),
+                                    trailingValue = notice.licenseKind.shortLabel,
+                                    segmentPosition = PocketIonSegmentedPosition.forIndex(index, section.notices.size),
+                                    showChevron = true,
+                                    leadingContent = {
+                                        PocketIonLeadingIconBox(
+                                            icon = licenseIconForKey(notice.iconKey),
+                                            slot = PocketIonAccentSlot.NEUTRAL,
+                                        )
+                                    },
+                                    onClick = { selectedNotice = notice },
+                                    modifier = Modifier.testTag("row-license-${notice.id}"),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                PocketIonSecondaryButton(
+                    text = tr("View Full NOTICE on GitHub", "在 GitHub 查看完整 NOTICE"),
+                    leadingIcon = Icons.Rounded.OpenInNew,
+                    onClick = {
+                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_NOTICE_URL) }
+                    },
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn-licenses-github-notice"),
+                )
+            }
+        }
+
+        val activeNotice = selectedNotice
+        if (activeNotice != null) {
+            val metadataLine = activeNotice.version
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "$it · ${activeNotice.licenseKind.spdxId}" }
+                ?: activeNotice.licenseKind.spdxId
+            val bundledNote = activeNotice.localizedBundledNotices(lang)
+
+            PocketIonModalSheet(
+                title = activeNotice.name,
+                subtitle = metadataLine,
+                onDismiss = { selectedNotice = null },
+                closeTestTag = "btn-close-license-detail",
+                footer = {
+                    PocketIonSecondaryButton(
+                        text = tr("Open Project Website", "访问项目主页"),
+                        leadingIcon = Icons.Rounded.OpenInNew,
+                        onClick = {
+                            runCatching { uriHandler.openUri(activeNotice.homepageUrl) }
+                        },
+                        size = PocketIonButtonSize.REGULAR_48,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn-license-homepage"),
+                    )
+                },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(spacing.s12),
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(radii.lg16),
+                        color = colors.surfacePopover,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(spacing.s14),
+                            verticalArrangement = Arrangement.spacedBy(spacing.s6),
+                        ) {
+                            Text(
+                                text = activeNotice.localizedSummary(lang),
+                                style = style.typography.bodyMedium,
+                                color = colors.inkReading,
+                            )
+                            Text(
+                                text = activeNotice.copyrightHolder,
+                                style = style.typography.secondary,
+                                color = colors.inkSecondary,
+                            )
+                        }
+                    }
+
+                    if (!bundledNote.isNullOrBlank()) {
+                        Text(
+                            text = tr("Bundled sub-packages", "内置子依赖声明"),
+                            style = style.typography.eyebrow,
+                            color = colors.inkSecondary,
+                            modifier = Modifier.padding(horizontal = spacing.s4),
+                        )
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(radii.lg16),
+                            color = colors.surfacePopover,
+                        ) {
+                            Text(
+                                text = bundledNote,
+                                style = style.typography.secondary,
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(spacing.s14),
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = tr("License text", "许可证全文"),
+                        style = style.typography.eyebrow,
+                        color = colors.inkSecondary,
+                        modifier = Modifier.padding(horizontal = spacing.s4),
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(radii.lg16),
+                        color = colors.surfacePopover,
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = activeNotice.fullLicenseText(),
+                                style = style.typography.mono12,
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(spacing.s14),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun licenseIconForKey(key: String): ImageVector = when (key) {
+    "core" -> Icons.Rounded.Memory
+    "async" -> Icons.Rounded.Bolt
+    "serialization" -> Icons.Rounded.Code
+    "network" -> Icons.Rounded.Public
+    "io" -> Icons.Rounded.Storage
+    "bridge" -> Icons.Rounded.SyncAlt
+    "icons" -> Icons.Rounded.Description
+    "diagram" -> Icons.Rounded.AccountTree
+    "security" -> Icons.Rounded.VerifiedUser
+    "parser" -> Icons.Rounded.WrapText
+    "ui" -> Icons.Rounded.Widgets
+    "platform" -> Icons.Rounded.Layers
+    "camera" -> Icons.Rounded.Videocam
+    "crypto" -> Icons.Rounded.Lock
+    "qr" -> Icons.Rounded.QrCodeScanner
+    "project" -> Icons.Rounded.Gavel
+    else -> Icons.Rounded.Description
 }

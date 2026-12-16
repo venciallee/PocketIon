@@ -1923,6 +1923,12 @@ public sealed interface CascadeDisplayItem {
         override val id: String get() = "${step.id}-${step.type.rawValue}"
     }
 
+    public enum class EvidenceGroupOutcome {
+        COMPLETED,
+        STOPPED,
+        FAILED,
+    }
+
     public data class EvidenceGroup(
         override val id: String,
         public val steps: List<CascadeStep>,
@@ -1933,6 +1939,8 @@ public sealed interface CascadeDisplayItem {
         public val stepPlan: StepPlanPayload? = null,
         public val hasActiveWork: Boolean = false,
         public val cachedWorkedDurationSeconds: Int? = null,
+        public val filesChangedCount: Int = countDistinctChangedFiles(steps),
+        public val outcome: EvidenceGroupOutcome = EvidenceGroupOutcome.COMPLETED,
     ) : CascadeDisplayItem {
         public val isRunningWork: Boolean
             get() = hasActiveWork || steps.any {
@@ -1940,23 +1948,15 @@ public sealed interface CascadeDisplayItem {
             }
 
         public val changedFileCount: Int
-            get() {
-                val uniqueFiles = LinkedHashSet<String>()
-                var anonymousCount = 0
-                for (step in steps) {
-                    val ca = step.codeAction ?: continue
-                    val uri = ca.targetFileUri.trim()
-                    if (uri.isNotEmpty()) {
-                        uniqueFiles.add(uri)
-                    } else {
-                        anonymousCount += 1
-                    }
-                }
-                return uniqueFiles.size + anonymousCount
-            }
+            get() = filesChangedCount
 
         public val failedCommandCount: Int
             get() = steps.count { it.runCommand?.isFailedExit == true }
+
+        public val currentStep: CascadeStep?
+            get() = steps.lastOrNull {
+                it.status == CortexStepStatus.IN_PROGRESS || it.status == CortexStepStatus.PENDING
+            } ?: steps.lastOrNull()
 
         public fun resolveWorkedDurationSeconds(): Int {
             cachedWorkedDurationSeconds?.takeIf { it > 0 }?.let { return it }
@@ -1998,6 +1998,36 @@ public sealed interface CascadeDisplayItem {
                     ((spanEnd - spanStart) / 1000L).toInt().coerceAtLeast(0)
                 } else 0
                 return maxOf(1, maxOf(sumSec, timeDiffSec))
+            }
+
+            public fun countDistinctChangedFiles(steps: List<CascadeStep>): Int {
+                val uniqueKeys = HashSet<String>()
+                var anonymousCount = 0
+                for (step in steps) {
+                    val ca = step.codeAction ?: continue
+                    val uri = ca.targetFileUri.trim()
+                    val name = ca.fileName.trim()
+                    val key = uri.ifEmpty { name }
+                    if (key.isNotEmpty()) {
+                        uniqueKeys.add(key)
+                    } else {
+                        anonymousCount += 1
+                    }
+                }
+                return uniqueKeys.size + anonymousCount
+            }
+
+            public fun formatClockElapsedSeconds(seconds: Int): String {
+                val s = maxOf(0, seconds)
+                if (s < 3600) {
+                    val mins = s / 60
+                    val rem = s % 60
+                    return "$mins:${rem.toString().padStart(2, '0')}"
+                }
+                val hours = s / 3600
+                val mins = (s % 3600) / 60
+                val rem = s % 60
+                return "$hours:${mins.toString().padStart(2, '0')}:${rem.toString().padStart(2, '0')}"
             }
 
             public fun formatDurationSeconds(seconds: Int): String {
@@ -2066,7 +2096,7 @@ public sealed interface CascadeDisplayItem {
                 bufferHasActiveWork = false
             }
 
-            fun flushBuffer() {
+            fun flushBuffer(followingStandaloneStep: CascadeStep? = null) {
                 val shouldEmit = bufferSteps.isNotEmpty() ||
                     (bufferStepPlan != null && bufferStepPlan!!.steps.isNotEmpty()) ||
                     bufferHasActiveWork
@@ -2087,6 +2117,18 @@ public sealed interface CascadeDisplayItem {
                     latestPlanGroupResultIdxInTurn = result.size
                 }
                 val snapshotSteps = bufferSteps.toList()
+                val groupOutcome = when {
+                    followingStandaloneStep != null &&
+                        (followingStandaloneStep.isErrorMessageStep || followingStandaloneStep.status == CortexStepStatus.ERROR) ->
+                        EvidenceGroupOutcome.FAILED
+                    followingStandaloneStep?.status == CortexStepStatus.CANCELLED ->
+                        EvidenceGroupOutcome.STOPPED
+                    snapshotSteps.any { it.status == CortexStepStatus.ERROR } ->
+                        EvidenceGroupOutcome.FAILED
+                    snapshotSteps.any { it.status == CortexStepStatus.CANCELLED } ->
+                        EvidenceGroupOutcome.STOPPED
+                    else -> EvidenceGroupOutcome.COMPLETED
+                }
                 val cachedDurationSec = EvidenceGroup.computeWorkedDurationSeconds(
                     steps = snapshotSteps,
                     absorbedThinkingSeconds = bufferAbsorbedThinkingSec,
@@ -2104,6 +2146,8 @@ public sealed interface CascadeDisplayItem {
                         stepPlan = plan,
                         hasActiveWork = bufferHasActiveWork,
                         cachedWorkedDurationSeconds = cachedDurationSec,
+                        filesChangedCount = EvidenceGroup.countDistinctChangedFiles(snapshotSteps),
+                        outcome = groupOutcome,
                     )
                 )
                 resetBuffer()
@@ -2143,7 +2187,7 @@ public sealed interface CascadeDisplayItem {
                         if (thinkSec > 0) bufferAbsorbedThinkingSec += thinkSec
                     }
                 } else if (step.type == CortexStepType.TASK_BOUNDARY) {
-                    flushBuffer()
+                    flushBuffer(followingStandaloneStep = step)
                     result.add(Single(step))
                 } else if ((step.type.isGroupableEvidenceStep ||
                         step.isGenericToolStep ||
@@ -2164,13 +2208,72 @@ public sealed interface CascadeDisplayItem {
                         val thinkSec = step.plannerResponse?.thinkingDurationSeconds?.toInt() ?: 0
                         if (thinkSec > 0) bufferAbsorbedThinkingSec += thinkSec
                     }
-                    flushBuffer()
+                    flushBuffer(followingStandaloneStep = step)
                     result.add(Single(step))
                 }
             }
             flushBuffer()
             return result
         }
+
+        /**
+         * Finds the last [EvidenceGroup] within the trailing turn (after the last confirmed `USER_INPUT`).
+         */
+        public fun activeTurnTrailingEvidenceGroup(items: List<CascadeDisplayItem>): EvidenceGroup? {
+            for (i in items.lastIndex downTo 0) {
+                when (val item = items[i]) {
+                    is EvidenceGroup -> return item
+                    is Single -> {
+                        if (item.step.type == CortexStepType.USER_INPUT && !item.step.isQueuedInOutbox) {
+                            return null
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        /**
+         * Host-supplied epoch-ms start timestamp for the active turn's status strip clock (`now - startedAt`).
+         * Derived from the trailing evidence group's `startedAtEpochMs` (never resets on screen open).
+         */
+        public fun activeTurnStartedAtEpochMs(items: List<CascadeDisplayItem>): Long? {
+            val trailingGroup = activeTurnTrailingEvidenceGroup(items)
+            if (trailingGroup != null) {
+                if (trailingGroup.startedAtEpochMs > 1_000_000_000_000L) {
+                    return trailingGroup.startedAtEpochMs
+                }
+                val minStepTs = trailingGroup.steps
+                    .asSequence()
+                    .map { it.createdAtEpochMs }
+                    .filter { it > 1_000_000_000_000L }
+                    .minOrNull()
+                if (minStepTs != null) return minStepTs
+            }
+            for (i in items.lastIndex downTo 0) {
+                val single = items[i] as? Single ?: continue
+                if (single.step.type == CortexStepType.USER_INPUT && !single.step.isQueuedInOutbox) {
+                    val ts = single.step.createdAtEpochMs
+                    return if (ts > 1_000_000_000_000L) ts else null
+                }
+            }
+            return null
+        }
+
+        /**
+         * Current activity detail for the top status strip: trailing evidence group's `latestFocus` only.
+         */
+        public fun activeTurnLatestFocus(items: List<CascadeDisplayItem>): String? =
+            activeTurnTrailingEvidenceGroup(items)
+                ?.latestFocus
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
+        /**
+         * Active step plan (`update_steps`) from the trailing turn's evidence group, if any.
+         */
+        public fun activeTurnStepPlan(items: List<CascadeDisplayItem>): StepPlanPayload? =
+            activeTurnTrailingEvidenceGroup(items)?.stepPlan?.takeIf { it.steps.isNotEmpty() }
 
         /**
          * Returns the set of assistant step IDs (`CascadeStep.id`) eligible to render the

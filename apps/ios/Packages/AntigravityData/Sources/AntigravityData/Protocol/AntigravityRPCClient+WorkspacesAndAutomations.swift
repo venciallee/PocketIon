@@ -840,6 +840,8 @@ extension AntigravityRPCClient {
         let uiViews = uiCfg?["views"]?.arrayValue ?? []
         let hasWebUI = (cfg["hasWebUi"]?.boolValue ?? cfg["has_web_ui"]?.boolValue ?? false) || !uiViews.isEmpty
         let isBundled = obj["isBundled"]?.boolValue ?? obj["is_bundled"]?.boolValue ?? false
+        let pluginPath = (obj["pluginPath"]?.stringValue ?? obj["plugin_path"]?.stringValue ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
 
         let builtin = (nonEmptyString(cfg["builtin"]?.stringValue) ?? nonEmptyString(obj["builtin"]?.stringValue) ?? "").lowercased()
         let command = nonEmptyString(cfg["command"]?.stringValue) ?? ""
@@ -847,8 +849,8 @@ extension AntigravityRPCClient {
         let invokesAgentApi = args.count >= 3 && args.contains("agentapi") && args.contains("new-conversation")
         let isSchedule = (builtin == "schedule") || invokesAgentApi
 
-        // Exclude Auxiliary Pane Web UI widgets and internal bundled daemons unless they are scheduled automations.
-        if !isSchedule && (hasWebUI || isBundled) {
+        // Exclude Auxiliary Pane Web UI widgets, plugin sidecars, and internal bundled daemons unless scheduled.
+        if !isSchedule && (hasWebUI || isBundled || !pluginPath.isEmpty) {
             return nil
         }
 
@@ -902,7 +904,8 @@ extension AntigravityRPCClient {
         let permWorkspaceUris = (agentPerms?["workspaceUris"] ?? agentPerms?["workspace_uris"])?.arrayValue?.compactMap(\.stringValue) ?? []
         let projectSlug: String = {
             if let pid = userProjectId, !pid.isEmpty,
-               let resolved = projectNameById[pid], !resolved.isEmpty {
+               let resolved = projectNameById[pid], !resolved.isEmpty,
+               resolved.caseInsensitiveCompare(sidecarId) != .orderedSame {
                 return resolved
             }
             if let firstUri = permWorkspaceUris.first(where: { uri in
@@ -916,11 +919,12 @@ extension AntigravityRPCClient {
             }) {
                 let cleaned = firstUri.replacingOccurrences(of: "file://", with: "")
                 let base = (cleaned as NSString).lastPathComponent
-                if !base.isEmpty && base != "/" {
+                if !base.isEmpty && base != "/" && base.caseInsensitiveCompare(sidecarId) != .orderedSame {
                     return base
                 }
             }
             if let pid = userProjectId, !pid.isEmpty,
+               pid.caseInsensitiveCompare(sidecarId) != .orderedSame,
                UUID(uuidString: pid) == nil,
                AntigravityCloudDetector.nonSentinelCloudProjectId(pid) != nil {
                 return pid
@@ -1464,29 +1468,97 @@ extension AntigravityRPCClient {
         return obj
     }
 
+    internal func resolveLocalProjectNamesByIds(
+        _ projectIds: Set<String>,
+        instanceUuidOverride: String?
+    ) async -> [String: String] {
+        let toFetch = Array(
+            projectIds
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && AntigravityCloudDetector.nonSentinelCloudProjectId($0) != nil }
+                .prefix(8)
+        )
+        guard !toFetch.isEmpty else { return [:] }
+        let resolved: [(String, String)] = await withTaskGroup(of: (String, String)?.self) { group in
+            for pid in toFetch {
+                group.addTask {
+                    guard let readResp = try? await self.callUnaryJSON(
+                        method: "ReadProject",
+                        body: ["id": .string(pid)],
+                        instanceUuidOverride: instanceUuidOverride,
+                        allowCrossHostFailover: false,
+                        timeoutInterval: 3.5
+                    ),
+                    let projObj = readResp["project"]?.objectValue,
+                    let name = Self.nonEmptyString(projObj["name"]?.stringValue) else {
+                        return nil
+                    }
+                    return (pid, name)
+                }
+            }
+            var out: [(String, String)] = []
+            for await pair in group {
+                if let pair { out.append(pair) }
+            }
+            return out
+        }
+        var map: [String: String] = [:]
+        for (pid, name) in resolved {
+            map[pid] = name
+            cachedLocalProjectNameById[pid] = name
+            cachedLocalProjectIdByName[name.lowercased()] = pid
+        }
+        return map
+    }
+
     public func listAutomations(
         timeoutInterval: TimeInterval? = nil,
-        includeAllOnlineLocalHosts: Bool = false
+        includeAllOnlineLocalHosts: Bool = false,
+        targetInstanceUuid: String? = nil
     ) async throws -> [AutomationItem] {
         var initialProjectNames = cachedLocalProjectNameById
         for (pid, proj) in cachedCloudProjectsById where initialProjectNames[pid] == nil {
             initialProjectNames[pid] = proj.name
         }
+        let snapshotProjectNames = initialProjectNames
         let effectiveTimeout = timeoutInterval ?? 10.0
 
         // Kick off 1-hop Direct OnePlatform `ListTriggers` immediately in parallel so Cloud Automations
-        // never wait on Desktop `ListProjects` / `GetSidecars` (and still load when local hosts are offline).
+        // never wait on Desktop `GetSidecars` (and still load when local hosts are offline).
         async let cloudTriggersTask: (items: [AutomationItem], succeeded: Bool) = fetchDirectCloudTriggers(
-            projectNameById: initialProjectNames,
+            projectNameById: snapshotProjectNames,
             timeoutInterval: effectiveTimeout
         )
+
+        if channel == .cloudRelay && includeAllOnlineLocalHosts && cachedRelayInstances.isEmpty {
+            do {
+                let discovered = try await listRelayInstances(timeoutInterval: min(effectiveTimeout, 5.0))
+                if !discovered.isEmpty && cachedRelayInstances.isEmpty {
+                    cachedRelayInstances = discovered
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let authErr as AntigravityRPCError where {
+                if case .unauthorized = authErr { return true }
+                return false
+            }() {
+                throw authErr
+            } catch {
+                // Best-effort cold-start roster discovery; fall back to active origin below.
+            }
+        }
 
         let activeOrigin = resolvedInstanceUuid
         let activeRelayInstance = currentActiveRelayInstance()
         let hasKnownRelayRoster = !cachedRelayInstances.isEmpty
+        let explicitTargetUuid: String? = {
+            guard let raw = targetInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty, raw != "unpaired", raw != "auto" else { return nil }
+            return raw
+        }()
         let localTargetUuids: [String?] = {
             if channel != .cloudRelay {
-                return [activeOrigin]
+                return [explicitTargetUuid ?? activeOrigin]
             }
             if includeAllOnlineLocalHosts && hasKnownRelayRoster {
                 var seen = Set<String>()
@@ -1501,6 +1573,13 @@ extension AntigravityRPCClient {
                     .map { Optional($0.uuid) }
                 return Array(reachable)
             }
+            if let explicitTargetUuid {
+                if let knownInst = cachedRelayInstances.first(where: { $0.uuid == explicitTargetUuid }),
+                   !knownInst.status.isReachable {
+                    return []
+                }
+                return [explicitTargetUuid]
+            }
             if let activeRelayInstance, activeRelayInstance.status.isReachable {
                 return [activeRelayInstance.uuid]
             }
@@ -1511,12 +1590,6 @@ extension AntigravityRPCClient {
         }()
 
         func fetchLocalSidecars(for targetUuid: String?) async throws -> [AutomationItem] {
-            await ensureLocalProjectIndex(instanceUuidOverride: targetUuid)
-            var projectNameById = cachedLocalProjectNameById
-            for (pid, proj) in cachedCloudProjectsById where projectNameById[pid] == nil {
-                projectNameById[pid] = proj.name
-            }
-
             let res = try await callUnaryJSON(
                 method: "GetSidecars",
                 body: [:],
@@ -1524,6 +1597,10 @@ extension AntigravityRPCClient {
                 allowCrossHostFailover: false,
                 timeoutInterval: effectiveTimeout
             )
+            var projectNameById = cachedLocalProjectNameById
+            for (pid, proj) in cachedCloudProjectsById where projectNameById[pid] == nil {
+                projectNameById[pid] = proj.name
+            }
             let resolvedOrigin = targetUuid ?? resolvedInstanceUuid
             let rawSidecars = res["sidecars"]?.arrayValue ?? []
             var hostItems: [AutomationItem] = rawSidecars.compactMap { entry in
@@ -1533,6 +1610,34 @@ extension AntigravityRPCClient {
                     projectNameById: projectNameById,
                     originInstanceUuid: resolvedOrigin
                 )
+            }
+
+            let missingProjectIds = Set(
+                hostItems.compactMap { item -> String? in
+                    guard let pid = item.projectId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !pid.isEmpty,
+                          pid.caseInsensitiveCompare(item.id) != .orderedSame,
+                          projectNameById[pid] == nil else { return nil }
+                    return pid
+                }
+            )
+            if !missingProjectIds.isEmpty {
+                let fetchedNames = await resolveLocalProjectNamesByIds(missingProjectIds, instanceUuidOverride: targetUuid)
+                if !fetchedNames.isEmpty {
+                    for idx in hostItems.indices {
+                        guard let pid = hostItems[idx].projectId,
+                              let resolvedName = fetchedNames[pid],
+                              !resolvedName.isEmpty,
+                              resolvedName.caseInsensitiveCompare(hostItems[idx].id) != .orderedSame else { continue }
+                        let humanSchedule = hostItems[idx].isScheduleBuiltin
+                            ? AutomationScheduleCodec.humanReadableSchedule(from: hostItems[idx].cronExpression)
+                            : hostItems[idx].repeatsLabel
+                        hostItems[idx].projectSlug = resolvedName
+                        hostItems[idx].scheduleSummary = hostItems[idx].isScheduleBuiltin
+                            ? "\(resolvedName) · \(humanSchedule) · \(hostItems[idx].modelLabel ?? "Flash")"
+                            : "\(resolvedName) · Always On · \(humanSchedule)"
+                    }
+                }
             }
 
             // Enrich top automations with real run history (`lastRunText`, `lastRunCascadeId`, `recentRuns`) via `GetSidecarEvents`.
@@ -1605,8 +1710,24 @@ extension AntigravityRPCClient {
                     group.addTask {
                         do {
                             return .success(try await fetchLocalSidecars(for: targetUuid))
-                        } catch {
-                            return .failure(error)
+                        } catch let firstErr {
+                            let isNonRetryable: Bool = {
+                                if firstErr is CancellationError { return true }
+                                if case AntigravityRPCError.unauthorized = firstErr { return true }
+                                if Self.isMethodUnimplementedError(firstErr) { return true }
+                                if case .httpError(let code, let body)? = firstErr as? AntigravityRPCError,
+                                   code == 503 && body.localizedCaseInsensitiveContains("Selected Antigravity Desktop host is offline") {
+                                    return true
+                                }
+                                return false
+                            }()
+                            if isNonRetryable { return .failure(firstErr) }
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            do {
+                                return .success(try await fetchLocalSidecars(for: targetUuid))
+                            } catch {
+                                return .failure(error)
+                            }
                         }
                     }
                 }

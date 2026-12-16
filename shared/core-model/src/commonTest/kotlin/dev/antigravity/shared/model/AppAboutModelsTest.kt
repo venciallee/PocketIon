@@ -60,4 +60,42 @@ class AppAboutModelsTest {
             assertTrue(cap.localizedDescription(AppLanguage.ZH_HANS).isNotBlank())
         }
     }
+
+    @Test
+    fun openSourceLicenseCatalogCoversBothPlatformsWithFullTexts() {
+        val iosNotices = PocketIonLicenseCatalog.noticesFor(OpenSourceLicensePlatform.IOS)
+        val androidNotices = PocketIonLicenseCatalog.noticesFor(OpenSourceLicensePlatform.ANDROID)
+
+        assertTrue(iosNotices.size >= 10)
+        assertTrue(androidNotices.size >= 15)
+        assertTrue(iosNotices.any { it.id == "skie" })
+        assertFalse(iosNotices.any { it.id == "jetpack-compose" })
+        assertTrue(androidNotices.any { it.id == "jetpack-compose" })
+        assertTrue(androidNotices.any { it.id == "google-tink" })
+        assertTrue(androidNotices.any { it.id == "mlkit-barcode-scanning" })
+        assertFalse(androidNotices.any { it.id == "skie" })
+        assertTrue(iosNotices.any { it.id == "mermaid" })
+        assertTrue(androidNotices.any { it.id == "mermaid" })
+
+        val allIds = PocketIonLicenseCatalog.allNotices.map { it.id }
+        assertEquals(allIds.size, allIds.toSet().size)
+
+        for (notice in PocketIonLicenseCatalog.allNotices) {
+            assertTrue(notice.name.isNotBlank())
+            assertTrue(notice.copyrightHolder.isNotBlank())
+            assertTrue(notice.localizedSummary(AppLanguage.ENGLISH).isNotBlank())
+            assertTrue(notice.localizedSummary(AppLanguage.ZH_HANS).isNotBlank())
+            assertTrue(notice.homepageUrl.startsWith("https://"))
+            assertTrue(notice.fullLicenseText().length > 120)
+            assertFalse(notice.fullLicenseText().startsWith(" "))
+            assertFalse(notice.licenseKind.spdxId.contains("GPL", ignoreCase = true))
+        }
+
+        val iosSections = PocketIonLicenseCatalog.sectionsFor(OpenSourceLicensePlatform.IOS)
+        val androidSections = PocketIonLicenseCatalog.sectionsFor(OpenSourceLicensePlatform.ANDROID)
+        assertTrue(iosSections.all { it.notices.isNotEmpty() })
+        assertTrue(androidSections.all { it.notices.isNotEmpty() })
+        assertTrue(PocketIonLicenseCatalog.summarySubtitle(OpenSourceLicensePlatform.IOS, AppLanguage.ENGLISH).contains("${iosNotices.size}"))
+        assertTrue(PocketIonLicenseCatalog.summarySubtitle(OpenSourceLicensePlatform.ANDROID, AppLanguage.ZH_HANS).contains("${androidNotices.size}"))
+    }
 }
