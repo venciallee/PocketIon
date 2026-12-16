@@ -2069,32 +2069,39 @@ class CoreProtocolParityTest {
     }
 
     @Test
-    fun searchWorkspaceFiles504FallsBackToReadDirAndAppliesCooldown() = runTest {
+    fun searchFiles504TimeoutFallsBackToReadDirWithoutPoisoningCapabilityOrFormattingRawHttp() = runTest {
+        assertTrue("SearchFiles" in AntigravityKmpRpcClient.IDEMPOTENT_READ_ONLY_PROXY_METHODS)
+        assertTrue("SearchWorkspaceFiles" in AntigravityKmpRpcClient.IDEMPOTENT_READ_ONLY_PROXY_METHODS)
+        assertTrue("ReadDir" in AntigravityKmpRpcClient.IDEMPOTENT_READ_ONLY_PROXY_METHODS)
+        assertTrue("SearchFiles" in AntigravityKmpRpcClient.BEST_EFFORT_SEARCH_PROXY_METHODS)
+        assertTrue("SearchWorkspaceFiles" in AntigravityKmpRpcClient.BEST_EFFORT_SEARCH_PROXY_METHODS)
+        assertTrue("ReadDir" in AntigravityKmpRpcClient.BEST_EFFORT_SEARCH_PROXY_METHODS)
+
         var searchFilesCalls = 0
         var readDirCalls = 0
-        var readDirFails = false
+        var failReadDir = false
         val mockEngine = MockEngine { request ->
             val path = request.url.encodedPath
             when {
                 path.endsWith("/SearchFiles") -> {
                     searchFilesCalls += 1
                     respond(
-                        content = """{"code":"deadline_exceeded","message":"ProxyCommand/SearchFiles timed out"}""",
+                        content = "ProxyCommand/SearchFiles timed out",
                         status = HttpStatusCode.GatewayTimeout,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
                     )
                 }
                 path.endsWith("/ReadDir") -> {
                     readDirCalls += 1
-                    if (readDirFails) {
+                    if (failReadDir) {
                         respond(
-                            content = """{"code":"deadline_exceeded","message":"ProxyCommand/ReadDir timed out"}""",
+                            content = "ProxyCommand/ReadDir timed out",
                             status = HttpStatusCode.GatewayTimeout,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            headers = headersOf(HttpHeaders.ContentType, "text/plain"),
                         )
                     } else {
                         respond(
-                            content = """{"entries":[{"uri":"file:///Users/dev/app/README.md","fileType":"FILE_TYPE_FILE"},{"uri":"file:///Users/dev/app/src","fileType":"FILE_TYPE_DIRECTORY"}]}""",
+                            content = """{"entries":[{"uri":"file:///Users/dev/app/src","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/README.md","fileType":"FILE_TYPE_FILE"}]}""",
                             status = HttpStatusCode.OK,
                             headers = headersOf(HttpHeaders.ContentType, "application/json"),
                         )
@@ -2104,7 +2111,7 @@ class CoreProtocolParityTest {
             }
         }
         val host = dev.antigravity.shared.model.RemoteHostInstance(
-            instanceId = "host-mention-504-cooldown",
+            instanceId = "host-search-504",
             hostname = "Dev-Mac",
             endpointUrl = "http://127.0.0.1:8787",
             channel = RemoteConnectionChannel.DIRECT_HOST,
@@ -2115,32 +2122,35 @@ class CoreProtocolParityTest {
             httpClientOverride = HttpClient(mockEngine),
         )
 
-        // 1. Bare `@` timeout on SearchFiles seamlessly falls back to ReadDir with zero error banner
-        val firstRes = client.searchWorkspaceFiles(query = "", workspaceUri = "file:///Users/dev/app")
-        assertNull(firstRes.errorMessage)
-        assertFalse(firstRes.isHostUnsupported)
-        assertTrue(firstRes.files.any { it.displayName == "README.md" })
-        assertTrue(firstRes.files.any { it.displayName == "src/" && it.isDirectory })
+        // 1. SearchFiles 504 falls back cleanly to ReadDir without marking SearchFiles unsupported
+        val fallback = client.searchWorkspaceFiles(query = "", workspaceUri = "file:///Users/dev/app")
+        assertNull(fallback.errorMessage)
+        assertFalse(fallback.isHostUnsupported)
+        assertTrue(fallback.files.any { it.displayName == "src/" && it.isDirectory })
+        assertTrue(fallback.files.any { it.displayName == "README.md" && !it.isDirectory })
         assertEquals(1, searchFilesCalls)
         assertFalse(
             client.capabilityProfile().isMethodKnownUnsupported("SearchFiles"),
-            "Transient 504 timeout must not permanently mark SearchFiles unsupported",
+            "Transient 504 must not permanently mark SearchFiles unsupported",
         )
 
-        // 2. Subsequent keystroke within 60s cooldown serves cached ReadDir entries without re-hitting SearchFiles
+        // 2. Subsequent keystrokes within 60s cooldown filter cached ReadDir entries without re-hitting SearchFiles
         val readDirCallsAfterFirst = readDirCalls
-        val filteredRes = client.searchWorkspaceFiles(query = "read", workspaceUri = "file:///Users/dev/app")
-        assertNull(filteredRes.errorMessage)
-        assertEquals(1, filteredRes.files.size)
-        assertEquals("README.md", filteredRes.files.first().displayName)
+        val filtered = client.searchWorkspaceFiles(query = "read", workspaceUri = "file:///Users/dev/app")
+        assertNull(filtered.errorMessage)
+        assertEquals(listOf("README.md"), filtered.files.map { it.displayName })
         assertEquals(1, searchFilesCalls, "Active 60s timeout cooldown must skip redundant slow SearchFiles calls")
-        assertEquals(readDirCallsAfterFirst, readDirCalls, "ReadDir cache must serve filtered keystrokes without network calls")
+        assertEquals(readDirCallsAfterFirst, readDirCalls, "60s ReadDir cache must serve filtered keystrokes with zero extra RPCs")
 
-        // 3. When both SearchFiles and ReadDir time out on another workspace, return plain user-facing copy
-        readDirFails = true
-        val bothTimedOut = client.searchWorkspaceFiles(query = "app", workspaceUri = "file:///Users/dev/other-repo")
-        assertTrue(bothTimedOut.files.isEmpty())
-        assertEquals("Workspace search timed out. Check your connection or tap Retry.", bothTimedOut.errorMessage)
+        // 3. When both SearchFiles and ReadDir time out, surface plain-language guidance instead of raw HTTP 504
+        failReadDir = true
+        val failed = client.searchWorkspaceFiles(query = "missing", workspaceUri = "file:///Users/dev/other-app")
+        assertTrue(failed.files.isEmpty())
+        assertFalse(failed.isHostUnsupported)
+        assertEquals(
+            "Workspace search timed out. Check your connection or tap Retry.",
+            failed.errorMessage,
+        )
         client.close()
     }
 }

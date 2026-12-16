@@ -278,7 +278,10 @@ public class AntigravityKmpRpcClient(
             "GetCascadeTrajectory",
             "LoadTrajectory",
         )
-        private val BEST_EFFORT_SEARCH_RPC_METHODS: Set<String> = setOf(
+        // Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
+        // `LocalSearchFiles`): a slow search timeout must never poison an online host or reset the unary pool,
+        // yet must not be shed with 503 during weak-network recovery like background metadata probes.
+        internal val BEST_EFFORT_SEARCH_PROXY_METHODS: Set<String> = setOf(
             "SearchFiles",
             "SearchWorkspaceFiles",
             "ReadDir",
@@ -4323,7 +4326,7 @@ public class AntigravityKmpRpcClient(
             val isTransportTimeout = isTransportTimeoutError(e)
             val isTightBudgetTimeout = isTransportTimeout && perCallTimeoutMs != null && perCallTimeoutMs < 5_000L
             val isNonCriticalMetadataRpc = method in NON_CRITICAL_METADATA_RPC_METHODS
-            val isBestEffortSearchRpc = method in BEST_EFFORT_SEARCH_RPC_METHODS
+            val isBestEffortSearchRpc = method in BEST_EFFORT_SEARCH_PROXY_METHODS
             val isTransientRelayTransportError = isTransportTimeout ||
                 e !is AntigravityRpcError ||
                 (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))

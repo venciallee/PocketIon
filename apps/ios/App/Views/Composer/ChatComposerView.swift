@@ -179,6 +179,32 @@ public struct ChatComposerView: View {
         return store.selectedWorkspaceUri
     }
 
+    private var activeMentionInstanceUuidOverride: String? {
+        if !isHomeComposer {
+            if let uuid = store.activeSummary?.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !uuid.isEmpty {
+                return uuid
+            }
+            return nil
+        }
+        if !AntigravityCloudDetector.isExplicitNoProjectSelection(store.selectedProjectId) {
+            let selectedId = store.selectedProjectId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !selectedId.isEmpty,
+               let project = store.projects.first(where: { !$0.isNoProject && ($0.id == selectedId || $0.name == selectedId) }),
+               let uuid = project.originInstanceUuid?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !uuid.isEmpty {
+                return uuid
+            }
+        }
+        if case .localHost(let hostId, _) = store.selectedHostScope {
+            let trimmed = hostId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return nil
+    }
+
     private var activeSlashCommands: [SlashCommandItem] {
         guard presentsInlineSlashPopup, !store.isSlashPopupDismissedManually else { return [] }
         if isStandaloneSlashPopupForced {
@@ -359,7 +385,7 @@ public struct ChatComposerView: View {
                     mentionContext: mentionCtx,
                     isCloudSession: resolvedIsRemoteSession,
                     workspaceUri: activeMentionWorkspaceUri,
-                    instanceUuidOverride: isHomeComposer ? nil : store.activeSummary?.originInstanceUuid,
+                    instanceUuidOverride: activeMentionInstanceUuidOverride,
                     language: lang,
                     maxHeight: 280,
                     onSelectCandidate: { candidate in
@@ -777,7 +803,7 @@ public struct ChatComposerView: View {
                     isPresentedAsNativeSheet: true,
                     isCloudSession: resolvedIsRemoteSession,
                     workspaceUri: activeMentionWorkspaceUri,
-                    instanceUuidOverride: isHomeComposer ? nil : store.activeSummary?.originInstanceUuid,
+                    instanceUuidOverride: activeMentionInstanceUuidOverride,
                     onAddLabels: { added in
                         for item in added where !attachedChipLabels.contains(item) {
                             attachedChipLabels.append(item)

@@ -1096,7 +1096,10 @@ public actor AntigravityRPCClient {
         "ReadProject"
     ]
 
-    internal static let bestEffortSearchRpcMethods: Set<String> = [
+    /// Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
+    /// `LocalSearchFiles`): a slow search timeout must never poison an online host or reset the unary pool,
+    /// yet must not be shed with 503 during weak-network recovery like background metadata probes.
+    internal static let bestEffortSearchProxyMethods: Set<String> = [
         "SearchFiles",
         "SearchWorkspaceFiles",
         "ReadDir"
@@ -2337,7 +2340,7 @@ public actor AntigravityRPCClient {
                 "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
                 "GetAvailableModels", "GetAllCustomAgentConfigs",
                 "ListProjects", "ReadProject",
-                "SearchFiles", "SearchWorkspaceFiles", "ReadDir"
+                "SearchFiles", "SearchWorkspaceFiles", "ReadDir",
             ].contains(method)
         if isMutatingWrite {
             invalidateReadMicroCache(targetUuid: initialTargetUuid)
@@ -2676,7 +2679,7 @@ public actor AntigravityRPCClient {
             }()
             let isTightBudgetTimeout = isTransportTimeout && (timeoutInterval ?? 0) > 0 && (timeoutInterval ?? 0) < 5.0
             let isNonCriticalMetadataRpc = Self.nonCriticalMetadataRpcMethods.contains(method)
-            let isBestEffortSearchRpc = Self.bestEffortSearchRpcMethods.contains(method)
+            let isBestEffortSearchRpc = Self.bestEffortSearchProxyMethods.contains(method)
             if isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout {
                 self.recordCoreRelayTransportFailure()
             }

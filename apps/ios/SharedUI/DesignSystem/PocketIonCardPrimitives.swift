@@ -29,27 +29,58 @@ public struct PocketIonGroupedCard<Content: View>: View {
     }
 }
 
-/// Standard `1pt` hairline row divider aligned flush with row text leading edge (`x = 62pt = 16 + 34 + 12`
-/// per Board 005, or `16pt` for text-only rows).
+/// Standard Retina hairline row divider (`1 / displayScale` — `0.5pt` @2x / `0.33pt` @3x) aligned
+/// flush with row text leading edge (`x = 62pt = 16 + 34 + 12` per Board 005, or `16pt` for text-only rows).
+/// Pass `isHidden: true` when adjacent to a selected row so the divider fades cleanly with zero vertical layout jump.
 public struct PocketIonInsetDivider: View {
+    @Environment(\.displayScale) private var displayScale
+
     public var leadingInset: CGFloat
     public var trailingInset: CGFloat
+    public var isHidden: Bool
 
     public init(
         leadingInset: CGFloat = PocketIonSpacing.rowDividerInset,
-        trailingInset: CGFloat = 0
+        trailingInset: CGFloat = 0,
+        isHidden: Bool = false
     ) {
         self.leadingInset = leadingInset
         self.trailingInset = trailingInset
+        self.isHidden = isHidden
     }
 
     public var body: some View {
         Rectangle()
             .fill(AntigravityTheme.subtleDivider)
-            .frame(height: 1)
+            .frame(height: 1.0 / max(displayScale, 2.0))
             .padding(.leading, leadingInset)
             .padding(.trailing, trailingInset)
+            .opacity(isHidden ? 0 : 1)
             .accessibilityHidden(true)
+    }
+}
+
+public extension View {
+    /// Applies a concentric inset rounded selection highlight inside grouped cards (`r=18`) and
+    /// nested sheet groups (`r=22`) so selected rows never collide with outer card borders or inset dividers.
+    func pocketIonSelectableRowBackground(
+        isSelected: Bool,
+        tintSlot: PocketIonAccentSlot? = nil,
+        cornerRadius: CGFloat = 15
+    ) -> some View {
+        let fill: Color = {
+            guard isSelected else { return .clear }
+            if tintSlot == .amber {
+                return AntigravityTheme.statusWaiting.opacity(0.085)
+            }
+            return AntigravityTheme.surfaceRowSelection
+        }()
+        return background {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(fill)
+                .padding(.horizontal, PocketIonSpacing.s6)
+                .padding(.vertical, 3)
+        }
     }
 }
 

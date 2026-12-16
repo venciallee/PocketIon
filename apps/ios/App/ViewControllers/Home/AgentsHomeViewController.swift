@@ -270,20 +270,7 @@ public struct AgentsHomeViewController: View {
                 .padding(.horizontal, PocketIonSpacing.s14)
                 .padding(.top, PocketIonSpacing.s8)
                 .padding(.bottom, PocketIonSpacing.s6)
-                .background(alignment: .top) {
-                    LinearGradient(
-                        colors: [
-                            AntigravityTheme.canvasObsidian,
-                            AntigravityTheme.canvasObsidian.opacity(0.86),
-                            AntigravityTheme.canvasObsidian.opacity(0.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 128)
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
-                }
+                .antigravityTopChromeBackdrop(fadeHeight: 0)
 
             // Main Home Canvas: Hero + Active `Needs you` & `Running` solid grouped cards (Boards 018, 019, 026).
             // Avoid wrapping the docked composer in a `GeometryReader` + fixed-frame `ZStack`
