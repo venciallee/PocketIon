@@ -602,14 +602,81 @@ public class AntigravityCoreCoordinator(
         }
         val client = connectionStore.activeClient()
             ?: return dev.antigravity.shared.model.WorkspaceFileSearchResult.empty
-        return withContext(Dispatchers.Default) {
+        val targetInstanceUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        val knownLocalWorkspaces: List<Pair<String, String>> = if (cleanedWs.isEmpty()) {
+            collectLocalWorkspaceRootsForMention(targetInstanceUuid)
+        } else {
+            emptyList()
+        }
+        val effectiveWorkspaceUri = cleanedWs.takeIf { it.isNotEmpty() }
+            ?: knownLocalWorkspaces.singleOrNull()?.first
+        val result = withContext(Dispatchers.Default) {
             client.searchWorkspaceFiles(
                 query = query,
-                workspaceUri = cleanedWs.takeIf { it.isNotEmpty() },
+                workspaceUri = effectiveWorkspaceUri,
                 limit = limit,
                 instanceUuidOverride = instanceUuidOverride,
             )
         }
+        if (cleanedWs.isEmpty() && result.files.isEmpty() && knownLocalWorkspaces.isNotEmpty()) {
+            val q = query.trim().lowercase()
+            val rootFolders = knownLocalWorkspaces.mapNotNull { (uri, label) ->
+                val cleanName = label.trim().trimEnd('/').ifEmpty {
+                    uri.removePrefix("file://").trimEnd('/').substringAfterLast('/').ifEmpty { uri }
+                }
+                val displayName = "$cleanName/"
+                val path = dev.antigravity.shared.model.RemoteFolderPathUtils.fileUriToPath(uri)
+                    .trimEnd('/')
+                    .ifEmpty { cleanName }
+                    .let { "$it/" }
+                if (q.isNotEmpty() &&
+                    !displayName.lowercase().contains(q) &&
+                    !path.lowercase().contains(q)
+                ) {
+                    return@mapNotNull null
+                }
+                dev.antigravity.shared.model.WorkspaceFileSearchItem(
+                    path = path,
+                    displayName = displayName,
+                    uri = uri,
+                    isDirectory = true,
+                    isRecent = false,
+                )
+            }.take(limit.coerceIn(1, 50))
+            if (rootFolders.isNotEmpty()) {
+                return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = rootFolders)
+            }
+        }
+        return result
+    }
+
+    private fun collectLocalWorkspaceRootsForMention(targetInstanceUuid: String?): List<Pair<String, String>> {
+        val seenUris = linkedSetOf<String>()
+        val results = mutableListOf<Pair<String, String>>()
+        fun addIfEligible(uriRaw: String, nameRaw: String, isCloud: Boolean, originUuid: String?) {
+            val uri = uriRaw.trim()
+            if (isCloud || uri.isEmpty() || uri.startsWith("cloud://")) return
+            if (targetInstanceUuid != null) {
+                val origin = originUuid?.trim().orEmpty()
+                if (origin.isNotEmpty() && !origin.equals(targetInstanceUuid, ignoreCase = true)) return
+            }
+            if (seenUris.add(uri.lowercase())) {
+                results.add(uri to nameRaw.trim())
+            }
+        }
+        for (ws in conversationSyncStore.state.value.workspaces) {
+            addIfEligible(ws.workspaceUri, ws.displayName, ws.isCloud, ws.originInstanceUuid)
+        }
+        for (proj in workspaceStore.state.value.projects) {
+            if (proj.isNoProject) continue
+            addIfEligible(
+                uriRaw = proj.workspaceUri,
+                nameRaw = proj.name,
+                isCloud = proj.runtime == dev.antigravity.shared.model.ProjectRuntimeTarget.CLOUD,
+                originUuid = proj.originInstanceUuid,
+            )
+        }
+        return results
     }
 
     @Throws(Throwable::class)

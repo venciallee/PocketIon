@@ -2341,7 +2341,7 @@ extension AntigravityRPCClient {
                     body: legacyBody,
                     instanceUuidOverride: instanceUuidOverride,
                     allowCrossHostFailover: false,
-                    timeoutInterval: 4.0
+                    timeoutInterval: 8.0
                 )
             } else {
                 do {
@@ -2350,7 +2350,7 @@ extension AntigravityRPCClient {
                         body: searchFilesBody,
                         instanceUuidOverride: instanceUuidOverride,
                         allowCrossHostFailover: false,
-                        timeoutInterval: 4.0
+                        timeoutInterval: 8.0
                     )
                 } catch is CancellationError {
                     throw CancellationError()
@@ -2367,11 +2367,22 @@ extension AntigravityRPCClient {
                         body: legacyBody,
                         instanceUuidOverride: instanceUuidOverride,
                         allowCrossHostFailover: false,
-                        timeoutInterval: 4.0
+                        timeoutInterval: 8.0
                     )
                 }
             }
             let items = Self.parseSearchWorkspaceFilesResponse(res, workspaceUri: cleanedWorkspace)
+            if items.isEmpty && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cleanedWorkspace.isEmpty {
+                if let fallbackItems = await searchWorkspaceFilesViaReadDir(
+                    query: query,
+                    workspaceUri: cleanedWorkspace,
+                    limit: clampedLimit,
+                    hostKey: hostKey,
+                    instanceUuidOverride: instanceUuidOverride
+                ), !fallbackItems.isEmpty {
+                    return WorkspaceFileSearchResult(files: fallbackItems)
+                }
+            }
             return WorkspaceFileSearchResult(files: items)
         } catch {
             let isUnsupported = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
@@ -2398,11 +2409,45 @@ extension AntigravityRPCClient {
                     unsupportedMessage: updatedProfile.userFacingUnsupportedMessage(for: .workspaceFileSearch)
                 )
             }
+            let isTimeout: Bool = {
+                if let urlErr = error as? URLError, urlErr.code == .timedOut {
+                    return true
+                }
+                if case let AntigravityRPCError.httpError(code, body) = error {
+                    if code == 408 || code == 504 { return true }
+                    let lowerBody = body.lowercased()
+                    if lowerBody.contains("timed out") || lowerBody.contains("timeout") { return true }
+                }
+                let lowerDesc = error.localizedDescription.lowercased()
+                return lowerDesc.contains("timed out") || lowerDesc.contains("-1001")
+            }()
+            let isTransientRelayFailure: Bool = {
+                if isTimeout { return true }
+                if case let AntigravityRPCError.httpError(code, _) = error {
+                    return code == 502 || code == 503 || code == 504
+                }
+                return false
+            }()
+            if isTransientRelayFailure {
+                // Fall back to bounded ReadDir without permanently marking SearchFiles unsupported.
+                if let fallbackItems = await searchWorkspaceFilesViaReadDir(
+                    query: query,
+                    workspaceUri: cleanedWorkspace,
+                    limit: clampedLimit,
+                    hostKey: hostKey,
+                    instanceUuidOverride: instanceUuidOverride
+                ) {
+                    return WorkspaceFileSearchResult(files: fallbackItems)
+                }
+            }
+            let userMessage = isTimeout
+                ? "Workspace search timed out. Check your connection or tap Retry."
+                : ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
             return WorkspaceFileSearchResult(
                 files: [],
                 isHostUnsupported: false,
                 unsupportedMessage: nil,
-                errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                errorMessage: userMessage
             )
         }
     }
@@ -2527,7 +2572,7 @@ extension AntigravityRPCClient {
             ],
             instanceUuidOverride: targetUuid,
             allowCrossHostFailover: false,
-            timeoutInterval: 4.0
+            timeoutInterval: 8.0
         ) else {
             return nil
         }

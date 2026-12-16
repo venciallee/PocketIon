@@ -1095,6 +1095,14 @@ public actor AntigravityRPCClient {
         "ReadProject"
     ]
 
+    /// Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
+    /// `LocalSearchFiles`): a slow search timeout must never poison an online host or reset the unary pool,
+    /// yet must not be shed with 503 during weak-network recovery like background metadata probes.
+    internal static let bestEffortSearchProxyMethods: Set<String> = [
+        "SearchFiles",
+        "SearchWorkspaceFiles"
+    ]
+
     public init(
         host: RemoteHostInstance,
         csrfToken: String? = nil,
@@ -2330,6 +2338,7 @@ public actor AntigravityRPCClient {
                 "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
                 "GetAvailableModels", "GetAllCustomAgentConfigs",
                 "ListProjects", "ReadProject",
+                "SearchFiles", "SearchWorkspaceFiles", "ReadDir",
             ].contains(method)
         if isMutatingWrite {
             invalidateReadMicroCache(targetUuid: initialTargetUuid)
@@ -2423,7 +2432,8 @@ public actor AntigravityRPCClient {
             case "GetWorkspaceInfos", "GetAllCascadeTrajectories", "GetWorkingDirectories",
                  "GetCascadeTrajectorySteps", "GetCascadeTrajectory", "GetUserStatus",
                  "RetrieveUserQuotaSummary", "GetPermissionSettings", "GetCascadeModelConfigs",
-                 "GetAvailableModels", "GetAllCustomAgentConfigs":
+                 "GetAvailableModels", "GetAllCustomAgentConfigs",
+                 "SearchFiles", "SearchWorkspaceFiles", "ReadDir":
                 return true
             default:
                 return false
@@ -2667,7 +2677,8 @@ public actor AntigravityRPCClient {
             }()
             let isTightBudgetTimeout = isTransportTimeout && (timeoutInterval ?? 0) > 0 && (timeoutInterval ?? 0) < 5.0
             let isNonCriticalMetadataRpc = Self.nonCriticalMetadataRpcMethods.contains(method)
-            if isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isTightBudgetTimeout {
+            let isBestEffortSearchRpc = Self.bestEffortSearchProxyMethods.contains(method)
+            if isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout {
                 self.recordCoreRelayTransportFailure()
             }
             if isInstanceUnregistered && !ignoreCachedOfflineStatus {
@@ -2676,11 +2687,13 @@ public actor AntigravityRPCClient {
                 && !ignoreCachedOfflineStatus
                 && !isHeavyInteractiveWrite
                 && !isNonCriticalMetadataRpc
+                && !isBestEffortSearchRpc
                 && !isTightBudgetTimeout
                 && !Self.trajectoryReadMethods.contains(method) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtByUuid`
-                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads
-                // or sub-5s tight budget caps timing out over VPN poison overall Desktop host liveness.
+                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads,
+                // best-effort workspace file searches, or sub-5s tight budget caps timing out over VPN
+                // poison overall Desktop host liveness.
                 self.markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered: false)
             }
             if !isNonCriticalMetadataRpc {
@@ -2693,7 +2706,7 @@ public actor AntigravityRPCClient {
                 let elapsedMs = Int(Date().timeIntervalSince(callStartedAt) * 1000)
                 Self.logStepSyncDiagnostic("ProxyCommand fail method=\(method) target=\(String(initialTargetUuid.prefix(8))) err=\(errTag) t=\(elapsedMs)ms")
             }
-            if isTransportTimeout && !isNonCriticalMetadataRpc && !isTightBudgetTimeout {
+            if isTransportTimeout && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout {
                 self.resetTransportConnectionPool(
                     reason: "proxy_timeout_\(method)",
                     force: false,

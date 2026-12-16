@@ -119,6 +119,7 @@ public struct AddContextSheetView: View {
     @State private var liveWorkspaceDrilldown: LiveWorkspaceDrilldown? = nil
     @State private var liveSearchResult: WorkspaceFileSearchResult = .empty
     @State private var isSearchingWorkspace: Bool = false
+    @State private var searchRetryNonce: Int = 0
     @State private var liveSelectedIds: Set<String> = []
     @State private var liveSelectedCandidatesById: [String: ContextCandidateItem] = [:]
 
@@ -283,7 +284,7 @@ public struct AddContextSheetView: View {
 
     private var liveWorkspaceSearchTaskKey: String {
         guard let drilldown = liveWorkspaceDrilldown else { return "idle" }
-        return "\(drilldown.rawValue)|\(workspaceUri)|\(instanceUuidOverride ?? "")|\(searchQuery)"
+        return "\(drilldown.rawValue)|\(workspaceUri)|\(instanceUuidOverride ?? "")|\(searchQuery)|\(searchRetryNonce)"
     }
 
     public var body: some View {
@@ -385,7 +386,8 @@ public struct AddContextSheetView: View {
                 query: searchQuery,
                 workspaceUri: workspaceUri,
                 isCloudSession: false,
-                instanceUuidOverride: instanceUuidOverride
+                instanceUuidOverride: instanceUuidOverride,
+                limit: 50
             )
             guard !Task.isCancelled else { return }
             liveSearchResult = result
@@ -687,6 +689,22 @@ public struct AddContextSheetView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        AntigravityHaptics.selection()
+                        liveSearchResult = .empty
+                        searchRetryNonce += 1
+                    } label: {
+                        Text(lang.t("Retry", "重试"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.statusError)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(AntigravityTheme.statusError.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSearchingWorkspace)
+                    .accessibilityIdentifier("btn-ctx-workspace-retry")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)

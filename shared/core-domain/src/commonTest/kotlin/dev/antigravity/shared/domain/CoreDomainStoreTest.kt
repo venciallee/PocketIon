@@ -11699,6 +11699,76 @@ class CoreDomainStoreTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun searchWorkspaceFilesForMentionWithEmptyWorkspaceFallsBackToKnownWorkspaceFoldersOn504() = runTest {
+        withContext(Dispatchers.Default) {
+            val mockEngine = MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/GetWorkspaceInfos") -> respond(
+                        content = """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/repo-a","gitBranch":"main"},{"workspaceUri":"file:///Users/dev/repo-b","gitBranch":"main"}]}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/GetAllCascadeTrajectories") -> respond(
+                        content = """{"trajectorySummaries":{}}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    path.endsWith("/SearchFiles") -> respond(
+                        content = "ProxyCommand/SearchFiles timed out",
+                        status = HttpStatusCode.GatewayTimeout,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                    else -> respond(
+                        content = "{}",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                secretStore = InMemorySecretStore(),
+                preferencesStore = InMemoryPreferencesStore(),
+                projectionStorage = InMemoryProjectionStorage(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(mockEngine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:8787",
+                    csrfToken = "csrf-504",
+                    hostName = "Dev-Mac",
+                    startSummaryStream = false,
+                )
+                val res = coordinator.searchWorkspaceFilesForMention(
+                    query = "",
+                    workspaceUri = "",
+                    isCloudSession = false,
+                )
+                assertNull(res.errorMessage)
+                assertEquals(2, res.files.size)
+                assertTrue(res.files.all { it.isDirectory })
+                assertTrue(res.files.any { it.displayName == "repo-a/" })
+                assertTrue(res.files.any { it.displayName == "repo-b/" })
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
 }
 
 

@@ -162,9 +162,12 @@ fun AddContextSheetScreen(
         ?: activeSummary?.isCloud
         ?: selectedNamedProject?.let { it.runtime == ProjectRuntimeTarget.CLOUD }
         ?: (connectionState.selectedHostScope is dev.antigravity.shared.model.AgentsHostFilterScope.AntigravityCloud)
-    val resolvedInstanceUuid = instanceUuidOverride
-        ?: activeSummary?.originInstanceUuid
-        ?: selectedNamedProject?.originInstanceUuid
+    val resolvedInstanceUuid = instanceUuidOverride?.takeIf { it.isNotBlank() }
+        ?: activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
+        ?: selectedNamedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
+        ?: (connectionState.selectedHostScope as? dev.antigravity.shared.model.AgentsHostFilterScope.LocalHost)
+            ?.id
+            ?.takeIf { it.isNotBlank() }
     val hostName = connectionState.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: lang.t("Desktop", "桌面设备")
     val projectDisplayName = remember(selectedNamedProject, activeSummary, activeWorkspaceUri, hostName) {
         selectedNamedProject?.name?.takeIf { it.isNotBlank() }
@@ -582,6 +585,9 @@ fun AddContextSheetScreen(
         var isSearchingLiveFiles by remember(drilldownCategory, activeWorkspaceUri) {
             mutableStateOf(false)
         }
+        var searchRetryNonce by remember(drilldownCategory, activeWorkspaceUri) {
+            mutableStateOf(0)
+        }
         var liveSelectedIds by remember(drilldownCategory) { mutableStateOf(emptySet<String>()) }
         var liveSelectedCandidatesById by remember(drilldownCategory) {
             mutableStateOf<Map<String, ContextCandidateItem>>(emptyMap())
@@ -589,7 +595,14 @@ fun AddContextSheetScreen(
 
         BackHandler(onBack = { drilldownCategory = null })
 
-        LaunchedEffect(drilldownCategory, searchQuery, activeWorkspaceUri, isCloudSession, resolvedInstanceUuid) {
+        LaunchedEffect(
+            drilldownCategory,
+            searchQuery,
+            activeWorkspaceUri,
+            isCloudSession,
+            resolvedInstanceUuid,
+            searchRetryNonce,
+        ) {
             if (coordinator.isVerificationMode || isCloudSession) {
                 isSearchingLiveFiles = false
                 return@LaunchedEffect
@@ -606,6 +619,7 @@ fun AddContextSheetScreen(
                     workspaceUri = activeWorkspaceUri,
                     isCloudSession = false,
                     instanceUuidOverride = resolvedInstanceUuid,
+                    limit = 50,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -720,14 +734,43 @@ fun AddContextSheetScreen(
                         .testTag("ctx-workspace-unsupported-banner"),
                 )
             } else if (!liveSearchResult.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = liveSearchResult.errorMessage!!,
-                    style = style.typography.secondary,
-                    color = colors.slotCoralText,
+                Row(
                     modifier = Modifier
-                        .padding(horizontal = spacing.s4)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.slotCoralText.copy(alpha = 0.10f))
+                        .padding(horizontal = spacing.s12, vertical = spacing.s8)
                         .testTag("ctx-workspace-error-banner"),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.s8),
+                ) {
+                    Text(
+                        text = liveSearchResult.errorMessage!!,
+                        style = style.typography.secondary,
+                        color = colors.slotCoralText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = tr("Retry", "重试"),
+                        style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.slotCoralText,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.slotCoralText.copy(alpha = 0.14f))
+                            .clickable(
+                                enabled = !isSearchingLiveFiles,
+                                role = Role.Button,
+                                onClick = {
+                                    liveSearchResult = WorkspaceFileSearchResult.empty
+                                    searchRetryNonce += 1
+                                },
+                            )
+                            .padding(horizontal = spacing.s10, vertical = spacing.s4)
+                            .testTag("btn-ctx-workspace-retry"),
+                    )
+                }
             }
 
             Box(

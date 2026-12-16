@@ -513,6 +513,93 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertEqual(liveStore.composerDraftText, "")
         XCTAssertTrue(liveStore.composerAttachments.isEmpty)
     }
+
+    @MainActor
+    func testSearchFilesTimeout504FallsBackToReadDirAndHomeEmptyWorkspaceResolvesRootFolders() async {
+        final class ModeBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var failReadDir = false
+            func setFailReadDir(_ v: Bool) {
+                lock.lock()
+                failReadDir = v
+                lock.unlock()
+            }
+            func shouldFailReadDir() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return failReadDir
+            }
+        }
+        let box = ModeBox()
+        MentionMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "http://127.0.0.1:8787/")!
+            if url.path.hasSuffix("/SearchFiles") {
+                let resp = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+                return (resp, Data("ProxyCommand/SearchFiles timed out".utf8))
+            }
+            if url.path.hasSuffix("/ReadDir") {
+                if box.shouldFailReadDir() {
+                    let resp = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+                    return (resp, Data("ProxyCommand/ReadDir timed out".utf8))
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+                let body = """
+                {"entries":[{"uri":"file:///Users/dev/app/src","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/README.md","fileType":"FILE_TYPE_FILE"}]}
+                """
+                return (resp, Data(body.utf8))
+            }
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+            return (resp, Data("{}".utf8))
+        }
+        defer { MentionMockURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MentionMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: "host-swift-504",
+            hostname: "Dev-Mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:8787")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(host: host, csrfToken: "csrf-test", urlSession: session)
+
+        // 1. SearchFiles 504 falls back transparently to ReadDir WITHOUT marking SearchFiles unsupported
+        let fallbackRes = await client.searchWorkspaceFiles(query: "", workspaceUri: "file:///Users/dev/app")
+        XCTAssertNil(fallbackRes.errorMessage)
+        XCTAssertFalse(fallbackRes.isHostUnsupported)
+        XCTAssertTrue(fallbackRes.files.contains(where: { $0.displayName == "src/" && $0.isDirectory }))
+        XCTAssertTrue(fallbackRes.files.contains(where: { $0.displayName == "README.md" && !$0.isDirectory }))
+        let profileAfter504 = await client.capabilityProfile()
+        XCTAssertFalse(profileAfter504.isMethodKnownUnsupported("SearchFiles"), "Transient 504 must not permanently mark SearchFiles unsupported")
+
+        // 2. When both SearchFiles and ReadDir time out, user sees plain human language (no raw HTTP 504/ProxyCommand)
+        box.setFailReadDir(true)
+        let failedRes = await client.searchWorkspaceFiles(query: "missing", workspaceUri: "file:///Users/dev/other-app")
+        XCTAssertTrue(failedRes.files.isEmpty)
+        XCTAssertFalse(failedRes.isHostUnsupported)
+        XCTAssertEqual(failedRes.errorMessage, "Workspace search timed out. Check your connection or tap Retry.")
+
+        // 3. Home empty workspaceUri falls back to known open workspace root folders when SearchFiles times out
+        let liveStore = AntigravitySessionStore.makeLiveStore()
+        liveStore.rpcClient = client
+        liveStore.kmpEngine = nil
+        liveStore.workspaces = [
+            WorkspaceInfo(workspaceUri: "file:///Users/dev/repo-a", displayName: "repo-a"),
+            WorkspaceInfo(workspaceUri: "file:///Users/dev/repo-b", displayName: "repo-b")
+        ]
+        let homeFolderRes = await liveStore.searchWorkspaceFilesForMention(
+            query: "",
+            workspaceUri: "",
+            isCloudSession: false
+        )
+        XCTAssertNil(homeFolderRes.errorMessage)
+        XCTAssertEqual(homeFolderRes.files.count, 2)
+        XCTAssertTrue(homeFolderRes.files.allSatisfy(\.isDirectory))
+        XCTAssertTrue(homeFolderRes.files.contains(where: { $0.displayName == "repo-a/" }))
+        XCTAssertTrue(homeFolderRes.files.contains(where: { $0.displayName == "repo-b/" }))
+    }
 }
 
 private final class MentionMockHandlerBox: @unchecked Sendable {

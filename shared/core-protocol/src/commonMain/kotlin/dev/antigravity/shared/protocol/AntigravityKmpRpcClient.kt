@@ -243,6 +243,9 @@ public class AntigravityKmpRpcClient(
             "GetCascadeModelConfigs",
             "GetAvailableModels",
             "GetAllCustomAgentConfigs",
+            "SearchFiles",
+            "SearchWorkspaceFiles",
+            "ReadDir",
         )
         // Only lightweight liveness/sync probe RPCs self-heal client-side timeouts via a 1-shot
         // unary pool reset + retry; heavy trajectory reads short-circuit timeouts and non-critical
@@ -274,6 +277,13 @@ public class AntigravityKmpRpcClient(
             "GetCascadeTrajectorySteps",
             "GetCascadeTrajectory",
             "LoadTrajectory",
+        )
+        // Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
+        // `LocalSearchFiles`): a slow search timeout must never poison an online host or reset the unary pool,
+        // yet must not be shed with 503 during weak-network recovery like background metadata probes.
+        internal val BEST_EFFORT_SEARCH_PROXY_METHODS: Set<String> = setOf(
+            "SearchFiles",
+            "SearchWorkspaceFiles",
         )
         internal val EXPLICIT_USER_INTERACTIVE_WRITE_METHODS: Set<String> = setOf(
             "HandleCascadeUserInteraction",
@@ -4314,10 +4324,11 @@ public class AntigravityKmpRpcClient(
             val isTransportTimeout = isTransportTimeoutError(e)
             val isTightBudgetTimeout = isTransportTimeout && perCallTimeoutMs != null && perCallTimeoutMs < 5_000L
             val isNonCriticalMetadataRpc = method in NON_CRITICAL_METADATA_RPC_METHODS
+            val isBestEffortSearchRpc = method in BEST_EFFORT_SEARCH_PROXY_METHODS
             val isTransientRelayTransportError = isTransportTimeout ||
                 e !is AntigravityRpcError ||
                 (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
-            if (isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isTightBudgetTimeout) {
+            if (isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout) {
                 recordCoreRelayTransportFailure()
             }
             if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
@@ -4326,12 +4337,14 @@ public class AntigravityKmpRpcClient(
                 !ignoreCachedOfflineStatus &&
                 !isHeavyInteractiveWrite &&
                 !isNonCriticalMetadataRpc &&
+                !isBestEffortSearchRpc &&
                 !isTightBudgetTimeout &&
                 method !in TRAJECTORY_READ_METHODS
             ) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtMsByUuid`
-                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads
-                // or sub-5s tight budget caps timing out over VPN poison overall Desktop host liveness.
+                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads,
+                // best-effort workspace file searches, or sub-5s tight budget caps timing out over VPN
+                // poison overall Desktop host liveness.
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = false)
             }
             if (!isNonCriticalMetadataRpc) {
@@ -4341,7 +4354,7 @@ public class AntigravityKmpRpcClient(
                     "ProxyCommand fail method=$method target=${initialTargetUuid.take(8)} err=$errTag t=${currentTimeMillis() - callStartMs}ms"
                 )
             }
-            if (isTransportTimeout && !isNonCriticalMetadataRpc && !isTightBudgetTimeout) {
+            if (isTransportTimeout && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout) {
                 resetTransportConnectionPool(
                     reason = "proxy_timeout_$method",
                     force = false,
@@ -17294,7 +17307,7 @@ public class AntigravityKmpRpcClient(
                     method = "SearchWorkspaceFiles",
                     body = legacyBody,
                     instanceUuidOverride = instanceUuidOverride,
-                    perCallTimeoutMs = 4_000L,
+                    perCallTimeoutMs = 8_000L,
                 )
             } else {
                 try {
@@ -17302,7 +17315,7 @@ public class AntigravityKmpRpcClient(
                         method = "SearchFiles",
                         body = searchFilesBody,
                         instanceUuidOverride = instanceUuidOverride,
-                        perCallTimeoutMs = 4_000L,
+                        perCallTimeoutMs = 8_000L,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -17316,7 +17329,7 @@ public class AntigravityKmpRpcClient(
                         method = "SearchWorkspaceFiles",
                         body = legacyBody,
                         instanceUuidOverride = instanceUuidOverride,
-                        perCallTimeoutMs = 4_000L,
+                        perCallTimeoutMs = 8_000L,
                     )
                 }
             }
@@ -17324,6 +17337,17 @@ public class AntigravityKmpRpcClient(
                 resp = res,
                 workspaceUri = cleanedWorkspace,
             )
+            if (items.isEmpty() && query.trim().isEmpty() && cleanedWorkspace.isNotEmpty()) {
+                searchWorkspaceFilesViaReadDir(
+                    query = query,
+                    workspaceUri = cleanedWorkspace,
+                    limit = clampedLimit,
+                    hostKey = hostKey,
+                    instanceUuidOverride = instanceUuidOverride,
+                )?.takeIf { it.isNotEmpty() }?.let { fallbackItems ->
+                    return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = fallbackItems)
+                }
+            }
             dev.antigravity.shared.model.WorkspaceFileSearchResult(files = items)
         } catch (e: CancellationException) {
             throw e
@@ -17352,9 +17376,30 @@ public class AntigravityKmpRpcClient(
                     unsupportedMessage = updatedProfile.userFacingUnsupportedMessage(HostCapability.WORKSPACE_FILE_SEARCH),
                 )
             } else {
+                val isTimeout = isTransportTimeoutError(e) ||
+                    (e is AntigravityRpcError.HttpError && e.statusCode == 408)
+                val isTransientRelayFailure = isTimeout ||
+                    (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
+                if (isTransientRelayFailure) {
+                    // Fall back to bounded ReadDir without permanently marking SearchFiles unsupported.
+                    searchWorkspaceFilesViaReadDir(
+                        query = query,
+                        workspaceUri = cleanedWorkspace,
+                        limit = clampedLimit,
+                        hostKey = hostKey,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )?.let { fallbackItems ->
+                        return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = fallbackItems)
+                    }
+                }
+                val userMessage = if (isTimeout) {
+                    "Workspace search timed out. Check your connection or tap Retry."
+                } else {
+                    ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                }
                 dev.antigravity.shared.model.WorkspaceFileSearchResult(
                     files = emptyList(),
-                    errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                    errorMessage = userMessage,
                 )
             }
         }
@@ -17468,7 +17513,7 @@ public class AntigravityKmpRpcClient(
                     put("userInitiated", true)
                 },
                 instanceUuidOverride = targetUuid,
-                perCallTimeoutMs = 4_000L,
+                perCallTimeoutMs = 8_000L,
             )
         } catch (e: CancellationException) {
             throw e

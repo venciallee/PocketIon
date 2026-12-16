@@ -2931,30 +2931,106 @@ extension AntigravitySessionStore {
         guard !isVerificationMode, !isCloudSession else { return .empty }
         let cleanedWs = workspaceUri?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if cleanedWs.hasPrefix("cloud://") { return .empty }
+        let targetInstanceUuid = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTargetUuid = (targetInstanceUuid?.isEmpty == false) ? targetInstanceUuid : nil
+        let knownLocalWorkspaces: [(uri: String, name: String)] = cleanedWs.isEmpty
+            ? collectLocalWorkspaceRootsForMention(targetInstanceUuid: effectiveTargetUuid)
+            : []
+        let effectiveWorkspaceUri: String? = !cleanedWs.isEmpty
+            ? cleanedWs
+            : (knownLocalWorkspaces.count == 1 ? knownLocalWorkspaces[0].uri : nil)
+
+        let result: WorkspaceFileSearchResult
         if let engine = kmpEngine {
             do {
-                return try await engine.searchWorkspaceFiles(
+                result = try await engine.searchWorkspaceFiles(
                     query: query,
-                    workspaceUri: cleanedWs.isEmpty ? nil : cleanedWs,
+                    workspaceUri: effectiveWorkspaceUri,
                     isCloudSession: isCloudSession,
                     instanceUuidOverride: instanceUuidOverride,
                     limit: limit
                 )
             } catch {
-                return WorkspaceFileSearchResult(
+                result = WorkspaceFileSearchResult(
                     files: [],
                     isHostUnsupported: false,
                     unsupportedMessage: nil,
                     errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
                 )
             }
+        } else {
+            guard let client = rpcClient else { return .empty }
+            result = await client.searchWorkspaceFiles(
+                query: query,
+                workspaceUri: effectiveWorkspaceUri,
+                limit: limit,
+                instanceUuidOverride: instanceUuidOverride
+            )
         }
-        guard let client = rpcClient else { return .empty }
-        return await client.searchWorkspaceFiles(
-            query: query,
-            workspaceUri: cleanedWs.isEmpty ? nil : cleanedWs,
-            limit: limit,
-            instanceUuidOverride: instanceUuidOverride
-        )
+
+        if cleanedWs.isEmpty && result.files.isEmpty && !knownLocalWorkspaces.isEmpty {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let clampedLimit = max(1, min(limit, 50))
+            let rootFolders: [WorkspaceFileSearchItem] = knownLocalWorkspaces.compactMap { entry in
+                let rawName = entry.name.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
+                let cleanName: String = !rawName.isEmpty
+                    ? rawName
+                    : {
+                        let stripped = entry.uri
+                            .replacingOccurrences(of: "file://", with: "")
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        return stripped.split(separator: "/").last.map(String.init) ?? entry.uri
+                    }()
+                let displayName = "\(cleanName)/"
+                var filePath = RemoteFolderPathUtils.fileUriToPath(entry.uri)
+                while filePath.count > 1 && filePath.hasSuffix("/") { filePath.removeLast() }
+                let path = filePath.isEmpty ? displayName : "\(filePath)/"
+                if !q.isEmpty && !displayName.lowercased().contains(q) && !path.lowercased().contains(q) {
+                    return nil
+                }
+                return WorkspaceFileSearchItem(
+                    path: path,
+                    displayName: displayName,
+                    uri: entry.uri,
+                    isDirectory: true,
+                    isRecent: false
+                )
+            }
+            if !rootFolders.isEmpty {
+                return WorkspaceFileSearchResult(files: Array(rootFolders.prefix(clampedLimit)))
+            }
+        }
+        return result
+    }
+
+    private func collectLocalWorkspaceRootsForMention(targetInstanceUuid: String?) -> [(uri: String, name: String)] {
+        var seenUris = Set<String>()
+        var results: [(uri: String, name: String)] = []
+        func addIfEligible(uriRaw: String, nameRaw: String, isCloud: Bool, originUuid: String?) {
+            let uri = uriRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !isCloud, !uri.isEmpty, !uri.hasPrefix("cloud://") else { return }
+            if let targetInstanceUuid {
+                let origin = originUuid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !origin.isEmpty && origin.caseInsensitiveCompare(targetInstanceUuid) != .orderedSame {
+                    return
+                }
+            }
+            if seenUris.insert(uri.lowercased()).inserted {
+                results.append((uri: uri, name: nameRaw.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
+        }
+        for ws in workspaces {
+            addIfEligible(uriRaw: ws.workspaceUri, nameRaw: ws.displayName, isCloud: ws.isCloud, originUuid: ws.originInstanceUuid)
+        }
+        for proj in projects {
+            if proj.isNoProject { continue }
+            addIfEligible(
+                uriRaw: proj.workspaceUri,
+                nameRaw: proj.name,
+                isCloud: proj.runtime == .cloud,
+                originUuid: proj.originInstanceUuid
+            )
+        }
+        return results
     }
 }
