@@ -537,6 +537,7 @@ public class AntigravityCoreCoordinator(
         hostSearchFiles: List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = emptyList(),
         activeCascadeId: String = chatStore.state.value.activeCascadeId,
         browseFilter: dev.antigravity.shared.model.MentionBrowseCategory? = null,
+        maxPerSection: Int = 12,
     ): List<dev.antigravity.shared.model.ContextCandidateItem> {
         val conn = connectionStore.state.value
         val settings = settingsStore.state.value
@@ -582,7 +583,83 @@ public class AntigravityCoreCoordinator(
             fixtureCandidates = fixtures,
             activeCascadeId = activeCascadeId,
             browseFilter = browseFilter,
+            maxPerSection = maxPerSection,
         )
+    }
+
+    public fun resolveWorkspaceBrowseRootUri(
+        workspaceUri: String?,
+        instanceUuidOverride: String? = null,
+    ): String? {
+        val cleanedWs = workspaceUri?.trim().orEmpty()
+        if (cleanedWs.startsWith("cloud://")) return null
+        if (cleanedWs.isNotEmpty()) return cleanedWs
+        val targetInstanceUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        return collectLocalWorkspaceRootsForMention(targetInstanceUuid).singleOrNull()?.first
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun browseWorkspaceDirectoryForMention(
+        directoryPath: String = "",
+        workspaceRootUri: String? = null,
+        isCloudSession: Boolean = false,
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult? {
+        if (isVerificationMode || isCloudSession) {
+            return null
+        }
+        val cleanedDir = directoryPath.trim()
+        val cleanedRoot = workspaceRootUri?.trim().orEmpty()
+        if (cleanedDir.startsWith("cloud://") || cleanedRoot.startsWith("cloud://")) {
+            return null
+        }
+        val client = connectionStore.activeClient() ?: return null
+        val targetInstanceUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanedDir.isEmpty() && cleanedRoot.isEmpty()) {
+            val knownLocalWorkspaces = collectLocalWorkspaceRootsForMention(targetInstanceUuid)
+            if (knownLocalWorkspaces.isEmpty()) {
+                return null
+            }
+            if (knownLocalWorkspaces.size > 1) {
+                val rootFolders = knownLocalWorkspaces.map { (uri, label) ->
+                    val cleanName = label.trim().trimEnd('/').ifEmpty {
+                        uri.removePrefix("file://").trimEnd('/').substringAfterLast('/').ifEmpty { uri }
+                    }
+                    val path = dev.antigravity.shared.model.RemoteFolderPathUtils.fileUriToPath(uri)
+                        .trimEnd('/')
+                        .ifEmpty { cleanName }
+                        .let { "$it/" }
+                    dev.antigravity.shared.model.WorkspaceFileSearchItem(
+                        path = path,
+                        displayName = "$cleanName/",
+                        uri = uri,
+                        isDirectory = true,
+                        isRecent = false,
+                    )
+                }
+                return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = rootFolders)
+            }
+            val singleRoot = knownLocalWorkspaces[0].first
+            return withContext(Dispatchers.Default) {
+                client.browseWorkspaceDirectory(
+                    directoryPath = singleRoot,
+                    workspaceRootUri = singleRoot,
+                    instanceUuidOverride = instanceUuidOverride,
+                    forceRefresh = forceRefresh,
+                )
+            }
+        }
+        val effectiveRoot = cleanedRoot.ifEmpty { cleanedDir }
+        val effectiveDir = cleanedDir.ifEmpty { effectiveRoot }
+        return withContext(Dispatchers.Default) {
+            client.browseWorkspaceDirectory(
+                directoryPath = effectiveDir,
+                workspaceRootUri = effectiveRoot,
+                instanceUuidOverride = instanceUuidOverride,
+                forceRefresh = forceRefresh,
+            )
+        }
     }
 
     @Throws(Throwable::class)

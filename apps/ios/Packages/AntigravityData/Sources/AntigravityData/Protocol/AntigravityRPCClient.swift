@@ -121,6 +121,7 @@ public actor AntigravityRPCClient {
         let fetchedAt: Date
     }
     internal var readDirWorkspaceFileCache: [String: ReadDirWorkspaceFileCacheEntry] = [:]
+    internal var readDirDirectoryCache: [String: ReadDirWorkspaceFileCacheEntry] = [:]
     internal var searchFilesTimeoutCooldownByWorkspaceKey: [String: Date] = [:]
     internal var consecutiveTransientProbeFailuresByUuid: [String: Int] = [:]
     internal var deadInstanceUntilByUuid: [String: Date] = [:]

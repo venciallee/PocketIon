@@ -624,6 +624,165 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertTrue(homeFolderRes.files.contains(where: { $0.displayName == "repo-a/" }))
         XCTAssertTrue(homeFolderRes.files.contains(where: { $0.displayName == "repo-b/" }))
     }
+
+    @MainActor
+    func testBrowseWorkspaceDirectoryNavigatesNestedSubdirectoriesAndPreservesSearchLimit() async {
+        final class CounterBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var readDirCalls = 0
+            var returnEmptyObj = false
+
+            func recordReadDir() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                readDirCalls += 1
+                return returnEmptyObj
+            }
+
+            func setReturnEmptyObj(_ value: Bool) {
+                lock.lock()
+                returnEmptyObj = value
+                lock.unlock()
+            }
+
+            func readDirCount() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return readDirCalls
+            }
+        }
+
+        let box = CounterBox()
+        MentionMockURLProtocol.storage.setHandler { request in
+            let url = request.url!
+            let path = url.path
+            let bodyData = request.httpBody ?? request.httpBodyStream.map { stream -> Data in
+                stream.open()
+                defer { stream.close() }
+                var data = Data()
+                let bufferSize = 4096
+                let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+                defer { buffer.deallocate() }
+                while stream.hasBytesAvailable {
+                    let read = stream.read(buffer, maxLength: bufferSize)
+                    if read <= 0 { break }
+                    data.append(buffer, count: read)
+                }
+                return data
+            } ?? Data()
+            let bodyJson = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
+            let requestedUri = (bodyJson?["uri"] as? String) ?? ""
+            if path.hasSuffix("/ReadDir") {
+                let empty = box.recordReadDir()
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+                if empty {
+                    return (resp, Data("{}".utf8))
+                }
+                if requestedUri == "file:///Users/dev/app/apps/ios" {
+                    return (resp, Data("""
+                    {"entries":[{"uri":"file:///Users/dev/app/apps/ios/AppView.swift","fileType":"FILE_TYPE_FILE"}]}
+                    """.utf8))
+                }
+                if requestedUri == "file:///Users/dev/app/apps" {
+                    return (resp, Data("""
+                    {"entries":[{"uri":"file:///Users/dev/app/apps/ios","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/apps/README.md","fileType":"FILE_TYPE_FILE"}]}
+                    """.utf8))
+                }
+                return (resp, Data("""
+                {"entries":[{"uri":"file:///Users/dev/app/apps","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/.git","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/README.md","fileType":"FILE_TYPE_FILE"}]}
+                """.utf8))
+            }
+            let resp = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+            return (resp, Data("ProxyCommand/SearchFiles timed out".utf8))
+        }
+        defer { MentionMockURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MentionMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: "host-swift-browse",
+            hostname: "Dev-Mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:8787")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(host: host, csrfToken: "csrf-test", urlSession: session)
+        let liveStore = AntigravitySessionStore.makeLiveStore()
+        liveStore.rpcClient = client
+        liveStore.kmpEngine = nil
+
+        // 1. Browse root -> level 2 -> level 3
+        let root = await liveStore.browseWorkspaceDirectoryForMention(
+            directoryPath: "",
+            workspaceRootUri: "file:///Users/dev/app",
+            isCloudSession: false
+        )
+        XCTAssertNotNil(root)
+        XCTAssertEqual(root?.files.map(\.path), ["apps/", "README.md"])
+
+        let level2 = await liveStore.browseWorkspaceDirectoryForMention(
+            directoryPath: "/Users/dev/app/apps",
+            workspaceRootUri: "file:///Users/dev/app",
+            isCloudSession: false
+        )
+        XCTAssertEqual(level2?.files.map(\.path), ["apps/ios/", "apps/README.md"])
+
+        let level3 = await liveStore.browseWorkspaceDirectoryForMention(
+            directoryPath: "/Users/dev/app/apps/ios",
+            workspaceRootUri: "file:///Users/dev/app",
+            isCloudSession: false
+        )
+        XCTAssertEqual(level3?.files.map(\.path), ["apps/ios/AppView.swift"])
+        XCTAssertEqual(level3?.files.first?.displayName, "AppView.swift")
+
+        // 2. Cache hit avoids extra ReadDir RPC; forceRefresh re-fetches
+        let beforeCacheHit = box.readDirCount()
+        _ = await liveStore.browseWorkspaceDirectoryForMention(
+            directoryPath: "",
+            workspaceRootUri: "file:///Users/dev/app",
+            isCloudSession: false
+        )
+        XCTAssertEqual(box.readDirCount(), beforeCacheHit)
+        _ = await liveStore.browseWorkspaceDirectoryForMention(
+            directoryPath: "",
+            workspaceRootUri: "file:///Users/dev/app",
+            isCloudSession: false,
+            forceRefresh: true
+        )
+        XCTAssertEqual(box.readDirCount(), beforeCacheHit + 1)
+
+        // 3. Previously browsed deep file is searchable during SearchFiles 504 fallback
+        let deepSearch = await client.searchWorkspaceFiles(query: "AppView", workspaceUri: "file:///Users/dev/app")
+        XCTAssertTrue(deepSearch.files.contains(where: { $0.path == "apps/ios/AppView.swift" }))
+
+        // 4. filteredMentionCandidates respects maxPerSection: 50 (no longer truncated at 12)
+        let twentyFiles = (1...20).map { idx in
+            WorkspaceFileSearchItem(
+                path: "src/sub/File\(idx).swift",
+                displayName: "File\(idx).swift",
+                uri: "file:///Users/dev/app/src/sub/File\(idx).swift",
+                isDirectory: false
+            )
+        }
+        let expanded = liveStore.filteredMentionCandidates(
+            for: "",
+            isCloudSession: false,
+            workspaceUri: "file:///Users/dev/app",
+            hostSearchFiles: twentyFiles,
+            maxPerSection: 50
+        ).filter { $0.category == .files }
+        XCTAssertEqual(expanded.count, 20)
+
+        // 5. Missing `entries` key returns nil for graceful flat SearchFiles fallback
+        box.setReturnEmptyObj(true)
+        let missingEntries = await liveStore.browseWorkspaceDirectoryForMention(
+            directoryPath: "/Users/dev/other",
+            workspaceRootUri: "file:///Users/dev/other",
+            isCloudSession: false
+        )
+        XCTAssertNil(missingEntries)
+    }
 }
 
 private final class MentionMockHandlerBox: @unchecked Sendable {
