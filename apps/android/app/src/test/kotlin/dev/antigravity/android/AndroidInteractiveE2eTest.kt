@@ -10853,9 +10853,10 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // 1. Steered follow-up must NOT supersede the active WAITING approval dock.
+            // 1. Steered follow-up must NOT supersede the active WAITING approval dock,
+            //    and UE v3 Simple never duplicates a "Waiting for user input." row inside the transcript.
             composeRule.onNodeWithText("Run this command?", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("Waiting for user input.", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Waiting for user input.", useUnmergedTree = true).assertDoesNotExist()
 
             // 2. Once superseded by a real server planner response, the unexecuted WAITING command
             //    must NOT render as a standalone command card under Worked for.
