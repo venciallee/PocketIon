@@ -23,8 +23,8 @@ import UIKit
 /// - Sends `AlertConfiguration` strictly once per waiting approval request (never for progress or failure).
 /// - Ends settled Done Live Activities after 8 seconds (`Board 141`/`156`) and collapses transient
 ///   Allowed checkmark feedback after 4 seconds (`Board 156`).
-/// - Foregrounds PocketIon on `ApproveWaitingStepIntent` (`openAppWhenRun = true`) so approval
-///   never fires silently from a locked screen (zero `LocalAuthentication` / `NSFaceIDUsageDescription` dependency).
+/// - Executes `ApproveWaitingStepIntent` in-place (`openAppWhenRun = false`); iOS natively enforces
+///   device unlock for `LiveActivityIntent` controls on a locked screen (zero `LocalAuthentication` dependency).
 @MainActor
 public final class LiveActivityCoordinator {
     public static let shared = LiveActivityCoordinator()
@@ -551,8 +551,8 @@ public final class LiveActivityCoordinator {
     }
 
     /// Executes an interactive Dynamic Island / Lock Screen button action (`Allow`, `Deny`, `Stop`).
-    /// For `.approve`, `ApproveWaitingStepIntent.openAppWhenRun = true` unlocks and foregrounds PocketIon
-    /// before dispatching the approval RPC (zero `LocalAuthentication` dependency, ITMS-90683 safe).
+    /// `ApproveWaitingStepIntent` runs in-place (`openAppWhenRun = false`); iOS natively enforces
+    /// device unlock before dispatching `LiveActivityIntent` actions from a locked screen (ITMS-90683 safe).
     public func performIntentAction(
         cascadeId: String,
         stepIndex: Int?,
