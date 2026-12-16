@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -555,12 +556,15 @@ fun QueuedMessagesBottomSheet(
                     val currentRemove by rememberUpdatedState(onRemoveItemWithUndo)
                     val dismissState = rememberSwipeToDismissBoxState()
 
-                    LaunchedEffect(dismissState.currentValue) {
-                        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-                            currentRemove(currentItem, currentIndex)
-                        }
+                    LaunchedEffect(dismissState) {
+                        snapshotFlow { dismissState.currentValue }
+                            .collect { value ->
+                                if (value == SwipeToDismissBoxValue.EndToStart) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                    currentRemove(currentItem, currentIndex)
+                                }
+                            }
                     }
 
                     val preview = queuedPreviewText(item)
