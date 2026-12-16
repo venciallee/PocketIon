@@ -219,6 +219,7 @@ public struct AboutPocketIonView: View {
             .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s6)
+            .antigravityTopChromeBackdrop(fadeHeight: 6)
         }
     }
 
@@ -765,6 +766,7 @@ public struct AboutFeaturesView: View {
                 .padding(.horizontal, PocketIonSpacing.s12)
                 .padding(.top, PocketIonSpacing.s6)
                 .padding(.bottom, PocketIonSpacing.s6)
+                .antigravityTopChromeBackdrop(fadeHeight: 6)
             }
         }
         .toolbar(.hidden, for: .navigationBar)

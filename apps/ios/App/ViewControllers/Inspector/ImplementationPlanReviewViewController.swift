@@ -98,19 +98,6 @@ public struct ImplementationPlanReviewViewController: View {
 
             mainContent
 
-            // Top soft scroll fade gradient behind floating chrome (Board 106)
-            LinearGradient(
-                stops: [
-                    .init(color: AntigravityTheme.canvasObsidian, location: 0.0),
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.92), location: 0.35),
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 92)
-            .allowsHitTesting(false)
-
             floatingTopBar
         }
         .overlay(alignment: .bottom) {
@@ -313,7 +300,9 @@ public struct ImplementationPlanReviewViewController: View {
             }
             .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.top, PocketIonSpacing.s10)
+            .padding(.bottom, PocketIonSpacing.s4)
         }
+        .antigravityTopChromeBackdrop(fadeHeight: 14)
     }
 
     // MARK: - 2. Floating Bottom Approve Dock (Board 106)

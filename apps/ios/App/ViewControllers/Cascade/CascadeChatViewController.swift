@@ -2798,10 +2798,11 @@ public struct CascadeChatViewController: View {
                 }
             }
 
-            // Floating Liquid Glass Top Bar + Status Strip over 150pt Top Canvas Fade (Boards 034, 035, 036, 049)
+            // Floating Liquid Glass Top Bar + Status Strip over solid-to-soft top canvas backdrop (Boards 034, 035, 036, 049)
             VStack(spacing: PocketIonSpacing.s8) {
                 chatTopNavigationBar
                     .antigravityDismissKeyboardOnTap()
+                    .antigravityTopChromeBackdrop(fadeHeight: 14)
 
                 ChatFloatingTopStatusStrip(
                     store: store,
@@ -2823,20 +2824,6 @@ public struct CascadeChatViewController: View {
                 .antigravityReadableContentWidth()
             }
             .padding(.bottom, PocketIonSpacing.s4)
-            .background(alignment: .top) {
-                LinearGradient(
-                    stops: [
-                        .init(color: AntigravityTheme.canvasObsidian, location: 0.0),
-                        .init(color: AntigravityTheme.canvasObsidian.opacity(0.92), location: 0.56),
-                        .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: max(150, topFloatingChromeHeight + 34))
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-            }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                 if newHeight > 1, abs(topFloatingChromeHeight - newHeight) > 1 {
                     topFloatingChromeHeight = newHeight
@@ -4150,7 +4137,7 @@ public struct CascadeChatViewController: View {
         }
         .padding(.horizontal, PocketIonSpacing.s14)
         .padding(.top, PocketIonSpacing.s4)
-        .padding(.bottom, PocketIonSpacing.s2)
+        .padding(.bottom, PocketIonSpacing.s4)
     }
 
     private var latestForkableStepForMenu: CascadeStep? {

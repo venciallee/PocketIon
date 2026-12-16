@@ -91,19 +91,6 @@ public struct RichArtifactViewerSheet: View {
 
             viewerContent
 
-            // Top 110pt soft fade behind floating glass chrome (Board 105)
-            LinearGradient(
-                stops: [
-                    .init(color: AntigravityTheme.canvasObsidian, location: 0.0),
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.92), location: 0.35),
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 92)
-            .allowsHitTesting(false)
-
             floatingTopBar
         }
         .overlay(alignment: .bottomTrailing) {
@@ -191,7 +178,9 @@ public struct RichArtifactViewerSheet: View {
             }
             .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.top, PocketIonSpacing.s10)
+            .padding(.bottom, PocketIonSpacing.s4)
         }
+        .antigravityTopChromeBackdrop(fadeHeight: 14)
     }
 
     private var floatingBottomActionPill: some View {

@@ -223,6 +223,35 @@ public extension AntigravityFloatingBackBar where Trailing == EmptyView {
 }
 
 public extension View {
+    /// Places a solid `canvasObsidian` backdrop behind floating top navigation chrome
+    /// (extending seamlessly behind the top safe area / status bar) with an optional soft
+    /// bottom feather strictly below the bar so scrolled content never bleeds through
+    /// bar titles, subtitles, or controls on any device or OS version.
+    func antigravityTopChromeBackdrop(fadeHeight: CGFloat = 14) -> some View {
+        self.background {
+            ZStack(alignment: .bottom) {
+                AntigravityTheme.canvasObsidian
+                    .ignoresSafeArea(edges: .top)
+            }
+            .overlay(alignment: .bottom) {
+                if fadeHeight > 0 {
+                    LinearGradient(
+                        stops: [
+                            .init(color: AntigravityTheme.canvasObsidian, location: 0.0),
+                            .init(color: AntigravityTheme.canvasObsidian.opacity(0.62), location: 0.45),
+                            .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: fadeHeight + 1)
+                    .offset(y: fadeHeight)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
     /// Applies native iOS 26 soft top scroll-edge blur beneath floating Liquid Glass chrome,
     /// leaving iOS 18–25 scroll views unchanged.
     @ViewBuilder

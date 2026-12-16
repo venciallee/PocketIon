@@ -551,6 +551,7 @@ public struct RemotePairingViewController: View {
             .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s6)
+            .antigravityTopChromeBackdrop(fadeHeight: 6)
         }
     }
 
@@ -578,6 +579,7 @@ public struct RemotePairingViewController: View {
             .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.top, PocketIonSpacing.s6)
             .padding(.bottom, PocketIonSpacing.s6)
+            .antigravityTopChromeBackdrop(fadeHeight: 6)
         }
     }
 

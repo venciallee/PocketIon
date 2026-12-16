@@ -275,19 +275,6 @@ public struct TurnDiffReviewViewController: View {
                 }
             }
 
-            // Top soft scroll fade gradient behind floating chrome (Board 107)
-            LinearGradient(
-                stops: [
-                    .init(color: AntigravityTheme.canvasObsidian, location: 0.0),
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.92), location: 0.35),
-                    .init(color: AntigravityTheme.canvasObsidian.opacity(0.0), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 92)
-            .allowsHitTesting(false)
-
             floatingTopBar(files)
         }
         .pocketIonConfirmDialog(
@@ -486,7 +473,9 @@ public struct TurnDiffReviewViewController: View {
             }
             .padding(.horizontal, PocketIonSpacing.s12)
             .padding(.top, PocketIonSpacing.s10)
+            .padding(.bottom, PocketIonSpacing.s4)
         }
+        .antigravityTopChromeBackdrop(fadeHeight: 10)
     }
 
     // MARK: - 2. Go-to-File Sheet (Board 107 & 153)
