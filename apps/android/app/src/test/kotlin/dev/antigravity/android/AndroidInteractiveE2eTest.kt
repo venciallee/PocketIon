@@ -2841,12 +2841,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Thought for", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Completed Turn 1: ONE Worked for 39s summary card ("2 steps · 1 file changed") + collapsed 2/2 steps chip
+        // Completed Turn 1: ONE Worked for 39s summary card ("2 steps", 0 files changed) + collapsed 2/2 steps chip
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$cid-group-1"))
         }
         composeRule.onNodeWithText("Worked for 39s", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2 steps · 1 file changed", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 steps", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("card-step-plan-$cid-group-1", useUnmergedTree = true).fetchSemanticsNodes().size)
 
