@@ -7270,8 +7270,9 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
         composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("row-worked-for-$cid-group-4", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("1 step", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-worked-for-$cid-group-4")
+            .assertIsDisplayed()
+            .assertTextContains("1 step")
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         // 3. Inter-step gap: once the trailing tool finishes DONE while the session is still streaming,
@@ -7283,7 +7284,9 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
         composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("1 step", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("row-worked-for-$cid-group-4")
+            .assertIsDisplayed()
+            .assertTextContains("1 step")
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         // 4. Once the session completes, the top strip dismisses and the trailing group settles cleanly into "Worked for".
