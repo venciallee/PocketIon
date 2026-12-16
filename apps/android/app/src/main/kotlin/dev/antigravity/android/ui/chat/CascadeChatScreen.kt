@@ -7,10 +7,8 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.draw.rotate
@@ -71,13 +69,13 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Difference
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PriorityHigh
@@ -86,7 +84,6 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
@@ -170,7 +167,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceMoreLoader
 import dev.antigravity.android.core.ui.components.LocalEmbedResourceResolver
 import dev.antigravity.android.core.ui.components.LocalEmbedWorkspaceUri
-import dev.antigravity.android.core.ui.components.PocketIonBannerTone
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
@@ -178,10 +174,7 @@ import dev.antigravity.android.core.ui.components.PocketIonFloatingMenu
 import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
 import dev.antigravity.android.core.ui.components.PocketIonModalDialog
 import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
-import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
 import dev.antigravity.android.core.ui.components.PocketIonTextActionButton
-import dev.antigravity.android.core.ui.components.PocketIonWavyProgressStrip
-import dev.antigravity.android.core.ui.components.SevenSegmentProgressBar
 import dev.antigravity.android.core.ui.components.animateScrollToBottom
 import dev.antigravity.android.core.ui.components.antigravityDismissKeyboardOnTap
 import dev.antigravity.android.core.ui.components.rememberIsLazyListContentOccludedBelow
@@ -216,8 +209,6 @@ import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
-import dev.antigravity.shared.model.StepDisplayPathFormatter
-import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
 import kotlinx.coroutines.CancellationException
@@ -239,11 +230,13 @@ private data class ChatTimelineScrollCounts(
     val hiddenPrefixCount: Int,
     val hasTopLoadEarlierItem: Boolean = hiddenPrefixCount > 0,
     val subagentWaitingItemCount: Int,
+    val hasTrailingOfflineLiveLine: Boolean = false,
 ) {
     val expectedLastIndex: Int
         get() = (renderedRowCount - 1) +
             (if (hasTopLoadEarlierItem) 1 else 0) +
-            subagentWaitingItemCount
+            subagentWaitingItemCount +
+            (if (hasTrailingOfflineLiveLine) 1 else 0)
 }
 
 /**
@@ -520,11 +513,11 @@ internal fun resolveChatTopPrependAnchorId(
 }
 
 /**
- * UE07_CHAT_AND_COMPOSER: Primary Cascade Chat screen featuring Material 3 TopAppBar with diff
- * pill & Overview trigger, trajectory `LazyColumn` (collapsible thinking, Markdown prose,
- * Implementation Plan artifact card, 7-segment Task card, Amber Biometric command gate, v2.33
- * multi-agent cards, forward-compatible unknown step & generic fallback interaction gates),
- * live status strip with Stop button, and docked Material 3 `ChatComposer`.
+ * UE07_CHAT_AND_COMPOSER: Primary Cascade Chat screen featuring Material 3 TopAppBar with
+ * `•••` overflow menu (Artifacts with diff counts as the first row), trajectory `LazyColumn`
+ * (process-layer steps, Markdown prose, Implementation Plan, quiet offline reconnecting live
+ * line, docked approval panel, forward-compatible unknown step & generic fallback interaction
+ * gates), and docked Material 3 `ChatComposer`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -733,8 +726,8 @@ fun CascadeChatScreen(
         fallback = tr(dev.antigravity.shared.model.AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近"),
     )
     val headerSubtitle = "$displayHeaderProject · $effectiveHeaderHostLabel"
-    val totalAdditions = activeSummary?.totalAdditions ?: 128
-    val totalDeletions = activeSummary?.totalDeletions ?: 14
+    val totalAdditions = activeSummary?.totalAdditions ?: if (isLiveOrPaired) 0 else 128
+    val totalDeletions = activeSummary?.totalDeletions ?: if (isLiveOrPaired) 0 else 14
 
     val displayItems = chatState.activeDisplayItems
     val lang = LocalAppLanguage.current
@@ -753,7 +746,6 @@ fun CascadeChatScreen(
     val permissionLabel = activePermissionPreset.localizedTitle(lang)
     val voiceController = rememberVoiceDictationController()
     var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(true) }
-    var isLiveLineVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var userSendScrollNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
     var pendingRevertStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
     var revertConversationOnlyPref by remember { mutableStateOf(false) }
@@ -1343,6 +1335,14 @@ fun CascadeChatScreen(
         (!connectionState.isDeviceNetworkReachable || !isActiveSessionHostOnline)
     val isNoInternetTopLevel = connectionState.hasPairedBackend && !connectionState.isDeviceNetworkReachable
     val isOfflinePairedTopLevel = !resolvedIsCloud && connectionState.hasPairedBackend && !isActiveSessionHostOnline
+    val isOfflineReconnectingTopLevel = activePendingDraft == null &&
+        isHeaderHostOffline &&
+        (isNoInternetTopLevel || isOfflinePairedTopLevel)
+    val offlineReconnectingHostLabel = if (resolvedIsCloud) {
+        tr("Antigravity Cloud", "Antigravity 云端")
+    } else {
+        cleanHostLabel
+    }
     val isBrandNewEmptyTopLevel = activeCascadeId.startsWith("cascade-new-") ||
         (activeSummary == null && chatState.activeSteps.isEmpty()) ||
         (activeSummary != null &&
@@ -1721,43 +1721,6 @@ fun CascadeChatScreen(
                         }
                     }
 
-                    // Board 051–066 Diff Chip (`32dp r8` bordered `+128 −14` with real Unicode minus)
-                    if (activePendingDraft == null && (totalAdditions > 0 || totalDeletions > 0 || coordinator.isVerificationMode)) {
-                        Surface(
-                            onClick = {
-                                headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenDiffReview()
-                            },
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("chat-diff-pill"),
-                            shape = RoundedCornerShape(style.radii.chip),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "+$totalAdditions",
-                                    style = style.typography.mono.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = colors.diffAdditionText,
-                                )
-                                Text(
-                                    text = "\u2212$totalDeletions",
-                                    style = style.typography.mono.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = colors.diffDeletionText,
-                                )
-                            }
-                        }
-                    }
-
                     val hasPersistedConversation = activePendingDraft == null && activeCascadeId.isNotBlank()
                     val isPinned = activeSummary?.isPinned == true
                     val isArchived = activeSummary?.isArchived == true
@@ -1811,7 +1774,7 @@ fun CascadeChatScreen(
                                 )
                             }
 
-                            // Board 066 Session Menu (`236dp r16 surfacePopover`, exact order)
+                            // v3 Simple Session Menu (`236dp r16 surfacePopover`, Artifacts +diff first)
                             DropdownMenu(
                                 expanded = isHeaderMoreMenuExpanded,
                                 onDismissRequest = {
@@ -1826,6 +1789,79 @@ fun CascadeChatScreen(
                                     .widthIn(min = 236.dp)
                                     .testTag("chat-more-menu"),
                             ) {
+                                if (activePendingDraft == null) {
+                                    val showDiffCounts = totalAdditions > 0 || totalDeletions > 0
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = tr("Artifacts", "产物"),
+                                                style = style.typography.rowTitle,
+                                                color = colors.inkReading,
+                                                maxLines = 1,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Difference,
+                                                contentDescription = null,
+                                                tint = colors.inkSecondary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                if (showDiffCounts) {
+                                                    if (totalAdditions > 0) {
+                                                        Text(
+                                                            text = "+$totalAdditions",
+                                                            style = style.typography.mono.copy(
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                fontFeatureSettings = "tnum",
+                                                            ),
+                                                            color = colors.diffAdditionText,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                    if (totalDeletions > 0) {
+                                                        Text(
+                                                            text = "\u2212$totalDeletions",
+                                                            style = style.typography.mono.copy(
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                fontFeatureSettings = "tnum",
+                                                            ),
+                                                            color = colors.diffDeletionText,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                    contentDescription = null,
+                                                    tint = colors.inkSecondary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            isHeaderMoreMenuExpanded = false
+                                            headerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onOpenOverview()
+                                        },
+                                        modifier = Modifier.testTag("btn-chat-artifacts"),
+                                    )
+                                    if (hasPersistedConversation) {
+                                        HorizontalDivider(
+                                            color = colors.subtleDivider,
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                        )
+                                    }
+                                }
+
                                 if (hasPersistedConversation) {
                                     DropdownMenuItem(
                                         text = {
@@ -2065,128 +2101,8 @@ fun CascadeChatScreen(
                                         modifier = Modifier.testTag("chat-menu-copy-id"),
                                     )
                                 }
-
-                                if (activePendingDraft == null) {
-                                    HorizontalDivider(
-                                        color = colors.subtleDivider,
-                                        modifier = Modifier.padding(vertical = 4.dp),
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = tr("Artifacts & Overview", "产物与概览"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Layers,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            onOpenOverview()
-                                        },
-                                        modifier = Modifier.testTag("btn-chat-artifacts"),
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = tr("Background Tasks & Swarm", "后台任务与协作"),
-                                                style = style.typography.rowTitle,
-                                                color = colors.inkReading,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Terminal,
-                                                contentDescription = null,
-                                                tint = colors.inkSecondary,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        },
-                                        onClick = {
-                                            isHeaderMoreMenuExpanded = false
-                                            onOpenActivityCenter()
-                                        },
-                                        modifier = Modifier.testTag("chat-menu-activity"),
-                                    )
-                                }
                             }
                         }
-                    }
-                }
-
-                // Persistent Top Status / Progress / Offline Strip (v2-ds-turn-states; Boards 051, 052, 053, 065)
-                if (activePendingDraft == null) {
-                    val isUnsentDraftTopBar = coordinator.isUnsentLocalNewConversation(activeCascadeId)
-                    val isSyncingOrConnectingTopBar = !coordinator.isVerificationMode &&
-                        !isUnsentDraftTopBar &&
-                        (connectionState.hasPairedBackend || connectionState.isConnected) &&
-                        (chatState.isSyncingLatestSteps || (!connectionState.isConnected && connectionState.isConnecting))
-                    val activeStepPlan = remember(displayItems) {
-                        CascadeDisplayItem.activeTurnStepPlan(displayItems)
-                    }
-                    val latestTaskBoundary = remember(chatState.activeSteps) {
-                        chatState.activeSteps.lastOrNull { it.taskBoundary != null }?.taskBoundary
-                    }
-                    val activeTurnFocus = remember(displayItems) {
-                        CascadeDisplayItem.activeTurnLatestFocus(displayItems)
-                    }
-                    val activeTurnStartedAtEpochMs = remember(displayItems) {
-                        CascadeDisplayItem.activeTurnStartedAtEpochMs(displayItems)
-                    }
-                    val planCompleted = activeStepPlan?.completedCount ?: latestTaskBoundary?.completedCount ?: 0
-                    val planTotal = activeStepPlan?.totalCount ?: latestTaskBoundary?.totalCount ?: 0
-                    val staticElapsed = latestTaskBoundary?.elapsedLabel?.takeIf { it.isNotBlank() }
-                    val isOfflineBanner = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel)
-                    val isStripRunning = isCascadeStreaming && !isSyncingOrConnectingTopBar
-                    val isStripVisible = isOfflineBanner || pendingWaitingStep != null || isStripRunning
-
-                    AnimatedVisibility(
-                        visible = isStripVisible,
-                        enter = expandVertically(
-                            animationSpec = AntigravityMotion.Springs.defaultSpatial(style.reducedMotion),
-                        ) + fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
-                        exit = shrinkVertically(
-                            animationSpec = AntigravityMotion.Springs.defaultSpatial(style.reducedMotion),
-                        ) + fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
-                    ) {
-                        ChatTopStatusStrip(
-                            isOffline = isOfflineBanner,
-                            isNoInternet = isNoInternetTopLevel,
-                            isUncachedEmpty = isUncachedOfflineEmptyTopLevel,
-                            pendingOutboxCount = chatState.pendingOutboxCount,
-                            hostLabel = cleanHostLabel,
-                            isWaitingApproval = pendingWaitingStep != null,
-                            isRunning = isStripRunning,
-                            completedCount = planCompleted,
-                            totalCount = planTotal,
-                            currentStepLabel = if (isLiveLineVisible) {
-                                null
-                            } else {
-                                activeTurnFocus?.let {
-                                    StepDisplayPathFormatter.sanitizeDisplayText(
-                                        text = it,
-                                        workspacePath = activeSummary?.workspaceUri,
-                                        isChinese = lang.isChinese,
-                                    )
-                                }
-                            },
-                            startedAtEpochMs = activeTurnStartedAtEpochMs,
-                            staticElapsedFallback = staticElapsed,
-                            animated = !coordinator.isVerificationMode,
-                            onRetryOffline = {
-                                coordinator.chatStore.clearStepLoadError()
-                                onRetryLoadSteps()
-                            },
-                        )
                     }
                 }
 
@@ -2895,12 +2811,9 @@ fun CascadeChatScreen(
                 (displayItems.isEmpty() && !isUnsentLocalDraft && (connectionState.isConnecting || chatState.isLoadingSteps || isCascadeStreaming)) ||
                 (displayItems.isNotEmpty() && chatState.isLoadingSteps && !isLoadingEarlierServerHistory && (!isCascadeStreaming || isAwaitingHistoricalPrefix))
             )
-        val isTopStripOffline = activePendingDraft == null &&
-            isHeaderHostOffline &&
-            (isNoInternetTopLevel || isOfflinePairedTopLevel)
         val activeFloatingPillTitle: String? = when {
             isPullRefreshing -> null
-            isTopStripOffline -> null
+            isOfflineReconnectingTopLevel -> null
             isLoadingOlderMessages -> tr("Loading older messages...", "正在加载更早消息...")
             isLoadingEarlierServerHistory -> tr("Loading earlier messages...", "正在加载更早消息...")
             isActivelyConnectingForChat ->
@@ -2942,11 +2855,9 @@ fun CascadeChatScreen(
                 .testTag("chat-pull-refresh"),
         ) {
             val isNoInternet = isNoInternetTopLevel
-            val isOfflinePaired = isOfflinePairedTopLevel
             val isBrandNewEmpty = isBrandNewEmptyTopLevel
             val activeFailedSend = chatState.lastFailedSendByCascadeId[activeCascadeId]
-            val isTopOfflineBannerActive = !coordinator.isVerificationMode &&
-                (isNoInternet || isOfflinePaired)
+            val isOfflineReconnecting = isOfflineReconnectingTopLevel
 
             val chatSlashMatches = remember(
                 localDraftText,
@@ -3254,14 +3165,24 @@ fun CascadeChatScreen(
                         }
                     }
                 }
-            } else if (displayItems.isEmpty() && isTopOfflineBannerActive) {
-                // Offline state is surfaced exclusively by ChatTopStatusStrip (Board 065) so the
-                // message canvas stays clean without a duplicate offline card, pill, or red load error.
+            } else if (displayItems.isEmpty() && isOfflineReconnecting) {
+                // v3 Simple: offline state is surfaced solely as a quiet process-layer live line
+                // at the bottom of the stream — no top banner, no Retry button, no duplicate error card.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                )
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    contentAlignment = Alignment.BottomStart,
+                ) {
+                    OfflineReconnectingLiveLine(
+                        hostLabel = offlineReconnectingHostLabel,
+                        isNoInternet = isNoInternet,
+                        isUncachedEmpty = isUncachedOfflineEmptyTopLevel,
+                        pendingOutboxCount = chatState.pendingOutboxCount,
+                        animated = !coordinator.isVerificationMode,
+                    )
+                }
             } else if (displayItems.isEmpty() && !chatState.stepLoadErrorText.isNullOrBlank() && !isShowingHistoryLoadPill) {
                 Box(
                     modifier = Modifier
@@ -3323,8 +3244,8 @@ fun CascadeChatScreen(
                 }
             } else if (!coordinator.isVerificationMode && displayItems.isEmpty()) {
                 if (isShowingHistoryLoadPill) {
-                    // Single loader policy: ChatTopStatusStrip (Working…) or AntigravityFloatingLoadingPill
-                    // already presents loading/streaming state above the empty canvas.
+                    // Single loader policy: AntigravityFloatingLoadingPill already presents
+                    // loading/syncing state above the empty canvas.
                     Box(modifier = Modifier.fillMaxSize())
                 } else {
                     val knownStepCount = activeSummary?.stepCount ?: 0
@@ -3588,28 +3509,6 @@ fun CascadeChatScreen(
                     }
                 }
                 val firstRenderedRowId = renderedRows.firstOrNull()?.id
-                val activeLiveLineRowKey = remember(renderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
-                    renderedRows.lastOrNull { row ->
-                        row is CascadeTimelineRow.EvidenceGroupHeader &&
-                            row.isTrailingItem &&
-                            !row.isExpanded &&
-                            row.group.currentStep != null &&
-                            (isCascadeStreaming || (coordinator.isVerificationMode && row.group.isRunningWork))
-                    }?.id
-                }
-                LaunchedEffect(listState, activeLiveLineRowKey) {
-                    if (activeLiveLineRowKey == null) {
-                        isLiveLineVisible = false
-                    } else {
-                        snapshotFlow {
-                            listState.layoutInfo.visibleItemsInfo.any { it.key == activeLiveLineRowKey }
-                        }
-                            .distinctUntilChanged()
-                            .collect { visible ->
-                                isLiveLineVisible = visible
-                            }
-                    }
-                }
                 val trailingTurnTerminalOutcome = remember(chatState.activeSteps, activeSummary?.status) {
                     val terminal = CascadeStep.latestTurnTerminalStatus(chatState.activeSteps)
                     when {
@@ -3662,6 +3561,7 @@ fun CascadeChatScreen(
                     hiddenPrefixCount > 0,
                     subagentWaitingItemCount,
                     isCascadeStreaming,
+                    isOfflineReconnecting,
                 ) {
                     var h = chatState.activeSteps.size * 31 + displayItems.size
                     h = h * 31 + (lastActiveStep?.stepIndex ?: -1)
@@ -3678,6 +3578,7 @@ fun CascadeChatScreen(
                     h = h * 31 + if (hiddenPrefixCount > 0) 1 else 0
                     h = h * 31 + subagentWaitingItemCount
                     h = h * 31 + if (isCascadeStreaming) 1 else 0
+                    h = h * 31 + if (isOfflineReconnecting) 1 else 0
                     h
                 }
 
@@ -3687,6 +3588,7 @@ fun CascadeChatScreen(
                         hiddenPrefixCount = hiddenPrefixCount,
                         hasTopLoadEarlierItem = hiddenPrefixCount > 0 || hasUnloadedServerHistoryPrefix,
                         subagentWaitingItemCount = subagentWaitingItemCount,
+                        hasTrailingOfflineLiveLine = isOfflineReconnecting,
                     ),
                 )
 
@@ -4622,6 +4524,22 @@ fun CascadeChatScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if (isOfflineReconnecting) {
+                        item(
+                            key = "chat-offline-live-line",
+                            contentType = "offline_reconnecting_live_line",
+                        ) {
+                            OfflineReconnectingLiveLine(
+                                hostLabel = offlineReconnectingHostLabel,
+                                isNoInternet = isNoInternet,
+                                isUncachedEmpty = false,
+                                pendingOutboxCount = chatState.pendingOutboxCount,
+                                animated = !coordinator.isVerificationMode,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
                         }
                     }
                 }
@@ -6076,266 +5994,90 @@ private fun ChatComposerCard(
 }
 
 /**
- * Isolated persistent top status / progress / offline strip beneath the Chat TopAppBar:
- * - Board 065 (Host Offline): [PocketIonStatusBanner] with [PocketIonBannerTone.OFFLINE] + Retry.
- * - Board 051 (Needs Approval): `"Needs approval"` (`slotAmberText`) + `"X of Y done"` + leaf mono
- *   timer + [SevenSegmentProgressBar].
- * - Board 053/057/058/060/061/066 (Running with Task Plan): `"Running · X of Y done · <step>"` +
- *   leaf mono timer + [PocketIonWavyProgressStrip].
- * - Board 052 (Running without Task Plan): Single row with [PocketIonBrandRingSpinner] +
- *   `"Working… · <step>"` + leaf mono timer (zero fake progress bar).
+ * Quiet process-layer live line shown at the bottom of the chat stream when the host or device
+ * network is offline (`v2-and-chat-offline`): spinner + `"Reconnecting to <Host>…"` and an
+ * optional muted subtitle. No top banner and no Retry button — reconnection runs automatically.
  */
 @Composable
-private fun ChatTopStatusStrip(
-    isOffline: Boolean,
+private fun OfflineReconnectingLiveLine(
+    hostLabel: String,
     isNoInternet: Boolean,
     isUncachedEmpty: Boolean,
     pendingOutboxCount: Int,
-    hostLabel: String,
-    isWaitingApproval: Boolean,
-    isRunning: Boolean,
-    completedCount: Int,
-    totalCount: Int,
-    currentStepLabel: String?,
-    startedAtEpochMs: Long?,
-    staticElapsedFallback: String?,
     animated: Boolean,
-    onRetryOffline: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val hasTaskPlan = totalCount > 0
+    val subtitle = when {
+        isNoInternet && isUncachedEmpty -> tr(
+            "No internet connection · history loads when back online",
+            "当前无网络连接 · 恢复联网后自动加载历史",
+        )
+        isNoInternet -> tr(
+            "No internet connection · messages will queue",
+            "当前无网络连接 · 消息将排队等待",
+        )
+        isUncachedEmpty -> tr(
+            "Not cached on this device · history loads on reconnect",
+            "当前设备未缓存 · 重连后自动加载历史",
+        )
+        pendingOutboxCount > 0 -> tr(
+            "$pendingOutboxCount queued · the agent keeps running there",
+            "$pendingOutboxCount 条消息已排队 · 代理仍在后台运行",
+        )
+        else -> tr(
+            "The agent keeps running there",
+            "代理仍在后台运行",
+        )
+    }
 
-    when {
-        isOffline -> {
-            PocketIonStatusBanner(
-                title = if (isNoInternet) {
-                    tr("No internet connection", "无网络连接")
-                } else {
-                    tr("$hostLabel is offline", "$hostLabel 已离线")
-                },
-                subtitle = when {
-                    isNoInternet && isUncachedEmpty -> tr(
-                        "Not cached on this device · history loads when back online",
-                        "当前设备未缓存 · 恢复联网后自动加载历史",
-                    )
-                    isNoInternet -> tr("Reconnecting… messages will queue", "重连中… 消息将排队等待")
-                    isUncachedEmpty -> tr(
-                        "Not cached on this device · history loads on reconnect",
-                        "当前设备未缓存 · 重连后自动加载历史",
-                    )
-                    pendingOutboxCount > 0 -> tr(
-                        "Reconnecting… $pendingOutboxCount queued for reconnect",
-                        "重连中… $pendingOutboxCount 条消息将在重连后发送",
-                    )
-                    else -> tr("Reconnecting… the agent keeps running", "重连中… 代理仍在后台运行")
-                },
-                tone = PocketIonBannerTone.OFFLINE,
-                actionText = tr("Retry", "重试"),
-                actionTestTag = "btn-offline-banner-retry",
-                onActionClick = onRetryOffline,
-                animated = animated,
-                modifier = modifier
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .testTag("chat-offline-status-banner"),
-            )
-        }
-
-        isWaitingApproval -> {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
-                    .testTag("chat-top-status-strip"),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = tr("Needs approval", "等待审批"),
-                        style = style.typography.secondary.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = colors.slotAmberText,
-                        maxLines = 1,
-                    )
-                    if (hasTaskPlan) {
-                        Text(
-                            text = tr("· $completedCount of $totalCount done", "· 已完成 $completedCount/$totalCount"),
-                            style = style.typography.secondary.copy(fontSize = 13.sp),
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    ChatRunElapsedTimerText(
-                        startedAtEpochMs = startedAtEpochMs,
-                        isRunning = false,
-                        staticFallback = staticElapsedFallback,
-                    )
-                }
-                if (hasTaskPlan) {
-                    SevenSegmentProgressBar(
-                        completedCount = completedCount,
-                        totalCount = totalCount,
-                        hasWaitingStep = true,
-                        animated = animated,
-                    )
-                }
-            }
-        }
-
-        isRunning && hasTaskPlan -> {
-            val progressFraction = (completedCount.toFloat() / totalCount.coerceAtLeast(1).toFloat())
-                .coerceIn(0.08f, 1f)
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
-                    .testTag("chat-top-status-strip"),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Text(
-                        text = tr("Running", "运行中"),
-                        style = style.typography.secondary.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                    )
-                    val detailText = buildString {
-                        append(tr("· $completedCount of $totalCount done", "· 已完成 $completedCount/$totalCount"))
-                        if (!currentStepLabel.isNullOrBlank()) {
-                            append(" · ")
-                            append(currentStepLabel.trim())
-                        }
-                    }
-                    Text(
-                        text = detailText,
-                        style = style.typography.secondary.copy(fontSize = 13.sp),
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ChatRunElapsedTimerText(
-                        startedAtEpochMs = startedAtEpochMs,
-                        isRunning = animated,
-                        staticFallback = staticElapsedFallback,
-                    )
-                }
-                PocketIonWavyProgressStrip(
-                    progress = progressFraction,
-                    animated = animated,
-                )
-            }
-        }
-
-        isRunning -> {
-            // v2-ds-turn-states Panel 1: Running WITHOUT a task plan -> single row spinner + Working… + optional latestFocus + clock
-            Row(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .testTag("chat-top-status-strip"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("chat-offline-live-line"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 32.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier.width(16.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 PocketIonBrandRingSpinner(
-                    size = 14.dp,
+                    size = 12.dp,
+                    strokeWidth = 1.8.dp,
+                    tint = colors.inkSecondary,
                     animated = animated,
                 )
-                Text(
-                    text = tr("Working…", "处理中…"),
-                    style = style.typography.secondary.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = colors.inkReading,
-                    maxLines = 1,
-                )
-                if (!currentStepLabel.isNullOrBlank()) {
-                    Text(
-                        text = "· ${currentStepLabel.trim()}",
-                        style = style.typography.secondary.copy(fontSize = 13.sp),
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-                ChatRunElapsedTimerText(
-                    startedAtEpochMs = startedAtEpochMs,
-                    isRunning = animated,
-                    staticFallback = staticElapsedFallback,
-                )
             }
+            Text(
+                text = tr("Reconnecting to $hostLabel…", "正在重连 $hostLabel…"),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 20.sp,
+                ),
+                color = colors.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
         }
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            ),
+            color = colors.inkMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 24.dp),
+        )
     }
-}
-
-/**
- * Isolated leaf mono elapsed timer (`11:29` / `0:01`, `tnum`) for [ChatTopStatusStrip] anchored
- * strictly to host-supplied [startedAtEpochMs] (never resets when opening a running chat).
- */
-@Composable
-private fun ChatRunElapsedTimerText(
-    startedAtEpochMs: Long?,
-    isRunning: Boolean,
-    staticFallback: String?,
-) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    var elapsedSec by remember(startedAtEpochMs) {
-        val initial = if (startedAtEpochMs != null && startedAtEpochMs > 1_000_000_000_000L) {
-            ((System.currentTimeMillis() - startedAtEpochMs).coerceAtLeast(0L) / 1000L).toInt()
-        } else {
-            -1
-        }
-        mutableIntStateOf(initial)
-    }
-
-    LaunchedEffect(startedAtEpochMs, isRunning) {
-        if (!isRunning || startedAtEpochMs == null || startedAtEpochMs <= 1_000_000_000_000L) return@LaunchedEffect
-        while (true) {
-            val sec = ((System.currentTimeMillis() - startedAtEpochMs).coerceAtLeast(0L) / 1000L).toInt()
-            if (sec != elapsedSec) {
-                elapsedSec = sec
-            }
-            delay(500L)
-        }
-    }
-
-    val label = when {
-        startedAtEpochMs != null && startedAtEpochMs > 1_000_000_000_000L && elapsedSec >= 0 -> {
-            CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(elapsedSec)
-        }
-        !staticFallback.isNullOrBlank() -> staticFallback
-        else -> return
-    }
-
-    Text(
-        text = label,
-        style = style.typography.mono12.copy(
-            fontSize = 12.5.sp,
-            fontFeatureSettings = "tnum",
-        ),
-        color = colors.inkMuted,
-        maxLines = 1,
-    )
 }
