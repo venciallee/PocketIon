@@ -7810,6 +7810,23 @@ public class AntigravityCoreCoordinator(
         }
 
         val fallbackHostName = conn.activeHost?.hostname?.takeIf { it.isNotBlank() } ?: client.host.hostname
+        if (conn.isConnecting && !conn.isConnected) {
+            val activeIsSyntheticCloud = conn.activeHost?.instanceId?.startsWith("cloud-") == true
+            val selectedScope = conn.selectedHostScope
+            val pendingHostName = when {
+                explicitInstanceUuid != null ->
+                    conn.availableRelayInstances.firstOrNull { it.uuid == explicitInstanceUuid }?.name?.takeIf { it.isNotBlank() }
+                        ?: conn.knownHosts.firstOrNull { it.instanceId == explicitInstanceUuid }?.hostname?.takeIf { it.isNotBlank() }
+                        ?: fallbackHostName
+                selectedScope is AgentsHostFilterScope.LocalHost ->
+                    conn.availableRelayInstances.firstOrNull { it.uuid == selectedScope.id }?.name?.takeIf { it.isNotBlank() }
+                        ?: selectedScope.name.takeIf { it.isNotBlank() }
+                        ?: fallbackHostName
+                activeIsSyntheticCloud -> null
+                else -> fallbackHostName
+            }
+            return CustomizationsDesktopTarget.Connecting(hostName = pendingHostName)
+        }
         if (activeChannel != RemoteConnectionChannel.CLOUD_RELAY) {
             if (conn.isConnected && (conn.activeHost?.isOnline != false)) {
                 return CustomizationsDesktopTarget.Online(

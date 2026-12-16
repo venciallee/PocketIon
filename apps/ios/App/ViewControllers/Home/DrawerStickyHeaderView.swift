@@ -25,6 +25,8 @@ final class DrawerStickyTracker {
 
     private(set) var snapshot: DrawerStickySnapshot = .none
 
+    var currentScrollOffsetY: Double { scrollOffsetY }
+
     /// Switches the active `ScrollView` identity key, pruning stale pre-reset frames while retaining
     /// any fresh frames already reported by the newly mounted `ScrollView` for `resetKey`.
     func syncResetKey(_ resetKey: String) {

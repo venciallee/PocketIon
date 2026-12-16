@@ -1468,10 +1468,15 @@ extension AntigravitySessionStore {
         return false
     }
 
+    private var hasReadyKmpCustomizationsEngine: Bool {
+        guard let engine = kmpEngine, engine.supportsNativeCustomizations else { return false }
+        return engine.hasActiveBackendClient
+    }
+
     private func resolveCustomizationsDesktopTarget(
         explicitInstanceUuid: String?
     ) -> CustomizationsDesktopTarget {
-        let hasEngine = (kmpEngine?.supportsNativeCustomizations == true)
+        let hasReadyKmpEngine = hasReadyKmpCustomizationsEngine
         guard hasPairedBackend || isLiveBackendConnected else {
             return .offline(
                 hostName: nil,
@@ -1493,19 +1498,38 @@ extension AntigravitySessionStore {
                 canProbe: false
             )
         }
-        if !hasEngine && rpcClient == nil {
+        let fallbackHostName = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !hasReadyKmpEngine && rpcClient == nil {
             if isCustomizationsBackendConnecting {
-                let name = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
-                return .connecting(hostName: name.isEmpty ? nil : name)
+                return .connecting(hostName: fallbackHostName.isEmpty ? nil : fallbackHostName)
             }
             return .offline(
-                hostName: nil,
+                hostName: fallbackHostName.isEmpty ? nil : fallbackHostName,
                 message: "Connect to Antigravity Desktop to view installed plugins.",
                 canProbe: hasPairedBackend
             )
         }
-
-        let fallbackHostName = activeHost.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isCustomizationsBackendConnecting && !isLiveBackendConnected {
+            let pendingHostName: String? = {
+                if let explicitId = explicitInstanceUuid,
+                   let match = availableRelayInstances.first(where: { $0.uuid == explicitId })?.name
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !match.isEmpty {
+                    return match
+                }
+                if case .localHost(let id, let name) = selectedHostScope {
+                    let match = availableRelayInstances.first(where: { $0.uuid == id })?.name
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let display = (match?.isEmpty == false) ? match! : name
+                    return display.isEmpty ? nil : display
+                }
+                if activeHost.instanceId.hasPrefix("cloud-") {
+                    return nil
+                }
+                return fallbackHostName.isEmpty ? nil : fallbackHostName
+            }()
+            return .connecting(hostName: pendingHostName)
+        }
         if activeHost.channel != .cloudRelay {
             if isLiveBackendConnected && activeHost.isOnline {
                 return .online(
@@ -1746,7 +1770,7 @@ extension AntigravitySessionStore {
 
         do {
             let fetched: CustomizationsCatalog
-            if let engine = kmpEngine, engine.supportsNativeCustomizations {
+            if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
                 fetched = try await engine.fetchCustomizationsCatalog(
                     workspaceUris: workspaceUris,
                     instanceUuidOverride: targetInstanceUuid
@@ -1757,7 +1781,11 @@ extension AntigravitySessionStore {
                     instanceUuidOverride: targetInstanceUuid
                 )
             } else {
-                fetched = .empty
+                customizations = .empty
+                customizationsLoadPhase = .disconnected
+                customizationsErrorMessage = "Connect to Antigravity Desktop to view installed plugins."
+                isRefreshingCustomizations = false
+                return
             }
             customizations = fetched
             customizationsLoadPhase = .loaded
@@ -1809,7 +1837,7 @@ extension AntigravitySessionStore {
         }
         do {
             let fetched: [SlashCommandItem]?
-            if let engine = kmpEngine, engine.supportsNativeCustomizations {
+            if let engine = kmpEngine, engine.supportsNativeCustomizations, engine.hasActiveBackendClient {
                 fetched = try await engine.fetchSlashCommands(
                     workspaceUris: cleanedUris,
                     cascadeId: cascadeId,
@@ -1869,7 +1897,7 @@ extension AntigravitySessionStore {
             customizations.plugins[idx].isEnabled = isEnabled
         }
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
-        let engineRef = (kmpEngine?.supportsNativeCustomizations == true) ? kmpEngine : nil
+        let engineRef = hasReadyKmpCustomizationsEngine ? kmpEngine : nil
         let clientRef = rpcClient
         guard engineRef != nil || clientRef != nil else { return }
         Task { [weak self] in

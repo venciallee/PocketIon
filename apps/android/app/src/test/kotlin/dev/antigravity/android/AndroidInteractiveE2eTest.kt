@@ -1941,9 +1941,14 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("project-header-demo-idle").assertIsDisplayed()
 
-        // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals.
+        // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals,
+        // while Projects status bar narrows to the remaining unpinned scope (Recents: 1 Running).
         coordinator.toggleProjectPinned("demo-active")
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed().assertTextContains("1 Running")
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-filter-waiting").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-filter-done").fetchSemanticsNodes().size)
+
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-waiting", useUnmergedTree = true).assertIsDisplayed()
@@ -1951,6 +1956,20 @@ class AndroidInteractiveE2eTest {
             .assertIsDisplayed()
             .assertContentDescriptionEquals("2 running tasks")
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-done", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tapping Running under Projects filters only Projects/Recents and leaves Pinned untouched & collapsed.
+        composeRule.onNodeWithTag("sidebar-status-filter-running").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-recents-running").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("project-header-demo-idle").fetchSemanticsNodes().size)
+
+        // Expanding Pinned while Running filter is active still toggles Pinned normally without clearing filter.
+        composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("project-header-demo-active").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar-status-filter-clear").assertIsDisplayed()
     }
 
     @Test

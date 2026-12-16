@@ -2193,7 +2193,9 @@ class ExtendedDomainStoresTest {
             assertTrue(offlineKey != onlineKey)
 
             // 4. Connecting state keeps Plugins in LOADING instead of prematurely flashing DISCONNECTED
-            val connectingState = coordinator.connectionState.value.copy(
+            //    or prematurely producing `online:` during mid-handshake `onRelayResolved` (which would
+            //    prevent LaunchedEffect from re-firing once `replaceClient` finishes).
+            val connectingOfflineState = coordinator.connectionState.value.copy(
                 isConnected = false,
                 isConnecting = true,
                 availableRelayInstances = listOf(
@@ -2205,8 +2207,28 @@ class ExtendedDomainStoresTest {
                 ),
             )
             assertTrue(
-                connectingState.customizationsConnectivityKey("global").contains("connecting:"),
+                connectingOfflineState.customizationsConnectivityKey("global").contains("connecting:"),
                 "Connecting host must produce a connecting connectivity key",
+            )
+            val midHandshakeResolvedState = coordinator.connectionState.value.copy(
+                isConnected = false,
+                isConnecting = true,
+                availableRelayInstances = listOf(
+                    dev.antigravity.shared.protocol.RelayInstanceInfo(
+                        uuid = rotatedUuid,
+                        name = "mbp01a2b3c-bright-sky",
+                        status = dev.antigravity.shared.protocol.RelayInstanceStatus.CONNECTED,
+                    ),
+                ),
+            )
+            val midHandshakeKey = midHandshakeResolvedState.customizationsConnectivityKey("global")
+            assertTrue(
+                midHandshakeKey.contains("connecting:"),
+                "Mid-handshake onRelayResolved state must stay connecting until handshake completes: $midHandshakeKey",
+            )
+            assertTrue(
+                midHandshakeKey != onlineKey,
+                "Mid-handshake key must differ from settled online key so Android LaunchedEffect re-triggers",
             )
             coordinator.close()
         }
