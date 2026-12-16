@@ -299,7 +299,10 @@ public struct CascadeChatViewController: View {
             return false
         }
         if steps.isEmpty { return true }
-        if CascadeStep.isHydratedTailSlice(in: steps) {
+        if CascadeStep.isHydratedTailSlice(in: steps)
+            || ((steps.first?.stepIndex ?? 0) > 0
+                && !steps.allSatisfy { $0.type == .userInput }
+                && steps.contains(where: \.hasRenderableChatContent)) {
             return false
         }
         return (steps.first?.stepIndex ?? 0) > 0
@@ -310,7 +313,13 @@ public struct CascadeChatViewController: View {
         guard !isStaticESDDFixtureView, activePendingDraft == nil else { return false }
         guard store.hasPairedBackend || store.isLiveBackendConnected else { return false }
         guard !store.isUnsentLocalNewConversation(store.activeCascadeId) else { return false }
-        return CascadeStep.isHydratedTailSlice(in: store.activeSteps)
+        let steps = store.activeSteps
+        if CascadeStep.isHydratedTailSlice(in: steps) {
+            return true
+        }
+        return (steps.first?.stepIndex ?? 0) > 0
+            && !steps.allSatisfy { $0.type == .userInput }
+            && steps.contains(where: \.hasRenderableChatContent)
     }
 
     private var isLoadingEarlierServerHistoryForActiveCascade: Bool {
@@ -364,6 +373,12 @@ public struct CascadeChatViewController: View {
             return (
                 lang.t("Loading older messages...", "正在加载更早消息..."),
                 "chat-loading-older-pill"
+            )
+        }
+        if isLoadingEarlierServerHistoryForActiveCascade {
+            return (
+                lang.t("Loading earlier messages...", "正在加载更早消息..."),
+                "chat-loading-earlier-pill"
             )
         }
         guard isShowingHistoryLoadPill else { return nil }

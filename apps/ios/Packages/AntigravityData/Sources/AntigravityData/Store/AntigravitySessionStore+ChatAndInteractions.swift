@@ -924,7 +924,8 @@ extension AntigravitySessionStore {
                                 self.syncStepsForCascade(
                                     readyCascadeId,
                                     pollUntilIdle: true,
-                                    forceRefresh: true,
+                                    forceRefresh: false,
+                                    bypassIdleCache: true,
                                     cancelInFlight: false
                                 )
                             }
@@ -1211,7 +1212,7 @@ extension AntigravitySessionStore {
         guard !cid.isEmpty, let failed = lastFailedSendByCascadeId.removeValue(forKey: cid) else {
             if !cid.isEmpty {
                 stepLoadErrorText = nil
-                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
             }
             return
         }
@@ -1676,7 +1677,7 @@ extension AntigravitySessionStore {
                     optimisticActiveUntilByCascadeId[activeCascadeId] = Date().addingTimeInterval(
                         Self.optimisticSendWindow(isCloud: activeIsCloud)
                     )
-                    syncStepsForCascade(activeCascadeId, pollUntilIdle: true, forceRefresh: true)
+                    syncStepsForCascade(activeCascadeId, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                 }
             }
         }
@@ -2156,7 +2157,7 @@ extension AntigravitySessionStore {
                     if summaryIsCloud {
                         knownCloudCascadeIds.insert(targetCascadeId)
                     }
-                    syncStepsForCascade(targetCascadeId, pollUntilIdle: true, forceRefresh: true)
+                    syncStepsForCascade(targetCascadeId, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                 }
             } catch {
                 let nextAttempt = entry.retryCount + 1
@@ -2971,7 +2972,7 @@ extension AntigravitySessionStore {
                     isLive: true
                 )
                 syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
-                syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: true)
+                syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: false, bypassIdleCache: true)
                 return true
             }
             // Keep the approval pending and record the failure on this interaction key so
@@ -3397,7 +3398,12 @@ extension AntigravitySessionStore {
                     }
                     if !cid.isEmpty {
                         self.syncedStepsMarkerByCascadeId.removeValue(forKey: cid)
-                        self.syncStepsForCascade(cid, pollUntilIdle: !isRejection && !interactionExpiredOnHost, forceRefresh: true)
+                        self.syncStepsForCascade(
+                            cid,
+                            pollUntilIdle: !isRejection && !interactionExpiredOnHost,
+                            forceRefresh: false,
+                            bypassIdleCache: true
+                        )
                     }
                     if isRejection && !trimmedFeedback.isEmpty && self.activeCascadeId == cid {
                         self.sendApprovalRejectionFeedback(trimmedFeedback)

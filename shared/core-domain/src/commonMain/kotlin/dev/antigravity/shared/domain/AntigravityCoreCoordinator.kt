@@ -257,6 +257,8 @@ public class AntigravityCoreCoordinator(
     private val preloadMutex = Mutex()
     private val preloadQueue = ArrayDeque<String>()
     private val preloadAttemptedAtMs = mutableMapOf<String, Long>()
+    private val unreadablePreloadCascadeIds = hashSetOf<String>()
+    private var unreadablePreloadHostGeneration: Long = 0L
     private val activePreloadJobsByCascadeId = linkedMapOf<String, Job>()
     private var preloadWorkerJob: Job? = null
     private val activeForegroundSyncCount = MutableStateFlow(0)
@@ -2313,14 +2315,43 @@ public class AntigravityCoreCoordinator(
         return try {
             withContext(workDispatcher) {
                 preemptNonTargetPreloads(keepCascadeId = cascadeId, targetCascadeId = cascadeId)
-                val slice = client.fetchTrajectoryStepsProtobuf(
-                    cascadeId = cascadeId,
-                    startIndex = targetStartIndex,
-                    endIndex = effectiveKnownCount,
-                    instanceUuidOverride = resolvedTargetUuid,
-                    allowCrossHostFailover = false,
-                    repairUnknownSteps = false,
-                )
+                val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
+                val pageTimeoutMs = if (isCloudRelay) CLOUD_RELAY_EARLIER_PAGE_TIMEOUT_MS else null
+                var effectiveStartIndex = targetStartIndex
+                val slice = try {
+                    client.fetchTrajectoryStepsProtobuf(
+                        cascadeId = cascadeId,
+                        startIndex = effectiveStartIndex,
+                        endIndex = effectiveKnownCount,
+                        instanceUuidOverride = resolvedTargetUuid,
+                        allowCrossHostFailover = false,
+                        repairUnknownSteps = false,
+                        perCallTimeoutMs = pageTimeoutMs,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    val isRelayPageTimeout = isCloudRelay && (
+                        (e is AntigravityRpcError.HttpError && e.statusCode == 504) ||
+                            e.message?.contains("timed out", ignoreCase = true) == true
+                        )
+                    val requestedSpan = beforeStepIndex - effectiveStartIndex
+                    if (isRelayPageTimeout && requestedSpan > 24) {
+                        val compactSpan = (requestedSpan / 2).coerceAtLeast(24)
+                        effectiveStartIndex = (beforeStepIndex - compactSpan).coerceAtLeast(0)
+                        client.fetchTrajectoryStepsProtobuf(
+                            cascadeId = cascadeId,
+                            startIndex = effectiveStartIndex,
+                            endIndex = effectiveKnownCount,
+                            instanceUuidOverride = resolvedTargetUuid,
+                            allowCrossHostFailover = false,
+                            repairUnknownSteps = false,
+                            perCallTimeoutMs = pageTimeoutMs,
+                        )
+                    } else {
+                        throw e
+                    }
+                }
                 lastBackendActivityAtMs = currentTimeMillis()
                 if (slice.isEmpty()) {
                     return@withContext loadFullHistory(
@@ -2332,14 +2363,14 @@ public class AntigravityCoreCoordinator(
                 }
                 val existingNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
                 val anchorAtBoundary = existingNow.firstOrNull { it.stepIndex == beforeStepIndex }
-                val expectedOffsetInSlice = beforeStepIndex - targetStartIndex
+                val expectedOffsetInSlice = beforeStepIndex - effectiveStartIndex
                 val matchesRequestedOffset = anchorAtBoundary != null &&
                     expectedOffsetInSlice in slice.indices &&
                     isStepBoundaryAnchorMatch(anchorAtBoundary, slice[expectedOffsetInSlice])
                 val matchesZeroOffset = anchorAtBoundary != null &&
                     beforeStepIndex in slice.indices &&
                     isStepBoundaryAnchorMatch(anchorAtBoundary, slice[beforeStepIndex])
-                val serverIgnoredOffset = targetStartIndex > 0 && when {
+                val serverIgnoredOffset = effectiveStartIndex > 0 && when {
                     matchesRequestedOffset -> false
                     matchesZeroOffset -> true
                     else -> {
@@ -2348,7 +2379,7 @@ public class AntigravityCoreCoordinator(
                         // grew past effectiveKnownCount legitimately returns more tail steps.
                         slice.size >= effectiveKnownCount &&
                             slice.firstOrNull()?.type == CortexStepType.USER_INPUT &&
-                            slice.size >= targetStartIndex + 1
+                            slice.size >= effectiveStartIndex + 1
                     }
                 }
                 val normalized = if (serverIgnoredOffset) {
@@ -2624,6 +2655,42 @@ public class AntigravityCoreCoordinator(
 
                     val channel = conn.activeHost?.channel ?: RemoteConnectionChannel.DIRECT_HOST
                     val isRelay = channel == RemoteConnectionChannel.CLOUD_RELAY
+                    if (isRelay && !resolvedIsCloud && summary != null && conversationSyncStore.state.value.isStreamHealthy) {
+                        val existingStepsNow = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
+                        val coveredExtentNow = CascadeStep.coveredStepExtent(existingStepsNow)
+                        val knownStepsNow = maxOf(summary.stepCount, coveredExtentNow)
+                        val summaryActiveNow = summary.status == CortexStepStatus.IN_PROGRESS ||
+                            summary.status == CortexStepStatus.PENDING ||
+                            summary.status == CortexStepStatus.WAITING ||
+                            summary.status == CortexStepStatus.BLOCKED
+                        val optimisticActiveNow = (optimisticSendActiveUntilMsByCascadeId.value[cascadeId] ?: 0L) > currentTimeMillis()
+                        val hasPendingOptimisticNow = chatStore.hasPendingOptimisticUserTurn(cascadeId)
+                        val stepsRunningNow = existingStepsNow.any {
+                            it.isQueuedInOutbox ||
+                                it.status == CortexStepStatus.IN_PROGRESS ||
+                                it.status == CortexStepStatus.PENDING ||
+                                it.status == CortexStepStatus.WAITING ||
+                                it.status == CortexStepStatus.BLOCKED
+                        }
+                        val hasSubagentWaitingNow = !chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cascadeId].isNullOrEmpty()
+                        val hasUnseenServerSteps = summary.stepCount > coveredExtentNow
+                        val isSettledIdleLargeRelayChat = knownStepsNow >= CLOUD_RELAY_IDLE_STREAM_DEFER_MIN_STEPS &&
+                            existingStepsNow.isNotEmpty() &&
+                            !summaryActiveNow &&
+                            !optimisticActiveNow &&
+                            !hasPendingOptimisticNow &&
+                            !stepsRunningNow &&
+                            !hasSubagentWaitingNow &&
+                            !hasUnseenServerSteps
+                        if (isSettledIdleLargeRelayChat) {
+                            // StreamAgentStateUpdates has no stepOffset on the wire and dumps the full
+                            // 0..N trajectory snapshot (10-20+ MB on mega-chats) on open. Keep the
+                            // tunnel quiet while viewing a settled idle chat; JetboxSubscribeToSummaries
+                            // or any user send immediately wakes the loop when a new turn begins.
+                            delay(1_500L)
+                            continue
+                        }
+                    }
                     val isLowPower = powerStateProvider.isLowPowerModeEnabled
                     val profile = client.capabilityProfile(targetUuid)
                     val canUseAgentStateStream = !profile.isMethodKnownUnsupported("StreamAgentStateUpdates") &&
@@ -3126,12 +3193,15 @@ public class AntigravityCoreCoordinator(
                 }
             }
         }
+        val preserveTail = existing.isNotEmpty() || knownStepCount >= 100
         return syncStepsInternal(
             cascadeId = cascadeId,
             knownStepCount = knownStepCount,
             isCloud = isCloud,
             instanceUuidOverride = targetUuid,
-            forceRefresh = true,
+            forceRefresh = !preserveTail,
+            bypassIdleCache = true,
+            preferTailOnly = preserveTail,
         )
     }
 
@@ -4045,16 +4115,25 @@ public class AntigravityCoreCoordinator(
         val conn = connectionStore.state.value
         if (!isSummaryHostReachable(summary, conn)) return
         val nowMs = currentTimeMillis()
-        val recentlyAttempted = preloadMutex.withLock {
-            val prev = preloadAttemptedAtMs[cascadeId]
-            if (prev != null && (nowMs - prev) < PRELOAD_RETRY_COOLDOWN_MS) {
+        val currentHostGen = hostSwitchGeneration
+        val skipPreload = preloadMutex.withLock {
+            if (unreadablePreloadHostGeneration != currentHostGen) {
+                unreadablePreloadCascadeIds.clear()
+                unreadablePreloadHostGeneration = currentHostGen
+            }
+            if (cascadeId in unreadablePreloadCascadeIds) {
                 true
             } else {
-                preloadAttemptedAtMs[cascadeId] = nowMs
-                false
+                val prev = preloadAttemptedAtMs[cascadeId]
+                if (prev != null && (nowMs - prev) < PRELOAD_RETRY_COOLDOWN_MS) {
+                    true
+                } else {
+                    preloadAttemptedAtMs[cascadeId] = nowMs
+                    false
+                }
             }
         }
-        if (recentlyAttempted) return
+        if (skipPreload) return
 
         val client = connectionStore.activeClient() ?: return
         val isCloud = isSummaryCloud(summary)
@@ -4109,7 +4188,20 @@ public class AntigravityCoreCoordinator(
                 }
             }
             throw e
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            val isUnreadableOnHost = ProtocolCompatibilityEngine.isTrajectoryNotFoundError(e) ||
+                (e is AntigravityRpcError.HttpError && e.statusCode == 500)
+            if (isUnreadableOnHost) {
+                withContext(NonCancellable) {
+                    preloadMutex.withLock {
+                        if (unreadablePreloadHostGeneration != currentHostGen) {
+                            unreadablePreloadCascadeIds.clear()
+                            unreadablePreloadHostGeneration = currentHostGen
+                        }
+                        unreadablePreloadCascadeIds.add(cascadeId)
+                    }
+                }
+            }
             // Settle cleanly so the row does not spin indefinitely; refresh/reconnect or tapping retries.
             if (shouldMarkHydrating) {
                 conversationSyncStore.markSettledEmptyTitle(cascadeId)
@@ -7848,6 +7940,8 @@ public class AntigravityCoreCoordinator(
         val activePreloads = preloadMutex.withLock {
             preloadQueue.clear()
             preloadAttemptedAtMs.clear()
+            unreadablePreloadCascadeIds.clear()
+            unreadablePreloadHostGeneration = hostSwitchGeneration
             val snapshot = activePreloadJobsByCascadeId.values.toList()
             activePreloadJobsByCascadeId.clear()
             snapshot
@@ -9751,6 +9845,8 @@ public class AntigravityCoreCoordinator(
         private const val MAX_RECENT_STEP_PRELOAD_COUNT: Int = 8
         private const val MAX_CLOUD_RELAY_RECENT_STEP_PRELOAD_COUNT: Int = 12
         internal const val MAX_CLOUD_RELAY_PRELOAD_STEP_COUNT: Int = 120
+        private const val CLOUD_RELAY_IDLE_STREAM_DEFER_MIN_STEPS: Int = 200
+        private const val CLOUD_RELAY_EARLIER_PAGE_TIMEOUT_MS: Long = 12_000L
         private const val PRELOAD_RETRY_COOLDOWN_MS: Long = 30_000L
         private const val OFFLINE_HOST_RECHECK_MIN_INTERVAL_MS: Long = 5_000L
         public const val DEFAULT_PROACTIVE_COOKIE_RENEWAL_INTERVAL_MS: Long = 12L * 60L * 1_000L

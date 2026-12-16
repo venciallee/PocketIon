@@ -706,34 +706,51 @@ extension AntigravityRPCClient {
     internal func ensureLocalProjectIndex(
         instanceUuidOverride: String? = nil,
         forceRefresh: Bool = false,
-        timeoutInterval: TimeInterval = 6.0
+        timeoutInterval: TimeInterval = 6.0,
+        applyBudgetCooldown: Bool = false
     ) async {
         let hostKey = capabilityHostKey(for: instanceUuidOverride)
         if let profile = capabilityProfilesByHost[hostKey],
            profile.isMethodKnownUnsupported("ListProjects") {
             return
         }
+        let isRelayChannel = (channel == .cloudRelay)
+        if isRelayChannel && applyBudgetCooldown && !forceRefresh && isWeakNetworkLink() {
+            return
+        }
+        let hostFreshSeconds: TimeInterval = isRelayChannel ? 60.0 : 30.0
         if !forceRefresh,
            let lastHost = lastLocalProjectFetchAtByHost[hostKey],
-           Date().timeIntervalSince(lastHost) < 30.0 {
+           Date().timeIntervalSince(lastHost) < hostFreshSeconds {
+            return
+        }
+        if !forceRefresh,
+           applyBudgetCooldown,
+           let lastAttempt = lastLocalProjectBudgetAttemptAtByHost[hostKey],
+           Date().timeIntervalSince(lastAttempt) < (isRelayChannel ? 60.0 : 20.0) {
             return
         }
         if !forceRefresh,
            instanceUuidOverride == nil,
            let last = lastLocalProjectFetchAt,
            lastLocalProjectFetchAtByHost[hostKey] != nil,
-           Date().timeIntervalSince(last) < 30.0,
+           Date().timeIntervalSince(last) < hostFreshSeconds,
            !cachedLocalProjectNameById.isEmpty {
             return
         }
+        if applyBudgetCooldown {
+            lastLocalProjectBudgetAttemptAtByHost[hostKey] = Date()
+        }
+        let effectiveTimeout = isRelayChannel ? max(timeoutInterval, 5.0) : timeoutInterval
         guard let listResp = try? await callUnaryJSON(
             method: "ListProjects",
             body: [:],
             instanceUuidOverride: instanceUuidOverride,
-            timeoutInterval: timeoutInterval
+            timeoutInterval: effectiveTimeout
         ) else {
-            // Do not negative-cache transient timeouts or network failures for 30s;
-            // unsupported 501 hosts are already recorded in `capabilityProfilesByHost`.
+            if applyBudgetCooldown {
+                lastLocalProjectBudgetAttemptAtByHost[hostKey] = Date()
+            }
             return
         }
         let ids = (listResp["projectIds"] ?? listResp["project_ids"])?.arrayValue?.compactMap(\.stringValue).filter({
@@ -752,7 +769,7 @@ extension AntigravityRPCClient {
         }
 
         let targetIds = Array(ids.prefix(64))
-        let batchSize = 4
+        let batchSize = isRelayChannel ? 2 : 4
         var idx = 0
         var resolvedEntries: [ResolvedLocalProject] = []
         while idx < targetIds.count {
@@ -765,7 +782,7 @@ extension AntigravityRPCClient {
                             method: "ReadProject",
                             body: ["id": .string(pid)],
                             instanceUuidOverride: instanceUuidOverride,
-                            timeoutInterval: timeoutInterval
+                            timeoutInterval: effectiveTimeout
                         ),
                         let projObj = readResp["project"]?.objectValue else {
                             return nil
@@ -791,6 +808,10 @@ extension AntigravityRPCClient {
                     if let item { out.append(item) }
                 }
                 return out
+            }
+            if isRelayChannel && resolvedBatch.isEmpty {
+                lastLocalProjectBudgetAttemptAtByHost[hostKey] = Date()
+                break
             }
             resolvedEntries.append(contentsOf: resolvedBatch)
         }

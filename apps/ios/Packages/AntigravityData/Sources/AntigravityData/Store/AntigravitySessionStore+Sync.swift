@@ -3175,11 +3175,17 @@ extension AntigravitySessionStore {
                        let engine = self.kmpEngine,
                        engine.supportsNativeLiveChatStream {
                         let isCloudChat = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: currentSummary)
-                        engine.startLiveChatStream(
+                        if !self.shouldDeferIdleLargeRelayLiveStream(
                             cascadeId: cascadeId,
-                            isCloud: isCloudChat,
-                            instanceUuidOverride: currentSummary?.originInstanceUuid
-                        )
+                            summary: currentSummary,
+                            isCloud: isCloudChat
+                        ) {
+                            engine.startLiveChatStream(
+                                cascadeId: cascadeId,
+                                isCloud: isCloudChat,
+                                instanceUuidOverride: currentSummary?.originInstanceUuid
+                            )
+                        }
                     }
                     return
                 }
@@ -3265,11 +3271,17 @@ extension AntigravitySessionStore {
                            let engine = self.kmpEngine,
                            engine.supportsNativeLiveChatStream {
                             let isCloudChat = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: refreshedSummary)
-                            engine.startLiveChatStream(
+                            if !self.shouldDeferIdleLargeRelayLiveStream(
                                 cascadeId: cascadeId,
-                                isCloud: isCloudChat,
-                                instanceUuidOverride: refreshedSummary?.originInstanceUuid
-                            )
+                                summary: refreshedSummary,
+                                isCloud: isCloudChat
+                            ) {
+                                engine.startLiveChatStream(
+                                    cascadeId: cascadeId,
+                                    isCloud: isCloudChat,
+                                    instanceUuidOverride: refreshedSummary?.originInstanceUuid
+                                )
+                            }
                         }
                         return
                     }
@@ -3822,7 +3834,12 @@ extension AntigravitySessionStore {
                 // When running on the real KMP engine, hand off continuous real-time updates to
                 // `StreamAgentStateUpdates` (with built-in legacy delta fallback) instead of running a duplicate Swift polling loop.
                 if let engine = self.kmpEngine, engine.supportsNativeLiveChatStream {
-                    if isViewingThisChat || stillActive {
+                    if (isViewingThisChat || stillActive),
+                       !self.shouldDeferIdleLargeRelayLiveStream(
+                           cascadeId: cascadeId,
+                           summary: summaryMeta,
+                           isCloud: summaryIsCloud
+                       ) {
                         engine.startLiveChatStream(
                             cascadeId: cascadeId,
                             isCloud: summaryIsCloud,
@@ -4540,6 +4557,7 @@ extension AntigravitySessionStore {
             for cid in priorityCascadeIds {
                 guard !cid.isEmpty,
                       !locallyCreatedEmptyCascadeIds.contains(cid),
+                      !unreadablePreloadCascadeIds.contains(cid),
                       !(cid.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cid)),
                       seenPriority.insert(cid).inserted else {
                     continue
@@ -4574,6 +4592,7 @@ extension AntigravitySessionStore {
         func appendCandidate(_ cid: String, alreadyVerified: Bool = false) {
             guard !cid.isEmpty,
                   !locallyCreatedEmptyCascadeIds.contains(cid),
+                  !unreadablePreloadCascadeIds.contains(cid),
                   !(cid.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cid)),
                   seen.insert(cid).inserted else {
                 return
@@ -4717,10 +4736,53 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Returns true when viewing a settled, idle, large local conversation over Cloud Relay while
+    /// the summary push stream is healthy. `StreamAgentStateUpdates` has no `stepOffset` on the wire
+    /// and dumps the full `0..N` trajectory (10-20+ MB on long chats) on open, so defer opening it
+    /// until the user sends or `JetboxSubscribeToSummaries` pushes new activity.
+    internal func shouldDeferIdleLargeRelayLiveStream(
+        cascadeId: String,
+        summary: CascadeSummary?,
+        isCloud: Bool
+    ) -> Bool {
+        guard !isCloud,
+              activeHost.channel == .cloudRelay,
+              isSummaryStreamHealthy,
+              let summary else {
+            return false
+        }
+        let existingSteps = stepsByCascadeId[cascadeId] ?? []
+        guard !existingSteps.isEmpty else { return false }
+        let coveredExtent = CascadeStep.coveredStepExtent(in: existingSteps)
+        let knownCount = max(summary.stepCount, coveredExtent)
+        guard knownCount >= 200, summary.stepCount <= coveredExtent else {
+            return false
+        }
+        let summaryIsActive = summary.status == .inProgress
+            || summary.status == .pending
+            || summary.status == .waiting
+            || summary.status == .blocked
+        if summaryIsActive { return false }
+        if let until = optimisticActiveUntilByCascadeId[cascadeId], until > Date() {
+            return false
+        }
+        if hasPendingOptimisticUserTurn(for: cascadeId) { return false }
+        if existingSteps.contains(where: {
+            $0.isQueuedInOutbox
+                || $0.status == .inProgress
+                || $0.status == .pending
+                || $0.status == .waiting
+                || $0.status == .blocked
+        }) { return false }
+        if !(pendingSubagentWaitingStepsByCascadeId[cascadeId] ?? []).isEmpty { return false }
+        return true
+    }
+
     internal func preloadSingleConversation(_ cascadeId: String, expectedGeneration: UInt64) async {
         guard hostSwitchGeneration == expectedGeneration,
               !isNetworkingSuspended,
-              isDeviceNetworkReachable else {
+              isDeviceNetworkReachable,
+              !unreadablePreloadCascadeIds.contains(cascadeId) else {
             return
         }
         guard let summary = summaries.first(where: { $0.cascadeId == cascadeId }) else { return }
@@ -4802,7 +4864,7 @@ extension AntigravitySessionStore {
         let originUuid = latestSummary.originInstanceUuid
         let baselineSteps = confirmedServerSteps(for: cascadeId)
 
-        let fetchTask = Task<[CascadeStep], Never> {
+        let fetchTask = Task<[CascadeStep], Never> { [weak self] in
             do {
                 if let engineRef {
                     return try await engineRef.preloadSteps(
@@ -4824,6 +4886,22 @@ extension AntigravitySessionStore {
                     )
                 }
             } catch {
+                let isUnreadableOnHost: Bool = {
+                    if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
+                        return true
+                    }
+                    if case let AntigravityRPCError.httpError(code, _) = error, code == 500 {
+                        return true
+                    }
+                    let desc = error.localizedDescription.lowercased()
+                    return desc.contains("http 500") || desc.contains("http 404") || desc.contains("not_found")
+                }()
+                if isUnreadableOnHost {
+                    await MainActor.run {
+                        guard let self, self.hostSwitchGeneration == expectedGeneration else { return }
+                        self.unreadablePreloadCascadeIds.insert(cascadeId)
+                    }
+                }
                 return []
             }
             return []

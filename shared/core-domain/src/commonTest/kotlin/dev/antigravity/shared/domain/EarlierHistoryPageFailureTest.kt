@@ -19,6 +19,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.headersOf
+import io.ktor.util.encodeBase64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -261,6 +262,127 @@ class EarlierHistoryPageFailureTest {
                 assertEquals(EXPECTED_PAGE_OFFSET, offsets.first())
                 assertEquals(0, offsets.last(), "the full-history path must run after the page was rejected")
                 assertFalse(coordinator.chatState.value.isLoadingSteps)
+            }
+        }
+    }
+
+    @Test
+    fun testCloudRelayEarlierPageTimeoutRetriesWithHalfPageWithoutFullFallback() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo-relay-page-retry-01"
+            val validKey = "AI" + "zaSyPAGEDRETRY00000000000000000000000"
+            val offsetsMutex = Mutex()
+            val offsets = mutableListOf<Int>()
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$hostUuid",["demo-mac","2.36.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val parsed = kotlinx.serialization.json.Json.parseToJsonElement(bodyText) as kotlinx.serialization.json.JsonArray
+                        val rpcPath = (parsed[1] as kotlinx.serialization.json.JsonPrimitive).content
+                        if (rpcPath.endsWith("/GetCascadeTrajectorySteps")) {
+                            val reqBytes = dev.antigravity.shared.protocol.CloudRelayJspbCodec.decodeBase64Flexible(
+                                (parsed[2] as kotlinx.serialization.json.JsonPrimitive).content,
+                            ) ?: ByteArray(0)
+                            val offset = requestedOffset(reqBytes)
+                            offsetsMutex.withLock { offsets.add(offset) }
+                            if (offset == EXPECTED_PAGE_OFFSET) {
+                                respond("ProxyCommand timed out", HttpStatusCode.GatewayTimeout)
+                            } else {
+                                val protoBytes = binarySteps(offset until SERVER_STEP_COUNT)
+                                val b64 = protoBytes.encodeBase64()
+                                respond(
+                                    content = """["$b64",[["content-type","application/proto"]]]""",
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                        } else {
+                            val b64 = "{}".encodeToByteArray().encodeBase64()
+                            respond(
+                                content = """["$b64",[]]""",
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val coordinator = AntigravityCoreCoordinator(
+                projectionStorage = InMemoryProjectionStorage(),
+                preferencesStore = InMemoryPreferencesStore(),
+                secretStore = InMemorySecretStore(),
+                autoPreloadConversations = false,
+                enableForegroundHeartbeatLoop = false,
+                clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                    AntigravityKmpRpcClient(
+                        host = host,
+                        csrfToken = csrf,
+                        sessionCookie = cookie,
+                        authUser = authUser,
+                        resolvedInstanceUuid = resolvedUuid,
+                        relayApiKey = relayApiKey,
+                        tlsConfig = tlsConfig,
+                        httpClientOverride = HttpClient(engine),
+                    )
+                },
+            )
+            try {
+                coordinator.connectCloudRelay(
+                    relayUrlString = "https://antigravity.google.com/r/$hostUuid",
+                    sessionCookie = "SAPISID=test; __Secure-1PAPISID=test",
+                    authUser = "0",
+                    resolvedInstanceUuid = hostUuid,
+                    relayApiKey = validKey,
+                    startSummaryStream = false,
+                )
+                coordinator.conversationSyncStore.seedFixtureData(
+                    workspaces = emptyList(),
+                    projects = emptyList(),
+                    summaries = listOf(
+                        CascadeSummary(
+                            cascadeId = CASCADE_ID,
+                            title = "Relay Paged Retry",
+                            projectSlug = "demo",
+                            workspaceUri = "file:///Users/dev/demo",
+                            status = CortexStepStatus.DONE,
+                            stepCount = SERVER_STEP_COUNT,
+                            updatedAtEpochMs = 1_750_000_000_000L,
+                            hasResolvedTitle = true,
+                            originInstanceUuid = hostUuid,
+                        ),
+                    ),
+                )
+                coordinator.chatStore.seedCachedSteps(
+                    CASCADE_ID,
+                    (CACHED_TAIL_START until SERVER_STEP_COUNT).map { index ->
+                        CascadeStep(
+                            cascadeId = CASCADE_ID,
+                            stepIndex = index,
+                            type = CortexStepType.PLANNER_RESPONSE,
+                            status = CortexStepStatus.DONE,
+                            plannerResponse = PlannerResponsePayload(response = "Cached Tail #$index"),
+                        )
+                    },
+                )
+                coordinator.chatStore.setActiveCascade(CASCADE_ID)
+                offsetsMutex.withLock { offsets.clear() }
+
+                val loaded = coordinator.loadPageBeforeCachedTail()
+                assertEquals(CACHED_TAIL_START - (PAGE_SIZE / 2), loaded.first().stepIndex)
+                assertEquals(
+                    listOf(EXPECTED_PAGE_OFFSET, CACHED_TAIL_START - (PAGE_SIZE / 2)),
+                    offsetsMutex.withLock { offsets.toList() },
+                    "504 on 80-step Cloud Relay page should retry once with 40-step half page, never offset 0",
+                )
+            } finally {
+                coordinator.close()
             }
         }
     }

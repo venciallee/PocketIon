@@ -2678,6 +2678,7 @@ extension AntigravityRPCClient {
                 }
             }
             let deltaTimedOut = deltaTimedOutFlag.read()
+            let existingCoveredExtent = CascadeStep.coveredStepExtent(in: existingSteps)
             do {
                 let outcome = try await fetchStepsFromSingleInstanceOutcome(
                     cascadeId: cascadeId,
@@ -2686,6 +2687,7 @@ extension AntigravityRPCClient {
                     targetUuid: primaryTarget,
                     allowNonCriticalRepair: allowNonCriticalRepair,
                     existingStepsCount: existingSteps.count,
+                    existingCoveredExtent: existingCoveredExtent,
                     existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                     isBackgroundPreload: isBackgroundPreload,
                     isPeerProbe: false,
@@ -2807,6 +2809,7 @@ extension AntigravityRPCClient {
                                 targetUuid: peer.uuid,
                                 allowNonCriticalRepair: allowNonCriticalRepair,
                                 existingStepsCount: existingSteps.count,
+                                existingCoveredExtent: CascadeStep.coveredStepExtent(in: existingSteps),
                                 existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                                 isBackgroundPreload: isBackgroundPreload,
                                 isPeerProbe: true,
@@ -2848,6 +2851,7 @@ extension AntigravityRPCClient {
                                         targetUuid: peerUuid,
                                         allowNonCriticalRepair: allowNonCriticalRepair,
                                         existingStepsCount: existingSteps.count,
+                                        existingCoveredExtent: CascadeStep.coveredStepExtent(in: existingSteps),
                                         existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                                         isBackgroundPreload: isBackgroundPreload,
                                         isPeerProbe: true,
@@ -2977,6 +2981,7 @@ extension AntigravityRPCClient {
         targetUuid: String?,
         allowNonCriticalRepair: Bool,
         existingStepsCount: Int = 0,
+        existingCoveredExtent: Int? = nil,
         existingFirstStep: CascadeStep? = nil,
         isBackgroundPreload: Bool = false,
         isPeerProbe: Bool = false,
@@ -3108,9 +3113,10 @@ extension AntigravityRPCClient {
                 return preferTailOnly ? 48 : 32
             }()
             let maxIncrementalGap = (channel == .cloudRelay) ? 24 : 250
+            let effectiveExistingExtent = max(existingStepsCount, existingCoveredExtent ?? existingStepsCount)
             let hasLargeStaleCacheGap = existingStepsCount > 0
                 && knownStepCount >= tailMinSteps
-                && (knownStepCount - existingStepsCount) > maxIncrementalGap
+                && (knownStepCount - effectiveExistingExtent) > maxIncrementalGap
             let shouldAttemptTailFirst = (onPartialSteps != nil || ((preferTailOnly || forceTailOnlyOnTimeout) && channel == .cloudRelay))
                 && (existingStepsCount == 0 || hasLargeStaleCacheGap || forceTailOnlyOnTimeout)
                 && knownStepCount >= tailMinSteps
@@ -3127,7 +3133,7 @@ extension AntigravityRPCClient {
                         allowCrossHostFailover: false,
                         allowNonCriticalRepair: allowNonCriticalRepair,
                         repairUnknownSteps: false,
-                        timeoutInterval: (channel == .cloudRelay) ? 7.0 : nil
+                        timeoutInterval: (channel == .cloudRelay) ? 5.0 : nil
                     )
                     if !tailSteps.isEmpty {
                         // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
@@ -3232,7 +3238,7 @@ extension AntigravityRPCClient {
                         allowCrossHostFailover: false,
                         allowNonCriticalRepair: false,
                         repairUnknownSteps: false,
-                        timeoutInterval: 10.0
+                        timeoutInterval: 6.0
                     )
                     if !compactSteps.isEmpty {
                         tailFastPainted = true
@@ -3272,7 +3278,7 @@ extension AntigravityRPCClient {
             }
 
             if !isBinaryProtobufStepsUnsupported(for: targetUuid) {
-                var shouldWakeAndRetryProto = tailHitTrajectoryNotFound
+                var shouldWakeAndRetryProto = tailHitTrajectoryNotFound && !isBackgroundPreload
                 let p1Start = Date()
                 if !tailHitTrajectoryNotFound && !tailHitTimeout {
                     do {
@@ -3298,8 +3304,8 @@ extension AntigravityRPCClient {
                         if !tailFastPainted {
                             // Evict stale wake cache when Desktop returned 0 steps (e.g. after daemon
                             // restart, trajectory eviction, or VPN flap) so foreground opens always wake.
-                            let wasAlreadyWoken = wokenInstanceCascadeKeys.remove(wakeKey) != nil
-                            shouldWakeAndRetryProto = knownStepCount > 0 || !isBackgroundPreload || !wasAlreadyWoken
+                            _ = wokenInstanceCascadeKeys.remove(wakeKey)
+                            shouldWakeAndRetryProto = !isBackgroundPreload
                         }
                     } catch let AntigravityRPCError.unauthorized(msg) {
                         throw AntigravityRPCError.unauthorized(msg)
@@ -3310,7 +3316,7 @@ extension AntigravityRPCClient {
                             recordBinaryProtobufStepsUnsupported(for: targetUuid)
                         } else {
                             lastError = error
-                            if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
+                            if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) && !isBackgroundPreload {
                                 shouldWakeAndRetryProto = true
                             }
                         }
@@ -3327,7 +3333,7 @@ extension AntigravityRPCClient {
                 var loadTrajectoryServerFailed = false
                 let priorErrorWasNotFound = tailHitTrajectoryNotFound
                     || (lastError != nil && ProtocolCompatibilityEngine.isTrajectoryNotFoundError(lastError!))
-                if shouldWakeAndRetryProto && !isBinaryProtobufStepsUnsupported(for: targetUuid) {
+                if shouldWakeAndRetryProto && !isBackgroundPreload && !isBinaryProtobufStepsUnsupported(for: targetUuid) {
                     didAttemptWake = true
                     do {
                         try await loadTrajectory(cascadeId: cascadeId, isCloud: false, instanceUuidOverride: targetUuid)
@@ -3562,10 +3568,10 @@ extension AntigravityRPCClient {
             if let deadErr = lastError, ProtocolCompatibilityEngine.isInstanceNotRegisteredError(deadErr) {
                 throw deadErr
             }
-            // If Binary Protobuf, LoadTrajectory, AND StreamAgentStateUpdates all failed with 404 on a proto-capable
-            // host, do not burn another RTT on doomed JSON `GetCascadeTrajectorySteps`.
-            if didAttemptWake,
-               didAttemptAgentStream,
+            // If Binary Protobuf failed with 404 during a speculative background preload, or if
+            // Binary Protobuf + LoadTrajectory + StreamAgentStateUpdates all failed with 404,
+            // do not burn extra RTTs on doomed LoadTrajectory / JSON `GetCascadeTrajectorySteps`.
+            if ((isBackgroundPreload && !isRemoteCloud && didAttemptProtobuf) || (didAttemptWake && didAttemptAgentStream)),
                !isBinaryProtobufStepsUnsupported(for: targetUuid),
                let notFoundErr = lastError,
                ProtocolCompatibilityEngine.isTrajectoryNotFoundError(notFoundErr) {
@@ -3598,7 +3604,7 @@ extension AntigravityRPCClient {
                 targetUuid: targetUuid,
                 wakeKey: wakeKey,
                 initialError: lastError,
-                alreadyAttemptedWake: didAttemptWake,
+                alreadyAttemptedWake: didAttemptWake || isBackgroundPreload,
                 alreadyAttemptedProtobuf: didAttemptProtobuf,
                 allowNonCriticalRepair: allowNonCriticalRepair,
                 cloudStreamSupported: isRemoteCloud && !cloudStreamWasUnsupported,

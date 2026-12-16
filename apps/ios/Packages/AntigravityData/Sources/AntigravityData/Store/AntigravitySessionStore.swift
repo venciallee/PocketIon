@@ -1342,6 +1342,7 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var conversationPreloadTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var conversationPreloadQueue: [String] = []
     @ObservationIgnored internal var preloadAttemptedAtByCascadeId: [String: Date] = [:]
+    @ObservationIgnored internal var unreadablePreloadCascadeIds: Set<String> = []
     @ObservationIgnored internal var preloadPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
@@ -2094,7 +2095,7 @@ public final class AntigravitySessionStore {
             if activeCascadeId == effectiveCid && !effectiveCid.hasPrefix("cas-") && !effectiveCid.hasPrefix("cascade-new-") {
                 syncedStepsMarkerByCascadeId.removeValue(forKey: effectiveCid)
                 optimisticActiveUntilByCascadeId[effectiveCid] = Date().addingTimeInterval(60)
-                syncStepsForCascade(effectiveCid, pollUntilIdle: true, forceRefresh: true)
+                syncStepsForCascade(effectiveCid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
             }
         }
     }
@@ -2269,7 +2270,7 @@ public final class AntigravitySessionStore {
                     if lastFailedSendByCascadeId[cid] == nil {
                         stepLoadErrorText = nil
                     }
-                    syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                    syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                 }
                 flushNextQueuedMessageIfIdle()
             }
@@ -2316,7 +2317,7 @@ public final class AntigravitySessionStore {
                     if lastFailedSendByCascadeId[cid] == nil {
                         stepLoadErrorText = nil
                     }
-                    syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                    syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                 }
                 flushNextQueuedMessageIfIdle()
             }
@@ -2325,7 +2326,7 @@ public final class AntigravitySessionStore {
                 if lastFailedSendByCascadeId[cid] == nil {
                     stepLoadErrorText = nil
                 }
-                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
             }
             flushNextQueuedMessageIfIdle()
         }

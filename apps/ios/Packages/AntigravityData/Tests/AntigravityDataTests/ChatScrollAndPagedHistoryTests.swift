@@ -1058,4 +1058,70 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(liveMerged.first?.stepIndex == 0)
         #expect(liveMerged.last?.stepIndex == 20)
     }
+
+    @Test("Settled idle large local Cloud Relay chat defers 18MB StreamAgentStateUpdates until active")
+    @MainActor
+    func idleLargeRelayLiveStreamDeferralRespectsActivityAndSummaryStreamHealth() {
+        let host = RemoteHostInstance(
+            instanceId: "demo-relay-host-01",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-relay-host-01")!,
+            isOnline: true
+        )
+        let cid = "cas-idle-mega-300"
+        let idleSummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Long Idle Chat",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo-repo",
+            status: .done,
+            stepCount: 300,
+            updatedAt: Date(timeIntervalSince1970: 1_750_000_000)
+        )
+        let tailSteps = (280..<300).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Reply #\(idx)")
+            )
+        }
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [idleSummary],
+            activeCascadeId: cid,
+            stepsByCascadeId: [cid: tailSteps],
+            createInitialRPCClient: false
+        )
+        // Without a healthy summary stream, live stream must NOT be deferred.
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: false))
+
+        // With healthy summary stream + settled idle 300-step local chat, defer opening StreamAgentStateUpdates.
+        store.localSummaryStreamTasks["demo-relay-host-01"] = Task { try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        store.hasReceivedLocalStreamEvent = true
+        defer { store.cancelAllSummaryStreams() }
+        #expect(store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: false))
+
+        // Active status or unseen newer server steps immediately disable deferral.
+        var activeSummary = idleSummary
+        activeSummary.status = .inProgress
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: activeSummary, isCloud: false))
+
+        var advancedSummary = idleSummary
+        advancedSummary.stepCount = 305
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: advancedSummary, isCloud: false))
+
+        // Cloud chats and small chats (<200 steps) never defer.
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: true))
+        var smallSummary = idleSummary
+        smallSummary.stepCount = 40
+        store.stepsByCascadeId[cid] = Array(tailSteps.prefix(5)).enumerated().map { i, s in
+            var copy = s
+            copy.stepIndex = i
+            return copy
+        }
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: smallSummary, isCloud: false))
+    }
 }
