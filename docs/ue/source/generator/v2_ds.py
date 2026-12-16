@@ -76,7 +76,7 @@ def components():
         lbl = lambda s: f'<span style="font-size: 12px; font-weight: 600; color: {t["sec"]}">{s}</span>'
         badges = ''.join(badge(th, k, g) for k, g in [('emerald', 'laptop'), ('blue', 'sparkle'), ('violet', 'doc'), ('cyan', 'puzzle'), ('amber', 'terminal'), ('coral', 'bell'), ('neutral', 'gear')])
         chip = lambda inner, tr: f'<span style="height: 30px; padding: 0 6px 0 8px; border-radius: 15px; background: {"rgba(255,255,255,0.10)" if th == "dark" else "rgba(12,13,16,0.06)"}; border: 1px solid {"rgba(255,255,255,0.14)" if th == "dark" else "rgba(12,13,16,0.10)"}; box-sizing: border-box; display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600">{inner}<span style="width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic(tr, 11, sw=2.6)}</span></span>'
-        comp_idle = f'<div style="height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; {glass(th)}"><span style="width: 42px; display: flex; justify-content: center">{ic("plus", 22, sw=2)}</span><span style="flex: 1; color: {t["muted"]}">Ask anything…</span><span style="width: 40px; display: flex; justify-content: center; color: {t["sec"]}">{ic("mic", 21)}</span></div>'
+        comp_idle = f'<div style="height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; {glass(th)}"><span style="width: 42px; display: flex; justify-content: center">{ic("plus", 22, sw=2)}</span><span style="flex: 1; color: {t["muted"]}">Ask anything…</span><span style="width: 40px; display: flex; justify-content: center; color: {t["sec"]}">{ic("mic", 21)}</span></div>' + composer_idle(th, text='Add a retry budget')
         comp_run = f'<div style="height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; {glass(th)}"><span style="width: 42px; display: flex; justify-content: center">{ic("plus", 22, sw=2)}</span><span style="flex: 1; color: {t["muted"]}">Queue a message…</span><span style="width: 40px; height: 40px; border-radius: 20px; background: {t["well"]}; display: flex; align-items: center; justify-content: center"><span style="width: 12px; height: 12px; border-radius: 3px; background: {tone(th,"coral")}"></span></span></div>'
         row = f'''<div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
             <div style="display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 14px 0 16px">{badge(th, 'violet', 'clock')}<span style="flex: 1; font-weight: 600">Automations</span><span style="color: {t['sec']}; font-size: 13px">3</span>{ic('chev_r', 15, t['muted'], 2.2)}</div>
@@ -117,18 +117,18 @@ def brand():
     def tile(inner, lbl, sub):
         return f'<div style="display: flex; flex-direction: column; align-items: center; gap: 12px; width: 120px">{inner}{cap(lbl, sub)}</div>'
 
-    tinted = f'<span style="width: 96px; height: 96px; border-radius: 22px; background: linear-gradient(180deg, #2A2B2E, #161719); display: flex; align-items: center; justify-content: center; color: #C9B8F5">{mark(54, "#C9B8F5", 2.2)}</span>'
-    clear = f'<span style="width: 96px; height: 96px; border-radius: 22px; background: linear-gradient(180deg, rgba(255,255,255,0.22), rgba(255,255,255,0.06)); border: 1px solid rgba(255,255,255,0.28); box-shadow: inset 0 1px 0 rgba(255,255,255,0.35); display: flex; align-items: center; justify-content: center">{mark(54, "#FFFFFF", 2.2)}</span>'
-    adaptive = f'<span style="width: 96px; height: 96px; border-radius: 48px; background: #131416; border: 1px solid rgba(255,255,255,0.10); display: flex; align-items: center; justify-content: center">{mark(52, "#F4F5F6", 2.2)}</span>'
-    themed = f'<span style="width: 96px; height: 96px; border-radius: 48px; background: #2B3A2F; display: flex; align-items: center; justify-content: center">{mark(52, "#BFE6C9", 2.2)}</span>'
-    watch = f'<span style="width: 96px; height: 96px; border-radius: 48px; background: radial-gradient(80% 80% at 50% 30%, #1E1F22, #0A0A0B); border: 1px solid rgba(255,255,255,0.12); box-shadow: inset 0 1px 0 rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">{mark(54, "#F4F5F6", 2.3)}</span>'
+    tinted = f'<span style="width: 96px; height: 96px; border-radius: 22px; background: linear-gradient(180deg, #2A2B2E, #161719); display: flex; align-items: center; justify-content: center; color: #C9B8F5">{mark(72, "#C9B8F5", 2.2)}</span>'
+    clear = f'<span style="width: 96px; height: 96px; border-radius: 22px; background: linear-gradient(180deg, rgba(255,255,255,0.22), rgba(255,255,255,0.06)); border: 1px solid rgba(255,255,255,0.28); box-shadow: inset 0 1px 0 rgba(255,255,255,0.35); display: flex; align-items: center; justify-content: center">{mark(72, "#FFFFFF", 2.2)}</span>'
+    adaptive = f'<span style="width: 96px; height: 96px; border-radius: 48px; background: #131416; border: 1px solid rgba(255,255,255,0.10); display: flex; align-items: center; justify-content: center">{mark(72, "#F4F5F6", 2.2)}</span>'
+    themed = f'<span style="width: 96px; height: 96px; border-radius: 48px; background: #2B3A2F; display: flex; align-items: center; justify-content: center">{mark(72, "#BFE6C9", 2.2)}</span>'
+    watch = f'<span style="width: 96px; height: 96px; border-radius: 48px; background: radial-gradient(80% 80% at 50% 30%, #1E1F22, #0A0A0B); border: 1px solid rgba(255,255,255,0.12); box-shadow: inset 0 1px 0 rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">{mark(72, "#F4F5F6", 2.3)}</span>'
     from v2_la_watch import ring as _ring
     compl = f'<span style="width: 96px; height: 96px; border-radius: 48px; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px">{_ring(46, 1, "#F0F1F4", "", 2.3, dot_color="#F2B866")}<span style="font-family: JetBrains Mono, monospace; font-size: 13px; font-weight: 600; color: #F4F5F6">4/7</span></span>'
     sizes = ''.join(f'<div style="display: flex; flex-direction: column; align-items: center; gap: 8px">{app_icon("dark", s)}<span style="{MONO}; font-size: 11.5px; color: #8B8D93">{s}</span></div>' for s in (16, 20, 29, 40, 60))
     sizes_l = ''.join(f'<div style="display: flex; flex-direction: column; align-items: center; gap: 8px">{app_icon("light", s)}<span style="{MONO}; font-size: 11.5px; color: #55585F">{s}</span></div>' for s in (16, 20, 29, 40, 60))
     body = f'''
   <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 30px">
-    {h('PocketIon · App icon', 'Open ring + prompt. The same mark is the icon of every conversation — lists, Dynamic Island, widgets, Watch — never redrawn as a progress gauge.')}
+    {h('PocketIon · App icon', 'Open ring + prompt, drawn on a 24 grid that fills 75% of the tile (the ring is ≈ 58% wide). The same mark is the icon of every conversation — lists, Dynamic Island, widgets, Watch — never redrawn as a progress gauge.')}
     <div style="display: flex; gap: 20px; align-items: flex-start">
       {tile(app_icon('light', 96, 22), 'iOS Light', 'default')}
       {tile(app_icon('dark', 96, 22), 'iOS Dark', '1px top rim')}
@@ -136,7 +136,7 @@ def brand():
       {tile(clear, 'iOS Clear', 'Liquid Glass')}
       {tile(adaptive, 'Android adaptive', 'circle mask')}
       {tile(themed, 'Android themed', 'monochrome layer')}
-      {tile(watch, 'watchOS', 'same mark, 56% · round mask')}
+      {tile(watch, 'watchOS', 'same mark, 75% · round mask')}
       {tile(compl, 'Complication', 'mark + step count · amber dot = needs you')}
     </div>
     <div style="display: flex; gap: 48px; align-items: flex-end">

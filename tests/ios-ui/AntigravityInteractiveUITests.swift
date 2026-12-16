@@ -1836,6 +1836,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let aboutEntry = app.buttons["row-settings-about"].firstMatch
         scrollUntilHittable(aboutEntry, in: app, maxSwipes: 8)
         XCTAssertTrue(
+            app.buttons["row-settings-feedback"].waitForExistence(timeout: 3),
+            "Settings screen must render Feedback entry"
+        )
+        XCTAssertTrue(
+            app.buttons["row-settings-rate"].waitForExistence(timeout: 3),
+            "Settings screen must render Rate PocketIon entry"
+        )
+        XCTAssertFalse(
+            app.buttons["row-settings-support"].exists,
+            "Help & support must live in About screen instead of top-level Settings"
+        )
+        XCTAssertFalse(
+            app.buttons["row-settings-privacy"].exists,
+            "Privacy policy must live in About screen instead of top-level Settings"
+        )
+        XCTAssertTrue(
             aboutEntry.waitForExistence(timeout: 5),
             "Settings screen must render row-settings-about entry"
         )
@@ -1845,9 +1861,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.descendants(matching: .any)["screen-about-pocketion"].firstMatch.waitForExistence(timeout: 5),
             "Tapping row-settings-about must open About PocketIon screen"
         )
-        XCTAssertTrue(app.buttons["row-about-rate"].waitForExistence(timeout: 3), "About screen must render Rate PocketIon row")
+        XCTAssertTrue(app.buttons["btn-privacy-policy"].waitForExistence(timeout: 3), "About screen must render Privacy policy row")
+        XCTAssertTrue(app.buttons["row-about-support"].waitForExistence(timeout: 3), "About screen must render Help & support row")
         XCTAssertTrue(app.buttons["row-about-features"].waitForExistence(timeout: 3), "About screen must render Features row")
         XCTAssertTrue(app.buttons["row-about-check-update"].waitForExistence(timeout: 3), "About screen must render Check for Updates row")
+        XCTAssertFalse(app.buttons["row-about-rate"].exists, "Rate PocketIon must live in top-level Settings instead of About screen")
+        XCTAssertFalse(app.buttons["row-about-feedback"].exists, "Feedback must live in top-level Settings instead of About screen")
 
         let copyrightCard = app.descendants(matching: .any)["card-about-copyright"].firstMatch
         scrollUntilHittable(copyrightCard, in: app, maxSwipes: 4)
@@ -3608,5 +3627,120 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertTrue(closeChatAddContext.waitForExistence(timeout: 4))
         closeChatAddContext.tap()
         XCTAssertTrue(waitForNonExistence(app.descendants(matching: .any)["add-context-live-menu"].firstMatch, timeout: 4))
+    }
+
+    /// End-to-end iOS UI test for the v2 Queued Messages sheet:
+    /// 1. Single-item sheet uses a compact content-hugging detent without empty blank space.
+    /// 2. Long-press dragging row 2 to row 1 updates "Next" & "Steer" to row 2 and dispatches it first.
+    /// 3. Clear all asks for confirmation ("Clear N queued messages?") Cancel / Clear and auto-dismisses.
+    @MainActor
+    func testQueuedMessagesSheetCompactHeightDragReorderAndSendOrder() throws {
+        let server = try EmbeddedDesktopMockServer()
+        defer { server.stop() }
+
+        let app = launchLiveApp(serverPort: server.port)
+        let heroGreeting = app.descendants(matching: .any)["home-hero-greeting"].firstMatch
+        XCTAssertTrue(heroGreeting.waitForExistence(timeout: 12))
+
+        // Open streaming conversation `cid-arch-research`
+        let sidebarBtn = app.buttons["btn-sidebar"].firstMatch
+        XCTAssertTrue(sidebarBtn.waitForExistence(timeout: 6))
+        sidebarBtn.tap()
+        let streamingRow = app.buttons["drawer-conv-cid-arch-research"].firstMatch
+        XCTAssertTrue(streamingRow.waitForExistence(timeout: 6))
+        streamingRow.tap()
+
+        let chatInput = app.descendants(matching: .any)["composer-text-input"].firstMatch
+        let sendButton = app.buttons["composer-btn-send"].firstMatch
+        XCTAssertTrue(chatInput.waitForExistence(timeout: 6))
+
+        // 1. Enqueue 1st message and verify compact single-item sheet height
+        focusComposerInput(chatInput, in: app)
+        chatInput.typeText("First queued task")
+        XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
+        sendButton.tap()
+
+        let queuedBubble = app.buttons["btn-queued-bubble"].firstMatch
+        XCTAssertTrue(queuedBubble.waitForExistence(timeout: 5))
+        if app.keyboards.firstMatch.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        queuedBubble.tap()
+
+        let sheet = app.descendants(matching: .any)["queued-messages-sheet"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Tapping queued pill must open queued-messages-sheet")
+        XCTAssertLessThan(
+            sheet.frame.height,
+            app.frame.height * 0.48,
+            "Single-item queued sheet must hug content without large empty space (sheet=\(sheet.frame.height), app=\(app.frame.height))"
+        )
+
+        let doneBtn = app.buttons["btn-queued-sheet-done"].firstMatch
+        XCTAssertTrue(doneBtn.waitForExistence(timeout: 4))
+        doneBtn.tap()
+        XCTAssertTrue(waitForNonExistence(sheet, timeout: 4))
+
+        // 2. Enqueue 2nd message, open sheet, drag 2nd row to 1st position -> displays Next & sends first
+        focusComposerInput(chatInput, in: app)
+        chatInput.typeText("Second queued task")
+        XCTAssertTrue(sendButton.waitForExistence(timeout: 4) && sendButton.isEnabled)
+        sendButton.tap()
+
+        if app.keyboards.firstMatch.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        XCTAssertTrue(queuedBubble.waitForExistence(timeout: 5))
+        queuedBubble.tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+
+        let firstText = app.staticTexts["First queued task"].firstMatch
+        let secondText = app.staticTexts["Second queued task"].firstMatch
+        XCTAssertTrue(firstText.waitForExistence(timeout: 4))
+        XCTAssertTrue(secondText.waitForExistence(timeout: 4))
+        XCTAssertLessThan(firstText.frame.minY, secondText.frame.minY)
+
+        // Drag row 2 up onto row 1 via native List .onMove long-press drag
+        secondText.press(forDuration: 0.7, thenDragTo: firstText)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertLessThan(
+            secondText.frame.minY,
+            firstText.frame.minY,
+            "Dragging 2nd queued row to 1st slot must place it above the original 1st row"
+        )
+        XCTAssertTrue(waitForTextContaining("Next", in: app, timeout: 3))
+
+        // Dispatch the new #1 row via Steer and confirm "Second queued task" is sent first
+        let sentCountBefore = server.sentMessageBodiesSnapshot().count
+        let steerPredicate = NSPredicate(format: "identifier BEGINSWITH 'btn-sheet-steer-queued-'")
+        let steerButton = app.buttons.matching(steerPredicate).firstMatch
+        XCTAssertTrue(steerButton.waitForExistence(timeout: 4))
+        steerButton.tap()
+
+        let movedSentFirst = waitUntilCondition(timeout: 8.0) {
+            let bodies = server.sentMessageBodiesSnapshot()
+            guard bodies.count > sentCountBefore else { return false }
+            let latest = bodies.last ?? ""
+            return latest.contains("Second queued task") && !latest.contains("First queued task")
+        }
+        XCTAssertTrue(
+            movedSentFirst,
+            "Reordered 2nd queued item must be dispatched first (sent: \(server.sentMessageBodiesSnapshot()))"
+        )
+
+        // 3. Clear all asks for confirmation (Cancel keeps item, Clear empties & auto-dismisses)
+        let clearAllBtn = app.buttons["btn-queued-clear-all"].firstMatch
+        XCTAssertTrue(clearAllBtn.waitForExistence(timeout: 4))
+        clearAllBtn.tap()
+        let clearAlert = app.alerts.firstMatch
+        XCTAssertTrue(clearAlert.waitForExistence(timeout: 4))
+        clearAlert.buttons["Cancel"].tap()
+        XCTAssertTrue(sheet.exists, "Cancelling Clear all must keep sheet open")
+
+        clearAllBtn.tap()
+        XCTAssertTrue(clearAlert.waitForExistence(timeout: 4))
+        clearAlert.buttons["Clear"].tap()
+        XCTAssertTrue(waitForNonExistence(sheet, timeout: 4), "Clearing all queued messages must auto-dismiss sheet")
     }
 }

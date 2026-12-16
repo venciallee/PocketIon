@@ -4277,6 +4277,14 @@ public class AntigravityCoreCoordinator(
         orchestrationStore.updateQueuedMessage(id = id, newText = newText)
     }
 
+    public fun moveQueuedMessage(cascadeId: String, from: Int, to: Int) {
+        orchestrationStore.moveQueuedMessage(cascadeId = cascadeId, from = from, to = to)
+    }
+
+    public fun reinsertQueuedMessage(item: QueuedMessageItem, cascadeId: String, index: Int) {
+        orchestrationStore.reinsertQueuedMessage(item = item, cascadeId = cascadeId, index = index)
+    }
+
     public fun removeQueuedMessage(id: String) {
         orchestrationStore.removeQueuedMessage(id = id)
     }
@@ -5746,10 +5754,16 @@ public class AntigravityCoreCoordinator(
     }
 
     @Throws(Throwable::class)
-    public suspend fun listAutomations(includeAllOnlineLocalHosts: Boolean = true): List<AutomationItem>? =
+    public suspend fun listAutomations(
+        includeAllOnlineLocalHosts: Boolean = true,
+        targetInstanceUuid: String? = null,
+    ): List<AutomationItem>? =
         withContext(workDispatcher) {
             val client = awaitActiveClientIfConnecting() ?: return@withContext null
-            client.listAutomations(includeAllOnlineLocalHosts = includeAllOnlineLocalHosts)
+            client.listAutomations(
+                includeAllOnlineLocalHosts = includeAllOnlineLocalHosts,
+                targetInstanceUuid = targetInstanceUuid,
+            )
         }
 
     @Throws(Throwable::class)
@@ -5758,12 +5772,19 @@ public class AntigravityCoreCoordinator(
         includeAllOnlineLocalHosts: Boolean? = null,
     ): List<AutomationItem> = withContext(workDispatcher) {
         val client = awaitActiveClientIfConnecting() ?: return@withContext workspaceStore.state.value.automations
+        val scope = connectionStore.state.value.selectedHostScope
         val effectiveAllHosts = includeAllOnlineLocalHosts
-            ?: (connectionStore.state.value.selectedHostScope !is AgentsHostFilterScope.LocalHost)
+            ?: (scope !is AgentsHostFilterScope.LocalHost)
+        val scopedInstanceUuid = if (!effectiveAllHosts && scope is AgentsHostFilterScope.LocalHost) {
+            scope.id.trim().takeIf { it.isNotEmpty() && it != "unpaired" && it != "auto" }
+        } else {
+            null
+        }
         workspaceStore.refreshAutomations(
             client = client,
             silent = silent,
             includeAllOnlineLocalHosts = effectiveAllHosts,
+            targetInstanceUuid = scopedInstanceUuid,
         )
     }
 

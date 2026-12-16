@@ -389,6 +389,59 @@ public class OrchestrationAndSideChannelStore(
         }
     }
 
+    public fun moveQueuedMessage(cascadeId: String, from: Int, to: Int) {
+        if (cascadeId.isBlank() || from == to) return
+        _state.update { prev ->
+            val matchingSlots = mutableListOf<Int>()
+            prev.queuedMessages.forEachIndexed { idx, item ->
+                if (item.cascadeId.isEmpty() || item.cascadeId == cascadeId) {
+                    matchingSlots.add(idx)
+                }
+            }
+            if (from !in matchingSlots.indices || to !in matchingSlots.indices) {
+                prev
+            } else {
+                val subset = matchingSlots.map { prev.queuedMessages[it] }.toMutableList()
+                val moved = subset.removeAt(from)
+                subset.add(to, moved)
+                val updated = prev.queuedMessages.toMutableList()
+                matchingSlots.forEachIndexed { subsetIdx, slot ->
+                    updated[slot] = subset[subsetIdx]
+                }
+                prev.copy(queuedMessages = updated)
+            }
+        }
+    }
+
+    public fun reinsertQueuedMessage(
+        item: QueuedMessageItem,
+        cascadeId: String,
+        index: Int,
+    ) {
+        if (cascadeId.isBlank()) return
+        _state.update { prev ->
+            if (prev.queuedMessages.any { it.id == item.id }) {
+                prev
+            } else {
+                val matchingSlots = mutableListOf<Int>()
+                prev.queuedMessages.forEachIndexed { idx, existing ->
+                    if (existing.cascadeId.isEmpty() || existing.cascadeId == cascadeId) {
+                        matchingSlots.add(idx)
+                    }
+                }
+                val updated = prev.queuedMessages.toMutableList()
+                val insertSlot = when {
+                    matchingSlots.isEmpty() -> updated.size
+                    index <= 0 -> matchingSlots.first()
+                    index >= matchingSlots.size -> matchingSlots.last() + 1
+                    else -> matchingSlots[index]
+                }
+                updated.add(insertSlot, item)
+                prev.copy(queuedMessages = updated)
+            }
+        }
+    }
+
     public fun removeQueuedMessage(id: String) {
         _state.update { prev ->
             prev.copy(queuedMessages = prev.queuedMessages.filterNot { it.id == id })

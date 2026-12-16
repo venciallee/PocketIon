@@ -423,6 +423,8 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AutomationItem]?
 
+    func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]?
+
     func listCloudTriggerOptions() async throws -> CloudTriggerAuthState?
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult?
@@ -1051,6 +1053,11 @@ public extension AntigravityKmpEnginePort {
 
     func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AutomationItem]? {
         nil
+    }
+
+    func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]? {
+        _ = targetInstanceUuid
+        return try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts)
     }
 
     func resolveEmbedResource(uri: String, cascadeId: String?) async -> ResolvedEmbedResource? {
