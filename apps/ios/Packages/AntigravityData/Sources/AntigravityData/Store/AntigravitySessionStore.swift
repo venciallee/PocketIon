@@ -295,6 +295,13 @@ public final class AntigravitySessionStore {
             let oldKey = Self.canonicalDraftCascadeKey(oldValue)
             let newKey = Self.canonicalDraftCascadeKey(activeCascadeId)
             guard oldKey != newKey else { return }
+            if editingQueuedMessageId != nil {
+                editingQueuedMessageId = nil
+                hasDeferredQueueFlushWhileEditing = false
+                preEditQueuedComposerDraft = nil
+                preEditQueuedComposerAttachments = nil
+                preEditQueuedComposerWorkflowCommand = nil
+            }
             flushPendingComposerDraftPersistence()
             guard pendingDraftConversation == nil else { return }
             withSuppressedDraftPersistence {
@@ -721,6 +728,18 @@ public final class AntigravitySessionStore {
     public var isCheckingAppUpdate: Bool = false
     public var sideQuestionThread: SideQuestionThread = SideQuestionThread()
     public var queuedMessages: [QueuedMessageItem] = []
+    /// ID of the queued follow-up currently being edited in place inside the composer.
+    /// While non-nil, automatic queue draining (`flushNextQueuedMessageIfIdle`) is paused so
+    /// the queue waits until the user saves (`✓`) or cancels (`✕`).
+    public var editingQueuedMessageId: String? = nil
+    /// Ephemeral `"Unsent · Re-edit"` tombstones left in place when a queued follow-up is unsent.
+    /// Cleared automatically when the active turn finishes or queued messages are flushed.
+    public var unsentQueuedMessages: [UnsentQueuedMessageTombstone] = []
+    internal var nextQueuedMessageSlotOrder: Int = 0
+    internal var hasDeferredQueueFlushWhileEditing: Bool = false
+    internal var preEditQueuedComposerDraft: String? = nil
+    internal var preEditQueuedComposerAttachments: [ComposerAttachmentChip]? = nil
+    internal var preEditQueuedComposerWorkflowCommand: String? = nil
     public var customizations: CustomizationsCatalog = CustomizationsCatalog.empty
     public var customizationsLoadPhase: CustomizationsLoadPhase = .idle
     public var customizationsErrorMessage: String? = nil

@@ -2197,19 +2197,109 @@ public struct QueuedMessageItem: Codable, Sendable, Equatable, Identifiable {
     public var text: String
     public var attachments: [ComposerAttachmentChip]
     public var createdAt: Date
+    /// Monotonic ordering token preserving exact in-place slot order across edits and unsent tombstones.
+    public var slotOrder: Int
 
     public init(
         id: String = UUID().uuidString,
         cascadeId: String,
         text: String,
         attachments: [ComposerAttachmentChip] = [],
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        slotOrder: Int = 0
     ) {
         self.id = id
         self.cascadeId = cascadeId
         self.text = text
         self.attachments = attachments
         self.createdAt = createdAt
+        self.slotOrder = slotOrder
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, cascadeId, text, attachments, createdAt, slotOrder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.cascadeId = try c.decode(String.self, forKey: .cascadeId)
+        self.text = try c.decode(String.self, forKey: .text)
+        self.attachments = try c.decodeIfPresent([ComposerAttachmentChip].self, forKey: .attachments) ?? []
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.slotOrder = try c.decodeIfPresent(Int.self, forKey: .slotOrder) ?? 0
+    }
+}
+
+/// Ephemeral in-place tombstone left in the chat stream when the user unsends a queued
+/// follow-up message (`"Unsent · Re-edit"` in UE v3 Simple). Never dispatched to the host
+/// and automatically cleared when the active turn finishes or queued messages are flushed.
+public struct UnsentQueuedMessageTombstone: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var cascadeId: String
+    public var text: String
+    public var attachments: [ComposerAttachmentChip]
+    /// Zero-based slot index within this conversation's queued-message list at the time of unsending.
+    public var slotIndex: Int
+    /// Monotonic ordering token copied from the original `QueuedMessageItem.slotOrder` so
+    /// active dimmed bubbles and `"Unsent · Re-edit"` tombstones preserve exact slot positions.
+    public var slotOrder: Int
+    public var createdAt: Date
+    public var unsentAt: Date
+
+    public init(
+        id: String = UUID().uuidString,
+        cascadeId: String,
+        text: String,
+        attachments: [ComposerAttachmentChip] = [],
+        slotIndex: Int = 0,
+        slotOrder: Int = 0,
+        createdAt: Date = Date(),
+        unsentAt: Date = Date()
+    ) {
+        self.id = id
+        self.cascadeId = cascadeId
+        self.text = text
+        self.attachments = attachments
+        self.slotIndex = slotIndex
+        self.slotOrder = slotOrder
+        self.createdAt = createdAt
+        self.unsentAt = unsentAt
+    }
+}
+
+/// Unified slot model for rendering end-of-chat UE v3 queued messages alongside in-place
+/// `"Unsent · Re-edit"` tombstones in deterministic slot order.
+public enum QueuedChatSlot: Sendable, Equatable, Identifiable {
+    case queued(QueuedMessageItem)
+    case unsent(UnsentQueuedMessageTombstone)
+
+    public var id: String {
+        switch self {
+        case .queued(let item): return "queued-\(item.id)"
+        case .unsent(let tombstone): return "unsent-\(tombstone.id)"
+        }
+    }
+
+    public var itemId: String {
+        switch self {
+        case .queued(let item): return item.id
+        case .unsent(let tombstone): return tombstone.id
+        }
+    }
+
+    public var cascadeId: String {
+        switch self {
+        case .queued(let item): return item.cascadeId
+        case .unsent(let tombstone): return tombstone.cascadeId
+        }
+    }
+
+    public var slotOrder: Int {
+        switch self {
+        case .queued(let item): return item.slotOrder
+        case .unsent(let tombstone): return tombstone.slotOrder
+        }
     }
 }
 

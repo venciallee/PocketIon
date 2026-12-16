@@ -712,8 +712,8 @@ extension AntigravitySessionStore {
                 createdAt: baseNow.addingTimeInterval(-12),
                 taskBoundary: TaskBoundaryPayload(
                     taskName: "Task · 4 of 7 done",
-                    taskStatus: "Waiting for your approval · Step 5 of 7",
-                    taskSummary: "42 unit tests passed; awaiting Face ID confirmation for vegeta load test.",
+                    taskStatus: "Needs your approval · Step 5 of 7",
+                    taskSummary: "42 unit tests passed; awaiting approval for vegeta load test.",
                     completedCount: 4,
                     totalCount: 7,
                     elapsedLabel: "2m 41s",
