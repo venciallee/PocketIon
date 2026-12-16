@@ -362,52 +362,68 @@ public struct PocketIonActionMenuDivider: View {
     }
 }
 
-// MARK: - 3. Standardized Approval Action Pair (`Deny` + `Allow` — Board 002 & v2-ds-standard)
+// MARK: - 3. Standardized Approval Action Pair (`Deny` + `Allow` — v3 Simple)
 
-/// Reusable `Deny` (`96pt` secondary/glass) + `Allow` (`flex 1` monochrome `.prominent`) capsule pair
-/// matching Board 002, Board 034 & `v2-ds-standard` (`50pt` large height, strictly ONE prominent CTA).
-/// Never uses Amber as a button fill (Board 001 rule).
-public struct PocketIonApprovalActionPair: View {
+/// Reusable `Deny` (`104pt` inner glass) + `Allow` (`flex 1` monochrome `.prominent`, no icon) capsule pair
+/// matching PocketIon UE v3 Simple (`50pt` large height, `25pt` radius, `8pt` gap, strictly ONE prominent CTA).
+/// Supports an optional long-press `.contextMenu` attached exclusively to the `Allow` button.
+/// Never uses Amber as a button fill.
+public struct PocketIonApprovalActionPair<AllowContextMenu: View>: View {
     public var denyTitle: String
     public var allowTitle: String
     public var allowSystemImage: String?
     public var isSubmitting: Bool
     public var denyWidth: CGFloat
+    public var denyRole: PocketIonButtonRole
+    public var spacing: CGFloat
     public var buttonSize: PocketIonButtonSize
     public var denyAccessibilityIdentifier: String
     public var allowAccessibilityIdentifier: String
+    public var allowAccessibilityHint: String?
     public var onDeny: () -> Void
     public var onAllow: () -> Void
+    private let hasAllowContextMenu: Bool
+    private let allowContextMenu: AllowContextMenu
 
     public init(
         denyTitle: String = "Deny",
         allowTitle: String = "Allow",
-        allowSystemImage: String? = "checkmark.shield",
+        allowSystemImage: String? = nil,
         isSubmitting: Bool = false,
-        denyWidth: CGFloat = PocketIonMetrics.Button.approvalDenyWidth,
+        denyWidth: CGFloat = 104,
+        denyRole: PocketIonButtonRole = .glass,
+        spacing: CGFloat = PocketIonSpacing.s8,
         buttonSize: PocketIonButtonSize = .large,
         denyAccessibilityIdentifier: String = "btn-approval-deny",
         allowAccessibilityIdentifier: String = "btn-approval-allow",
+        allowAccessibilityHint: String? = nil,
+        hasAllowContextMenu: Bool = true,
         onDeny: @escaping () -> Void,
-        onAllow: @escaping () -> Void
+        onAllow: @escaping () -> Void,
+        @ViewBuilder allowContextMenu: () -> AllowContextMenu
     ) {
         self.denyTitle = denyTitle
         self.allowTitle = allowTitle
         self.allowSystemImage = allowSystemImage
         self.isSubmitting = isSubmitting
         self.denyWidth = denyWidth
+        self.denyRole = denyRole
+        self.spacing = spacing
         self.buttonSize = buttonSize
         self.denyAccessibilityIdentifier = denyAccessibilityIdentifier
         self.allowAccessibilityIdentifier = allowAccessibilityIdentifier
+        self.allowAccessibilityHint = allowAccessibilityHint
+        self.hasAllowContextMenu = hasAllowContextMenu
         self.onDeny = onDeny
         self.onAllow = onAllow
+        self.allowContextMenu = allowContextMenu()
     }
 
     public var body: some View {
-        HStack(spacing: PocketIonMetrics.Button.approvalGap) {
+        HStack(spacing: spacing) {
             PocketIonCapsuleButton(
                 denyTitle,
-                role: .secondary,
+                role: denyRole,
                 size: buttonSize,
                 isFullWidth: true,
                 accessibilityIdentifier: denyAccessibilityIdentifier,
@@ -416,17 +432,79 @@ public struct PocketIonApprovalActionPair: View {
             .frame(width: denyWidth)
             .disabled(isSubmitting)
 
-            PocketIonCapsuleButton(
-                allowTitle,
-                systemImage: allowSystemImage,
-                role: .prominent,
-                size: buttonSize,
-                isFullWidth: true,
-                isLoading: isSubmitting,
-                accessibilityIdentifier: allowAccessibilityIdentifier,
-                action: onAllow
-            )
-            .frame(maxWidth: .infinity)
+            allowButton
+        }
+    }
+
+    @ViewBuilder
+    private var allowButton: some View {
+        let base = PocketIonCapsuleButton(
+            allowTitle,
+            systemImage: allowSystemImage,
+            role: .prominent,
+            size: buttonSize,
+            isFullWidth: true,
+            isLoading: isSubmitting,
+            accessibilityIdentifier: allowAccessibilityIdentifier,
+            action: onAllow
+        )
+        .frame(maxWidth: .infinity)
+        .modifier(OptionalAccessibilityHintModifier(hint: allowAccessibilityHint))
+
+        if hasAllowContextMenu {
+            base.contextMenu {
+                allowContextMenu
+            }
+        } else {
+            base
+        }
+    }
+}
+
+public extension PocketIonApprovalActionPair where AllowContextMenu == EmptyView {
+    init(
+        denyTitle: String = "Deny",
+        allowTitle: String = "Allow",
+        allowSystemImage: String? = nil,
+        isSubmitting: Bool = false,
+        denyWidth: CGFloat = 104,
+        denyRole: PocketIonButtonRole = .glass,
+        spacing: CGFloat = PocketIonSpacing.s8,
+        buttonSize: PocketIonButtonSize = .large,
+        denyAccessibilityIdentifier: String = "btn-approval-deny",
+        allowAccessibilityIdentifier: String = "btn-approval-allow",
+        allowAccessibilityHint: String? = nil,
+        onDeny: @escaping () -> Void,
+        onAllow: @escaping () -> Void
+    ) {
+        self.init(
+            denyTitle: denyTitle,
+            allowTitle: allowTitle,
+            allowSystemImage: allowSystemImage,
+            isSubmitting: isSubmitting,
+            denyWidth: denyWidth,
+            denyRole: denyRole,
+            spacing: spacing,
+            buttonSize: buttonSize,
+            denyAccessibilityIdentifier: denyAccessibilityIdentifier,
+            allowAccessibilityIdentifier: allowAccessibilityIdentifier,
+            allowAccessibilityHint: allowAccessibilityHint,
+            hasAllowContextMenu: false,
+            onDeny: onDeny,
+            onAllow: onAllow,
+            allowContextMenu: { EmptyView() }
+        )
+    }
+}
+
+private struct OptionalAccessibilityHintModifier: ViewModifier {
+    let hint: String?
+
+    func body(content: Content) -> some View {
+        if let hint, !hint.isEmpty {
+            content.accessibilityHint(hint)
+        } else {
+            content
         }
     }
 }
