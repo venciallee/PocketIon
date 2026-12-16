@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Bug, ChevronDown, ExternalLink, QrCode, Shield } from 'lucide-react';
+import { ChevronDown, ExternalLink } from 'lucide-react';
+import { IconBadge } from '../components/BrandMark';
+import type { BadgeTone, GlyphName } from '../components/BrandMark';
 import noticeRaw from '@repo/NOTICE?raw';
 import { MarkdownView } from '../components/MarkdownView';
 import { SITE_LINKS } from '../config/links';
@@ -14,7 +16,11 @@ export function SupportPage({ onNavigate }: SupportPageProps) {
   const { locale, t } = useI18n();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const localizedSupport = SUPPORT_GUIDE_MD[locale] ?? SUPPORT_GUIDE_MD[DEFAULT_LOCALE];
-  const cardIcons = [QrCode, Bug, Shield];
+  const cardBadges: Array<{ tone: BadgeTone; glyph: GlyphName }> = [
+    { tone: 'blue', glyph: 'qr' },
+    { tone: 'amber', glyph: 'chat' },
+    { tone: 'emerald', glyph: 'shield' },
+  ];
 
   return (
     <div className="mx-auto max-w-4xl px-4 pt-12 sm:px-6 sm:pt-16">
@@ -31,7 +37,7 @@ export function SupportPage({ onNavigate }: SupportPageProps) {
       {/* 3 Quick-Link Cards */}
       <div className="mt-10 grid gap-4 sm:grid-cols-3">
         {t.support.quickCards.map((card, idx) => {
-          const Icon = cardIcons[idx] ?? QrCode;
+          const badge = cardBadges[idx] ?? cardBadges[0];
           const isExternal = Boolean(card.external);
           const resolvedHref =
             card.href === 'issues' ? SITE_LINKS.githubIssues : card.href;
@@ -39,13 +45,11 @@ export function SupportPage({ onNavigate }: SupportPageProps) {
           return (
             <div
               key={card.title}
-              className="brand-card-shadow flex flex-col justify-between rounded-2xl border border-brand-border bg-brand-card p-5"
+              className="brand-card-shadow flex flex-col justify-between rounded-[20px] border border-brand-border bg-brand-card p-5"
             >
               <div>
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-accentSoft text-brand-accentText">
-                    <Icon className="h-4 w-4" />
-                  </div>
+                  <IconBadge tone={badge.tone} glyph={badge.glyph} size="sm" />
                   <div>
                     <h2 className="text-sm font-semibold text-brand-ink">{card.title}</h2>
                     <p className="text-[11px] text-brand-inkMuted">{card.subtitle}</p>
@@ -91,7 +95,7 @@ export function SupportPage({ onNavigate }: SupportPageProps) {
 
       {/* Interactive FAQ Accordion */}
       <section className="mt-10">
-        <h2 className="mb-4 font-mono text-xs font-semibold uppercase tracking-wider text-brand-inkMuted">
+        <h2 className="mb-3 px-1 text-[13px] font-semibold text-brand-inkSec">
           {t.support.faqHeading}
         </h2>
         <div className="space-y-2.5">
@@ -134,7 +138,7 @@ export function SupportPage({ onNavigate }: SupportPageProps) {
         id="guide"
         className="brand-card-shadow mt-10 rounded-2xl border border-brand-border bg-brand-card p-6 sm:p-8"
       >
-        <p className="mb-4 font-mono text-xs font-semibold uppercase tracking-wider text-brand-accentText">
+        <p className="mb-3 px-1 text-[13px] font-semibold text-brand-inkSec">
           {t.support.fullGuideHeading}
         </p>
         <MarkdownView content={localizedSupport} />

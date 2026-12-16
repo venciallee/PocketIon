@@ -36,6 +36,7 @@ export interface TranslationSchema {
     downloadAndroid: string;
     comingSoonBadge: string;
     platformsComingSoon: string;
+    viewOnGithub: string;
     unofficialCaption: string;
     sceneTabs: {
       overview: string;

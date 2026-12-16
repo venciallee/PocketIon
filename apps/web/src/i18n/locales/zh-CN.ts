@@ -35,7 +35,8 @@ export const zhCN: TranslationSchema = {
     downloadIos: '下载 iOS 版',
     downloadAndroid: '下载 Android 版',
     comingSoonBadge: 'Coming soon',
-    platformsComingSoon: 'iOS、Apple Watch 与 Android 即将正式上线（Coming soon）',
+    platformsComingSoon: 'iOS、Apple Watch 和 Android 版即将上线',
+    viewOnGithub: '在 GitHub 查看',
     unofficialCaption:
       '非官方独立开源客户端 · MIT 协议 · 与 Google LLC 无隶属关系',
     sceneTabs: {

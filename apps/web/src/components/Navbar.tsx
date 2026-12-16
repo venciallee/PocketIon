@@ -74,7 +74,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
                 key={item.path}
                 type="button"
                 onClick={() => handleNav(item.path)}
-                className={`rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors ${
                   active
                     ? 'text-brand-ink'
                     : 'text-brand-inkSec hover:text-brand-ink'
@@ -101,7 +101,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
                   ? '切换至曜石黑（主调）'
                   : 'Switch to Obsidian Dark'
             }
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-brand-inkSec transition-colors hover:bg-brand-elevated hover:text-brand-ink"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-brand-inkSec transition-colors hover:bg-brand-elevated hover:text-brand-ink"
           >
             {theme === 'dark' ? (
               <Sun className="h-3.5 w-3.5" />
@@ -116,7 +116,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
               type="button"
               onClick={() => setLangOpen((v) => !v)}
               aria-label={t.nav.languageLabel}
-              className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-brand-inkSec transition-colors hover:bg-brand-elevated hover:text-brand-ink"
+              className="flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-brand-inkSec transition-colors hover:bg-brand-elevated hover:text-brand-ink"
             >
               <Globe className="h-3.5 w-3.5 text-brand-inkMuted" />
               <span>{currentLocaleMeta.shortLabel}</span>
@@ -124,7 +124,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
             </button>
 
             {langOpen && (
-              <div className="brand-card-shadow absolute right-0 mt-2 w-36 overflow-hidden rounded-xl border border-brand-border bg-brand-card py-1">
+              <div className="brand-card-shadow absolute right-0 mt-2 w-36 overflow-hidden rounded-2xl border border-brand-border bg-brand-card p-1">
                 {SUPPORTED_LOCALES.map((item) => (
                   <button
                     key={item.code}
@@ -133,7 +133,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
                       setLocale(item.code);
                       setLangOpen(false);
                     }}
-                    className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors ${
                       item.code === locale
                         ? 'bg-brand-elevated font-semibold text-brand-ink'
                         : 'text-brand-inkSec hover:bg-brand-elevated hover:text-brand-ink'
@@ -153,7 +153,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
             href={SITE_LINKS.githubRepo}
             target="_blank"
             rel="noreferrer"
-            className="linear-cta inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold transition-all"
+            className="linear-cta inline-flex h-8 items-center rounded-full px-3.5 text-xs font-semibold transition-all"
           >
             {t.nav.github}
           </a>
@@ -165,7 +165,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
             type="button"
             onClick={toggleTheme}
             aria-label={isZh ? '切换深浅色' : 'Toggle theme'}
-            className="inline-flex items-center justify-center rounded-lg border border-brand-border bg-brand-card p-2 text-brand-inkSec"
+            className="glass-btn inline-flex h-9 w-9 items-center justify-center rounded-full text-brand-inkSec"
           >
             {theme === 'dark' ? (
               <Sun className="h-4 w-4" />
@@ -177,7 +177,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
           <button
             type="button"
             onClick={() => setMobileOpen((v) => !v)}
-            className="inline-flex items-center justify-center rounded-lg border border-brand-border bg-brand-card p-2 text-brand-ink"
+            className="glass-btn inline-flex h-9 w-9 items-center justify-center rounded-full text-brand-ink"
             aria-label="Menu"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -194,7 +194,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
                 key={item.path}
                 type="button"
                 onClick={() => handleNav(item.path)}
-                className={`rounded-lg px-3 py-2 text-left text-sm font-medium ${
+                className={`rounded-full px-4 py-2.5 text-left text-[15px] font-medium ${
                   isItemActive(item.path)
                     ? 'bg-brand-elevated text-brand-ink'
                     : 'text-brand-inkSec hover:bg-brand-elevated'
@@ -207,7 +207,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
               href={SITE_LINKS.githubRepo}
               target="_blank"
               rel="noreferrer"
-              className="rounded-lg px-3 py-2 text-sm font-medium text-brand-inkSec hover:bg-brand-elevated"
+              className="rounded-full px-4 py-2.5 text-[15px] font-medium text-brand-inkSec hover:bg-brand-elevated"
             >
               {t.nav.github}
             </a>
@@ -221,7 +221,7 @@ export function Navbar({ currentPath, onNavigate }: NavbarProps) {
                   setLocale(item.code);
                   setMobileOpen(false);
                 }}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${
                   item.code === locale
                     ? 'border-brand-borderStrong bg-brand-elevated text-brand-ink'
                     : 'border-brand-border bg-brand-card text-brand-inkSec'

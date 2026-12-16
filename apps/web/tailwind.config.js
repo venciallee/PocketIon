@@ -20,6 +20,7 @@ export default {
           border: 'var(--border-card)',
           borderStrong: 'var(--border-strong)',
           ink: 'var(--ink-primary)',
+          inkBody: 'var(--ink-body)',
           inkSec: 'var(--ink-secondary)',
           inkMuted: 'var(--ink-muted)',
           accent: 'var(--accent)',

@@ -35,7 +35,8 @@ export const en: TranslationSchema = {
     downloadIos: 'Download for iOS',
     downloadAndroid: 'Download for Android',
     comingSoonBadge: 'Coming soon',
-    platformsComingSoon: 'iOS, Apple Watch & Android — Coming soon',
+    platformsComingSoon: 'iOS, Apple Watch & Android — coming soon',
+    viewOnGithub: 'View on GitHub',
     unofficialCaption:
       'Unofficial open-source app · MIT Licensed · Not affiliated with Google LLC',
     sceneTabs: {

@@ -1,18 +1,7 @@
 import { useState } from 'react';
-import {
-  CheckCircle2,
-  ChevronRight,
-  Cloud,
-  Code2,
-  Cpu,
-  Download,
-  ExternalLink,
-  QrCode,
-  ShieldCheck,
-  Smartphone,
-  X,
-} from 'lucide-react';
-import { PocketIonBrandBadge } from '../components/BrandMark';
+import { ArrowUpRight, Download, ExternalLink, Smartphone, X } from 'lucide-react';
+import { IconBadge, PocketIonMark } from '../components/BrandMark';
+import type { BadgeTone, GlyphName } from '../components/BrandMark';
 import { InteractiveDeviceShowcase } from '../components/InteractiveDeviceShowcase';
 import { SITE_FLAGS, SITE_LINKS } from '../config/links';
 import { useI18n } from '../i18n';
@@ -21,25 +10,24 @@ export function HomePage() {
   const { t } = useI18n();
   const [downloadModal, setDownloadModal] = useState<'ios' | 'android' | null>(null);
 
-  const stepIcons = [QrCode, Cloud, CheckCircle2];
-  const stepAccents = [
-    'text-[#255CE6] dark:text-[#8EB4FF]',
-    'text-[#198754] dark:text-[#6FD8A6]',
-    'text-[#B86E00] dark:text-[#F2B866]',
+  // v2 icon badges: one accent slot per item, filled glyphs (no grey bordered squares)
+  const stepBadges: Array<{ tone: BadgeTone; glyph: GlyphName }> = [
+    { tone: 'blue', glyph: 'qr' },
+    { tone: 'cyan', glyph: 'cloud' },
+    { tone: 'emerald', glyph: 'check' },
   ];
-  const featureIcons = [Cpu, ShieldCheck, Code2];
-  const featureAccents = [
-    'text-[#255CE6] dark:text-[#8EB4FF]',
-    'text-[#198754] dark:text-[#6FD8A6]',
-    'text-[#8250DF] dark:text-[#A371F7]',
+  const featureBadges: Array<{ tone: BadgeTone; glyph: GlyphName }> = [
+    { tone: 'blue', glyph: 'phone' },
+    { tone: 'emerald', glyph: 'shield' },
+    { tone: 'violet', glyph: 'branch' },
   ];
 
   return (
     <div>
       {/* Linear-Inspired Editorial Hero */}
       <section className="mx-auto max-w-5xl px-4 pb-10 pt-14 text-center sm:px-6 sm:pt-20">
-        <div className="inline-flex items-center gap-2 rounded-full border border-brand-border bg-brand-card/80 px-3 py-1 text-xs font-medium text-brand-inkSec backdrop-blur-sm">
-          <PocketIonBrandBadge className="h-3.5 w-3.5" />
+        <div className="inline-flex items-center gap-2 rounded-full border border-brand-border bg-brand-card/80 py-1 pl-2.5 pr-3 text-xs font-medium text-brand-inkSec backdrop-blur-sm">
+          <PocketIonMark className="h-3.5 w-3.5 text-brand-ink" />
           <span>{t.home.eyebrow}</span>
         </div>
 
@@ -51,45 +39,48 @@ export function HomePage() {
           {t.home.subtitle}
         </p>
 
-        {/* Linear-Style High-Contrast Primary CTA + Clean Ghost Link */}
+        {/* One primary capsule. While the apps are not out yet, the only real action is the source. */}
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => setDownloadModal('ios')}
-            className="linear-cta inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-all"
-          >
-            <Download className="h-4 w-4" />
-            <span>{t.home.downloadIos}</span>
-            {SITE_FLAGS.appsComingSoon && (
-              <span className="rounded-md bg-current/10 px-1.5 py-0.5 text-[11px] font-medium opacity-80">
-                {t.home.comingSoonBadge}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDownloadModal('android')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-brand-border bg-transparent px-4 py-2.5 text-sm font-medium text-brand-inkSec transition-colors hover:border-brand-borderStrong hover:bg-brand-elevated/60 hover:text-brand-ink"
-          >
-            <Smartphone className="h-4 w-4" />
-            <span>{t.home.downloadAndroid}</span>
-            {SITE_FLAGS.appsComingSoon && (
-              <span className="rounded-md border border-brand-border px-1.5 py-0.5 text-[11px] font-medium text-brand-inkMuted">
-                {t.home.comingSoonBadge}
-              </span>
-            )}
-            <ChevronRight className="h-3.5 w-3.5 text-brand-inkMuted" />
-          </button>
+          {SITE_FLAGS.appsComingSoon ? (
+            <a
+              href={SITE_LINKS.githubRepo}
+              target="_blank"
+              rel="noreferrer"
+              className="linear-cta inline-flex h-11 items-center gap-2 rounded-full pl-5 pr-4 text-[15px] font-semibold transition-all"
+            >
+              <span>{t.home.viewOnGithub}</span>
+              <ArrowUpRight className="h-4 w-4" />
+            </a>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setDownloadModal('ios')}
+                className="linear-cta inline-flex h-11 items-center gap-2 rounded-full px-5 text-[15px] font-semibold transition-all"
+              >
+                <Download className="h-4 w-4" />
+                <span>{t.home.downloadIos}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDownloadModal('android')}
+                className="glass-btn inline-flex h-11 items-center gap-2 rounded-full px-5 text-[15px] font-semibold transition-colors"
+              >
+                <Smartphone className="h-4 w-4" />
+                <span>{t.home.downloadAndroid}</span>
+              </button>
+            </>
+          )}
         </div>
 
         {SITE_FLAGS.appsComingSoon && (
-          <p className="mt-3.5 text-xs font-medium text-amber-600/90 dark:text-amber-300/80">
+          <p className="mt-4 inline-flex items-center gap-2 text-[13px] font-medium text-brand-inkSec">
+            <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--tone-amber-text)' }} />
             {t.home.platformsComingSoon}
           </p>
         )}
 
-        <p className="mt-2 text-xs text-brand-inkMuted">{t.home.unofficialCaption}</p>
+        <p className="mt-1.5 text-xs text-brand-inkMuted">{t.home.unofficialCaption}</p>
       </section>
 
       {/* Interactive 3-Device Real UE Showcase */}
@@ -97,32 +88,24 @@ export function HomePage() {
 
       {/* 3-Step How It Works Strip */}
       <section className="mx-auto max-w-5xl px-4 pb-8 sm:px-6">
-        <div className="brand-card-shadow rounded-2xl border border-brand-border bg-brand-card p-6 sm:p-7">
+        <div className="brand-card-shadow rounded-[20px] border border-brand-border bg-brand-card p-6 sm:p-7">
           <div className="mb-5 flex items-center gap-2">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#255CE6] dark:bg-[#8EB4FF]" />
-            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-brand-inkSec">
+            <p className="text-[13px] font-semibold text-brand-inkSec">
               {t.home.stepsTitle}
             </p>
           </div>
           <div className="grid gap-6 md:grid-cols-3">
             {t.home.steps.map((step, idx) => {
-              const Icon = stepIcons[idx] ?? CheckCircle2;
-              const accentClass = stepAccents[idx] ?? 'text-brand-accentText';
+              const badge = stepBadges[idx] ?? stepBadges[0];
               return (
                 <div key={step.number} className="flex items-start gap-3.5">
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-brand-border bg-brand-elevated ${accentClass}`}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </div>
+                  <IconBadge tone={badge.tone} glyph={badge.glyph} />
                   <div>
-                    <h3 className="text-sm font-semibold text-brand-ink">
-                      <span className="mr-1 font-mono text-xs text-brand-inkMuted">
-                        0{step.number}
-                      </span>
+                    <h3 className="text-[15px] font-semibold text-brand-ink">
+                      <span className="mr-1.5 tabular-nums text-brand-inkMuted">{step.number}</span>
                       {step.title}
                     </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-brand-inkSec">
+                    <p className="mt-1 text-[13px] leading-relaxed text-brand-inkSec">
                       {step.description}
                     </p>
                   </div>
@@ -137,22 +120,17 @@ export function HomePage() {
       <section className="mx-auto max-w-5xl px-4 pb-8 sm:px-6">
         <div className="grid gap-4 md:grid-cols-3">
           {t.home.features.map((feature, idx) => {
-            const Icon = featureIcons[idx] ?? ShieldCheck;
-            const accentClass = featureAccents[idx] ?? 'text-brand-accentText';
+            const badge = featureBadges[idx] ?? featureBadges[0];
             return (
               <div
                 key={feature.title}
-                className="brand-card-shadow rounded-2xl border border-brand-border bg-brand-card p-6 transition-colors hover:border-brand-borderStrong"
+                className="brand-card-shadow rounded-[20px] border border-brand-border bg-brand-card p-6 transition-colors hover:border-brand-borderStrong"
               >
-                <div
-                  className={`mb-3.5 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-brand-border bg-brand-elevated ${accentClass}`}
-                >
-                  <Icon className="h-4 w-4" />
-                </div>
-                <h3 className="text-[15px] font-semibold tracking-tight text-brand-ink">
+                <IconBadge tone={badge.tone} glyph={badge.glyph} />
+                <h3 className="mt-4 text-[15px] font-semibold tracking-tight text-brand-ink">
                   {feature.title}
                 </h3>
-                <p className="mt-2 text-xs leading-relaxed text-brand-inkSec">
+                <p className="mt-1.5 text-[13px] leading-relaxed text-brand-inkSec">
                   {feature.description}
                 </p>
               </div>
@@ -168,7 +146,7 @@ export function HomePage() {
           onClick={() => setDownloadModal(null)}
         >
           <div
-            className="brand-card-shadow w-full max-w-md rounded-2xl border border-brand-border bg-brand-card p-6"
+            className="brand-card-shadow w-full max-w-md rounded-[28px] border border-brand-border bg-brand-card p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
@@ -180,7 +158,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => setDownloadModal(null)}
-                className="rounded-lg p-1 text-brand-inkSec hover:bg-brand-elevated hover:text-brand-ink"
+                className="glass-btn inline-flex h-8 w-8 items-center justify-center rounded-full text-brand-inkSec hover:text-brand-ink"
                 aria-label={t.home.downloadModal.close}
               >
                 <X className="h-4 w-4" />
@@ -202,7 +180,7 @@ export function HomePage() {
                 }
                 target="_blank"
                 rel="noreferrer"
-                className="linear-cta inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all"
+                className="linear-cta inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold transition-all"
               >
                 <span>{t.home.downloadModal.openReleases}</span>
                 <ExternalLink className="h-4 w-4" />
@@ -211,7 +189,7 @@ export function HomePage() {
                 href={SITE_LINKS.githubRepo}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-brand-border bg-brand-elevated px-4 py-2.5 text-sm font-medium text-brand-ink transition-colors hover:border-brand-borderStrong"
+                className="glass-btn inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-[15px] font-semibold transition-colors"
               >
                 <span>{t.home.downloadModal.buildFromSource}</span>
                 <ExternalLink className="h-4 w-4" />

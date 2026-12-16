@@ -1,4 +1,5 @@
-import { Clock, ExternalLink, Sparkles } from 'lucide-react';
+import { ExternalLink, Sparkles } from 'lucide-react';
+import { IconBadge } from '../components/BrandMark';
 import changelogRawMd from '@repo/CHANGELOG.md?raw';
 import { MarkdownView } from '../components/MarkdownView';
 import { SITE_FLAGS, SITE_LINKS } from '../config/links';
@@ -52,10 +53,11 @@ export function ChangelogPage() {
 
       {SITE_FLAGS.changelogComingSoon ? (
         <section className="brand-card-shadow mt-10 rounded-2xl border border-brand-border bg-brand-card p-8 text-center sm:p-12">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-brand-accentBorder bg-brand-accentSoft text-brand-accentText">
-            <Clock className="h-6 w-6" />
-          </div>
-          <span className="mt-5 inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-0.5 font-mono text-xs font-medium text-amber-600 dark:text-amber-300">
+          <IconBadge tone="blue" glyph="clock" size="lg" />
+          <span
+            className="mt-5 flex w-fit mx-auto rounded-full px-3 py-0.5 text-xs font-semibold"
+            style={{ background: 'var(--tone-amber-soft)', color: 'var(--tone-amber-text)', boxShadow: 'inset 0 0 0 1px var(--tone-amber-edge)' }}
+          >
             {t.changelog.comingSoonBadge}
           </span>
           <h2 className="mt-3 text-xl font-semibold text-brand-ink">
@@ -69,7 +71,7 @@ export function ChangelogPage() {
               href={SITE_LINKS.githubReleases}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 rounded-xl bg-brand-accent px-4 py-2.5 text-xs font-semibold text-brand-accentInk transition-colors hover:bg-brand-accentHover"
+              className="linear-cta inline-flex h-10 items-center gap-2 rounded-full px-4 text-[13px] font-semibold transition-all"
             >
               <span>{t.changelog.viewGithubReleases}</span>
               <ExternalLink className="h-3.5 w-3.5" />
