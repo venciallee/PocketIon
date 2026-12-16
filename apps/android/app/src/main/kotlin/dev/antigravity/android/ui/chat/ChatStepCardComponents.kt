@@ -11,9 +11,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -358,6 +360,8 @@ internal fun CascadeStepItemView(
                     isDockedLiveApproval = isDockedLiveApproval,
                     onApprove = onApproveCommand,
                     onDeny = onDenyCommand,
+                    onAllowInConversation = { onResolveInteraction(InteractionDecision.AllowInConversation) },
+                    onAlwaysAllow = { onResolveInteraction(InteractionDecision.AlwaysAllow) },
                     onOpenCommandDetail = onOpenCommandDetail,
                 )
             }
@@ -3095,8 +3099,90 @@ private fun StepPlanChipButton(
 }
 
 // ---------------------------------------------------------------------------
-// Boards 054, 055, 089 — Unified Approval Cards (Docked & Inline)
+// PocketIon UE v3 Simple — Unified Approval Panel & Command Code Well
 // ---------------------------------------------------------------------------
+
+private const val APPROVAL_CODE_MAX_LINES = 8
+
+@Composable
+private fun ApprovalPanelHeaderRow(
+    title: String,
+    titleColor: Color,
+    pendingAskIndex: Int = 1,
+    pendingAskTotal: Int = 1,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = title,
+            style = style.typography.titleMedium.copy(
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 21.sp,
+            ),
+            color = titleColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .alignByBaseline(),
+        )
+        if (pendingAskTotal > 1) {
+            val clampedIndex = pendingAskIndex.coerceIn(1, pendingAskTotal)
+            Text(
+                text = tr("$clampedIndex of $pendingAskTotal", "$clampedIndex / $pendingAskTotal"),
+                style = style.typography.secondary.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.inkMuted,
+                maxLines = 1,
+                modifier = Modifier
+                    .alignByBaseline()
+                    .testTag("approval-pending-ask-counter"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApprovalRiskWarningRow(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("approval-risk-line"),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Warning,
+            contentDescription = null,
+            tint = PocketIonAccentSlot.AMBER.fillColor(colors),
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(15.dp),
+        )
+        Text(
+            text = text,
+            style = style.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            ),
+            color = colors.inkSecondary,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
 
 @Composable
 private fun CommandApprovalCard(
@@ -3105,11 +3191,15 @@ private fun CommandApprovalCard(
     isDockedLiveApproval: Boolean = false,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
+    onAllowInConversation: (() -> Unit)? = null,
+    onAlwaysAllow: (() -> Unit)? = null,
     onOpenCommandDetail: ((ApprovalCommandDetailPreview) -> Unit)? = null,
+    pendingAskIndex: Int = 1,
+    pendingAskTotal: Int = 1,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val clipboard = LocalClipboardManager.current
+    val isZh = LocalAppLanguage.current.isChinese
     val cmd = step.runCommand
     val isWaiting = step.isWaitingForUser
     val isApproved = step.status == CortexStepStatus.DONE
@@ -3122,17 +3212,13 @@ private fun CommandApprovalCard(
     val riskFindings = remember(commandText) { CommandRiskAnalyzer.analyze(commandText) }
     val highlighted = remember(commandText, colors) { CommandRiskAnalyzer.buildHighlightedCommand(commandText, colors) }
     val lineCount = remember(commandText) { commandText.trimEnd('\n').lines().size.coerceAtLeast(1) }
-    val isLongCommand = commandText.length > 84 || lineCount > 3
+    val riskSummaryText = remember(riskFindings, isZh) {
+        riskFindings
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(if (isZh) "、" else " · ") { if (isZh) it.titleZh else it.titleEn }
+    }
 
     var isExpanded by remember(step.id) { mutableStateOf(false) }
-    var didCopy by remember(step.id) { mutableStateOf(false) }
-
-    LaunchedEffect(didCopy) {
-        if (didCopy) {
-            delay(1_500L)
-            didCopy = false
-        }
-    }
 
     val titleText = when {
         isWaiting -> tr("Run this command?", "是否运行此命令？")
@@ -3141,156 +3227,50 @@ private fun CommandApprovalCard(
         else -> tr("Command", "命令")
     }
 
-    val openDetails: () -> Unit = {
-        onOpenCommandDetail?.invoke(
-            ApprovalCommandDetailPreview(
-                title = titleText,
-                detail = commandText,
-                reason = null,
-                cwd = cmd?.cwd,
-                onAllowOnce = if (isWaiting) onApprove else null,
-                onDeny = if (isWaiting) onDeny else null,
-                requiresBiometric = isWaiting,
-            ),
-        )
-    }
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = AntigravityMotion.Disclosure.expandSizeSpec(style.profile, style.reducedMotion))
             .testTag("card-command-approval"),
-        shape = RoundedCornerShape(if (isWaiting && isDockedLiveApproval) style.radii.drawer else style.radii.card),
-        color = if (isWaiting && isDockedLiveApproval) colors.surfacePopover else colors.surfaceElevated,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isApproved) colors.statusDone.copy(alpha = 0.30f) else colors.cardBorder,
-        ),
-        shadowElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+        shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header row: 40×40 semantic icon box + title/cwd + Details pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = if (isApproved) Icons.Rounded.Check else Icons.Rounded.Terminal,
-                    slot = when {
-                        isWaiting -> PocketIonAccentSlot.AMBER
-                        isApproved -> PocketIonAccentSlot.EMERALD
-                        else -> PocketIonAccentSlot.NEUTRAL
-                    },
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = titleText,
-                        style = style.typography.titleSmall,
-                        color = if (isApproved) colors.statusDone else colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val cwdSub = cmd?.cwd?.takeIf { it.isNotBlank() }?.let { ApprovalDisplayFormatter.abbreviateHomePath(it) }
-                    if (!cwdSub.isNullOrBlank()) {
-                        Text(
-                            text = cwdSub,
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (onOpenCommandDetail != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 30.dp)
-                            .clickable(role = Role.Button, onClick = openDetails),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("Details", "详情"),
-                                style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = colors.inkReading,
-                            )
-                        }
-                    }
-                }
+            ApprovalPanelHeaderRow(
+                title = titleText,
+                titleColor = if (isApproved) colors.statusDone else colors.inkReading,
+                pendingAskIndex = pendingAskIndex,
+                pendingAskTotal = if (isWaiting) pendingAskTotal else 1,
+            )
+
+            if (isWaiting && !riskSummaryText.isNullOrBlank()) {
+                ApprovalRiskWarningRow(text = riskSummaryText)
             }
 
-            // Always-visible risk token callout on waiting commands (Boards 054 & 055)
-            if (isWaiting && riskFindings.isNotEmpty()) {
-                val hasHighRisk = riskFindings.any { it.isHighRisk }
-                val riskSlot = if (hasHighRisk) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER
-                val tokenSummary = riskFindings.joinToString(" · ") { it.token }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = riskSlot.fillColor(colors).copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, riskSlot.fillColor(colors).copy(alpha = 0.25f)),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = riskSlot.textColor(colors),
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = tr("Contains $tokenSummary", "包含敏感指令 $tokenSummary"),
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = riskSlot.textColor(colors),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // Command code box (#0B0C0E r14) with 3-line collapse + 56dp fade + morph pill (Boards 054, 055, 157)
             CollapsibleApprovalCommandWell(
                 highlightedCommand = highlighted,
                 rawCommand = commandText,
                 lineCount = lineCount,
-                isLongCommand = isLongCommand,
                 isExpanded = isExpanded,
-                didCopy = didCopy,
                 stepIndex = step.stepIndex,
                 onToggleExpand = { isExpanded = !isExpanded },
-                onCopy = {
-                    clipboard.setText(AnnotatedString(commandText))
-                    didCopy = true
-                },
-                onOpenDetails = if (onOpenCommandDetail != null) openDetails else null,
             )
 
-            // Monochrome Deny + Biometric Allow Footer (Boards 054, 055)
             if (isWaiting) {
                 ChatApprovalActionRow(
                     denyText = tr("Deny", "拒绝"),
                     allowText = tr("Allow", "允许"),
                     onDeny = onDeny,
                     onAllow = onApprove,
-                    allowIcon = Icons.Rounded.Check,
+                    onAllowInConversation = onAllowInConversation,
+                    onAlwaysAllow = onAlwaysAllow,
                     denyTestTag = "btn-command-deny",
                     allowTestTag = "btn-command-allow-biometric",
                 )
@@ -3316,77 +3296,68 @@ internal fun GenericFallbackInteractionCard(
     taskContextSubtitle: String? = null,
     isDocked: Boolean = true,
     onExpandedChange: ((Boolean) -> Unit)? = null,
+    pendingAskIndex: Int = 1,
+    pendingAskTotal: Int = 1,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val isZh = LocalAppLanguage.current.isChinese
-    val clipboard = LocalClipboardManager.current
 
-    // Unrecognized wire member -> calm "Approve on Desktop" card (Board 089)
+    // Unrecognized wire member -> calm "Approve on Desktop" surface
     if (requested.isUnrecognizedWireMember && requested.rawMemberKey.isNullOrBlank()) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("card-generic-gate-${step.stepIndex}"),
-            shape = RoundedCornerShape(style.radii.card),
-            color = colors.surfaceElevated,
-            border = BorderStroke(1.dp, colors.cardBorder),
-            shadowElevation = 0.dp,
+            shape = RoundedCornerShape(28.dp),
+            color = colors.surfacePopover,
+            border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+            shadowElevation = if (colors.isDark) 0.dp else 2.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    PocketIonLeadingIconBox(
-                        icon = Icons.Rounded.Computer,
-                        slot = PocketIonAccentSlot.NEUTRAL,
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = tr("Approve on Desktop", "请在桌面端处理此审批"),
-                            style = style.typography.titleSmall,
-                            color = colors.inkReading,
-                        )
-                        Text(
-                            text = tr(
-                                "Newer host interaction schema · approve on Desktop then refresh",
-                                "新版主机协议审批 · 请在桌面端处理后刷新",
-                            ),
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                        )
-                    }
-                }
+                ApprovalPanelHeaderRow(
+                    title = tr("Approve on Desktop", "请在桌面端处理此审批"),
+                    titleColor = colors.inkReading,
+                    pendingAskIndex = pendingAskIndex,
+                    pendingAskTotal = pendingAskTotal,
+                )
+                Text(
+                    text = tr(
+                        "Newer host interaction schema · approve on Desktop then refresh",
+                        "新版主机协议审批 · 请在桌面端处理后刷新",
+                    ),
+                    style = style.typography.bodyMedium,
+                    color = colors.inkSecondary,
+                )
                 val rawSummary = requested.rawSummary?.trim().orEmpty()
                 if (rawSummary.isNotEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = colors.surfaceCodeBlock,
-                        border = BorderStroke(1.dp, colors.cardBorder),
+                        border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
                         shadowElevation = 0.dp,
                     ) {
                         Text(
                             text = rawSummary,
-                            style = style.typography.mono.copy(fontSize = 12.sp),
-                            color = colors.inkReading,
-                            maxLines = 4,
+                            style = style.typography.mono.copy(fontSize = 13.5.sp, lineHeight = 20.sp),
+                            color = colors.inkBody,
+                            softWrap = true,
+                            maxLines = APPROVAL_CODE_MAX_LINES,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
                 }
                 PocketIonSecondaryButton(
                     text = tr("Refresh Status", "刷新状态"),
                     onClick = onRefresh,
-                    size = PocketIonButtonSize.SMALL_40,
+                    size = PocketIonButtonSize.REGULAR_48,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("btn-generic-gate-refresh-${step.stepIndex}"),
@@ -3402,61 +3373,7 @@ internal fun GenericFallbackInteractionCard(
     val isCommandPerm = requested.kind == RequestedInteraction.MemberKind.PERMISSION &&
         (permLowerAction == "command" || permLowerAction == "unsandboxed")
     val isUnsandboxedPerm = isCommandPerm && permLowerAction == "unsandboxed"
-    val isExecuteUrlPerm = requested.kind == RequestedInteraction.MemberKind.PERMISSION &&
-        permLowerAction == "execute_url"
-    val isFilePerm = requested.kind == RequestedInteraction.MemberKind.PERMISSION &&
-        ApprovalDisplayFormatter.isFileAction(permAction)
     val isCommandLike = requested.kind == RequestedInteraction.MemberKind.RUN_COMMAND || isCommandPerm
-
-    val cardIcon = when (requested.kind) {
-        RequestedInteraction.MemberKind.RUN_COMMAND -> Icons.Rounded.Terminal
-        RequestedInteraction.MemberKind.PERMISSION -> when {
-            isUnsandboxedPerm -> Icons.Rounded.Warning
-            isCommandPerm -> Icons.Rounded.Terminal
-            isExecuteUrlPerm -> Icons.Rounded.Language
-            permLowerAction == "list_dir" || permLowerAction == "create_directory" -> Icons.Rounded.Folder
-            isFilePerm -> Icons.Rounded.Description
-            else -> Icons.Rounded.Shield
-        }
-        RequestedInteraction.MemberKind.FILE_PERMISSION ->
-            if (requested.filePermission?.isDirectory == true) Icons.Rounded.Folder else Icons.Rounded.Description
-        RequestedInteraction.MemberKind.MCP -> Icons.Rounded.Build
-        RequestedInteraction.MemberKind.EXECUTE_URL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_URL,
-        RequestedInteraction.MemberKind.BROWSER_ACTION,
-        RequestedInteraction.MemberKind.EXECUTE_BROWSER_JAVASCRIPT,
-        RequestedInteraction.MemberKind.CAPTURE_BROWSER_SCREENSHOT,
-        RequestedInteraction.MemberKind.CLICK_BROWSER_PIXEL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.CONFIRM_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.READ_URL_CONTENT -> Icons.Rounded.Language
-        RequestedInteraction.MemberKind.SEND_COMMAND_INPUT -> Icons.Rounded.Terminal
-        RequestedInteraction.MemberKind.RUN_EXTENSION_CODE -> Icons.Rounded.Extension
-        else -> Icons.Rounded.Shield
-    }
-
-    val iconSlot = when (requested.kind) {
-        RequestedInteraction.MemberKind.RUN_COMMAND,
-        RequestedInteraction.MemberKind.SEND_COMMAND_INPUT,
-        RequestedInteraction.MemberKind.DEPLOY -> PocketIonAccentSlot.AMBER
-        RequestedInteraction.MemberKind.MCP -> PocketIonAccentSlot.CYAN
-        RequestedInteraction.MemberKind.BROWSER_ACTION,
-        RequestedInteraction.MemberKind.EXECUTE_BROWSER_JAVASCRIPT,
-        RequestedInteraction.MemberKind.CAPTURE_BROWSER_SCREENSHOT,
-        RequestedInteraction.MemberKind.CLICK_BROWSER_PIXEL,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.CONFIRM_BROWSER_SETUP,
-        RequestedInteraction.MemberKind.OPEN_BROWSER_URL -> PocketIonAccentSlot.EMERALD
-        RequestedInteraction.MemberKind.EXECUTE_URL,
-        RequestedInteraction.MemberKind.READ_URL_CONTENT,
-        RequestedInteraction.MemberKind.FILE_PERMISSION -> PocketIonAccentSlot.ION_BLUE
-        RequestedInteraction.MemberKind.PERMISSION -> when {
-            isCommandPerm -> PocketIonAccentSlot.AMBER
-            isExecuteUrlPerm || isFilePerm -> PocketIonAccentSlot.ION_BLUE
-            else -> PocketIonAccentSlot.AMBER
-        }
-        else -> PocketIonAccentSlot.AMBER
-    }
 
     val title = when (requested.kind) {
         RequestedInteraction.MemberKind.RUN_COMMAND ->
@@ -3554,20 +3471,6 @@ internal fun GenericFallbackInteractionCard(
         }
     }
 
-    val secondaryNote: String? = when (requested.kind) {
-        RequestedInteraction.MemberKind.PERMISSION -> if (isUnsandboxedPerm) {
-            tr(
-                "Runs outside the sandbox with full network and disk access.",
-                "将在沙箱外运行并拥有完整的网络与磁盘访问权限。",
-            )
-        } else {
-            permSpec?.reason?.takeIf { it.isNotBlank() }
-        }
-        RequestedInteraction.MemberKind.FILE_PERMISSION -> requested.filePermission?.blockReason?.takeIf { it.isNotBlank() }
-        RequestedInteraction.MemberKind.MCP -> requested.rawSummary?.takeIf { it.isNotBlank() }
-        else -> null
-    }
-
     val supportsScopedAllow = when (requested.kind) {
         RequestedInteraction.MemberKind.PERMISSION ->
             permSpec?.persistSuggestionType != PersistSuggestionType.BLOCKED
@@ -3590,209 +3493,76 @@ internal fun GenericFallbackInteractionCard(
     val riskFindings = remember(detail, isCommandLike) {
         if (isCommandLike) CommandRiskAnalyzer.analyze(detail) else emptyList()
     }
+    val riskWarningText: String? = remember(riskFindings, isUnsandboxedPerm, requested, isZh) {
+        when {
+            riskFindings.isNotEmpty() -> {
+                val reasons = riskFindings.joinToString(if (isZh) "、" else " · ") {
+                    if (isZh) it.titleZh else it.titleEn
+                }
+                if (isUnsandboxedPerm) {
+                    val sandboxNote = if (isZh) "在沙箱外运行" else "Runs outside the sandbox"
+                    if (isZh) "$sandboxNote、$reasons" else "$sandboxNote · $reasons"
+                } else {
+                    reasons
+                }
+            }
+            isUnsandboxedPerm -> if (isZh) {
+                "将在沙箱外运行并拥有完整的网络与磁盘访问权限。"
+            } else {
+                "Runs outside the sandbox with full network and disk access."
+            }
+            requested.kind == RequestedInteraction.MemberKind.FILE_PERMISSION -> {
+                requested.filePermission?.blockReason?.takeIf { it.isNotBlank() }
+            }
+            else -> null
+        }
+    }
     val highlightedDetail = remember(detail, isCommandLike, colors) {
         if (isCommandLike) CommandRiskAnalyzer.buildHighlightedCommand(detail, colors) else AnnotatedString(detail)
     }
     val lineCount = remember(detail) { detail.trimEnd('\n').lines().size.coerceAtLeast(1) }
-    val isLongCommand = detail.length > 84 || lineCount > 3
 
     var isExpanded by remember(step.cascadeId, step.stepIndex) { mutableStateOf(false) }
-    var didCopy by remember(step.cascadeId, step.stepIndex) { mutableStateOf(false) }
-    var localDetailPreview by remember { mutableStateOf<ApprovalCommandDetailPreview?>(null) }
-
-    LaunchedEffect(didCopy) {
-        if (didCopy) {
-            delay(1_500L)
-            didCopy = false
-        }
-    }
-
-    val subtitleLine = remember(hostLabel, repoLabel, worktreeLabel, step.subagentRole) {
-        listOfNotNull(
-            step.subagentRole?.takeIf { it.isNotBlank() },
-            hostLabel?.takeIf { it.isNotBlank() },
-            repoLabel?.takeIf { it.isNotBlank() },
-            worktreeLabel?.takeIf { it.isNotBlank() },
-        ).distinct().joinToString(" · ").takeIf { it.isNotEmpty() }
-    }
-
-    fun buildDetailPreview(): ApprovalCommandDetailPreview = ApprovalCommandDetailPreview(
-        title = title,
-        detail = detail,
-        reason = secondaryNote,
-        hostLabel = hostLabel,
-        cwd = step.runCommand?.cwd,
-        shellLabel = if (isCommandLike) "sh" else null,
-        taskContextTitle = taskContextTitle,
-        taskContextSubtitle = taskContextSubtitle,
-        supportsScopedAllow = supportsScopedAllow,
-        supportsDenyFeedback = true,
-        onAllowOnce = { onResolve(InteractionDecision.AllowOnce) },
-        onAllowInConversation = if (supportsScopedAllow) {
-            { onResolve(InteractionDecision.AllowInConversation) }
-        } else {
-            null
-        },
-        onAlwaysAllow = if (supportsScopedAllow) {
-            { onResolve(InteractionDecision.AlwaysAllow) }
-        } else {
-            null
-        },
-        onDeny = { onResolve(InteractionDecision.Reject) },
-        onDenyWithFeedback = onRejectWithFeedback,
-        requiresBiometric = isCommandLike,
-    )
-
-    val openDetails: () -> Unit = {
-        val preview = buildDetailPreview()
-        if (onExpandCommandDetail != null) {
-            onExpandCommandDetail(preview)
-        } else {
-            localDetailPreview = preview
-        }
-    }
-
-    localDetailPreview?.let { preview ->
-        ApprovalCommandDetailBottomSheet(
-            preview = preview,
-            onDismiss = { localDetailPreview = null },
-        )
-    }
-
-    val cardRadius = if (isDocked) style.radii.drawer else style.radii.card
-    val containerColor = if (isDocked) colors.surfacePopover else colors.surfaceElevated
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = AntigravityMotion.Disclosure.expandSizeSpec(style.profile, style.reducedMotion))
             .testTag("card-generic-gate-${step.stepIndex}"),
-        shape = RoundedCornerShape(cardRadius),
-        color = containerColor,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
+        shape = RoundedCornerShape(28.dp),
+        color = colors.surfacePopover,
+        border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+        shadowElevation = if (colors.isDark) 0.dp else 2.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !isDocked, onClick = openDetails),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = cardIcon,
-                    slot = iconSlot,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!subtitleLine.isNullOrBlank()) {
-                        Text(
-                            text = subtitleLine,
-                            style = style.typography.bodySmall,
-                            color = colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceWell,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 30.dp)
-                        .clickable(role = Role.Button, onClick = openDetails),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = tr("Details", "详情"),
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.inkReading,
-                        )
-                    }
-                }
+            ApprovalPanelHeaderRow(
+                title = title,
+                titleColor = colors.inkReading,
+                pendingAskIndex = pendingAskIndex,
+                pendingAskTotal = pendingAskTotal,
+            )
+
+            if (!riskWarningText.isNullOrBlank()) {
+                ApprovalRiskWarningRow(text = riskWarningText)
             }
 
-            // Always-visible risk token summary when present (Boards 054 & 055)
-            if (riskFindings.isNotEmpty()) {
-                val hasHighRisk = riskFindings.any { it.isHighRisk }
-                val riskSlot = if (hasHighRisk) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER
-                val tokenSummary = riskFindings.joinToString(" · ") { it.token }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = riskSlot.fillColor(colors).copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, riskSlot.fillColor(colors).copy(alpha = 0.25f)),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = riskSlot.textColor(colors),
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = tr("Contains $tokenSummary", "包含敏感指令 $tokenSummary"),
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = riskSlot.textColor(colors),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // Payload / Command well (with 3-line collapse + fade + morph pill on long commands)
             if (detail.isNotBlank()) {
                 CollapsibleApprovalCommandWell(
                     highlightedCommand = highlightedDetail,
                     rawCommand = detail,
                     lineCount = lineCount,
-                    isLongCommand = isLongCommand,
                     isExpanded = isExpanded,
-                    didCopy = didCopy,
                     stepIndex = step.stepIndex,
                     onToggleExpand = {
                         val next = !isExpanded
                         isExpanded = next
                         onExpandedChange?.invoke(next)
                     },
-                    onCopy = {
-                        clipboard.setText(AnnotatedString(detail))
-                        didCopy = true
-                    },
-                    onOpenDetails = openDetails,
-                )
-            }
-
-            if (!secondaryNote.isNullOrBlank()) {
-                Text(
-                    text = secondaryNote,
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
                 )
             }
 
@@ -3804,16 +3574,23 @@ internal fun GenericFallbackInteractionCard(
                 )
             }
 
-            // Clean 2-button monochrome Deny + Allow action bar (Boards 054, 055, 089)
             ChatApprovalActionRow(
                 denyText = tr("Deny", "拒绝"),
                 allowText = tr("Allow", "允许"),
                 onDeny = { onResolve(InteractionDecision.Reject) },
                 onAllow = { onResolve(InteractionDecision.AllowOnce) },
+                onAllowInConversation = if (supportsScopedAllow) {
+                    { onResolve(InteractionDecision.AllowInConversation) }
+                } else {
+                    null
+                },
+                onAlwaysAllow = if (supportsScopedAllow) {
+                    { onResolve(InteractionDecision.AlwaysAllow) }
+                } else {
+                    null
+                },
                 enabled = !isSubmitting,
                 isAllowLoading = isSubmitting,
-                allowIcon = if (isCommandLike) Icons.Rounded.Check else null,
-                buttonSize = if (isDocked) PocketIonButtonSize.REGULAR_48 else PocketIonButtonSize.SMALL_40,
                 denyTestTag = "btn-generic-gate-deny-${step.stepIndex}",
                 allowTestTag = "btn-generic-gate-allow-${step.stepIndex}",
             )
@@ -3826,163 +3603,116 @@ private fun CollapsibleApprovalCommandWell(
     highlightedCommand: AnnotatedString,
     rawCommand: String,
     lineCount: Int,
-    isLongCommand: Boolean,
     isExpanded: Boolean,
-    didCopy: Boolean,
     stepIndex: Int,
     onToggleExpand: () -> Unit,
-    onCopy: () -> Unit,
-    onOpenDetails: (() -> Unit)?,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
+    var hasCollapsedOverflow by remember(rawCommand) {
+        mutableStateOf(lineCount > APPROVAL_CODE_MAX_LINES)
+    }
+    var measuredTotalLines by remember(rawCommand) {
+        mutableStateOf(lineCount)
+    }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
+        label = "approval-expand-chevron",
+    )
 
-    Surface(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceCodeBlock,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            if (isExpanded) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = tr("$lineCount lines", "$lineCount 行"),
-                        style = style.typography.mono.copy(fontSize = 11.5.sp, fontFeatureSettings = "tnum"),
-                        color = colors.inkMuted,
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .testTag("btn-approval-copy-$stepIndex")
-                            .clickable(role = Role.Button, onClick = onCopy),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = tr("Copy", "复制"),
-                                tint = if (didCopy) colors.statusDone else colors.inkSecondary,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                                style = style.typography.bodySmall,
-                                color = if (didCopy) colors.statusDone else colors.inkReading,
-                            )
-                        }
-                    }
-                    if (onOpenDetails != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colors.surfaceWell,
-                            border = BorderStroke(1.dp, colors.cardBorder),
-                            shadowElevation = 0.dp,
-                            modifier = Modifier.clickable(role = Role.Button, onClick = onOpenDetails),
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.OpenInFull,
-                                    contentDescription = tr("Full details", "完整详情"),
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier.size(12.dp),
-                                )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = colors.surfaceCodeBlock,
+            border = if (colors.isDark) null else BorderStroke(1.dp, colors.cardBorder),
+            shadowElevation = 0.dp,
+        ) {
+            val textContainerModifier = if (isExpanded) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            }
+            Box(modifier = textContainerModifier) {
+                Text(
+                    text = highlightedCommand,
+                    style = style.typography.mono.copy(
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                    ),
+                    color = colors.inkBody,
+                    softWrap = true,
+                    maxLines = if (isExpanded) Int.MAX_VALUE else APPROVAL_CODE_MAX_LINES,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { textLayoutResult ->
+                        if (isExpanded) {
+                            val total = maxOf(lineCount, textLayoutResult.lineCount)
+                            if (total != measuredTotalLines) {
+                                measuredTotalLines = total
+                            }
+                            if (total > APPROVAL_CODE_MAX_LINES && !hasCollapsedOverflow) {
+                                hasCollapsedOverflow = true
+                            }
+                        } else {
+                            val overflows = textLayoutResult.hasVisualOverflow || lineCount > APPROVAL_CODE_MAX_LINES
+                            if (overflows != hasCollapsedOverflow) {
+                                hasCollapsedOverflow = overflows
+                            }
+                            if (!textLayoutResult.hasVisualOverflow && textLayoutResult.lineCount > measuredTotalLines) {
+                                measuredTotalLines = textLayoutResult.lineCount
                             }
                         }
-                    }
-                }
-                HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
+                    },
+                )
             }
+        }
 
-            Box(modifier = Modifier.fillMaxWidth()) {
-                val textBoxModifier = if (isExpanded) {
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 12.dp,
-                            bottom = if (isLongCommand) 34.dp else 12.dp,
-                        )
-                }
-
-                Box(modifier = textBoxModifier) {
-                    Text(
-                        text = highlightedCommand,
-                        style = style.typography.mono.copy(
-                            fontSize = 12.5.sp,
-                            lineHeight = 19.sp,
-                        ),
-                        color = colors.inkReading,
-                        maxLines = if (isExpanded || !isLongCommand) Int.MAX_VALUE else 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Board 054: 56dp bottom gradient fade + centered "Show all N lines" morph pill
-                if (isLongCommand && !isExpanded) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, colors.surfaceCodeBlock),
-                                ),
-                            ),
-                    )
-                }
-
-                if (isLongCommand) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 8.dp)
-                            .testTag("btn-approval-expand-$stepIndex")
-                            .clickable(role = Role.Button, onClick = onToggleExpand),
-                    ) {
-                        Text(
-                            text = if (isExpanded) {
-                                tr("Collapse", "收起")
-                            } else if (lineCount > 1) {
-                                tr("Show all $lineCount lines", "展开全部 $lineCount 行")
-                            } else {
-                                tr("Expand command", "展开完整命令")
-                            },
-                            style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.inkReading,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        )
-                    }
-                }
+        if (hasCollapsedOverflow || isExpanded) {
+            val displayLineCount = maxOf(lineCount, measuredTotalLines)
+            val toggleLabel = when {
+                isExpanded -> tr("Collapse", "收起")
+                displayLineCount > APPROVAL_CODE_MAX_LINES -> tr(
+                    "Show all $displayLineCount lines",
+                    "展开全部 $displayLineCount 行",
+                )
+                else -> tr("Show full command", "展开完整命令")
+            }
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = onToggleExpand)
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                    .testTag("btn-approval-expand-$stepIndex"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = toggleLabel,
+                    style = style.typography.secondary.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = colors.inkSecondary,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = colors.inkSecondary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .rotate(chevronRotation),
+                )
             }
         }
     }
@@ -5411,45 +5141,184 @@ private fun VoiceSummaryCard(summary: VoiceCallTranscriptSummary) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatApprovalActionRow(
     denyText: String,
     allowText: String,
     onDeny: () -> Unit,
     onAllow: () -> Unit,
+    onAllowInConversation: (() -> Unit)? = null,
+    onAlwaysAllow: (() -> Unit)? = null,
     enabled: Boolean = true,
     isAllowLoading: Boolean = false,
-    allowIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    buttonSize: PocketIonButtonSize = PocketIonButtonSize.REGULAR_48,
     denyTestTag: String? = null,
     allowTestTag: String? = null,
 ) {
     val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val haptics = LocalHapticFeedback.current
+    val pillShape = RoundedCornerShape(24.dp)
+    val denyBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder
+    val allowContainerColor = if (enabled) colors.monochromeCtaBackground else colors.surfaceWell
+    val allowContentColor = if (enabled) colors.monochromeCtaForeground else colors.inkMuted
+    val hasScopedAllowMenu = onAllowInConversation != null || onAlwaysAllow != null
+    val allowMoreOptionsLabel = tr("More allow options", "更多允许选项")
+    val allowAccessibilityDesc = if (hasScopedAllowMenu) {
+        tr("$allowText. Long-press for more", "$allowText，长按查看更多选项")
+    } else {
+        null
+    }
+    var allowMenuExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(style.spacing.s8),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PocketIonSecondaryButton(
-            text = denyText,
-            onClick = onDeny,
-            size = buttonSize,
-            enabled = enabled && !isAllowLoading,
+        Surface(
             modifier = Modifier
-                .widthIn(min = if (buttonSize == PocketIonButtonSize.SMALL_40) 96.dp else 112.dp)
-                .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
-        )
-        PocketIonPrimaryButton(
-            text = allowText,
-            onClick = onAllow,
-            size = buttonSize,
-            enabled = enabled,
-            isLoading = isAllowLoading,
-            leadingIcon = allowIcon,
-            modifier = Modifier
-                .weight(1f)
-                .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
-        )
+                .width(120.dp)
+                .height(48.dp),
+            shape = pillShape,
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, denyBorderColor),
+            shadowElevation = 0.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        enabled = enabled && !isAllowLoading,
+                        role = Role.Button,
+                        onClickLabel = denyText,
+                        onClick = onDeny,
+                    )
+                    .then(if (denyTestTag != null) Modifier.testTag(denyTestTag) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = denyText,
+                    style = style.typography.labelLarge.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = if (enabled && !isAllowLoading) colors.inkReading else colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f)) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = pillShape,
+                color = allowContainerColor,
+                contentColor = allowContentColor,
+                shadowElevation = 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .combinedClickable(
+                            enabled = enabled && !isAllowLoading,
+                            role = Role.Button,
+                            onClickLabel = allowText,
+                            onLongClickLabel = if (hasScopedAllowMenu) allowMoreOptionsLabel else null,
+                            onClick = onAllow,
+                            onLongClick = if (hasScopedAllowMenu) {
+                                {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    allowMenuExpanded = true
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        .then(
+                            if (allowAccessibilityDesc != null) {
+                                Modifier.semantics { contentDescription = allowAccessibilityDesc }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .then(if (allowTestTag != null) Modifier.testTag(allowTestTag) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        if (isAllowLoading) {
+                            PocketIonBrandRingSpinner(
+                                size = style.metrics.progressRingInlineSize,
+                                strokeWidth = style.metrics.progressRingStrokeWidth,
+                                tint = allowContentColor,
+                                trackColor = allowContentColor.copy(alpha = 0.22f),
+                            )
+                        }
+                        Text(
+                            text = allowText,
+                            style = style.typography.labelLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = allowContentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            if (hasScopedAllowMenu) {
+                DropdownMenu(
+                    expanded = allowMenuExpanded && enabled && !isAllowLoading,
+                    onDismissRequest = { allowMenuExpanded = false },
+                    containerColor = colors.surfacePopover,
+                    shape = RoundedCornerShape(style.radii.card),
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                ) {
+                    if (onAllowInConversation != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = tr("Allow for this chat", "本次会话始终允许"),
+                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.inkReading,
+                                )
+                            },
+                            onClick = {
+                                allowMenuExpanded = false
+                                onAllowInConversation()
+                            },
+                            modifier = Modifier.testTag("menu-approval-allow-chat"),
+                        )
+                    }
+                    if (onAlwaysAllow != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = tr("Always allow", "始终允许"),
+                                    style = style.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.inkReading,
+                                )
+                            },
+                            onClick = {
+                                allowMenuExpanded = false
+                                onAlwaysAllow()
+                            },
+                            modifier = Modifier.testTag("menu-approval-always-allow"),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
