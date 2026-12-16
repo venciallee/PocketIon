@@ -79,10 +79,10 @@ p3 = phone('② Opened · a failed command', 'Each step is one grey sentence in 
            + msg('Instruments wrote the trace somewhere else, so the last step failed. I paused here as you asked.'), top=True)
 
 # ---------------------------------------------------------------- ④ running
-p4 = phone('③ Running', 'One live line at the bottom: a spinner and the agent’s summary of what it does now. No raw tool call, no card. The strip says only state + clock.',
+p4 = phone('③ Running', 'One live line at the bottom: a spinner, the agent’s summary of what it does now and the turn clock. No raw tool call, no card, no top strip.',
            msg('All other checks passed; only the iOS build is left. I’ll merge as soon as it’s green.')
-           + PR.live(th, 'Verifying PR #518 is mergeable…', earlier=2, k=K),
-           top_html=strip(), running=True)
+           + PR.live(th, 'Verifying PR #518 is mergeable…', earlier=2, k=K, clock='4:55'),
+           running=True)
 
 # ---------------------------------------------------------------- ladder + rules
 def ladder_row(sample, spec):
@@ -107,9 +107,9 @@ rules = [
     ('No summary?', 'Fallback “Ran ” + the command in mono, still wrapping to two lines.'),
     ('Colour = status only', 'Coral only for “· Exited with code 1” and the failed count; emerald / coral only on diff counts. Success has no tag.'),
     ('Paths', 'Workspace-relative, or ~/… outside the workspace. Agent files (brain/&lt;id&gt;/…/steps/52/output.txt) read “Read output.txt · step 52”. Never a raw file:// URL or /Users/&lt;name&gt;.'),
-    ('One live line', 'Only the bottom of a running turn has a spinner: spinner + the agent’s summary. The strip says “Working… · 4:55” — state, progress, clock — never the step text.'),
+    ('One live line', 'Only the bottom of a running turn has a spinner: spinner + the agent’s summary + the turn clock (“Verifying PR #518 is mergeable…  4:55”). There is no top status strip.'),
     ('Nothing extra', '如无必要，勿增实体: no card, rail, icon, shimmer, exit 0, step count or time/line-count footer. If a line, colour or motion tells you nothing new, it is not drawn.'),
-    ('Scroll edge', 'The strip and nav float over a soft scroll-edge blur (iOS 26 .scrollEdgeEffectStyle(.soft); Android 24 dp top fade). Text never shows through them.'),
+    ('Scroll edge', 'The nav floats over a soft scroll-edge blur (iOS 26 .scrollEdgeEffectStyle(.soft); Android 24 dp top fade). Text never shows through it.'),
     ('Type', 'iOS text styles with Dynamic Type: title .footnote 500, rows .footnote, meta .caption1, output .caption2 mono. Android: titleSmall 14 sp/500, bodyMedium 14 sp, bodySmall 12 sp; onSurfaceVariant / outline.'),
     ('中文', '已执行 2h 3m ／ 已在 1h 49m 后失败 · 10 个失败 ／ 运行 检查历史消息加载 ／ 读取 output.txt · 第 52 步 ／ · 退出码 1 ／ 显示其余 142 个'),
 ]

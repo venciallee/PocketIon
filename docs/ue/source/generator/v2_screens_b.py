@@ -27,7 +27,7 @@ def bub(txt, plat):
     return f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {A_HI}; padding: 12px 16px; font-size: 16px; line-height: 1.4">{txt}</div>'
 
 
-def toolrow(lead_html, title, sub, plat, trail_html='', mono=True):
+def toolrow(lead_html, title, sub, plat, trail_html='', mono=True, clock='3:02'):
     """The live step in a running turn. Process layer (v2-ds-process-weight): a spinner and the agent's own
     summary of what it does now; no raw tool call, no card, no second clock (the strip has the only one).
     `sub` is shown only for a non-tool status line (mono=False), e.g. "last update 2 min ago" when offline."""
@@ -37,12 +37,12 @@ def toolrow(lead_html, title, sub, plat, trail_html='', mono=True):
         lead_html = arc(th, 12, 1.8, t['sec'])
     return (f'<div style="display: flex; flex-direction: column; flex: none"><div style="display: flex; align-items: center; gap: 8px; min-height: {z["rowh"]}px">'
             f'<span style="width: 16px; display: flex; justify-content: center; flex: none">{lead_html}</span>'
-            f'<span style="flex: 1; min-width: 0; font-size: {z["title"]}px; font-weight: 500; line-height: 1.4; color: {t["sec"]}">{title}</span>{trail_html}</div>'
+            f'<span style="flex: 1; min-width: 0; font-size: {z["title"]}px; font-weight: 500; line-height: 1.4; color: {t["sec"]}">{title}' + (f'<span style="font-weight: 400; color: {t["muted"]}">  {clock}</span>' if clock and mono else '') + f'</span>{trail_html}</div>'
             + ('' if mono else f'<div style="padding-left: 24px; font-size: {z["meta"]}px; color: {t["muted"]}">{sub}</div>') + '</div>')
 
 
 def stream(items, plat, top=None, bottom=300):
-    top = top or (172 if plat == 'ios' else 152)
+    top = top or 112  # v3: no status strip above the stream
     return f'<div style="position: absolute; left: 16px; right: 16px; top: {top}px; bottom: {bottom}px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">{"".join(items)}</div>'
 
 
@@ -52,18 +52,8 @@ def head(plat, kind='running', dot_tone=None, pressed=False, menu_open=False):
     more_bg = f'background: {rgba(t["ink"], 0.12)};' if menu_open else ''
     hdr = f'''<div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; gap: 4px">
       {A.icon_btn(ic('arrow_back', 24, sw=2), 'Back', 'v2-and-home.dc.html')}{A.and_title(dot_tone, pressed)}
-      {A.m3chip(f'<span style="{MONO}; font-size: 13px; color: {EMt}">+128</span><span style="{MONO}; font-size: 13px; color: {COt}">−14</span>', href='v2-and-artifacts.dc.html', label='Artifacts')}
       {A.icon_btn(ic('more_v', 22), 'More options', 'v2-and-chat-menu.dc.html', more_bg)}</div>'''
-    if kind == 'running':
-        strip = f'''<div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; flex-direction: column; gap: 6px">
-      <div style="display: flex; justify-content: space-between; font-size: 13px"><span><span style="font-weight: 600">Running</span><span style="color: {t['sec']}"> · 4 of 7 done</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">3:02</span></div>{A.wavy(0.62, 380)}</div>'''
-    elif kind == 'waiting':
-        strip = f'''<div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; flex-direction: column; gap: 6px">
-      <div style="display: flex; justify-content: space-between; font-size: 13px"><span><span style="color: {AMt}; font-weight: 600">Needs approval</span><span style="color: {t['sec']}"> · 4 of 7 done</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">2:41</span></div>{seg(th, 4, 7, 'amber', h=4, gap=4)}</div>'''
-    elif kind == 'noplan':
-        strip = f'''<div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; align-items: center; gap: 8px; font-size: 13px">{arc(th, 13)}<span style="flex: 1"><span style="font-weight: 600">Working…</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">2:41</span></div>'''
-    else:
-        strip = ''
+    strip = ''  # v3 Simple: no top status strip (see v2_ios.status_strip)
     return hdr + strip
 
 
@@ -158,17 +148,17 @@ def chat_info(plat):
       {info_rows('and')}
       <div style="height: 1px; background: rgba(255,255,255,0.10); margin: 4px 0"></div>
       <button style="width: 100%; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; font-size: 15px; font-weight: 500"><span style="width: 22px; display: flex; justify-content: center">{ic('copy', 18)}</span>Copy path</button></section>'''
-    return head('and', 'running', pressed=True) + run_stream('and', 120) + A.input_bar('Reply to steer, or queue…', running=True) + pop
+    return head('and', 'running', pressed=True) + run_stream('and', 120) + A.input_bar('Queue for after this turn…', running=True) + pop
 
 
 B({'id': 'chat-info', 'name': 'Where this runs (subtitle tap)', 'custom': chat_info})
 
 
 # ================================================================== 1b · ••• conversation menu (top-right)
-# Code: Sync Latest Messages · Rename · Pin · Archive · Copy ID. Artifacts already has its own +128 −14 button.
+# Code: Sync Latest Messages · Rename · Pin · Archive · Copy ID. v3: Artifacts (+128 −14) moved here from the nav.
 # v2 adds Fork (fork from the latest finished step: Current Folder / New Git Worktree — same targets as the message Fork menu).
 # No "Copy link": a conversation has no shareable URL (antigravity://cascade/<id> only opens on this device).
-MENU = [('edit', 'Rename', ''), ('branch', 'Fork', 'chev'), ('pin', 'Pin', ''), ('folder', 'Archive', ''), None, ('retry', 'Sync latest messages', ''), ('copy', 'Copy ID', '')]
+MENU = [('diff', 'Artifacts', 'diff'), None, ('edit', 'Rename', ''), ('branch', 'Fork', 'chev'), ('pin', 'Pin', ''), ('folder', 'Archive', ''), None, ('retry', 'Sync latest messages', ''), ('copy', 'Copy ID', '')]
 
 
 def chat_menu(plat):
@@ -180,6 +170,9 @@ def chat_menu(plat):
             continue
         g, n, tr = m
         chev = ic('chev_r', 15 if ios else 18, t['sec'], 2.4) if tr else ''
+        if tr == 'diff':  # Artifacts: the diff count is the trailing detail, the row opens the Artifacts sheet
+            chev = (f'<span style="{MONO}; font-size: 13px; white-space: nowrap"><span style="color: {EMt}">+128</span> <span style="color: {COt}">−14</span></span>'
+                    + ic('chev_r', 15 if ios else 18, t['sec'], 2.4))
         if ios:
             items += f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 14px; font-size: 16px; box-sizing: border-box"><span style="width: 22px; display: flex; justify-content: center">{ic(g, 18)}</span><span style="flex: 1; text-align: left">{n}</span>{chev}</button>'
         else:
@@ -189,7 +182,7 @@ def chat_menu(plat):
         menu = f'<section role="menu" aria-label="Conversation options" style="position: absolute; right: 12px; width: 248px; top: 108px; z-index: 5; border-radius: 24px; padding: 6px; box-sizing: border-box; {glass(th, True)}">{items}</section>'
         return mist(th, 150) + I.nav_chat(th) + I.status_strip(th, 'running') + run_stream('ios', 120) + I.composer_running(th) + ring + menu
     menu = f'<section role="menu" aria-label="Conversation options" style="position: absolute; right: 12px; width: 236px; top: 96px; z-index: 5; border-radius: 16px; padding: 8px 0; background: #2B2C2F; box-shadow: 0 6px 24px rgba(0,0,0,0.5)">{items}</section>'
-    return head('and', 'running', menu_open=True) + run_stream('and', 120) + A.input_bar('Reply to steer, or queue…', running=True) + menu
+    return head('and', 'running', menu_open=True) + run_stream('and', 120) + A.input_bar('Queue for after this turn…', running=True) + menu
 
 
 B({'id': 'chat-menu', 'name': 'Conversation options (•••)', 'custom': chat_menu})
@@ -218,21 +211,17 @@ def cmd_block(lines, n_show, plat, expanded):
 
 
 def approval_long(expanded):
+    """A long command: the panel shows 8 lines + "Show all 12 lines"; opened, all of them (panel grows up to the nav,
+    then scrolls inside the code well). Risky parts are named in one line above the code."""
+    import v2_approval as AP
+    risk = 'Uses --network host and deletes ./loadtest/tmp'
     def f(plat):
-        n_show = 3
-        body = cmd_block(LONG_CMD, n_show, plat, expanded)
+        show = len(LONG_CMD) if expanded else AP.MAX_LINES
+        dock = AP.panel(th, plat, 'Run this command?', LONG_CMD, risk=risk, show=show)
         if plat == 'ios':
-            dock = f'''<section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 90px; border-radius: 26px; padding: 14px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; z-index: 3; {glass(th, True)}">
-              <div style="display: flex; align-items: center; gap: 10px">{badge(th, 'amber', 'terminal')}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">Run this command?</span><span style="font-size: 12px; color: {t['sec']}">MacBook Pro · Request Review</span></span><a href="v2-ios-command-detail.dc.html" style="font-size: 14px; font-weight: 600; color: {t['sec']}; text-decoration: none">Details</a></div>
-              {body}
-              <div style="display: flex; gap: 8px">{btn('Deny', 'tonal', 'ios', h=50, fs=16, w=96)}{btn('Allow', 'mono', 'ios', h=50, fs=16, icon='faceid', grow=True)}</div></section>'''
             s_items = [bub('Run the load test for all four tenants, then clean up.', 'ios'), P('Here’s the script. It runs each tenant for 30 s and deletes the temp folder after.', 'ios')]
-            return mist(th, 150) + I.nav_chat(th) + I.status_strip(th, 'waiting') + stream(s_items, 'ios', bottom=(560 if expanded else 420)) + (scrim(0.3) if expanded else '') + dock + I.composer_running(th)
-        dock = f'''<section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 96px; border-radius: 28px; background: {A_HI}; border: 1px solid {A_OUT}; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; z-index: 3">
-          <div style="display: flex; align-items: center; gap: 12px">{A.lead_box(fi('terminal', 20, AM), rgba(AM, 0.14))}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 600">Run this command?</span><span style="font-size: 13px; color: {t['sec']}">MacBook Pro · ledger-svc</span></span>{btn('Details', 'text', 'and', h=40, fs=14)}</div>
-          {body}
-          <div role="group" aria-label="Approve or deny" style="display: flex; gap: 8px"><button style="width: 120px; height: 56px; border-radius: 28px; background: #2E3033; font-size: 15px; font-weight: 600; text-align: center">Deny</button><button aria-label="Allow, confirms with fingerprint or screen lock" style="flex: 1; height: 56px; border-radius: 28px; background: {t['cta_bg']}; color: {t['cta_fg']}; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 600">{ic('fingerprint', 20, sw=2)}Allow</button></div></section>'''
-        return head('and', 'waiting') + stream([bub('Run the load test for all four tenants, then clean up.', 'and')], 'and', bottom=(600 if expanded else 460)) + (scrim(0.3) if expanded else '') + dock + A.input_bar('Reply to steer, or queue…')
+            return mist(th, 150) + I.nav_chat(th) + stream(s_items, 'ios', top=112, bottom=(700 if expanded else 560)) + (scrim(0.3) if expanded else '') + dock + I.composer_running(th, AP.PLACEHOLDER)
+        return head('and', None) + stream([bub('Run the load test for all four tenants, then clean up.', 'and')], 'and', top=112, bottom=(760 if expanded else 620)) + (scrim(0.3) if expanded else '') + dock + A.input_bar(AP.PLACEHOLDER)
     return f
 
 
@@ -240,17 +229,28 @@ B({'id': 'approval-long', 'name': 'Long command · collapsed', 'custom': approva
 B({'id': 'approval-long-open', 'name': 'Long command · expanded', 'custom': approval_long(True)})
 
 
-# ================================================================== 3 · Command detail sheet
-B({'id': 'command-detail', 'name': 'Command details', 'kind': 'sheet', 'title_text': 'Command details',
-   'sheet': {'top': 64, 'right': 'close', 'and_top': 48, 'backdrop': 'chat'},
-   'blocks': [('html', lambda p: f'<div style="border-radius: 14px; background: {t["code"]}; border: 1px solid {t["hair"]}; max-height: 150px; overflow: hidden; position: relative"><code style="display: block; {MONO}; font-size: 11.5px; line-height: 1.55; color: {t["body"]}; padding: 10px 12px; white-space: pre">' + '\n'.join(LONG_CMD[:7]) + f'</code><span style="position: absolute; right: 10px; bottom: 8px; height: 26px; padding: 0 10px; border-radius: 13px; background: {CHIP_BG}; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 4px">{ic("expand", 13, sw=2.2)}12 lines</span></div>'),
-              ('group', [(('badge', 'neutral', 'folder'), 'MacBook Pro · ~/code/ledger-svc', 'zsh · worktree pocketion/rate-limiter', None),
-                         (('badge', 'violet', 'doc'), 'Requested by the agent · task 5 of 7', 'Measure p99 under load before merge', 'chev')]),
-              ('eyebrow', 'Why it needs you'),
-              ('group', [(('badge', 'amber', 'globe'), 'Network', 'Sends ~240k requests to staging.ledger.internal', None),
-                         (('badge', 'coral', 'xmark'), 'Deletes files', './loadtest/tmp after the run', None)]),
-              ('note', 'Approving allows this exact command once. It never changes your permission preset.')],
-   'bottom': [('buttons', [('Deny', 'tonal', None, False, 110), ('Allow', 'mono', 'faceid')])]})
+# ================================================================== 3 · Command, full screen (read-only)
+CMD_OUT = ['acme      60000 req  100.00%  p99 3.8ms', 'globex    60000 req  100.00%  p99 4.1ms',
+           'initech   60000 req   99.98%  p99 4.6ms', 'umbrella  60000 req  100.00%  p99 3.9ms']
+
+
+def command_detail(plat):
+    """Opened from a ran command's "Full screen": the step sentence, the whole command wrapped, the output.
+    Read-only, one action (Copy). Approving never happens here: the approval panel already shows the whole
+    command, so there is no "details" step, no host / reason cards, no Face ID."""
+    ios = plat == 'ios'
+    close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True) if ios else A.icon_btn(ic('close', 22, sw=2), 'Close')
+    head_ = (f'<div style="display: flex; align-items: flex-start; gap: 12px"><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">'
+             f'<span style="font-size: {17 if ios else 20}px; font-weight: {600 if ios else 400}; line-height: 1.3">Ran the load test for all four tenants</span>'
+             f'<span style="font-size: 13px; color: {t["sec"]}">Finished in 2m 4s</span></span>{close}</div>')
+    code = (f'<div style="border-radius: 14px; background: {t["code"]}; padding: 10px 12px; {MONO}; font-size: 12px; line-height: 1.55; color: {t["body"]}; '
+            f'white-space: pre-wrap; overflow-wrap: anywhere">' + '\n'.join(LONG_CMD) + '</div>')
+    out = (f'<div style="padding: 0 2px; {MONO}; font-size: 11px; line-height: 1.6; color: {t["sec"]}; white-space: pre; overflow: hidden">' + '\n'.join(CMD_OUT) + '</div>')
+    copy = (f'<div style="margin-top: auto; display: flex">{btn("Copy", "tonal", plat, h=50 if ios else 48, fs=15, grow=True)}</div>')
+    inner = head_ + code + out + copy
+    if ios:
+        return ios_page_behind(th, 'chat') + ios_sheet_shell(64, inner, 'Command')
+    return head('and', None) + run_stream('and', 120) + scrim(0.4) + and_sheet_shell(48, inner, 'Command')
 
 
 # ================================================================== 4 · Android drawer + typing (iOS boards already exist)
@@ -286,12 +286,9 @@ B({'id': 'drawer', 'name': 'Navigation drawer', 'plats': ('and',), 'custom': and
 
 
 def and_typing(plat):
-    menu = f'''<div role="menu" style="position: absolute; right: 12px; bottom: 200px; width: 260px; border-radius: 16px; background: #2A2B2E; padding: 8px 0; box-shadow: 0 6px 24px rgba(0,0,0,0.5); z-index: 4">
-      <div style="padding: 4px 16px 8px; font-size: 13px; color: {t['sec']}">Send while running</div>
-      <div style="display: flex; align-items: center; gap: 14px; height: 56px; padding: 0 16px; background: rgba(255,255,255,0.08)">{ic('queue', 22)}<span style="flex: 1; display: flex; flex-direction: column"><span>Queue</span><span style="font-size: 13px; color: {t['sec']}">Send after this step</span></span>{ic('check', 20, sw=2.4)}</div>
-      <div style="display: flex; align-items: center; gap: 14px; height: 56px; padding: 0 16px">{ic('steer', 22)}<span style="flex: 1; display: flex; flex-direction: column"><span>Steer now</span><span style="font-size: 13px; color: {t['sec']}">Agent reads it mid-step</span></span></div>
-      <div style="display: flex; align-items: center; gap: 14px; height: 56px; padding: 0 16px; color: {COt}">{ic('stop_send', 22)}<span>Stop &amp; send now</span></div></div>'''
-    return head('and', 'running') + run_stream('and', 330) + menu + and_composer('Use 1000/s instead — staging is smaller than prod.', file_chip('ratelimit.go', 'go', 'and'))
+    """Typing while the agent runs: Send queues the message (it goes out when the turn ends, like desktop).
+    Long-press Send = send now. No "Send while running" menu with three choices."""
+    return head('and', 'running') + run_stream('and', 210) + and_composer('Use 1000/s instead — staging is smaller than prod.', file_chip('ratelimit.go', 'go', 'and'))
 
 
 B({'id': 'typing', 'name': 'Composer while running', 'plats': ('and',), 'custom': and_typing})
@@ -360,74 +357,121 @@ B({'id': 'voice', 'name': 'Voice input', 'custom': voice})
 
 
 # ================================================================== 7 · Queued messages
-# Mirrors QueuedMessagesSheetView: per item "#1 · Next" + attachments, full text, Edit · Remove · Steer; header Clear All + Done.
-# Queue: tap = edit in composer, hold = drag to reorder, swipe = delete (iOS List .onMove + .swipeActions;
-# Android long-press drag + SwipeToDismissBox with Undo). One action per row: Steer (while the turn runs).
-QUEUE = [('Use 1000/s instead — staging is smaller than prod.', 'Next · 1 file'), ('Then rerun go test with -race.', 'Queued 1m ago'),
-         ('Open the PR when tests pass.', 'Queued just now')]
-GRIP = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 8.5h14M5 12h14M5 15.5h14"/></svg>'
+QUEUE = ['Use 1000/s instead — staging is smaller than prod.', 'Then rerun go test with -race.', 'Open the PR when tests pass.']
 
 
-def q_row(plat, n, text, sub, lifted=False, last=False):
-    ios = plat == 'ios'
-    amber = tone(th, 'amber', True)
-    num = f'<span style="width: 24px; height: 24px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; {("background: " + rgba(tone(th, "amber"), 0.18) + "; color: " + amber + ";") if n == 1 else ("background: rgba(255,255,255,0.08); color: " + t["sec"] + ";")}">{n}</span>'
-    sub_html = (f'<span style="font-size: 13px; color: {amber if n == 1 else t["sec"]}">{sub}</span>')
-    steer = f'<button aria-label="Steer with this message now" style="display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 11px; border-radius: 16px; font-size: 13px; font-weight: 600; {glass_in(th) if ios else "background: #2B2C2F;"}">{fi("bolt", 13, amber)}Steer</button>'
-    grip = f'<span aria-label="Reorder" style="width: 28px; display: flex; justify-content: center; color: {t["muted"]}">{GRIP}</span>'
-    lift = ('transform: scale(1.03); box-shadow: 0 10px 28px rgba(0,0,0,0.45); background: rgba(70,72,78,0.92); border-radius: 18px; z-index: 2; position: relative;' if lifted else '')
-    pad = '0 10px 0 16px' if ios else '0 8px 0 16px'
-    gap = 12 if ios else 16
-    row = (f'<div role="listitem" style="display: flex; align-items: center; gap: {gap}px; min-height: {60 if ios else 72}px; padding: {pad}; box-sizing: border-box; {lift}">'
-           f'<span style="width: {34 if ios else 40}px; display: flex; justify-content: center; flex: none">{num}</span>'
-           f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; padding: 8px 0"><span style="font-size: 16px; {"font-weight: 600;" if ios else ""} display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">{text}</span>{sub_html}</span>{steer if n == 1 else ""}{grip}</div>')
-    div = '' if (last or lifted) else f'<div style="height: 1px; background: {t["hair"]}; margin-left: {62 if ios else 72}px"></div>'
-    return row + div
+def queued_bubble(txt, plat):
+    """A message typed while the agent runs: your own bubble, at the end of the chat, dimmed until it is sent.
+    Long-press (or tap) it: Edit · Unsend (see queued_menu)."""
+    return bub(txt, plat).replace('align-self: flex-end; ', 'align-self: flex-end; opacity: 0.5; ', 1)
+
+
+def queued_caption(plat, text='Sends after this turn', send_now=True):
+    """One caption under the last queued bubble, however many there are. "Send now" sends all of them now
+    (hidden while one is being edited: the queue waits for the edit)."""
+    fs = 12 if plat == 'ios' else 13
+    btn_ = (f'<span style="opacity: 0.6">·</span><button style="font-size: {fs}px; font-weight: 600; color: {t["ink"]}">Send now</button>' if send_now else '')
+    return (f'<div style="align-self: flex-end; margin-top: -6px; display: flex; gap: 6px; font-size: {fs}px; color: {t["sec"]}">'
+            f'<span>{text}</span>{btn_}</div>')
 
 
 def queued(plat):
-    ios = plat == 'ios'
-    coral = tone(th, 'coral', True)
-    rows = (q_row(plat, 1, *QUEUE[0]) + q_row(plat, 2, *QUEUE[1], lifted=True)
-            + f'<div aria-hidden="true" style="height: 6px"></div>' + q_row(plat, 3, *QUEUE[2], last=True))
-    note = f'<p style="margin: 0; padding: 0 6px; font-size: 13px; line-height: 1.45; color: {t["sec"]}">Sent in this order when the turn ends. Steer sends the next one now. Tap to edit, hold to reorder, swipe to delete.</p>'
-    if ios:
-        hdr = f'''<div style="display: flex; align-items: center; height: 44px">
-          <button style="width: 88px; text-align: left; padding-left: 6px; font-size: 16px; color: {coral}">Clear all</button>
-          <span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">Queued · 3</span>
-          <span style="width: 88px; display: flex; justify-content: flex-end">{gbtn(th, ic('check', 20, sw=2.4), 'Done', size=40, nested=True)}</span></div>'''
-        group = f'<div role="list" style="border-radius: 22px; {lg_card(th)}">{rows}</div>'
-        sheet = f'''<section aria-label="Queued messages" style="position: absolute; left: 8px; right: 8px; bottom: 8px; top: 404px; z-index: 4; border-radius: 44px; padding: 8px 16px 22px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; {lg_sheet(th)}">
-          <span aria-hidden="true" style="align-self: center; width: 36px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.28)"></span>{hdr}{note}{group}</section>'''
-        return ios_page_behind(th, 'chat') + sheet
-    hdr = f'''<div style="display: flex; align-items: center; height: 48px; padding: 0 4px 0 8px"><span style="flex: 1; font-size: 22px">Queued · 3</span>
-      <button style="height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500; color: {coral}">Clear all</button>{A.icon_btn(ic('close', 22, sw=2), 'Close')}</div>'''
-    group = f'<div role="list" style="border-radius: 20px; background: #1B1C1E">{rows}</div>'
-    sheet = f'''<section aria-label="Queued messages" style="position: absolute; left: 0; right: 0; bottom: 0; top: 432px; z-index: 4; border-radius: 28px 28px 0 0; background: #141517; padding: 10px 16px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
-      <span aria-hidden="true" style="align-self: center; width: 32px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.3)"></span>{hdr}{note}{group}</section>'''
-    return head('and', 'running') + run_stream('and', 120) + A.input_bar('Reply to steer, or queue…', running=True) + scrim(0.35) + sheet
+    """Several queued messages: each its own dimmed bubble, in order, fully readable — no stack, no
+    "N waiting" pill to expand, no panel, no counter, no reorder. One caption under the last."""
+    items = [P('Allowed. Running the load test against staging.', plat),
+             toolrow(arc(th, 15), 'Load testing staging at 2000 rps…', '', plat)]
+    items += [queued_bubble(x, plat) for x in QUEUE] + [queued_caption(plat)]
+    if plat == 'ios':
+        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', bottom=96) + I.composer_running(th)
+    return head('and', 'running') + stream(items, 'and', bottom=100) + A.input_bar('Queue for after this turn…', running=True)
 
 
 B({'id': 'queued', 'name': 'Queued messages', 'custom': queued})
 
 
-# ================================================================== 8 · Agent asks a structured question
-def opt(title, sub, sel, plat, rec=False):
+# ------------------------------------------------------------------ queued message: long-press · edit · unsend
+def q_menu(plat, items):
+    """The message menu of a queued bubble (long-press, or tap): only what makes sense for an unsent message."""
     ios = plat == 'ios'
-    tag = f'<span style="height: 20px; padding: 0 7px; border-radius: 10px; background: {rgba(EM, 0.16)}; color: {EMt}; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center">Recommended</span>' if rec else ''
-    radio = (f'<span style="width: 22px; height: 22px; border-radius: 11px; background: {BL}; display: flex; align-items: center; justify-content: center; flex: none; margin-top: 1px"><span style="width: 8px; height: 8px; border-radius: 4px; background: #0B0C0E"></span></span>' if sel
-             else f'<span style="width: 22px; height: 22px; border-radius: 11px; border: 2px solid {t["muted"]}; box-sizing: border-box; flex: none; margin-top: 1px"></span>')
-    if sel:
-        look = f'background: {rgba(BL, 0.14)}; border: 1.5px solid {rgba(BL, 0.55)};'
-    else:
-        look = (lg_card(th) + ';') if ios else f'background: {A_HI}; border: 1.5px solid transparent;'
-    return f'<div role="radio" aria-checked="{str(sel).lower()}" style="display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: {18 if ios else 16}px; {look} box-sizing: border-box">{radio}<span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="display: flex; align-items: center; gap: 8px; font-size: 15.5px; font-weight: 600">{title}{tag}</span><span style="font-size: 13px; color: {t["sec"]}; line-height: 1.4">{sub}</span></span></div>'
+    rows = ''
+    for g, n, red in items:
+        col = tone(th, 'coral', True) if red else t['ink']
+        if ios:
+            rows += (f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; font-size: 16px; color: {col}; box-sizing: border-box">'
+                     f'<span style="flex: 1; text-align: left">{n}</span>{ic(g, 18, col)}</button>')
+        else:
+            rows += (f'<button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; font-size: 16px; color: {col}; box-sizing: border-box">'
+                     f'<span style="width: 24px; display: flex; justify-content: center">{ic(g, 20, col)}</span><span style="flex: 1; text-align: left">{n}</span></button>')
+    if ios:
+        return f'<section role="menu" aria-label="Queued message" style="width: 236px; border-radius: 18px; padding: 4px 0; box-sizing: border-box; {glass(th, True)}">{rows}</section>'
+    return f'<section role="menu" aria-label="Queued message" style="width: 220px; border-radius: 16px; padding: 8px 0; background: #2B2C2F; box-shadow: 0 6px 24px rgba(0,0,0,0.5)">{rows}</section>'
 
 
-def ask_opts(plat):
-    other = f'<div role="textbox" aria-label="Something else" style="display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 14px; border-radius: {18 if plat == "ios" else 16}px; border: 1.5px dashed {t["hair2"]}; box-sizing: border-box; color: {t["sec"]}; font-size: 15px">{ic("edit", 18)}Something else…</div>'
-    return ('<div role="radiogroup" aria-label="Where should per-tenant limits live?" style="display: flex; flex-direction: column; gap: 8px">' + opt('Redis', 'Shared across pods; we already run it for sessions.', True, plat, True)
-            + opt('In-memory', 'Simplest; limits drift when pods scale.', False, plat) + opt('Postgres', 'Durable but adds a write per request.', False, plat) + other + '</div>')
+Q_MENU = [('edit', 'Edit', False), ('undo', 'Unsend', True)]
+Q_EDITED = 'Then rerun go test with -race -count=3.'
+
+
+def queued_menu(plat):
+    """Long-press (or tap) a dimmed bubble: the bubble lifts, the rest blurs, two actions: Edit · Unsend.
+    "Send now" is not here: it is a queue action and lives in the caption under the last bubble."""
+    ios = plat == 'ios'
+    items = [P('Allowed. Running the load test against staging.', plat), toolrow(arc(th, 15), 'Load testing staging at 2000 rps…', '', plat),
+             queued_bubble(QUEUE[0], plat), queued_bubble(QUEUE[1], plat), queued_bubble(QUEUE[2], plat), queued_caption(plat)]
+    lifted = bub(QUEUE[1], plat).replace('align-self: flex-end; ', 'align-self: flex-end; transform: scale(1.03); box-shadow: 0 12px 32px rgba(0,0,0,0.5); ', 1)
+    if ios:
+        veil = f'<div aria-hidden="true" style="position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,0.35); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px)"></div>'
+        group = f'<div style="position: absolute; right: 16px; left: 16px; bottom: 168px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 10px">{q_menu(plat, Q_MENU)}{lifted}</div>'
+        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', bottom=96) + I.composer_running(th) + veil + group
+    veil = f'<div aria-hidden="true" style="position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,0.4)"></div>'
+    group = f'<div style="position: absolute; right: 16px; left: 16px; bottom: 120px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">{lifted}{q_menu(plat, Q_MENU)}</div>'
+    return head('and', 'running') + stream(items, 'and', bottom=100) + A.input_bar('Queue for after this turn…', running=True) + veil + group
+
+
+def edit_bar(plat):
+    fs = 13 if plat == 'ios' else 14
+    return (f'<div style="flex: 1; display: flex; align-items: center; gap: 8px; height: 28px; font-size: {fs}px; color: {t["sec"]}">{ic("edit", 14, t["sec"])}'
+            f'<span style="flex: 1">Editing queued message</span><button aria-label="Cancel editing" style="width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("close", 15, t["sec"], 2.2)}</button></div>')
+
+
+def editing_bubble(txt, plat):
+    return bub(txt, plat).replace('align-self: flex-end; ', f'align-self: flex-end; opacity: 0.85; box-shadow: 0 0 0 1.5px {rgba(t["ink"], 0.55)}; ', 1)
+
+
+def queued_edit(plat):
+    """Edit in place: the bubble keeps its slot (outlined), the composer holds its text under "Editing queued
+    message ✕", ✓ saves it back into the same slot. The queue waits while you edit; empty + ✓ = Unsend."""
+    items = [P('Allowed. Running the load test against staging.', plat), toolrow(arc(th, 15), 'Load testing staging at 2000 rps…', '', plat),
+             queued_bubble(QUEUE[0], plat), editing_bubble(QUEUE[1], plat), queued_bubble(QUEUE[2], plat), queued_caption(plat, 'Waits for your edit', send_now=False)]
+    if plat == 'ios':
+        comp = ios_composer(Q_EDITED, edit_bar('ios')).replace(f'{ic("up", 19, sw=2.5)}', f'{ic("check", 19, sw=2.5)}').replace('aria-label="Send"', 'aria-label="Save"')
+        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', bottom=200) + comp
+    comp = and_composer(Q_EDITED, edit_bar('and')).replace(f'{ic("up", 22, sw=2.4)}', f'{ic("check", 22, sw=2.4)}').replace('aria-label="Send"', 'aria-label="Save"')
+    return head('and', 'running') + stream(items, 'and', bottom=210) + comp
+
+
+def unsent_line(plat):
+    """Left in the slot of an unsent message until the turn ends (nothing of it is sent). Like 撤回 · 重新编辑."""
+    fs = 12 if plat == 'ios' else 13
+    return (f'<div role="status" style="align-self: flex-end; display: flex; gap: 6px; font-size: {fs}px; color: {t["sec"]}">'
+            f'<span>Unsent</span><span style="opacity: 0.6">·</span><button style="font-size: {fs}px; font-weight: 600; color: {t["ink"]}">Re-edit</button></div>')
+
+
+def queued_unsent(plat):
+    items = [P('Allowed. Running the load test against staging.', plat), toolrow(arc(th, 15), 'Load testing staging at 2000 rps…', '', plat),
+             queued_bubble(QUEUE[0], plat), unsent_line(plat), queued_bubble(QUEUE[2], plat), queued_caption(plat)]
+    if plat == 'ios':
+        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', bottom=96) + I.composer_running(th)
+    return head('and', 'running') + stream(items, 'and', bottom=100) + A.input_bar('Queue for after this turn…', running=True)
+
+
+B({'id': 'queued-menu', 'name': 'Queued message · long-press', 'custom': queued_menu})
+B({'id': 'queued-edit', 'name': 'Queued message · edit in place', 'custom': queued_edit})
+B({'id': 'queued-unsent', 'name': 'Queued message · unsent', 'custom': queued_unsent})
+
+
+# ================================================================== 8 · Agent asks a structured question
+ASK_OPTS = [('Redis', 'Shared across pods; we already run it for sessions.', True), ('In-memory', 'Simplest, but limits drift when pods scale.', False),
+            ('Postgres', 'Durable, but adds a write per request.', False)]
 
 
 def sheet_head(plat, tn, glyph, title, sub, right=''):
@@ -447,17 +491,18 @@ def and_sheet_shell(top, inner, label):
 
 
 def ask_question(plat):
-    ios = plat == 'ios'
-    q = f'<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: {18 if ios else 19}px; font-weight: 600; line-height: 1.35">Where should per-tenant limits live?</span><span style="font-size: 13.5px; color: {t["sec"]}">It decides the bucket store for step 6.</span></div>'
-    btns = f'<div style="display: flex; margin-top: auto">{btn("Submit", "mono", plat, h=50 if ios else 52, fs=15, grow=True)}</div>'
-    close = gbtn(th, ic('close', 17, sw=2.4), 'Close (the agent keeps waiting)', size=36, nested=True) if ios else A.icon_btn(ic('close', 22, sw=2), 'Close')
-    inner = sheet_head(plat, 'violet', 'chat', 'Question pending', 'Choose one · or write your own', close) + q + ask_opts(plat) + btns
-    if ios:
-        return ios_page_behind(th, 'chat') + ios_sheet_shell(318, inner, 'Agent question')
-    return head('and', 'waiting') + run_stream('and', 120) + scrim(0.4) + and_sheet_shell(372, inner, 'Agent question')
+    """A question from the agent is the same docked surface as an approval: question, choices, Submit.
+    The free answer is the composer ("Or type your own answer…"). No sheet, badge, close button or header."""
+    import v2_approval as AP
+    panel = AP.question_panel(th, plat, 'Where should per-tenant limits live?', ASK_OPTS)
+    items = [bub('Add a token-bucket limiter to POST /transfers.', plat), P('The plan is approved. One decision before I write the store:', plat)]
+    if plat == 'ios':
+        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', bottom=440) + panel + I.composer_running(th, AP.QUESTION_PLACEHOLDER)
+    return head('and', None) + stream(items, 'and', bottom=470) + panel + A.input_bar(AP.QUESTION_PLACEHOLDER)
 
 
 B({'id': 'ask-question', 'name': 'Agent question', 'custom': ask_question})
+B({'id': 'command-detail', 'name': 'Command · full screen', 'custom': command_detail})
 
 
 # ================================================================== 9 · Image preview
@@ -512,19 +557,19 @@ B({'id': 'activity-swarm', 'name': 'Activity · Swarm', 'kind': 'sheet', 'title_
 
 # ================================================================== 11 · /btw side question
 def side_question(plat):
+    """/btw: ask something without stopping the agent. A plain sheet: title, the answer, one action, the input."""
     ios = plat == 'ios'
-    live = f'<span style="display: inline-flex; align-items: center; gap: 5px">{arc(th, 11)}Read-only · main run continues</span>'
     close = gbtn(th, ic('close', 17, sw=2.4), 'Close', size=36, nested=True) if ios else A.icon_btn(ic('close', 22, sw=2), 'Close')
+    head_ = f'<div style="display: flex; align-items: center; gap: 12px"><span style="flex: 1; font-size: {17 if ios else 20}px; font-weight: {600 if ios else 400}">Side question</span>{close}</div>'
     qa = (bub('What’s vegeta’s default request timeout?', plat)
           + f'<p style="margin: 0; font-size: {15 if ios else 16}px; line-height: 1.5; color: {t["body"]}">It’s <b style="color: {t["ink"]}">30 s</b> (<code style="{MONO}; font-size: 13px; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,0.08)">-timeout=30s</code>). For a 5 ms p99 target, set <b style="color: {t["ink"]}">1 s</b> so stuck requests fail fast.</p>')
     pill_bg = glass_in(th) if ios else 'background: #2E3033;'
-    acts = (f'<div style="display: flex; gap: 8px"><button style="display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 13.5px; font-weight: 600; {pill_bg}">{ic("up", 15, sw=2.4)}Insert into main conversation</button>'
-            f'<button aria-label="Copy" style="width: 36px; height: 36px; border-radius: 18px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}; {pill_bg}">{ic("copy", 16)}</button></div>')
+    acts = f'<div style="display: flex"><button style="display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 13.5px; font-weight: 600; {pill_bg}">{ic("up", 15, sw=2.4)}Add to chat</button></div>'
     if ios:
-        comp = f'<div style="margin-top: auto; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 4px; padding: 0 5px 0 16px; {glass_in(th)}"><span style="flex: 1; font-size: 15.5px; color: {t["muted"]}">Ask another side question</span><span style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("mic", 20)}</span></div>'
+        comp = f'<div style="margin-top: auto; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 4px; padding: 0 5px 0 16px; {glass_in(th)}"><span style="flex: 1; font-size: 15.5px; color: {t["muted"]}">Ask without stopping the agent</span><span style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("mic", 20)}</span></div>'
     else:
-        comp = f'<div style="margin-top: auto; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 20px; background: #2E3033"><span style="flex: 1; font-size: 16px; color: {t["muted"]}">Ask another side question</span>{A.icon_btn(ic("mic", 22), "Voice input", extra="color: " + t["sec"])}</div>'
-    inner = sheet_head(plat, 'cyan', 'chat', 'Side question', live, close) + qa + acts + comp
+        comp = f'<div style="margin-top: auto; height: 56px; border-radius: 28px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 20px; background: #2E3033"><span style="flex: 1; font-size: 16px; color: {t["muted"]}">Ask without stopping the agent</span>{A.icon_btn(ic("mic", 22), "Voice input", extra="color: " + t["sec"])}</div>'
+    inner = head_ + qa + acts + comp
     if ios:
         return ios_page_behind(th, 'chat') + ios_sheet_shell(478, inner, 'Side question')
     return head('and', 'running') + run_stream('and', 120) + scrim(0.4) + and_sheet_shell(492, inner, 'Side question')
@@ -572,14 +617,14 @@ B({'id': 'plan-review', 'name': 'Plan review', 'custom': lambda p: artifact_view
 
 # ================================================================== 13 · Host offline in a conversation
 def chat_offline(plat):
+    """Host offline: no banner. The live line becomes "Reconnecting to MacBook Pro…" with when it last heard
+    from it; the title dot turns amber; the composer queues. It reconnects by itself (no Retry button)."""
+    line = toolrow(arc(th, 15), 'Reconnecting to MacBook Pro…', 'Last update 2 min ago · the agent keeps running there', plat, mono=False)
+    items = [bub('Add a token-bucket limiter to POST /transfers.', plat), P('Plan approved. Running the load test…', plat), line]
     if plat == 'ios':
-        banner = f'''<div role="status" style="position: absolute; left: 12px; right: 12px; top: 112px; border-radius: 20px; padding: 10px 12px 10px 14px; display: flex; align-items: center; gap: 10px; z-index: 3; {glass(th)}">{arc(th, 15)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 600">MacBook Pro is offline</span><span style="font-size: 12px; color: {t['sec']}">Reconnecting… the agent keeps running on the host</span></span>{btn('Retry', 'tonal', 'ios', h=34, fs=13)}</div>'''
-        items = [bub('Add a token-bucket limiter to POST /transfers.', 'ios'), P('Plan approved. Running the load test…', 'ios'), toolrow(dot(t['muted'], 9), 'Load test', 'last update 2 min ago', 'ios', mono=False)]
         comp = f'<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; z-index: 3; {glass(th)}"><span style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center">{ic("plus", 22, sw=2)}</span><span style="flex: 1; font-size: 15.5px; color: {t["muted"]}">Queue for when it’s back</span><span style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("mic", 21)}</span></div>'
-        return mist(th, 150) + I.nav_chat(th, dot_tone='amber') + banner + stream(items, 'ios', bottom=110) + comp
-    banner = f'<div role="status" style="position: absolute; left: 12px; right: 12px; top: 108px; border-radius: 16px; background: {A_HI}; padding: 12px 12px 12px 16px; display: flex; align-items: center; gap: 12px">{arc(th, 16)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">MacBook Pro is offline</span><span style="font-size: 13px; color: {t["sec"]}">Reconnecting… the agent keeps running</span></span>{btn("Retry", "text", "and", h=40, fs=14)}</div>'
-    items = [bub('Add a token-bucket limiter to POST /transfers.', 'and'), P('Plan approved. Running the load test…', 'and'), toolrow(dot(t['muted'], 9), 'Load test', 'last update 2 min ago', 'and', mono=False)]
-    return head('and', None, 'amber') + banner + stream(items, 'and', bottom=110) + A.input_bar('Queue for when it’s back', running=False)
+        return mist(th, 150) + I.nav_chat(th, dot_tone='amber') + stream(items, 'ios', bottom=110) + comp
+    return head('and', None, 'amber') + stream(items, 'and', bottom=110) + A.input_bar('Queue for when it’s back', running=False)
 
 
 B({'id': 'chat-offline', 'name': 'Host offline', 'custom': chat_offline})
@@ -590,7 +635,7 @@ def chat_noplan(plat):
              toolrow(arc(th, 15), 'Running the flaky test 200 times…', 'run_command · go test -run TestRetry -count=200 ./internal/...', plat)]
     if plat == 'ios':
         return mist(th, 150) + I.nav_chat(th, 'Flaky retry test') + I.status_strip(th, 'noplan') + stream(items, 'ios', bottom=110) + I.composer_running(th)
-    return head('and', 'noplan') + stream(items, 'and', bottom=110) + A.input_bar('Reply to steer, or queue…')
+    return head('and', 'noplan') + stream(items, 'and', bottom=110) + A.input_bar('Queue for after this turn…')
 
 
 B({'id': 'chat-running', 'name': 'Running · no task plan', 'custom': chat_noplan})

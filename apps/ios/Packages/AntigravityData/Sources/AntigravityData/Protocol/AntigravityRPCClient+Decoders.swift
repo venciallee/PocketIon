@@ -2246,6 +2246,15 @@ extension AntigravityRPCClient {
                 }
                 return nil
             }
+            if let reqStart = requestedStartIndex, reqStart < 0 {
+                if let totalLength, rawSteps.count == totalLength {
+                    return 0
+                }
+                if let totalLength {
+                    return max(0, totalLength - rawSteps.count)
+                }
+                return nil
+            }
             return 0
         }()
 
