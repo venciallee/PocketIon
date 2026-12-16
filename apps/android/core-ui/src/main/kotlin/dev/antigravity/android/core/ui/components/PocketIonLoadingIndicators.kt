@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -560,6 +561,7 @@ fun PocketIonStatusBanner(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     actionText: String? = null,
+    actionTestTag: String? = null,
     onActionClick: (() -> Unit)? = null,
     animated: Boolean = true,
 ) {
@@ -663,15 +665,22 @@ fun PocketIonStatusBanner(
             }
 
             if (!actionText.isNullOrBlank() && onActionClick != null) {
+                val actionModifier = if (actionTestTag != null) {
+                    Modifier.testTag(actionTestTag)
+                } else {
+                    Modifier
+                }
                 if (tone == PocketIonBannerTone.OFFLINE) {
                     PocketIonTextActionButton(
                         text = actionText,
                         onClick = onActionClick,
+                        modifier = actionModifier,
                     )
                 } else {
                     PocketIonSecondaryButton(
                         text = actionText,
                         onClick = onActionClick,
+                        modifier = actionModifier,
                         size = PocketIonButtonSize.SMALL_40,
                     )
                 }
