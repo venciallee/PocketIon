@@ -917,4 +917,124 @@ class DuplicateSendPreventionTest {
             }
         }
     }
+
+    @Test
+    fun midFlightTunnelSessionClosedDoesNotAutoQueueAndFailedDedupProbeRefusesDuplicateReplay() = runTest {
+        withContext(Dispatchers.Default) {
+            val apiKey = "AI" + "zaSyDEDUPEVERIFY000000000000000000000"
+            val uuid = "a1b2c3d4-0001-4000-8000-000000000001-v2"
+            val cid = "existing-probe-failsafe-1"
+            val storage = InMemoryProjectionStorage()
+            val chatStore = CascadeChatDomainStore(storage)
+
+            // 1. Mid-flight "tunnel session closed" must NOT silently auto-queue into 4x Outbox,
+            //    while pre-execution "tunnel not found" may still queue.
+            val tunnelClosedErr = dev.antigravity.shared.protocol.AntigravityRpcError.HttpError(
+                400,
+                """[,[9,"tunnel session closed",[["type.googleapis.com/google.rpc.ErrorInfo",["TUNNEL_UNAVAILABLE","cloudcode-pa.googleapis.com"]]]]]""",
+            )
+            val tunnelNotFoundErr = dev.antigravity.shared.protocol.AntigravityRpcError.HttpError(
+                400,
+                """[,[9,"tunnel not found",[["type.googleapis.com/google.rpc.ErrorInfo",["TUNNEL_UNAVAILABLE","cloudcode-pa.googleapis.com"]]]]]""",
+            )
+            assertFalse(
+                chatStore.shouldQueueSendFailureInOutbox(tunnelClosedErr, isDeviceNetworkReachable = true),
+                "Mid-flight tunnel session closed must not silently auto-queue into 4x background replay",
+            )
+            assertFalse(
+                chatStore.shouldQueueOptimisticDraftStartFailureInOutbox(tunnelClosedErr, isDeviceNetworkReachable = true),
+            )
+            assertTrue(
+                chatStore.shouldQueueSendFailureInOutbox(tunnelNotFoundErr, isDeviceNetworkReachable = true),
+            )
+
+            // 2. When wasDispatchedOnline == true and GetCascadeTrajectorySteps times out with 504,
+            //    replayPendingOutbox MUST refuse to blindly re-send a duplicate, and then retire the
+            //    outbox entry with 0 sends once the trajectory probe recovers and sees PC's step.
+            var stepsReturn504 = true
+            var sendCalls = 0
+            val engine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val unique = req.url.parameters["\$unique"].orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$uuid",["demo-mac-main","2.38.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") && unique == "GetCascadeTrajectorySteps" -> {
+                        val rawWire = req.body.toByteArray().decodeToString()
+                        if (stepsReturn504) {
+                            respond("Gateway Timeout", HttpStatusCode.GatewayTimeout)
+                        } else if (rawWire.contains("application/proto")) {
+                            respond(
+                                content = "Unsupported Media Type",
+                                status = HttpStatusCode.UnsupportedMediaType,
+                                headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                            )
+                        } else {
+                            respond(
+                                content = okProxyCommandResponse(
+                                    """{"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"earlier"}},{"type":"CORTEX_STEP_TYPE_USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","userInput":{"userResponse":"already received on desktop"}}]}""",
+                                ),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    path.endsWith("/ProxyCommand") && unique == "SendUserCascadeMessage" -> {
+                        sendCalls += 1
+                        respond(
+                            content = okProxyCommandResponse("{}"),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond(
+                        content = okProxyCommandResponse("{}"),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = uuid,
+                hostname = "demo-mac-main",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$uuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=demo_sapisid; SID=demo_sid",
+                relayApiKey = apiKey,
+                httpClientOverride = HttpClient(engine),
+            )
+            storage.enqueueOutbox(
+                DurableOutboxEntry(
+                    id = "outbox-failsafe-1",
+                    cascadeId = cid,
+                    kind = OutboxPayloadKind.USER_MESSAGE,
+                    messageText = "already received on desktop",
+                    stepIndex = 1,
+                    clientMessageId = "msg-failsafe-1",
+                    baselineMaxStepIndex = 0,
+                    wasDispatchedOnline = true,
+                ),
+            )
+
+            // Tick 1: probe fails with 504 -> MUST NOT call SendUserCascadeMessage!
+            val replay1 = chatStore.replayPendingOutbox(client = client)
+            assertEquals(0, replay1)
+            assertEquals(0, sendCalls, "Failed dedup probe on wasDispatchedOnline entry must NEVER blindly re-send a duplicate")
+            assertEquals(1, storage.loadPendingOutbox().size)
+
+            // Tick 2: probe recovers and finds the turn already on Desktop -> retires outbox with 0 sends!
+            stepsReturn504 = false
+            val replay2 = chatStore.replayPendingOutbox(client = client)
+            assertEquals(1, replay2)
+            assertEquals(0, sendCalls, "Recovered probe seeing committed turn must retire outbox without sending duplicate")
+            assertTrue(storage.loadPendingOutbox().isEmpty())
+            client.close()
+        }
+    }
 }

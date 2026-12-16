@@ -1879,23 +1879,31 @@ extension AntigravitySessionStore {
                     baselineMaxStepIndex: entryBaseline!,
                     normalizedPrompt: entryPromptNorm
                 )
+            var verificationProbeFailed = false
             if !alreadyCommittedOnServer,
                !isOptimistic,
                entry.wasDispatchedOnline,
-               let baseline = entryBaseline,
                !targetCascadeId.isEmpty,
                !targetCascadeId.hasPrefix("cas-") {
-                let probeSteps: [CascadeStep]
+                var serverProbeSucceeded = false
+                var probeSteps: [CascadeStep] = []
                 if let engine = kmpEngine {
-                    let knownCount = max(baseline + 1, confirmedServerSteps(for: targetCascadeId).count)
-                    probeSteps = (try? await engine.forceSyncSteps(
-                        cascadeId: targetCascadeId,
-                        knownStepCount: knownCount,
-                        isCloud: summaryIsCloud,
-                        instanceUuidOverride: summaryOriginUuid
-                    )) ?? []
+                    let knownCount = max((entryBaseline ?? 0) + 1, confirmedServerSteps(for: targetCascadeId).count)
+                    do {
+                        probeSteps = try await engine.forceSyncSteps(
+                            cascadeId: targetCascadeId,
+                            knownStepCount: knownCount,
+                            isCloud: summaryIsCloud,
+                            instanceUuidOverride: summaryOriginUuid
+                        )
+                        serverProbeSucceeded = true
+                    } catch is CancellationError {
+                        return
+                    } catch {
+                        serverProbeSucceeded = false
+                    }
                 } else if let clientRef = rpcClient {
-                    if !summaryIsCloud {
+                    if let baseline = entryBaseline, !summaryIsCloud {
                         do {
                             probeSteps = try await clientRef.fetchTrajectoryStepsProtobuf(
                                 cascadeId: targetCascadeId,
@@ -1906,42 +1914,68 @@ extension AntigravitySessionStore {
                                 allowNonCriticalRepair: false,
                                 repairUnknownSteps: false
                             )
+                            serverProbeSucceeded = true
+                        } catch is CancellationError {
+                            return
                         } catch {
-                            let existingConfirmed = confirmedServerSteps(for: targetCascadeId)
-                            probeSteps = (try? await clientRef.fetchAllTrajectorySteps(
+                            serverProbeSucceeded = false
+                        }
+                    }
+                    if !serverProbeSucceeded {
+                        let existingConfirmed = confirmedServerSteps(for: targetCascadeId)
+                        do {
+                            probeSteps = try await clientRef.fetchAllTrajectorySteps(
                                 cascadeId: targetCascadeId,
-                                knownStepCount: max(baseline + 1, existingConfirmed.count),
+                                knownStepCount: max((entryBaseline ?? 0) + 1, existingConfirmed.count),
                                 isCloud: summaryIsCloud,
                                 instanceUuidOverride: summaryOriginUuid,
-                                existingSteps: existingConfirmed
-                            )) ?? []
+                                existingSteps: existingConfirmed,
+                                preferTailOnly: entryBaseline == nil
+                            )
+                            serverProbeSucceeded = true
+                        } catch is CancellationError {
+                            return
+                        } catch {
+                            serverProbeSucceeded = false
                         }
-                    } else {
-                        let existingConfirmed = confirmedServerSteps(for: targetCascadeId)
-                        probeSteps = (try? await clientRef.fetchAllTrajectorySteps(
-                            cascadeId: targetCascadeId,
-                            knownStepCount: max(baseline + 1, existingConfirmed.count),
-                            isCloud: summaryIsCloud,
-                            instanceUuidOverride: summaryOriginUuid,
-                            existingSteps: existingConfirmed
-                        )) ?? []
                     }
-                } else {
-                    probeSteps = []
                 }
-                if probeSteps.contains(where: { step in
-                    step.stepIndex > baseline
-                        && step.type == .userInput
-                        && Self.optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: entryPromptNorm)
-                }) {
-                    alreadyCommittedOnServer = true
+                if serverProbeSucceeded {
+                    let matchedServerTurn: Bool
+                    if let baseline = entryBaseline {
+                        matchedServerTurn = probeSteps.contains(where: { step in
+                            step.stepIndex > baseline
+                                && step.type == .userInput
+                                && Self.optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: entryPromptNorm)
+                        })
+                    } else {
+                        matchedServerTurn = probeSteps
+                            .filter { $0.type == .userInput }
+                            .suffix(6)
+                            .contains(where: { step in
+                                Self.optimisticPromptMatchesRemote(step.userInput, normalizedOptimistic: entryPromptNorm)
+                            })
+                    }
+                    if matchedServerTurn {
+                        alreadyCommittedOnServer = true
+                    }
+                } else if kmpEngine != nil || rpcClient != nil {
+                    // Fail-safe: this turn was already dispatched online once, and we could not
+                    // read the server trajectory to verify whether Desktop already committed it.
+                    // Never blindly re-send a duplicate copy while verification is failing.
+                    verificationProbeFailed = true
                 }
             }
 
             var didCallStartCascade = false
             var didAllocateServerCascade = false
             do {
-                if alreadyCommittedOnServer {
+                if verificationProbeFailed {
+                    throw AntigravityRPCError.httpError(
+                        statusCode: 503,
+                        body: "Waiting to verify delivery on host before retrying"
+                    )
+                } else if alreadyCommittedOnServer {
                     // Server already committed this turn (e.g., original send succeeded before response dropped);
                     // drop the outbox entry without re-dispatching a duplicate turn.
                 } else if let engine = kmpEngine {

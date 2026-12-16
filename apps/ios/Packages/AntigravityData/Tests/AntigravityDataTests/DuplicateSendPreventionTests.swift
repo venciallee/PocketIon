@@ -65,6 +65,7 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
 
     private(set) var sendCalls: [(cascadeId: String, message: String, clientMessageId: String?)] = []
     private var forcedRemoteSteps: [CascadeStep]
+    private var shouldFailSyncSteps: Bool = false
     private var scriptedOutcomes: [KmpSendMessageResult]
     private var gateFirstSendMessage: String? = nil
     private var firstSendEnteredContinuation: CheckedContinuation<Void, Never>? = nil
@@ -167,8 +168,15 @@ private actor DedupeTestKmpEngineDouble: AntigravityKmpEnginePort {
         KmpFederatedSyncResult(workspaces: [], summaries: [])
     }
 
+    func setShouldFailSyncSteps(_ fail: Bool) {
+        shouldFailSyncSteps = fail
+    }
+
     func syncSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?) async throws -> [CascadeStep] {
-        forcedRemoteSteps
+        if shouldFailSyncSteps {
+            throw AntigravityRPCError.httpError(statusCode: 504, body: "GetCascadeTrajectorySteps timed out")
+        }
+        return forcedRemoteSteps
     }
 
     func preloadSteps(cascadeId: String, knownStepCount: Int, isCloud: Bool, instanceUuidOverride: String?, requireRemoteRefresh: Bool) async throws -> [CascadeStep] {
@@ -950,5 +958,101 @@ final class DuplicateSendPreventionTests: XCTestCase {
         )
         let remainingAfterPass2 = await projection.loadPendingOutbox()
         XCTAssertTrue(remainingAfterPass2.isEmpty)
+    }
+
+    @MainActor
+    func testMidFlightTunnelSessionClosedDoesNotAutoQueueAndFailedDedupProbeRefusesDuplicateReplay() async throws {
+        // 1. Mid-flight "tunnel session closed" must NOT silently auto-queue into 4x Outbox,
+        //    while pre-execution "tunnel not found" may still queue.
+        let tunnelClosedErr = AntigravityRPCError.httpError(
+            statusCode: 400,
+            body: #"[,[9,"tunnel session closed",[["type.googleapis.com/google.rpc.ErrorInfo",["TUNNEL_UNAVAILABLE","cloudcode-pa.googleapis.com"]]]]]"#
+        )
+        let tunnelNotFoundErr = AntigravityRPCError.httpError(
+            statusCode: 400,
+            body: #"[,[9,"tunnel not found",[["type.googleapis.com/google.rpc.ErrorInfo",["TUNNEL_UNAVAILABLE","cloudcode-pa.googleapis.com"]]]]]"#
+        )
+        XCTAssertFalse(
+            AntigravitySessionStore.shouldQueueSendFailureInOutbox(tunnelClosedErr, isDeviceNetworkReachable: true),
+            "Mid-flight tunnel session closed must not silently auto-queue into 4x background replay"
+        )
+        XCTAssertFalse(
+            AntigravitySessionStore.shouldQueueOptimisticDraftStartFailureInOutbox(tunnelClosedErr, isDeviceNetworkReachable: true)
+        )
+        XCTAssertTrue(
+            AntigravitySessionStore.shouldQueueSendFailureInOutbox(tunnelNotFoundErr, isDeviceNetworkReachable: true)
+        )
+
+        // 2. When wasDispatchedOnline == true and forceSyncSteps throws 504, replayPendingOutbox
+        //    MUST refuse to blindly re-send a duplicate, and retire with 0 sends once probe recovers.
+        let cid = "srv-swift-failsafe-1"
+        let deliveredStep = CascadeStep(
+            cascadeId: cid,
+            stepIndex: 1,
+            type: .userInput,
+            status: .done,
+            createdAt: Date(),
+            userInput: "already received on desktop"
+        )
+        let engine = DedupeTestKmpEngineDouble(
+            forcedRemoteSteps: [deliveredStep],
+            supportsNativeDurableOutbox: false
+        )
+        await engine.setShouldFailSyncSteps(true)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("dedup-failsafe-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let projection = LocalProjectionStore(storageDirectory: tempDir)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: projection,
+            secretStore: InMemorySecretStore(),
+            networkMonitor: NoopNetworkReachabilityMonitor(),
+            powerStateProvider: StaticPowerStateProvider(),
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: engine
+        )
+        store.outboxBackoffDelaysSecondsForTesting = [60.0, 60.0, 60.0, 60.0]
+        store.isDeviceNetworkReachable = true
+        let connected = await store.connectDirectLAN(
+            endpointURLString: "http://127.0.0.1:18787",
+            csrfToken: "csrf-verify",
+            hostName: "demo-mac"
+        )
+        XCTAssertTrue(connected)
+        await Task.yield()
+        for _ in 0..<100 where store.isReplayingOutbox {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        store.outboxAutoReplayTask?.cancel()
+        store.outboxAutoReplayTask = nil
+
+        let entry = OutboxEntry(
+            cascadeId: cid,
+            kind: .userMessage,
+            messageText: "already received on desktop",
+            workspaceUri: "file:///Users/dev/sample-svc",
+            isCloud: false,
+            isOptimisticDraft: false,
+            stepIndex: 1,
+            clientMessageId: "msg-swift-failsafe-1",
+            baselineMaxStepIndex: 0,
+            wasDispatchedOnline: true
+        )
+        await projection.enqueueOutbox(entry)
+
+        // Tick 1: probe throws 504 -> MUST NOT call sendMessage!
+        await store.replayPendingOutbox()
+        let callsAfterTick1 = await engine.sendCalls
+        XCTAssertEqual(callsAfterTick1.count, 0, "Failed dedup probe on wasDispatchedOnline entry must NEVER blindly re-send a duplicate")
+        let remainingAfterTick1 = await projection.loadPendingOutbox()
+        XCTAssertEqual(remainingAfterTick1.count, 1)
+
+        // Tick 2: probe recovers and sees step 1 -> retires outbox with 0 sendMessage calls!
+        await engine.setShouldFailSyncSteps(false)
+        await store.replayPendingOutbox()
+        let callsAfterTick2 = await engine.sendCalls
+        XCTAssertEqual(callsAfterTick2.count, 0, "Recovered probe seeing committed turn must retire outbox without sending duplicate")
+        let remainingAfterTick2 = await projection.loadPendingOutbox()
+        XCTAssertTrue(remainingAfterTick2.isEmpty)
     }
 }

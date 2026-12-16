@@ -2678,6 +2678,13 @@ extension AntigravitySessionStore {
     /// `Untitled Conversation` on Desktop, so never silently auto-retry them 4x in the background;
     /// reserve auto-retry strictly for confirmed pre-execution rejections (device offline,
     /// `INSTANCE_NOT_REGISTERED`, or explicit HTTP `503`).
+    private static func isAmbiguousMidFlightTunnelDrop(_ error: Error) -> Bool {
+        if case let AntigravityRPCError.httpError(_, body) = error {
+            return body.localizedCaseInsensitiveContains("tunnel session closed")
+        }
+        return false
+    }
+
     internal static func shouldQueueOptimisticDraftStartFailureInOutbox(
         _ error: Error,
         isDeviceNetworkReachable: Bool
@@ -2687,6 +2694,9 @@ extension AntigravitySessionStore {
         }
         if !isDeviceNetworkReachable {
             return true
+        }
+        if Self.isAmbiguousMidFlightTunnelDrop(error) {
+            return false
         }
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
             return true
@@ -2699,7 +2709,8 @@ extension AntigravitySessionStore {
 
     /// Distinguishes genuine offline / host-unregistered transport drops (which should queue in Durable Outbox)
     /// from online request timeouts (`URLError.timedOut` / `408` / `504 timed out`), `413` oversized payloads,
-    /// and `401/403` auth failures (which must surface an immediate error banner + one-tap Retry CTA).
+    /// mid-flight `"tunnel session closed"` drops, and `401/403` auth failures (which must surface an immediate
+    /// error banner + one-tap Retry CTA instead of silently auto-retrying duplicates).
     internal static func shouldQueueSendFailureInOutbox(
         _ error: Error,
         isDeviceNetworkReachable: Bool
@@ -2709,6 +2720,9 @@ extension AntigravitySessionStore {
         }
         if !isDeviceNetworkReachable {
             return true
+        }
+        if Self.isAmbiguousMidFlightTunnelDrop(error) {
+            return false
         }
         if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
             return true

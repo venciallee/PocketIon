@@ -3689,15 +3689,20 @@ public class CascadeChatDomainStore(
                             baselineMaxStepIndex = entryBaseline,
                             normalizedPrompt = entryPromptNorm,
                         )
+                    var verificationProbeFailed = false
                     if (!alreadyCommittedOnServer &&
                         !needsStartCascade &&
                         entry.wasDispatchedOnline &&
-                        entryBaseline != null &&
                         targetCascadeId.isNotBlank() &&
                         !isOptimisticLocalDraftId(targetCascadeId)
                     ) {
-                        val probeSteps = if (!entry.isCloud && !activeClient.isBinaryProtobufStepsUnsupported(entry.instanceUuidOverride)) {
-                            runCatching {
+                        var serverProbeSucceeded = false
+                        var probeSteps: List<CascadeStep> = emptyList()
+                        if (entryBaseline != null &&
+                            !entry.isCloud &&
+                            !activeClient.isBinaryProtobufStepsUnsupported(entry.instanceUuidOverride)
+                        ) {
+                            val protoResult = runCatching {
                                 activeClient.fetchTrajectoryStepsProtobuf(
                                     cascadeId = targetCascadeId,
                                     startIndex = (entryBaseline + 1).coerceAtLeast(0),
@@ -3707,49 +3712,66 @@ public class CascadeChatDomainStore(
                                     allowNonCriticalRepair = false,
                                     repairUnknownSteps = false,
                                 )
-                            }.getOrElse { probeErr ->
-                                if (probeErr is CancellationException) throw probeErr
-                                val cachedConfirmed = confirmedServerSteps(targetCascadeId)
-                                runCatching {
-                                    withTimeoutOrNull(4_000L) {
-                                        activeClient.fetchAllTrajectorySteps(
-                                            cascadeId = targetCascadeId,
-                                            knownStepCount = maxOf(entryBaseline + 1, cachedConfirmed.size),
-                                            isCloud = entry.isCloud,
-                                            instanceUuidOverride = entry.instanceUuidOverride,
-                                            existingSteps = cachedConfirmed,
-                                        )
-                                    }.orEmpty()
-                                }.getOrElse { fallbackErr ->
-                                    if (fallbackErr is CancellationException) throw fallbackErr
-                                    emptyList()
-                                }
                             }
-                        } else {
+                            if (protoResult.isSuccess) {
+                                serverProbeSucceeded = true
+                                probeSteps = protoResult.getOrThrow()
+                            } else {
+                                val probeErr = protoResult.exceptionOrNull()
+                                if (probeErr is CancellationException) throw probeErr
+                            }
+                        }
+                        if (!serverProbeSucceeded) {
                             val cachedConfirmed = confirmedServerSteps(targetCascadeId)
-                            runCatching {
+                            val fallbackResult = runCatching {
                                 withTimeoutOrNull(4_000L) {
                                     activeClient.fetchAllTrajectorySteps(
                                         cascadeId = targetCascadeId,
-                                        knownStepCount = maxOf(entryBaseline + 1, cachedConfirmed.size),
+                                        knownStepCount = maxOf((entryBaseline ?: 0) + 1, cachedConfirmed.size),
                                         isCloud = entry.isCloud,
                                         instanceUuidOverride = entry.instanceUuidOverride,
                                         existingSteps = cachedConfirmed,
+                                        preferTailOnly = entryBaseline == null,
                                     )
-                                }.orEmpty()
-                            }.getOrElse { fallbackErr ->
+                                }
+                            }
+                            val fallbackSteps = fallbackResult.getOrElse { fallbackErr ->
                                 if (fallbackErr is CancellationException) throw fallbackErr
-                                emptyList()
+                                null
+                            }
+                            if (fallbackSteps != null) {
+                                serverProbeSucceeded = true
+                                probeSteps = fallbackSteps
                             }
                         }
-                        if (probeSteps.any { step ->
-                                step.stepIndex > entryBaseline &&
-                                    step.type == CortexStepType.USER_INPUT &&
-                                    optimisticPromptMatchesRemote(step.userInput, entryPromptNorm)
+                        if (serverProbeSucceeded) {
+                            val matchedServerTurn = if (entryBaseline != null) {
+                                probeSteps.any { step ->
+                                    step.stepIndex > entryBaseline &&
+                                        step.type == CortexStepType.USER_INPUT &&
+                                        optimisticPromptMatchesRemote(step.userInput, entryPromptNorm)
+                                }
+                            } else {
+                                probeSteps
+                                    .filter { it.type == CortexStepType.USER_INPUT }
+                                    .takeLast(6)
+                                    .any { step -> optimisticPromptMatchesRemote(step.userInput, entryPromptNorm) }
                             }
-                        ) {
-                            alreadyCommittedOnServer = true
+                            if (matchedServerTurn) {
+                                alreadyCommittedOnServer = true
+                            }
+                        } else {
+                            // Fail-safe: this turn was already dispatched online once, and we could not
+                            // read the server trajectory to verify whether Desktop already committed it.
+                            // Never blindly re-send a duplicate copy while verification is failing.
+                            verificationProbeFailed = true
                         }
+                    }
+                    if (verificationProbeFailed) {
+                        throw AntigravityRpcError.HttpError(
+                            503,
+                            "Waiting to verify delivery on host before retrying",
+                        )
                     }
                     if (!alreadyCommittedOnServer) {
                         activeClient.sendUserCascadeMessage(
@@ -4394,11 +4416,16 @@ public class CascadeChatDomainStore(
      * Desktop, so never silently auto-retry them 4x in the background; reserve auto-retry strictly
      * for confirmed pre-execution rejections (device offline, `INSTANCE_NOT_REGISTERED`, or HTTP `503`).
      */
+    private fun isAmbiguousMidFlightTunnelDrop(e: Throwable): Boolean =
+        e is AntigravityRpcError.HttpError &&
+            e.body.contains("tunnel session closed", ignoreCase = true)
+
     internal fun shouldQueueOptimisticDraftStartFailureInOutbox(
         e: Throwable,
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
         if (!isDeviceNetworkReachable) return true
+        if (isAmbiguousMidFlightTunnelDrop(e)) return false
         if (ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e)) return true
         return e is AntigravityRpcError.HttpError && e.statusCode == 503
     }
@@ -4408,6 +4435,7 @@ public class CascadeChatDomainStore(
         isDeviceNetworkReachable: Boolean,
     ): Boolean {
         if (!isDeviceNetworkReachable) return true
+        if (isAmbiguousMidFlightTunnelDrop(e)) return false
         return when (e) {
             is AntigravityRpcError.HttpError -> {
                 if (e.statusCode == 408 || e.statusCode == 413) {
