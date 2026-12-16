@@ -946,6 +946,43 @@ extension AntigravitySessionStore {
         activeSteps.last(where: { $0.type == .taskBoundary })?.taskBoundary
     }
 
+    /// Host-supplied turn start timestamp derived from the trailing evidence group's `metadata.startedAt`.
+    /// Never resets to `Date()` when the chat screen appears or switches conversations.
+    public var activeTurnStartedAt: Date? {
+        CascadeDisplayItem.activeTurnStartedAt(in: displayItems)
+    }
+
+    /// Current host-supplied activity focus from the trailing evidence group (`latestFocus`), if any.
+    public var activeTurnLatestFocus: String? {
+        CascadeDisplayItem.activeTurnLatestFocus(in: displayItems)
+    }
+
+    /// Active step plan (`update_steps`) from the trailing turn's evidence group, if any.
+    public var activeTurnStepPlan: StepPlanPayload? {
+        CascadeDisplayItem.activeTurnStepPlan(in: displayItems)
+    }
+
+    /// Terminal outcome of the trailing turn (`completed`, `stopped`, or `failed`).
+    public var activeTurnTerminalOutcome: CascadeEvidenceGroupOutcome {
+        let cid = activeCascadeId
+        let steps = stepsByCascadeId[cid] ?? []
+        let terminalStatus: CortexStepStatus?
+        if let cached = stepsStreamingDigestCacheByCascadeId[cid] {
+            terminalStatus = cached.terminalTurnStatus
+        } else {
+            let computed = StepsStreamingDigest.compute(from: steps)
+            stepsStreamingDigestCacheByCascadeId[cid] = computed
+            terminalStatus = computed.terminalTurnStatus
+        }
+        if terminalStatus == .error || activeSummary?.status == .error {
+            return .failed
+        }
+        if terminalStatus == .cancelled || activeSummary?.status == .cancelled {
+            return .stopped
+        }
+        return .completed
+    }
+
     public func syncSubagentWaitingStepsFromSummaries(_ updatedSummaries: [CascadeSummary]) {
         guard !updatedSummaries.isEmpty else { return }
         var next = pendingSubagentWaitingStepsByCascadeId

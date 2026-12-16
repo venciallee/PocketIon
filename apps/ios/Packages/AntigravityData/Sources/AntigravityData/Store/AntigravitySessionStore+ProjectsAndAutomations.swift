@@ -1580,16 +1580,31 @@ extension AntigravitySessionStore {
             if case .localHost = selectedHostScope { return false }
             return true
         }()
+        let scopedTargetInstanceUuid: String? = {
+            if case .localHost(let id, _) = selectedHostScope {
+                let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty && trimmed != "unpaired" && trimmed != "auto" {
+                    return trimmed
+                }
+            }
+            return nil
+        }()
         let engineRef = kmpEngine
         let clientRef = rpcClient
         do {
             async let automationsTask: (items: [AutomationItem], usedClientFallback: Bool)? = {
                 if let engineRef,
-                   let kmpItems = try await engineRef.listAutomations(includeAllOnlineLocalHosts: includeAllOnlineHosts) {
+                   let kmpItems = try await engineRef.listAutomations(
+                       includeAllOnlineLocalHosts: includeAllOnlineHosts,
+                       targetInstanceUuid: scopedTargetInstanceUuid
+                   ) {
                     return (kmpItems, false)
                 }
                 if let clientRef {
-                    let swiftItems = try await clientRef.listAutomations(includeAllOnlineLocalHosts: includeAllOnlineHosts)
+                    let swiftItems = try await clientRef.listAutomations(
+                        includeAllOnlineLocalHosts: includeAllOnlineHosts,
+                        targetInstanceUuid: scopedTargetInstanceUuid
+                    )
                     return (swiftItems, true)
                 }
                 return nil

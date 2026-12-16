@@ -216,4 +216,199 @@ class AutomationAndCloud403RegressionTest {
             }
         }
     }
+
+    @Test
+    fun testListAutomationsDiscoversEmptyRosterRetriesPeerHostFallsBackToDesktopTriggersAndAvoidsSelfIdSlug() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostAId = "inst-alpha-001"
+            val hostBId = "inst-beta-002"
+            val stateMutex = kotlinx.coroutines.sync.Mutex()
+            var listInstancesCalls = 0
+            var listProjectsCalls = 0
+            var readProjectCalls = 0
+            var hostBGetSidecarsAttempts = 0
+            val desktopTriggerMethods = mutableListOf<String>()
+
+            fun extractRequestBodyText(request: io.ktor.client.request.HttpRequestData): String {
+                return when (val content = request.body) {
+                    is io.ktor.http.content.ByteArrayContent -> content.bytes().decodeToString()
+                    is io.ktor.http.content.TextContent -> content.text
+                    else -> ""
+                }
+            }
+
+            fun encodeBase64Std(input: ByteArray): String {
+                val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                val sb = StringBuilder(((input.size + 2) / 3) * 4)
+                var i = 0
+                while (i < input.size) {
+                    val b0 = input[i].toInt() and 0xFF
+                    val b1 = if (i + 1 < input.size) input[i + 1].toInt() and 0xFF else 0
+                    val b2 = if (i + 2 < input.size) input[i + 2].toInt() and 0xFF else 0
+                    sb.append(alphabet[(b0 shr 2) and 0x3F])
+                    sb.append(alphabet[((b0 and 0x03) shl 4) or ((b1 shr 4) and 0x0F)])
+                    sb.append(if (i + 1 < input.size) alphabet[((b1 and 0x0F) shl 2) or ((b2 shr 6) and 0x03)] else '=')
+                    sb.append(if (i + 2 < input.size) alphabet[b2 and 0x3F] else '=')
+                    i += 3
+                }
+                return sb.toString()
+            }
+
+            fun jspbProxyResp(jsonBody: String): String {
+                val b64 = encodeBase64Std(jsonBody.encodeToByteArray())
+                return """["$b64",[["content-type","application/json"]]]"""
+            }
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = extractRequestBodyText(request)
+                when {
+                    // Direct OnePlatform ListTriggers unavailable -> forces Desktop LanguageServerService/ListTriggers fallback
+                    request.url.host == "aicode.clients6.google.com" -> {
+                        respond(
+                            ByteArray(0),
+                            HttpStatusCode.NotImplemented,
+                            headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                        )
+                    }
+                    path.endsWith("/ListInstances") -> {
+                        stateMutex.lock()
+                        listInstancesCalls += 1
+                        stateMutex.unlock()
+                        val listJson = """[[["$hostAId",["alpha-mac","2.40.0",true],1,[1740000000,0]],["$hostBId",["beta-mac","2.40.0",true],1,[1740000000,0]]],5]"""
+                        respond(listJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                    }
+                    path.endsWith("/ForwardProxyCommand") || path.endsWith("/ProxyCommand") -> {
+                        val isHostB = bodyText.contains(hostBId)
+                        when {
+                            bodyText.contains("/ListProjects") -> {
+                                stateMutex.lock()
+                                listProjectsCalls += 1
+                                stateMutex.unlock()
+                                respond(jspbProxyResp("""{"projectIds":[]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            bodyText.contains("/ReadProject") -> {
+                                stateMutex.lock()
+                                readProjectCalls += 1
+                                stateMutex.unlock()
+                                respond(
+                                    jspbProxyResp("""{"project":{"id":"proj-beta-1","name":"sample-svc"}}"""),
+                                    HttpStatusCode.OK,
+                                    headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            bodyText.contains("/GetSidecars") && isHostB -> {
+                                stateMutex.lock()
+                                hostBGetSidecarsAttempts += 1
+                                val attempt = hostBGetSidecarsAttempts
+                                stateMutex.unlock()
+                                if (attempt == 1) {
+                                    respond("Transient peer hiccup", HttpStatusCode.InternalServerError)
+                                } else {
+                                    val sidecarsJson = """{"sidecars":[
+                                        {"sidecarId":"morning-brief-01","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Morning Brief","args":["0 9 * * *","agentapi","new-conversation","--","Summarize commits"]},"userConfig":{"enabled":true,"projectId":"proj-beta-1"}},
+                                        {"sidecarId":"evening-review-02","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Evening Review","args":["0 21 * * *","agentapi","new-conversation","--","Review open bugs"]},"userConfig":{"enabled":true}},
+                                        {"sidecarId":"paused-check-03","status":"SIDECAR_STATUS_STOPPED","config":{"builtin":"schedule","displayName":"Paused Check","args":["0 21 * * *","agentapi","new-conversation","--","Hydration check"]},"userConfig":{"enabled":false}},
+                                        {"sidecarId":"plugin-daemon-99","status":"SIDECAR_STATUS_RUNNING","pluginPath":"/plugins/demo","config":{"command":"node","displayName":"Plugin Helper"}}
+                                    ]}"""
+                                    respond(jspbProxyResp(sidecarsJson), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                                }
+                            }
+                            bodyText.contains("/GetSidecars") -> {
+                                val sidecarsJson = """{"sidecars":[
+                                    {"sidecarId":"ping-a1b2c3","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Ping","args":["0 19 * * *","agentapi","new-conversation","--","Say hi"],"agentPermissions":{"workspaceUris":["file:///Users/dev/.gemini/config/sidecars/ping-a1b2c3"]}},"userConfig":{"enabled":true}}
+                                ]}"""
+                                respond(jspbProxyResp(sidecarsJson), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            bodyText.contains("/GetSidecarEvents") -> {
+                                respond(jspbProxyResp("""{"events":[]}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            bodyText.contains("/ListTriggers") -> {
+                                stateMutex.lock()
+                                desktopTriggerMethods.add("ListTriggers")
+                                stateMutex.unlock()
+                                val trigJson = """{"triggers":[
+                                    {"triggerId":"trig-cloud-01","state":"TRIGGER_STATE_ACTIVE","displayName":"Cloud Daily Digest","prompt":"Summarize cloud alerts","optionId":"cron","fields":{"expression":{"values":["0 8 * * *"]},"time_zone":{"values":["UTC"]}}}
+                                ]}"""
+                                respond(jspbProxyResp(trigJson), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            bodyText.contains("/UpdateTrigger") -> {
+                                stateMutex.lock()
+                                desktopTriggerMethods.add("UpdateTrigger")
+                                stateMutex.unlock()
+                                respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            bodyText.contains("/RunTrigger") -> {
+                                stateMutex.lock()
+                                desktopTriggerMethods.add("RunTrigger")
+                                stateMutex.unlock()
+                                respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            bodyText.contains("/DeleteTrigger") -> {
+                                stateMutex.lock()
+                                desktopTriggerMethods.add("DeleteTrigger")
+                                stateMutex.unlock()
+                                respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                            }
+                            else -> respond(jspbProxyResp("""{}"""), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json+protobuf"))
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = hostAId,
+                    hostname = "alpha-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$hostAId",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = hostAId,
+                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.directCloudRetryBaseDelayMs = 0L
+
+            // 1. Cold start with empty roster discovers both hosts, retries hostB transient error,
+            //    falls back to Desktop ListTriggers, skips plugin sidecars, and never blocks on ListProjects.
+            val allItems = client.listAutomations(includeAllOnlineLocalHosts = true)
+            assertEquals(1, listInstancesCalls, "Cold-start All Hosts must discover relay roster via ListInstances")
+            assertEquals(0, listProjectsCalls, "listAutomations must not block GetSidecars on full ListProjects scan")
+            assertEquals(1, readProjectCalls, "Only referenced uncached projectId should be resolved via ReadProject")
+            assertEquals(2, hostBGetSidecarsAttempts, "Peer host transient failure must retry once")
+            assertEquals(5, allItems.size, "Expected 1 hostA + 3 hostB + 1 desktop-fallback cloud trigger")
+
+            val pingItem = allItems.firstOrNull { it.id == "ping-a1b2c3" }
+            assertNotNull(pingItem)
+            assertEquals("This Computer", pingItem.projectSlug, "Sidecar self-ID directory must not leak into projectSlug")
+            assertFalse(pingItem.scheduleSummary.contains("ping-a1b2c3"))
+
+            val briefItem = allItems.firstOrNull { it.id == "morning-brief-01" }
+            assertNotNull(briefItem)
+            assertEquals("sample-svc", briefItem.projectSlug, "Targeted ReadProject must resolve referenced project name")
+
+            val cloudItem = allItems.firstOrNull { it.id == "trig-cloud-01" }
+            assertNotNull(cloudItem)
+            assertEquals(DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID, cloudItem.originInstanceUuid)
+
+            // 2. Explicit targetInstanceUuid queries hostB directly even when activeHost is hostA
+            val hostBOnly = client.listAutomations(includeAllOnlineLocalHosts = false, targetInstanceUuid = hostBId)
+            assertTrue(hostBOnly.any { it.id == "morning-brief-01" })
+            assertTrue(hostBOnly.any { it.id == "evening-review-02" })
+            assertTrue(hostBOnly.any { it.id == "paused-check-03" })
+            assertFalse(hostBOnly.any { it.id == "ping-a1b2c3" }, "Explicit hostB scope must exclude hostA sidecars")
+
+            // 3. Cloud trigger mutations fall back to Desktop LanguageServerService/*Trigger instead of ManageSidecar
+            client.setAutomationPaused("trig-cloud-01", paused = true, instanceUuidOverride = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID)
+            client.triggerAutomationNow("trig-cloud-01", instanceUuidOverride = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID)
+            client.deleteAutomation("trig-cloud-01", instanceUuidOverride = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID)
+            assertTrue("ListTriggers" in desktopTriggerMethods)
+            assertTrue("UpdateTrigger" in desktopTriggerMethods)
+            assertTrue("RunTrigger" in desktopTriggerMethods)
+            assertTrue("DeleteTrigger" in desktopTriggerMethods)
+        }
+    }
 }

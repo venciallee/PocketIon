@@ -1277,16 +1277,25 @@ public struct InlineCommandApprovalCardView: View {
 // MARK: - Live Trajectory Step Cell Views (Preserved & Expanded for Full Compatibility)
 
 /// Read-only live TODO checklist card rendered from Antigravity `update_steps` payloads (Board 076).
+/// While running (`isLive`), displays only the checklist and optional `Open` action — progress bars
+/// and `N of M` counters live exclusively in the top status strip.
 public struct StepPlanCardView: View {
     public let plan: StepPlanPayload
     public let isLive: Bool
     public let groupId: String
+    public let onOpenPlanReview: (() -> Void)?
     @Environment(\.appLanguage) private var lang
 
-    public init(plan: StepPlanPayload, isLive: Bool, groupId: String) {
+    public init(
+        plan: StepPlanPayload,
+        isLive: Bool,
+        groupId: String,
+        onOpenPlanReview: (() -> Void)? = nil
+    ) {
         self.plan = plan
         self.isLive = isLive
         self.groupId = groupId
+        self.onOpenPlanReview = onOpenPlanReview
     }
 
     public var body: some View {
@@ -1296,10 +1305,20 @@ public struct StepPlanCardView: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(AntigravityTheme.inkReading)
                 Spacer(minLength: PocketIonSpacing.s6)
-                Text("\(plan.completedCount)/\(plan.totalCount)")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                if let onOpenPlanReview {
+                    Button(action: onOpenPlanReview) {
+                        Text(lang.t("Open", "打开"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("btn-step-plan-open-\(groupId)")
+                } else if !isLive {
+                    Text("\(plan.completedCount)/\(plan.totalCount)")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
             }
 
             ForEach(Array(plan.steps.enumerated()), id: \.offset) { _, item in
@@ -1487,6 +1506,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     public let stepCount: Int
     public let hasActiveStep: Bool
     public let metadata: CascadeEvidenceGroupMetadata
+    public let currentStep: CascadeStep?
+    public let resolvedOutcome: CascadeEvidenceGroupOutcome
     public let isExpanded: Bool
     public let isPlanExpanded: Bool
     public let isTrailingItem: Bool
@@ -1495,6 +1516,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     public let lang: AppLanguage
     public let onToggleExpanded: () -> Void
     public let onTogglePlanExpanded: () -> Void
+    public let onOpenPlanReview: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     nonisolated public static func == (lhs: CascadeEvidenceGroupHeaderView, rhs: CascadeEvidenceGroupHeaderView) -> Bool {
@@ -1502,6 +1524,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             && lhs.stepCount == rhs.stepCount
             && lhs.hasActiveStep == rhs.hasActiveStep
             && lhs.metadata == rhs.metadata
+            && lhs.currentStep == rhs.currentStep
+            && lhs.resolvedOutcome == rhs.resolvedOutcome
             && lhs.isExpanded == rhs.isExpanded
             && lhs.isPlanExpanded == rhs.isPlanExpanded
             && lhs.isTrailingItem == rhs.isTrailingItem
@@ -1515,6 +1539,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         stepCount: Int,
         hasActiveStep: Bool,
         metadata: CascadeEvidenceGroupMetadata,
+        currentStep: CascadeStep? = nil,
+        resolvedOutcome: CascadeEvidenceGroupOutcome? = nil,
         isExpanded: Bool,
         isPlanExpanded: Bool,
         isTrailingItem: Bool,
@@ -1522,12 +1548,15 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         shouldAnimateLive: Bool,
         lang: AppLanguage,
         onToggleExpanded: @escaping () -> Void,
-        onTogglePlanExpanded: @escaping () -> Void
+        onTogglePlanExpanded: @escaping () -> Void,
+        onOpenPlanReview: (() -> Void)? = nil
     ) {
         self.groupId = groupId
         self.stepCount = stepCount
         self.hasActiveStep = hasActiveStep
         self.metadata = metadata
+        self.currentStep = currentStep
+        self.resolvedOutcome = resolvedOutcome ?? metadata.outcome
         self.isExpanded = isExpanded
         self.isPlanExpanded = isPlanExpanded
         self.isTrailingItem = isTrailingItem
@@ -1536,6 +1565,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         self.lang = lang
         self.onToggleExpanded = onToggleExpanded
         self.onTogglePlanExpanded = onTogglePlanExpanded
+        self.onOpenPlanReview = onOpenPlanReview
     }
 
     private var isActivelyRunning: Bool {
@@ -1550,6 +1580,19 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         max(1, metadata.cachedWorkedDurationSeconds ?? 1)
     }
 
+    private var earlierStepCount: Int {
+        guard currentStep != nil else { return 0 }
+        return max(0, stepCount - 1)
+    }
+
+    private var trimmedActiveFocus: String? {
+        guard let raw = metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
     private func triggerToggleExpanded() {
         // Toggle directly without wrapping in a SwiftUI `withAnimation` transaction: the chat
         // timeline is backed by UIKit `UICollectionViewDiffableDataSource` (`animatingDifferences: false`),
@@ -1558,37 +1601,35 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         onToggleExpanded()
     }
 
-    private var trimmedActiveFocus: String? {
-        guard hasActiveStep,
-              let raw = metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else {
-            return nil
-        }
-        return raw
-    }
-
-    private var showsActiveHeaderRow: Bool {
-        canExpandActions || trimmedActiveFocus != nil
-    }
-
     public var body: some View {
         let plan = metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
         VStack(alignment: .leading, spacing: 8) {
             if isActivelyRunning {
-                // Active turn: TODO checklist card renders expanded inline above any concrete work row.
-                // Never render an empty "Working…" card or second spinner/timer here — the top
-                // floating status strip already renders the single run-level spinner and timer.
+                // Active turn (v2-ds-turn-states):
+                // 1. Optional checklist-only Plan card (progress & N-of-M live solely in the top strip).
+                // 2. Compact "N earlier steps ›" disclosure row (when earlier steps exist).
+                // 3. Current running step row with leading spinner and NO duration/clock or "Working…".
                 if let plan {
-                    StepPlanCardView(plan: plan, isLive: shouldAnimateLive, groupId: groupId)
+                    StepPlanCardView(
+                        plan: plan,
+                        isLive: shouldAnimateLive,
+                        groupId: groupId,
+                        onOpenPlanReview: onOpenPlanReview
+                    )
                 }
-                if showsActiveHeaderRow {
-                    liveFocusHeaderRow
+                if earlierStepCount > 0 || (isExpanded && canExpandActions) {
+                    earlierStepsToggleRow
+                }
+                if !isExpanded, let activeStep = currentStep {
+                    runningCurrentStepRow(for: activeStep)
+                        .transition(.opacity)
                 }
             } else {
-                // Completed turn: single compact row (`Worked for X ›` + optional inline `◔ N/M steps` chip).
+                // Finished turn: single summary row (`✓ Worked for X` / `Stopped after X` / `Failed after X`).
                 HStack(spacing: 10) {
                     if canExpandActions || plan == nil {
                         completedSummaryButton
+                            .transition(.opacity)
                     }
                     if let plan {
                         StepPlanChipButtonView(
@@ -1604,48 +1645,118 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
                 }
 
                 if let plan, isPlanExpanded {
-                    StepPlanCardView(plan: plan, isLive: false, groupId: groupId)
+                    StepPlanCardView(
+                        plan: plan,
+                        isLive: false,
+                        groupId: groupId,
+                        onOpenPlanReview: onOpenPlanReview
+                    )
                 }
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isActivelyRunning)
         .padding(.vertical, 2)
     }
 
     @ViewBuilder
-    private var liveFocusHeaderRow: some View {
-        let focusText = trimmedActiveFocus
-        let stepCountLabel = stepCount == 1
-            ? lang.t("1 step", "1 个步骤")
-            : lang.t("\(stepCount) steps", "\(stepCount) 个步骤")
-        let primaryLabel = focusText ?? stepCountLabel
-        let showStepCountSubtitle = focusText != nil && stepCount > 0
+    private var earlierStepsToggleRow: some View {
+        let countToShow = earlierStepCount > 0 ? earlierStepCount : stepCount
+        let label = earlierStepCount > 0
+            ? (countToShow == 1
+                ? lang.t("1 earlier step", "1 个先前步骤")
+                : lang.t("\(countToShow) earlier steps", "\(countToShow) 个先前步骤"))
+            : (countToShow == 1
+                ? lang.t("1 step", "1 个步骤")
+                : lang.t("\(countToShow) steps", "\(countToShow) 个步骤"))
+        Button(action: triggerToggleExpanded) {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                Text(label)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .lineLimit(1)
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("row-worked-for-\(groupId)")
+    }
+
+    private func runningStepTitleAndSubtitle(for step: CascadeStep) -> (title: String, subtitle: String?) {
+        if let ca = step.codeAction {
+            let title = ca.hasResolvedFilePath ? ca.fileName : lang.t("Editing file", "编辑文件")
+            let path = ca.targetFileUri.trimmingCharacters(in: .whitespacesAndNewlines)
+            let subtitle = path.isEmpty ? "edit_file" : "edit_file · \(path)"
+            return (title, subtitle)
+        }
+        if let vf = step.viewFile {
+            let tool = step.type == .listDirectory ? "list_dir" : "view_file"
+            let range = vf.endLine > 0 ? "L\(vf.startLine)–\(vf.endLine)" : vf.fileUri
+            let subtitle = range.isEmpty ? tool : "\(tool) · \(range)"
+            return (vf.fileName, subtitle)
+        }
+        if let sc = step.search {
+            let query = sc.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = trimmedActiveFocus ?? (query.isEmpty ? lang.t("Searching", "搜索中") : query)
+            let subtitle = query.isEmpty ? "search_files" : "search_files · \(query)"
+            return (title, subtitle)
+        }
+        if let cmd = step.runCommand {
+            let command = cmd.commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = trimmedActiveFocus ?? (command.isEmpty ? lang.t("Command", "命令") : command)
+            let subtitle = command.isEmpty ? "run_command" : "run_command · \(command)"
+            return (title, subtitle)
+        }
+        if let summary = step.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
+            if let focus = trimmedActiveFocus, focus != summary {
+                return (focus, summary)
+            }
+            return (summary, nil)
+        }
+        return (trimmedActiveFocus ?? lang.t("Tool call", "工具调用"), nil)
+    }
+
+    @ViewBuilder
+    private func runningCurrentStepRow(for step: CascadeStep) -> some View {
+        let info = runningStepTitleAndSubtitle(for: step)
         let rowContent = PocketIonGroupedCard {
             HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                if shouldAnimateLive {
+                    PocketIonRingSpinner(
+                        size: 14,
+                        tint: AntigravityTheme.inkReading,
+                        respectsShowDelay: false
+                    )
                     .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+                } else {
+                    Circle()
+                        .strokeBorder(AntigravityTheme.inkSecondary, lineWidth: 1.5)
+                        .frame(width: 12, height: 12)
+                        .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(primaryLabel)
+                    Text(info.title)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
-                    if showStepCountSubtitle {
-                        Text(stepCountLabel)
-                            .font(.system(size: 12))
+                    if let subtitle = info.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
                     }
                 }
 
                 Spacer(minLength: PocketIonSpacing.s8)
-
-                if canExpandActions {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
             }
             .padding(.leading, PocketIonSpacing.rowLeadingInset)
             .padding(.trailing, PocketIonSpacing.s14)
@@ -1654,7 +1765,7 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             .contentShape(Rectangle())
         }
 
-        if canExpandActions {
+        if earlierStepCount == 0 && canExpandActions {
             Button(action: triggerToggleExpanded) {
                 rowContent
             }
@@ -1662,27 +1773,73 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             .accessibilityIdentifier("row-worked-for-\(groupId)")
         } else {
             rowContent
-                .accessibilityIdentifier("row-worked-for-\(groupId)")
+                .accessibilityIdentifier("row-running-step-\(groupId)")
+        }
+    }
+
+    private var summaryTitle: String {
+        let duration = CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(baseDurationSeconds)
+        switch resolvedOutcome {
+        case .completed:
+            return lang.t("Worked for \(duration)", "已执行 \(duration)")
+        case .stopped:
+            return lang.t("Stopped after \(duration)", "已在 \(duration) 后停止")
+        case .failed:
+            return lang.t("Failed after \(duration)", "已在 \(duration) 后失败")
+        }
+    }
+
+    private var summarySubtitle: String? {
+        var parts: [String] = []
+        if stepCount > 0 {
+            let stepLabel = stepCount == 1
+                ? lang.t("1 step", "1 个步骤")
+                : lang.t("\(stepCount) steps", "\(stepCount) 个步骤")
+            parts.append(stepLabel)
+        }
+        if metadata.filesChangedCount > 0 {
+            let fileLabel = metadata.filesChangedCount == 1
+                ? lang.t("1 file changed", "1 个文件已修改")
+                : lang.t("\(metadata.filesChangedCount) files changed", "\(metadata.filesChangedCount) 个文件已修改")
+            parts.append(fileLabel)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var summaryLeadingIcon: some View {
+        switch resolvedOutcome {
+        case .completed:
+            Image(systemName: "checkmark")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+        case .stopped:
+            Image(systemName: "stop.circle")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+        case .failed:
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
         }
     }
 
     @ViewBuilder
     private var completedSummaryButton: some View {
-        let duration = CascadeEvidenceGroupMetadata.formatWorkedDurationSeconds(baseDurationSeconds)
         let labelView = PocketIonGroupedCard {
             HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+                summaryLeadingIcon
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(lang.t("Worked for \(duration)", "已执行 \(duration)"))
+                    Text(summaryTitle)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkReading)
                         .lineLimit(1)
-                    if stepCount > 0 {
-                        Text(lang.t("\(stepCount) steps", "\(stepCount) 个步骤"))
+                    if let subtitle = summarySubtitle {
+                        Text(subtitle)
                             .font(.system(size: 12))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                             .lineLimit(1)
@@ -1876,10 +2033,16 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             }
             .buttonStyle(.plain)
         } else if let sc = step.search {
+            let isStepRunning = step.status == .inProgress || step.status == .pending
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                if isStepRunning {
+                    PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                        .frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
                 Text(sc.query)
                     .font(.system(size: 12.5, design: .monospaced))
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -1889,22 +2052,24 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                     Text(lang.t("\(sc.matchCount) matches", "\(sc.matchCount) 处匹配"))
                         .font(.system(size: 11))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
-                } else if step.status == .inProgress || step.status == .pending {
-                    Text(step.status.localizedTitle(for: lang))
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
                 }
             }
             .frame(minHeight: 24)
         } else if let cmd = step.runCommand {
+            let isStepRunning = step.status == .inProgress || step.status == .pending
             VStack(alignment: .leading, spacing: 4) {
                 Button {
                     onToggleTerminalOutput(step.id)
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "terminal")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        if isStepRunning {
+                            PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                                .frame(width: 14, height: 14)
+                        } else {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
+                        }
                         Text(cmd.commandLine)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(AntigravityTheme.inkReading)
@@ -1932,29 +2097,29 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                 }
             }
         } else if let summary = step.displayToolSummary, !summary.isEmpty {
+            let isStepRunning = step.status == .inProgress || step.status == .pending
             HStack(spacing: 8) {
-                Image(systemName: "wrench.and.screwdriver")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                if isStepRunning {
+                    PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                        .frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: "wrench.and.screwdriver")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
                 Text(summary)
                     .font(.system(size: 12.5))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(2)
                 Spacer()
-                if step.status == .inProgress || step.status == .pending {
-                    Text(step.status.localizedTitle(for: lang))
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                }
             }
             .frame(minHeight: 24)
         } else if (step.isGenericToolStep || step.isUnrecognizedForwardStep)
                     && (step.status == .inProgress || step.status == .pending) {
             HStack(spacing: 8) {
-                Image(systemName: "wrench.and.screwdriver")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                Text(lang.t("Running tool…", "正在执行工具…"))
+                PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                    .frame(width: 14, height: 14)
+                Text(lang.t("Tool call", "工具调用"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(1)
@@ -2005,12 +2170,17 @@ public struct CascadeEvidenceGroupCardView: View {
         let hasActiveStep = metadata.hasActiveWork
             || steps.contains(where: { $0.status == .inProgress || $0.status == .pending })
 
+        let currentStep = visibleSteps.last(where: { $0.status == .inProgress || $0.status == .pending })
+            ?? visibleSteps.last
+
         VStack(alignment: .leading, spacing: 0) {
             CascadeEvidenceGroupHeaderView(
                 groupId: groupId,
                 stepCount: visibleSteps.count,
                 hasActiveStep: hasActiveStep,
                 metadata: resolvedMeta,
+                currentStep: currentStep,
+                resolvedOutcome: resolvedMeta.outcome,
                 isExpanded: isExpanded,
                 isPlanExpanded: store.expandedStepPlanGroupIds.contains(groupId),
                 isTrailingItem: isTrailingItem,
@@ -2018,7 +2188,8 @@ public struct CascadeEvidenceGroupCardView: View {
                 shouldAnimateLive: shouldAnimateLive,
                 lang: lang,
                 onToggleExpanded: { store.toggleEvidenceGroupExpanded(groupId: groupId) },
-                onTogglePlanExpanded: { store.toggleStepPlanExpanded(groupId: groupId) }
+                onTogglePlanExpanded: { store.toggleStepPlanExpanded(groupId: groupId) },
+                onOpenPlanReview: { store.currentRoute = .planReview }
             )
 
             if isExpanded {
@@ -2621,7 +2792,7 @@ public struct CascadeStepCellView: View {
                         Text(
                             isQuestionGate
                                 ? lang.t("Waiting for your answer below", "请在下方回答问题")
-                                : lang.t("Waiting for your approval below", "请在下方审批此操作")
+                                : lang.t("Waiting for your approval below", "等待你在下方审批")
                         )
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(PocketIonAccentSlot.amber.textColor)

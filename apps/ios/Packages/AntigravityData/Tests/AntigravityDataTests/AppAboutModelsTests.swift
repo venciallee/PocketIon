@@ -48,4 +48,40 @@ final class AppAboutModelsTests: XCTestCase {
             XCTAssertFalse(cap.localizedTitle(for: .zhHans).isEmpty)
         }
     }
+
+    func testOpenSourceLicenseCatalogCoversPlatformsAndFullTexts() {
+        let iosNotices = PocketIonLicenseCatalog.notices(for: .ios)
+        let androidNotices = PocketIonLicenseCatalog.notices(for: .android)
+
+        XCTAssertGreaterThanOrEqual(iosNotices.count, 10)
+        XCTAssertGreaterThanOrEqual(androidNotices.count, 15)
+        XCTAssertTrue(iosNotices.contains { $0.id == "skie" })
+        XCTAssertFalse(iosNotices.contains { $0.id == "jetpack-compose" })
+        XCTAssertTrue(androidNotices.contains { $0.id == "jetpack-compose" })
+        XCTAssertTrue(androidNotices.contains { $0.id == "google-tink" })
+        XCTAssertTrue(androidNotices.contains { $0.id == "mlkit-barcode-scanning" })
+        XCTAssertFalse(androidNotices.contains { $0.id == "skie" })
+        XCTAssertTrue(iosNotices.contains { $0.id == "mermaid" })
+        XCTAssertTrue(androidNotices.contains { $0.id == "mermaid" })
+
+        let allIds = PocketIonLicenseCatalog.allNotices.map(\.id)
+        XCTAssertEqual(allIds.count, Set(allIds).count)
+
+        for notice in PocketIonLicenseCatalog.allNotices {
+            XCTAssertFalse(notice.name.isEmpty)
+            XCTAssertFalse(notice.copyrightHolder.isEmpty)
+            XCTAssertFalse(notice.localizedSummary(for: .english).isEmpty)
+            XCTAssertFalse(notice.localizedSummary(for: .zhHans).isEmpty)
+            XCTAssertTrue(notice.homepageURLString.hasPrefix("https://"))
+            XCTAssertGreaterThan(notice.fullLicenseText().count, 120)
+            XCTAssertFalse(notice.fullLicenseText().hasPrefix(" "))
+            XCTAssertFalse(notice.licenseKind.spdxId.localizedCaseInsensitiveContains("GPL"))
+        }
+
+        let iosSections = PocketIonLicenseCatalog.sections(for: .ios)
+        XCTAssertFalse(iosSections.isEmpty)
+        XCTAssertTrue(iosSections.allSatisfy { !$0.notices.isEmpty })
+        XCTAssertTrue(PocketIonLicenseCatalog.summarySubtitle(for: .ios, lang: .english).contains("\(iosNotices.count)"))
+        XCTAssertTrue(PocketIonLicenseCatalog.summarySubtitle(for: .ios, lang: .zhHans).contains("\(iosNotices.count)"))
+    }
 }

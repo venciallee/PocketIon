@@ -779,6 +779,178 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertFalse(AutomationScheduleCodec.nextFireDescription(from: "/ 21 * * *").isEmpty)
     }
 
+    func testSwiftListAutomationsFallsBackToDesktopTriggersRetriesPeerHostAndSuppressesSelfIdSlug() async throws {
+        let hostAId = "inst-alpha-001"
+        let hostBId = "inst-beta-002"
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var listInstances = 0
+            var listProjects = 0
+            var readProject = 0
+            var hostBAttempts = 0
+            var triggerMethods: [String] = []
+            func incListInstances() { lock.lock(); listInstances += 1; lock.unlock() }
+            func incListProjects() { lock.lock(); listProjects += 1; lock.unlock() }
+            func incReadProject() { lock.lock(); readProject += 1; lock.unlock() }
+            func incHostB() -> Int { lock.lock(); hostBAttempts += 1; let v = hostBAttempts; lock.unlock(); return v }
+            func recordTrigger(_ m: String) { lock.lock(); triggerMethods.append(m); lock.unlock() }
+            func snapshot() -> (Int, Int, Int, Int, [String]) {
+                lock.lock(); defer { lock.unlock() }
+                return (listInstances, listProjects, readProject, hostBAttempts, triggerMethods)
+            }
+        }
+
+        let counter = Counter()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Auto403MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer {
+            Auto403MockURLProtocol.storage.setHandler(nil)
+            session.invalidateAndCancel()
+        }
+
+        let jspbResp: @Sendable (URL, String) -> (HTTPURLResponse, Data) = { url, json in
+            let b64 = Data(json.utf8).base64EncodedString()
+            let jspb = "[\"\(b64)\",[[\"content-type\",\"application/json\"]]]"
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json+protobuf"])!
+            return (resp, Data(jspb.utf8))
+        }
+
+        Auto403MockURLProtocol.storage.setHandler { req in
+            let url = req.url!
+            let path = url.path
+            let bodyData = req.httpBody ?? {
+                guard let stream = req.httpBodyStream else { return Data() }
+                stream.open()
+                defer { stream.close() }
+                var out = Data()
+                var buf = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let n = stream.read(&buf, maxLength: buf.count)
+                    if n <= 0 { break }
+                    out.append(buf, count: n)
+                }
+                return out
+            }()
+            let bodyText = String(decoding: bodyData, as: UTF8.self)
+
+            if url.host == "aicode.clients6.google.com" {
+                let resp = HTTPURLResponse(url: url, statusCode: 501, httpVersion: nil, headerFields: ["Content-Type": "application/x-protobuf"])!
+                return (resp, Data())
+            }
+            if path.hasSuffix("/ListInstances") {
+                counter.incListInstances()
+                let listJson = "[[[\"\(hostAId)\",[\"alpha-mac\",\"2.40.0\",true],1,[1740000000,0]],[\"\(hostBId)\",[\"beta-mac\",\"2.40.0\",true],1,[1740000000,0]]],5]"
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json+protobuf"])!
+                return (resp, Data(listJson.utf8))
+            }
+            if path.hasSuffix("/ForwardProxyCommand") || path.hasSuffix("/ProxyCommand") {
+                let isHostB = bodyText.contains(hostBId)
+                if bodyText.contains("/ListProjects") {
+                    counter.incListProjects()
+                    return jspbResp(url, #"{"projectIds":[]}"#)
+                }
+                if bodyText.contains("/ReadProject") {
+                    counter.incReadProject()
+                    return jspbResp(url, #"{"project":{"id":"proj-beta-1","name":"sample-svc"}}"#)
+                }
+                if bodyText.contains("/GetSidecars") && isHostB {
+                    if counter.incHostB() == 1 {
+                        let resp = HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "text/plain"])!
+                        return (resp, Data("Transient peer error".utf8))
+                    }
+                    return jspbResp(url, #"{"sidecars":[{"sidecarId":"morning-brief-01","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Morning Brief","args":["0 9 * * *","agentapi","new-conversation","--","Summarize commits"]},"userConfig":{"enabled":true,"projectId":"proj-beta-1"}},{"sidecarId":"evening-review-02","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Evening Review","args":["0 21 * * *","agentapi","new-conversation","--","Review open bugs"]},"userConfig":{"enabled":true}},{"sidecarId":"paused-check-03","status":"SIDECAR_STATUS_STOPPED","config":{"builtin":"schedule","displayName":"Paused Check","args":["0 21 * * *","agentapi","new-conversation","--","Hydration check"]},"userConfig":{"enabled":false}},{"sidecarId":"plugin-daemon-99","status":"SIDECAR_STATUS_RUNNING","pluginPath":"/plugins/demo","config":{"command":"node","displayName":"Plugin Helper"}}]}"#)
+                }
+                if bodyText.contains("/GetSidecars") {
+                    return jspbResp(url, #"{"sidecars":[{"sidecarId":"ping-a1b2c3","status":"SIDECAR_STATUS_RUNNING","config":{"builtin":"schedule","displayName":"Ping","args":["0 19 * * *","agentapi","new-conversation","--","Say hi"],"agentPermissions":{"workspaceUris":["file:///Users/dev/.gemini/config/sidecars/ping-a1b2c3"]}},"userConfig":{"enabled":true}}]}"#)
+                }
+                if bodyText.contains("/ListTriggers") {
+                    counter.recordTrigger("ListTriggers")
+                    return jspbResp(url, #"{"triggers":[{"triggerId":"trig-cloud-01","state":"TRIGGER_STATE_ACTIVE","displayName":"Cloud Daily Digest","prompt":"Summarize cloud alerts","optionId":"cron","fields":{"expression":{"values":["0 8 * * *"]},"time_zone":{"values":["UTC"]}}}]}"#)
+                }
+                if bodyText.contains("/UpdateTrigger") {
+                    counter.recordTrigger("UpdateTrigger")
+                    return jspbResp(url, "{}")
+                }
+                if bodyText.contains("/RunTrigger") {
+                    counter.recordTrigger("RunTrigger")
+                    return jspbResp(url, "{}")
+                }
+                if bodyText.contains("/DeleteTrigger") {
+                    counter.recordTrigger("DeleteTrigger")
+                    return jspbResp(url, "{}")
+                }
+                return jspbResp(url, "{}")
+            }
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (resp, Data("{}".utf8))
+        }
+
+        let relayHost = RemoteHostInstance(
+            instanceId: hostAId,
+            hostname: "alpha-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(hostAId)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: relayHost,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            relayApiKey: "AI" + "zaSyVALIDKEY0000000000000000000000000",
+            urlSession: session
+        )
+        await client.seedRelayState(
+            resolvedInstanceUuid: hostAId,
+            authUser: "0",
+            relayApiKey: "AI" + "zaSyVALIDKEY0000000000000000000000000",
+            relayInstances: []
+        )
+
+        let allItems = try await client.listAutomations(includeAllOnlineLocalHosts: true)
+        let snap1 = counter.snapshot()
+        XCTAssertEqual(snap1.0, 1, "Empty relay roster must trigger ListInstances discovery")
+        XCTAssertEqual(snap1.1, 0, "listAutomations must not block GetSidecars on full ListProjects")
+        XCTAssertEqual(snap1.2, 1, "Only referenced uncached projectId must be resolved via ReadProject")
+        XCTAssertEqual(snap1.3, 2, "Peer host transient error must retry once")
+        XCTAssertEqual(allItems.count, 5, "Expected 1 hostA + 3 hostB + 1 desktop-fallback cloud trigger")
+
+        let pingItem = try XCTUnwrap(allItems.first(where: { $0.id == "ping-a1b2c3" }))
+        XCTAssertEqual(pingItem.projectSlug, "This Computer")
+        XCTAssertFalse(pingItem.scheduleSummary.contains("ping-a1b2c3"))
+
+        let briefItem = try XCTUnwrap(allItems.first(where: { $0.id == "morning-brief-01" }))
+        XCTAssertEqual(briefItem.projectSlug, "sample-svc")
+
+        let cloudItem = try XCTUnwrap(allItems.first(where: { $0.id == "trig-cloud-01" }))
+        XCTAssertEqual(cloudItem.originInstanceUuid, DirectOnePlatformCodec.cloudTriggerOriginUuid)
+
+        // Explicit targetInstanceUuid queries hostB directly even when activeHost is hostA
+        let hostBOnly = try await client.listAutomations(includeAllOnlineLocalHosts: false, targetInstanceUuid: hostBId)
+        XCTAssertTrue(hostBOnly.contains(where: { $0.id == "morning-brief-01" }))
+        XCTAssertFalse(hostBOnly.contains(where: { $0.id == "ping-a1b2c3" }))
+
+        // Cloud trigger mutations fall back to Desktop LanguageServerService/*Trigger instead of ManageSidecar
+        try await client.setAutomationPaused(
+            automationId: "trig-cloud-01",
+            isPaused: true,
+            instanceUuidOverride: DirectOnePlatformCodec.cloudTriggerOriginUuid
+        )
+        try await client.triggerAutomationNow(
+            automationId: "trig-cloud-01",
+            instanceUuidOverride: DirectOnePlatformCodec.cloudTriggerOriginUuid
+        )
+        try await client.deleteAutomation(
+            automationId: "trig-cloud-01",
+            instanceUuidOverride: DirectOnePlatformCodec.cloudTriggerOriginUuid
+        )
+        let snap2 = counter.snapshot()
+        XCTAssertTrue(snap2.4.contains("ListTriggers"))
+        XCTAssertTrue(snap2.4.contains("UpdateTrigger"))
+        XCTAssertTrue(snap2.4.contains("RunTrigger"))
+        XCTAssertTrue(snap2.4.contains("DeleteTrigger"))
+    }
+
     func testDesktopListTriggersFallbackAndSidecarSlugSanitization() async throws {
         final class Recorder: @unchecked Sendable {
             private let lock = NSLock()

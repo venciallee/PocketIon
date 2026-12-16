@@ -2335,6 +2335,122 @@ final class KmpEnginePortTests: XCTestCase {
         store.suspendNetworkingForBackground()
     }
 
+    /// Regression: while the paired Desktop host is offline, silent background offline recovery
+    /// probes (`performOfflineRecoveryProbe`) must NEVER flip `isConnectingToBackend` or
+    /// `connectionLifecyclePhase = .connecting`, must not reset exponential backoff to attempt 0,
+    /// must not mutate offline `hosts`/`activeHost` on varying probe RTTs, and must keep the
+    /// Settings & Plugins pages steady on their settled offline state until the host actually
+    /// comes back online.
+    @MainActor
+    func testOfflineBackgroundRecoveryDoesNotFlashSettingsOrPluginsState() async throws {
+        let secretStore = InMemorySecretStore()
+        let hostUuid = "uuid-ios-no-flash-v2"
+        let hostName = "mbp01a2b3c-dark-ray"
+        await secretStore.saveCredentials(
+            SavedBackendCredentials(
+                endpointURLString: "https://antigravity.google.com/r/\(hostUuid)",
+                channel: .cloudRelay,
+                hostname: hostName,
+                sessionCookie: "SAPISID=sap_live; SID=sid_live",
+                authUser: "0",
+                resolvedInstanceUuid: hostUuid,
+                relayApiKey: "AI" + "zaSyIOSNOFLASH0000000000000000000000"
+            )
+        )
+        let kmpDouble = NilClientRecoveryKmpEngineDouble(hostUuid: hostUuid, hostName: hostName)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-noflash-test-\(UUID().uuidString)", isDirectory: true)
+        let store = AntigravitySessionStore.makeLiveStore(
+            projectionStore: LocalProjectionStore(storageDirectory: tempDir),
+            secretStore: secretStore,
+            preferencesStore: InMemoryPreferencesStore(),
+            kmpEngine: kmpDouble
+        )
+        store.isDeviceNetworkReachable = true
+
+        // 1. Initial restore fails -> settled offline; Plugins screen settles to `.disconnected`.
+        await kmpDouble.setNextConnectOutcome(.fail404)
+        let initialOk = await store.restoreSavedBackendSession()
+        XCTAssertFalse(initialOk)
+        await store.refreshCustomizations(scope: .global, probeIfOffline: false)
+        XCTAssertEqual(store.customizationsLoadPhase, .disconnected)
+        let settledKey = store.customizationsConnectivityKey(for: .global)
+        XCTAssertTrue(settledKey.contains("offline:"), "Expected settled offline key, got: \(settledKey)")
+
+        // 2. Mid-flight during background offline recovery probe: must NEVER flip to connecting!
+        var observedConnectingDuringProbe = false
+        var observedConnectingPhaseDuringProbe = false
+        var observedKeyDuringProbe = ""
+        await kmpDouble.setOnConnectAttempt {
+            await MainActor.run {
+                if store.isConnectingToBackend {
+                    observedConnectingDuringProbe = true
+                }
+                if store.connectionLifecyclePhase == .connecting {
+                    observedConnectingPhaseDuringProbe = true
+                }
+                observedKeyDuringProbe = store.customizationsConnectivityKey(for: .global)
+            }
+        }
+        store.reconnectAttemptCount = 2
+        let recoveredWhileDown = await store.performOfflineRecoveryProbe()
+        XCTAssertFalse(recoveredWhileDown)
+        XCTAssertFalse(observedConnectingDuringProbe, "Background offline recovery must NOT flash isConnectingToBackend = true")
+        XCTAssertFalse(observedConnectingPhaseDuringProbe, "Background offline recovery must NOT flash connectionLifecyclePhase = .connecting")
+        XCTAssertEqual(observedKeyDuringProbe, settledKey, "Plugins connectivitySyncKey must remain unchanged during background offline probe")
+        XCTAssertEqual(store.customizationsLoadPhase, .disconnected)
+        XCTAssertGreaterThanOrEqual(store.reconnectAttemptCount, 3, "Backoff attempt must advance monotonically instead of resetting to 0")
+
+        // 3. Defense-in-depth: while already settled in `.disconnected` for `.global`, a passive
+        //    refreshCustomizations(probeIfOffline: false) during a transient connecting flag must not flash `.loading`.
+        store.isConnectingToBackend = true
+        await store.refreshCustomizations(scope: .global, probeIfOffline: false)
+        XCTAssertEqual(store.customizationsLoadPhase, .disconnected)
+        store.isConnectingToBackend = false
+
+        // 4. Repeated offline probes with varying latencyMs must not churn offline hosts/activeHost.
+        let offlineInst = RelayInstanceInfo(uuid: hostUuid, name: hostName, version: "2.39.0", status: .disconnected)
+        store.applyRelayProbeMetadata(
+            HostReachabilityProbeResult(
+                latencyMs: 140,
+                availableRelayInstances: [offlineInst],
+                activeRelayInstance: offlineInst,
+                relayTopologyChanged: false,
+                relayMetadataChanged: false,
+                isSelectedHostOnline: false,
+                isCloudReachable: false
+            ),
+            allowCrossHostFallback: true
+        )
+        let activeAfterFirst = store.activeHost
+        let hostsAfterFirst = store.hosts
+        store.applyRelayProbeMetadata(
+            HostReachabilityProbeResult(
+                latencyMs: 390,
+                availableRelayInstances: [offlineInst],
+                activeRelayInstance: offlineInst,
+                relayTopologyChanged: false,
+                relayMetadataChanged: false,
+                isSelectedHostOnline: false,
+                isCloudReachable: false
+            ),
+            allowCrossHostFallback: true
+        )
+        XCTAssertEqual(store.activeHost, activeAfterFirst, "Varying offline probe latency must not mutate activeHost")
+        XCTAssertEqual(store.hosts, hostsAfterFirst, "Varying offline probe latency must not mutate offline hosts")
+        XCTAssertNil(store.lastPingLatencyMs, "Offline host probe without Cloud reachability must keep lastPingLatencyMs nil")
+
+        // 5. Once the Desktop host comes back online, the next probe recovers cleanly and updates connectivity key.
+        await kmpDouble.setOnConnectAttempt(nil)
+        await kmpDouble.setNextConnectOutcome(.succeedOnline)
+        let recovered = await store.performOfflineRecoveryProbe()
+        XCTAssertTrue(recovered)
+        XCTAssertTrue(store.isLiveBackendConnected)
+        XCTAssertTrue(store.activeHost.isOnline)
+        XCTAssertEqual(store.customizationsConnectivityKey(for: .global), "global|online:\(hostUuid)")
+        store.suspendNetworkingForBackground()
+    }
+
     /// Regression: `reconcileSelectedHostScopeWithHosts` migrates an offline old UUID in `hosts` to a
     /// rotated online same-host-family Relay instance, and `switchActiveHost` preserves Keychain sessionCookie.
     @MainActor
@@ -5274,6 +5390,7 @@ private actor NilClientRecoveryKmpEngineDouble: AntigravityKmpEnginePort {
     private var nextOutcome: ConnectOutcome = .fail404
     private let activeClientBox = LockedBoolBox(false)
     private(set) var poolResetCount: Int = 0
+    private var onConnectAttempt: (@Sendable () async -> Void)? = nil
 
     init(hostUuid: String, hostName: String) {
         self.hostUuid = hostUuid
@@ -5282,6 +5399,10 @@ private actor NilClientRecoveryKmpEngineDouble: AntigravityKmpEnginePort {
 
     func setNextConnectOutcome(_ outcome: ConnectOutcome) {
         nextOutcome = outcome
+    }
+
+    func setOnConnectAttempt(_ handler: (@Sendable () async -> Void)?) {
+        onConnectAttempt = handler
     }
 
     func setHasActiveClient(_ active: Bool) {
@@ -5529,6 +5650,9 @@ private extension NilClientRecoveryKmpEngineDouble {
         isRestoringSavedSession: Bool,
         strictTargetMatch: Bool
     ) async throws -> BackendHandshakeResult {
+        if let onConnectAttempt {
+            await onConnectAttempt()
+        }
         switch nextOutcome {
         case .fail404:
             activeClientBox.set(false)

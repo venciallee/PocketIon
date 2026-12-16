@@ -30,7 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDone
@@ -38,7 +37,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FrontHand
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -48,6 +46,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
@@ -77,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -100,8 +100,9 @@ import dev.antigravity.android.core.ui.components.PocketIonButtonSize
 import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
+import dev.antigravity.android.core.ui.components.PocketIonModalSheet
+import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
@@ -124,6 +125,7 @@ import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AppAppearanceMode
 import dev.antigravity.shared.model.AppAppearancePreferences
+import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppLanguage
 import dev.antigravity.shared.model.MessageDeliveryStrategy
 import dev.antigravity.shared.model.PocketIonAppMetadata
@@ -154,8 +156,8 @@ private const val ANTIGRAVITY_CLOUD_HOST_ID = "antigravity-cloud"
 /**
  * PocketIon v2 Android Settings & Subpages (Boards `133`–`138` + `140`):
  * - Android 16 Material 3 Expressive segmented cards (`2dp` gaps, `20/4dp` corners, zero dividers)
- * - `40×40dp r12` 7-slot tinted icon boxes (Violet Appearance, Cyan Language/Support, Ion Blue Permissions/Mid-turn,
- *   Coral Notifications, Amber Feedback, Emerald Hosts/Privacy, Neutral About)
+ * - `40×40dp r12` 7-slot tinted icon boxes (Violet Appearance, Cyan Language/Feedback, Ion Blue Permissions/Mid-turn,
+ *   Coral Notifications, Amber Rate, Emerald Hosts, Neutral About)
  * - Neutral `Scan QR` top-bar tonal pill, centered independence disclaimer footer, and shared-axis X subpage transitions.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -197,6 +199,9 @@ fun SettingsAndCustomizationsScreen(
     var isPullRefreshingHosts by remember { mutableStateOf(false) }
     var diagnosticsExpanded by rememberSaveable { mutableStateOf(false) }
     var didCopyDiagnostics by remember { mutableStateOf(false) }
+    var showRateFallbackSheet by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val distributionChannel = remember(context) { detectAndroidDistributionChannel(context) }
     val clipboardManager = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
 
@@ -300,26 +305,31 @@ fun SettingsAndCustomizationsScreen(
     }
     val heroTint = heroSlot.fillColor(colors)
 
-    BackHandler(enabled = activeSubpage != AndroidSettingsSubpage.NONE) {
-        activeSubpage = AndroidSettingsSubpage.NONE
+    BackHandler(enabled = showRateFallbackSheet || activeSubpage != AndroidSettingsSubpage.NONE) {
+        if (showRateFallbackSheet) {
+            showRateFallbackSheet = false
+        } else {
+            activeSubpage = AndroidSettingsSubpage.NONE
+        }
     }
 
     val slideOffsetPx = remember(density) {
         with(density) { AntigravityMotion.Navigation.SharedAxisOffset.roundToPx() }
     }
 
-    AnimatedContent(
-        targetState = activeSubpage,
-        modifier = modifier.fillMaxSize(),
-        transitionSpec = {
-            AntigravityMotion.Navigation.sharedAxisXTransition(
-                forward = targetState != AndroidSettingsSubpage.NONE,
-                slideOffsetPx = slideOffsetPx,
-                reducedMotion = style.reducedMotion,
-            )
-        },
-        label = "settingsSubpageTransition",
-    ) { page ->
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = activeSubpage,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                AntigravityMotion.Navigation.sharedAxisXTransition(
+                    forward = targetState != AndroidSettingsSubpage.NONE,
+                    slideOffsetPx = slideOffsetPx,
+                    reducedMotion = style.reducedMotion,
+                )
+            },
+            label = "settingsSubpageTransition",
+        ) { page ->
         when (page) {
             AndroidSettingsSubpage.ABOUT -> {
                 AboutPocketIonScreen(
@@ -600,38 +610,16 @@ fun SettingsAndCustomizationsScreen(
                             )
                         }
 
-                        // 4. Help & about (Boards 133/134: Cyan Support, Amber Feedback, Emerald Privacy, Neutral About)
+                        // 4. Help & about (Cyan Feedback, Amber Rate PocketIon, Neutral About)
                         SettingsSectionHeader(tr("Help & about", "帮助与关于"))
                         PocketIonSegmentedGroup {
                             PocketIonListRow(
-                                title = tr("Help & support", "帮助与支持"),
+                                title = tr("Feedback", "问题反馈"),
                                 segmentPosition = PocketIonSegmentedPosition.TOP,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.AutoMirrored.Rounded.Help,
-                                        slot = PocketIonAccentSlot.CYAN,
-                                    )
-                                },
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.NorthEast,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.toolbar),
-                                    )
-                                },
-                                onClick = {
-                                    runCatching { uriHandler.openUri(PocketIonAppMetadata.SUPPORT_URL) }
-                                },
-                                modifier = Modifier.testTag("row-settings-support"),
-                            )
-                            PocketIonListRow(
-                                title = tr("Feedback", "问题反馈"),
-                                segmentPosition = PocketIonSegmentedPosition.MIDDLE,
-                                leadingContent = {
-                                    PocketIonLeadingIconBox(
                                         icon = Icons.Rounded.Sms,
-                                        slot = PocketIonAccentSlot.AMBER,
+                                        slot = PocketIonAccentSlot.CYAN,
                                     )
                                 },
                                 trailingContent = {
@@ -648,26 +636,25 @@ fun SettingsAndCustomizationsScreen(
                                 modifier = Modifier.testTag("row-settings-feedback"),
                             )
                             PocketIonListRow(
-                                title = tr("Privacy", "隐私政策"),
+                                title = tr("Rate PocketIon", "去评分"),
                                 segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                showChevron = true,
                                 leadingContent = {
                                     PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.FrontHand,
-                                        slot = PocketIonAccentSlot.EMERALD,
-                                    )
-                                },
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.NorthEast,
-                                        contentDescription = null,
-                                        tint = colors.inkSecondary,
-                                        modifier = Modifier.size(style.iconSizes.toolbar),
+                                        icon = Icons.Rounded.Star,
+                                        slot = PocketIonAccentSlot.AMBER,
                                     )
                                 },
                                 onClick = {
-                                    runCatching { uriHandler.openUri(PocketIonAppMetadata.PRIVACY_POLICY_URL) }
+                                    if (distributionChannel == AppDistributionChannel.ANDROID_GOOGLE_PLAY) {
+                                        openPlayStoreListing(context) { url ->
+                                            runCatching { uriHandler.openUri(url) }
+                                        }
+                                    } else {
+                                        showRateFallbackSheet = true
+                                    }
                                 },
-                                modifier = Modifier.testTag("row-settings-privacy"),
+                                modifier = Modifier.testTag("row-settings-rate"),
                             )
                             PocketIonListRow(
                                 title = tr("About PocketIon", "关于 PocketIon"),
@@ -691,7 +678,10 @@ fun SettingsAndCustomizationsScreen(
                                         )
                                     }
                                 } else null,
-                                onClick = { activeSubpage = AndroidSettingsSubpage.ABOUT },
+                                onClick = {
+                                    showRateFallbackSheet = false
+                                    activeSubpage = AndroidSettingsSubpage.ABOUT
+                                },
                                 modifier = Modifier.testTag("row-settings-about"),
                             )
                         }
@@ -1175,6 +1165,46 @@ fun SettingsAndCustomizationsScreen(
                         }
                     }
                 }
+            }
+        }
+        }
+
+        // Bottom Sheet: Rate Fallback for Sideload APK builds
+        if (showRateFallbackSheet && activeSubpage == AndroidSettingsSubpage.NONE) {
+            PocketIonModalSheet(
+                title = tr("Enjoying PocketIon?", "喜欢 PocketIon 吗？"),
+                subtitle = tr(
+                    "Installed outside Google Play. Star PocketIon on GitHub or open the Play listing.",
+                    "当前安装包来自开源渠道（非 Google Play）。欢迎前往 GitHub 点亮 Star，或打开 Google Play 页面。",
+                ),
+                onDismiss = { showRateFallbackSheet = false },
+                closeTestTag = "btn-close-rate-sheet",
+            ) {
+                PocketIonPrimaryButton(
+                    text = tr("Star PocketIon on GitHub", "前往 GitHub 点亮 Star"),
+                    leadingIcon = Icons.Rounded.Star,
+                    onClick = {
+                        showRateFallbackSheet = false
+                        runCatching { uriHandler.openUri(PocketIonAppMetadata.GITHUB_REPO_URL) }
+                    },
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn-about-rate-github"),
+                )
+                PocketIonSecondaryButton(
+                    text = tr("Open Google Play Listing", "打开 Google Play 商店"),
+                    onClick = {
+                        showRateFallbackSheet = false
+                        openPlayStoreListing(context) { url ->
+                            runCatching { uriHandler.openUri(url) }
+                        }
+                    },
+                    size = PocketIonButtonSize.REGULAR_48,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn-about-rate-play"),
+                )
             }
         }
     }
@@ -1894,7 +1924,7 @@ private fun PermissionScopeSegmentedControl(
  * - Segmented Alerts group (Coral bell + Neutral bell + Emerald M3 Expressive switches)
  * - Segmented Live progress group with Android-native copy (`Live Updates` / `Status bar & Lock Screen progress` —
  *   fixes Board 138 iOS `"Live Activities"` / `"Dynamic Island"` leakage, and omits unbacked `"Show commands"` switch!)
- * - Embedded `Mid-turn messages` M3 Connected Segmented Control (`Queue` | `Steer now`).
+ * - Mid-turn messages lives exclusively in its dedicated top-level Settings subpage (`SettingsMidTurnSubpage`).
  */
 @Composable
 private fun SettingsNotificationsSubpage(
@@ -1906,7 +1936,6 @@ private fun SettingsNotificationsSubpage(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val spacing = style.spacing
 
     SettingsSubpageScaffold(
         title = tr("Notifications", "通知与实时进度"),
@@ -2003,39 +2032,6 @@ private fun SettingsNotificationsSubpage(
                 },
             )
         }
-
-        // Group 3: Mid-turn messages (Board 138 M3 Connected Segmented Control)
-        SettingsSectionHeader(tr("Mid-turn messages", "运行中消息"))
-        val steerNowLabel = tr("Steer now", "立即插话")
-        val queueLabel = tr("Queue", "排队等待")
-        PocketIonSegmentedControl(
-            options = listOf(
-                MessageDeliveryStrategy.WHEN_IDLE,
-                MessageDeliveryStrategy.NEXT_INVOCATION,
-            ),
-            selectedOption = appearance.queuedMessageDeliveryStrategy,
-            labelFor = { strategy ->
-                if (strategy == MessageDeliveryStrategy.NEXT_INVOCATION) {
-                    steerNowLabel
-                } else {
-                    queueLabel
-                }
-            },
-            onSelect = { strategy ->
-                coordinator.settingsStore.updateAppearance {
-                    it.copy(queuedMessageDeliveryStrategy = strategy)
-                }
-            },
-        )
-        Text(
-            text = tr(
-                "Default when you send while the agent is running. Long-press Send to pick the other one for a single message.",
-                "代理运行时发送追问的默认方式；长按发送按钮可为单条消息切换另一种方式。",
-            ),
-            style = style.typography.secondary,
-            color = colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = spacing.s4),
-        )
     }
 }
 

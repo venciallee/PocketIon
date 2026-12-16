@@ -1836,6 +1836,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
         let aboutEntry = app.buttons["row-settings-about"].firstMatch
         scrollUntilHittable(aboutEntry, in: app, maxSwipes: 8)
         XCTAssertTrue(
+            app.buttons["row-settings-feedback"].waitForExistence(timeout: 3),
+            "Settings screen must render Feedback entry"
+        )
+        XCTAssertTrue(
+            app.buttons["row-settings-rate"].waitForExistence(timeout: 3),
+            "Settings screen must render Rate PocketIon entry"
+        )
+        XCTAssertFalse(
+            app.buttons["row-settings-support"].exists,
+            "Help & support must live in About screen instead of top-level Settings"
+        )
+        XCTAssertFalse(
+            app.buttons["row-settings-privacy"].exists,
+            "Privacy policy must live in About screen instead of top-level Settings"
+        )
+        XCTAssertTrue(
             aboutEntry.waitForExistence(timeout: 5),
             "Settings screen must render row-settings-about entry"
         )
@@ -1845,9 +1861,12 @@ final class AntigravityInteractiveUITests: XCTestCase {
             app.descendants(matching: .any)["screen-about-pocketion"].firstMatch.waitForExistence(timeout: 5),
             "Tapping row-settings-about must open About PocketIon screen"
         )
-        XCTAssertTrue(app.buttons["row-about-rate"].waitForExistence(timeout: 3), "About screen must render Rate PocketIon row")
+        XCTAssertTrue(app.buttons["btn-privacy-policy"].waitForExistence(timeout: 3), "About screen must render Privacy policy row")
+        XCTAssertTrue(app.buttons["row-about-support"].waitForExistence(timeout: 3), "About screen must render Help & support row")
         XCTAssertTrue(app.buttons["row-about-features"].waitForExistence(timeout: 3), "About screen must render Features row")
         XCTAssertTrue(app.buttons["row-about-check-update"].waitForExistence(timeout: 3), "About screen must render Check for Updates row")
+        XCTAssertFalse(app.buttons["row-about-rate"].exists, "Rate PocketIon must live in top-level Settings instead of About screen")
+        XCTAssertFalse(app.buttons["row-about-feedback"].exists, "Feedback must live in top-level Settings instead of About screen")
 
         let copyrightCard = app.descendants(matching: .any)["card-about-copyright"].firstMatch
         scrollUntilHittable(copyrightCard, in: app, maxSwipes: 4)

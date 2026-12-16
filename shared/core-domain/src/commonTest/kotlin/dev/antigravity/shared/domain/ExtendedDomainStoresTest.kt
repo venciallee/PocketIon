@@ -2288,6 +2288,125 @@ class ExtendedDomainStoresTest {
     }
 
     @Test
+    fun backgroundOfflineRecoveryNeverFlashesConnectingOrPluginsLoading() = runTest {
+        var hostOnline = false
+        var observedConnectingDuringRecovery = false
+        var observedConnectingPhaseDuringRecovery = false
+        var observedKeyDuringRecovery = ""
+        val hostEndpoint = "http://127.0.0.1:41999"
+        val secretStore = dev.antigravity.shared.platform.InMemorySecretStore()
+        secretStore.saveCredentials(
+            dev.antigravity.shared.platform.SavedBackendCredentials(
+                endpointUrlString = hostEndpoint,
+                channel = RemoteConnectionChannel.DIRECT_HOST,
+                hostname = "MacBook-Pro-Offline",
+                csrfToken = "csrf-offline-test",
+            ),
+        )
+
+        var coordinatorRef: AntigravityCoreCoordinator? = null
+        val mockEngine = io.ktor.client.engine.mock.MockEngine { request ->
+            val currentConn = coordinatorRef?.connectionState?.value
+            if (currentConn != null && currentConn.hasPairedBackend && !hostOnline) {
+                if (currentConn.isConnecting) {
+                    observedConnectingDuringRecovery = true
+                }
+                if (currentConn.lifecyclePhase is dev.antigravity.shared.protocol.ConnectionLifecyclePhase.Connecting) {
+                    observedConnectingPhaseDuringRecovery = true
+                }
+                observedKeyDuringRecovery = currentConn.customizationsConnectivityKey("global")
+            }
+            if (!hostOnline) {
+                respond(
+                    content = """{"code":"unavailable","message":"offline"}""",
+                    status = io.ktor.http.HttpStatusCode.ServiceUnavailable,
+                    headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                )
+            } else {
+                val url = request.url.toString()
+                val body = when {
+                    url.contains("GetAllPlugins") -> """{"plugins":[]}"""
+                    else -> """{"workspaceInfos":[]}"""
+                }
+                respond(
+                    content = body,
+                    status = io.ktor.http.HttpStatusCode.OK,
+                    headers = io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+
+        val coordinator = AntigravityCoreCoordinator(
+            secretStore = secretStore,
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enablePostConnectHydration = false,
+            enableForegroundHeartbeatLoop = false,
+            clientFactory = { host, csrf, cookie, authUser, resolvedUuid, relayApiKey, tlsConfig ->
+                dev.antigravity.shared.protocol.AntigravityKmpRpcClient(
+                    host = host,
+                    csrfToken = csrf,
+                    sessionCookie = cookie,
+                    authUser = authUser,
+                    resolvedInstanceUuid = resolvedUuid,
+                    relayApiKey = relayApiKey,
+                    tlsConfig = tlsConfig,
+                    httpClientOverride = io.ktor.client.HttpClient(mockEngine),
+                )
+            },
+        )
+        coordinatorRef = coordinator
+        try {
+            // 1. Cold-start restore fails while Desktop host is offline -> settles into OfflineBackoff with activeClient == null.
+            runCatching { coordinator.restoreSavedSession(startSummaryStream = false) }
+            assertTrue(coordinator.connectionState.value.hasPairedBackend)
+            assertFalse(coordinator.connectionState.value.isConnected)
+            assertFalse(coordinator.connectionState.value.isConnecting)
+            assertTrue(coordinator.connectionState.value.lifecyclePhase is dev.antigravity.shared.protocol.ConnectionLifecyclePhase.OfflineBackoff)
+
+            // Plugins screen settles into DISCONNECTED for "global".
+            coordinator.refreshCustomizations(workspaceUri = null, probeIfOffline = false)
+            assertEquals(
+                dev.antigravity.shared.model.CustomizationsLoadPhase.DISCONNECTED,
+                coordinator.settingsStore.state.value.customizationsLoadPhase,
+            )
+            val settledOfflineKey = coordinator.connectionState.value.customizationsConnectivityKey("global")
+            assertTrue(settledOfflineKey.contains("offline:"), "Expected offline key, got: $settledOfflineKey")
+
+            // 2. Background offline recovery probe (activeClient == null) must NOT flip isConnecting or lifecyclePhase=Connecting!
+            observedConnectingDuringRecovery = false
+            observedConnectingPhaseDuringRecovery = false
+            observedKeyDuringRecovery = ""
+            runCatching { coordinator.probeHostReachability(allowCrossHostFallback = true, verifyEndToEnd = true) }
+            assertFalse(observedConnectingDuringRecovery, "Background offline probe must NOT flip isConnecting = true")
+            assertFalse(observedConnectingPhaseDuringRecovery, "Background offline probe must NOT flip lifecyclePhase = Connecting")
+            assertEquals(settledOfflineKey, observedKeyDuringRecovery, "customizationsConnectivityKey must not flip during background probe")
+            assertEquals(
+                dev.antigravity.shared.model.CustomizationsLoadPhase.DISCONNECTED,
+                coordinator.settingsStore.state.value.customizationsLoadPhase,
+            )
+
+            // 3. Automatic non-user reconnect (reconnectNowInternal(userInitiated = false)) must also stay silent while offline.
+            observedConnectingDuringRecovery = false
+            observedConnectingPhaseDuringRecovery = false
+            val autoOk = coordinator.reconnectNowInternal(userInitiated = false)
+            assertFalse(autoOk)
+            assertFalse(observedConnectingDuringRecovery, "Automatic reconnectNow must NOT flash isConnecting = true")
+            assertFalse(observedConnectingPhaseDuringRecovery, "Automatic reconnectNow must NOT flash Connecting phase")
+
+            // 4. Once the Desktop host comes back online, the next background probe recovers seamlessly!
+            hostOnline = true
+            val probe = coordinator.probeHostReachability(allowCrossHostFallback = true, verifyEndToEnd = true)
+            assertTrue(probe.isSelectedHostOnline)
+            assertTrue(coordinator.connectionState.value.isConnected)
+            assertTrue(coordinator.connectionState.value.customizationsConnectivityKey("global").startsWith("global|online:"))
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun coordinatorEmitsUserTaskDispatchEventsOnSendAndQueueNotOnInit() = runTest {
         val coordinator = AntigravityCoreCoordinator(
             autoPreloadConversations = false,

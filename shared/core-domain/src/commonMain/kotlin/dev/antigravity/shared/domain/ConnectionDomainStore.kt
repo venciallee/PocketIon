@@ -751,6 +751,22 @@ public class ConnectionDomainStore(
         certSha256: String? = null,
         hostName: String = "Desktop",
         isRestoringSavedSession: Boolean = false,
+    ): BackendHandshakeResult = connectDirectLanInternal(
+        endpointUrlString = endpointUrlString,
+        csrfToken = csrfToken,
+        certSha256 = certSha256,
+        hostName = hostName,
+        isRestoringSavedSession = isRestoringSavedSession,
+        isBackgroundRecovery = false,
+    )
+
+    internal suspend fun connectDirectLanInternal(
+        endpointUrlString: String,
+        csrfToken: String,
+        certSha256: String? = null,
+        hostName: String = "Desktop",
+        isRestoringSavedSession: Boolean = false,
+        isBackgroundRecovery: Boolean = false,
     ): BackendHandshakeResult {
         val wasOptimisticInitial = isOptimisticInitialPairing && !isRestoringSavedSession
         val trimmed = endpointUrlString.trim()
@@ -782,14 +798,18 @@ public class ConnectionDomainStore(
         val generation = ++connectGeneration
         activeHandshakeJob?.cancel(CancellationException("Superseded by newer connect"))
         activeHandshakeJob = null
-        _state.update {
-            it.copy(
-                isConnecting = true,
-                errorText = null,
-                statusText = "Handshaking with ${hostPart.ifEmpty { trimmed }}...",
-                lifecyclePhase = ConnectionLifecyclePhase.Connecting,
-                connectGeneration = generation,
-            )
+        if (!isBackgroundRecovery) {
+            _state.update {
+                it.copy(
+                    isConnecting = true,
+                    errorText = null,
+                    statusText = "Handshaking with ${hostPart.ifEmpty { trimmed }}...",
+                    lifecyclePhase = ConnectionLifecyclePhase.Connecting,
+                    connectGeneration = generation,
+                )
+            }
+        } else {
+            _state.update { it.copy(connectGeneration = generation) }
         }
 
         val tlsConfig = TlsEngineConfig(
@@ -851,7 +871,13 @@ public class ConnectionDomainStore(
         } catch (e: Throwable) {
             candidate.close()
             if (connectGeneration == generation) {
-                handleConnectFailure(hostInstance, e, isRestoringSavedSession, wasOptimisticInitial)
+                handleConnectFailure(
+                    host = hostInstance,
+                    error = e,
+                    isRestoringSavedSession = isRestoringSavedSession,
+                    wasOptimisticInitial = wasOptimisticInitial,
+                    isBackgroundRecovery = isBackgroundRecovery,
+                )
             }
             throw e
         }
@@ -889,6 +915,7 @@ public class ConnectionDomainStore(
         isRestoringSavedSession: Boolean = false,
         strictTargetMatch: Boolean = false,
         skipLiveCookieRead: Boolean = false,
+        isBackgroundRecovery: Boolean = false,
     ): BackendHandshakeResult {
         val wasOptimisticInitial = isOptimisticInitialPairing && !isRestoringSavedSession
         val trimmedInput = relayUrlString.trim()
@@ -996,15 +1023,19 @@ public class ConnectionDomainStore(
         val generation = ++connectGeneration
         activeHandshakeJob?.cancel(CancellationException("Superseded by newer connect"))
         activeHandshakeJob = null
-        _state.update {
-            it.copy(
-                isConnecting = true,
-                requiresCloudSignIn = if (hasFreshExplicitAuthCookies) false else it.requiresCloudSignIn,
-                errorText = null,
-                statusText = "Connecting · $cleanInitialHostName...",
-                lifecyclePhase = ConnectionLifecyclePhase.Connecting,
-                connectGeneration = generation,
-            )
+        if (!isBackgroundRecovery) {
+            _state.update {
+                it.copy(
+                    isConnecting = true,
+                    requiresCloudSignIn = if (hasFreshExplicitAuthCookies) false else it.requiresCloudSignIn,
+                    errorText = null,
+                    statusText = "Connecting · $cleanInitialHostName...",
+                    lifecyclePhase = ConnectionLifecyclePhase.Connecting,
+                    connectGeneration = generation,
+                )
+            }
+        } else {
+            _state.update { it.copy(connectGeneration = generation) }
         }
 
         val tlsConfig = TlsEngineConfig(
@@ -1072,6 +1103,9 @@ public class ConnectionDomainStore(
                     }
                     _state.update { prev ->
                         if (connectGeneration != generation) return@update prev
+                        if (isBackgroundRecovery && !resolution.selected.status.isReachable) {
+                            return@update prev
+                        }
                         prev.copy(
                             requiresCloudSignIn = false,
                             errorText = null,
@@ -1232,7 +1266,13 @@ public class ConnectionDomainStore(
                 candidate.close()
             }
             if (connectGeneration == generation) {
-                handleConnectFailure(hostInstance, e, isRestoringSavedSession, wasOptimisticInitial)
+                handleConnectFailure(
+                    host = hostInstance,
+                    error = e,
+                    isRestoringSavedSession = isRestoringSavedSession,
+                    wasOptimisticInitial = wasOptimisticInitial,
+                    isBackgroundRecovery = isBackgroundRecovery,
+                )
             }
             throw e
         }
@@ -1281,34 +1321,38 @@ public class ConnectionDomainStore(
 
     @Throws(Throwable::class)
     public suspend fun restoreSavedSession(): BackendHandshakeResult? =
-        restoreSavedSessionInternal(strictTargetMatchOverride = null)
+        restoreSavedSessionInternal(strictTargetMatchOverride = null, isBackgroundRecovery = false)
 
     internal suspend fun restoreSavedSessionInternal(
         strictTargetMatchOverride: Boolean? = null,
+        isBackgroundRecovery: Boolean = false,
     ): BackendHandshakeResult? {
         val saved = secretStore.loadCredentials() ?: return null
-        // Always hydrate cached knownHosts as offline until the live handshake confirms reachability,
-        // preventing stale disk cache from falsely showing a sleeping/powered-off host as online.
-        val cachedHosts = projectionStorage.loadKnownHosts().map { it.copy(isOnline = false) }
-        if (cachedHosts.isNotEmpty()) {
-            val cachedActive = cachedHosts.firstOrNull {
-                it.instanceId == saved.resolvedInstanceUuid || it.hostname == saved.hostname
-            } ?: cachedHosts.first()
-            _state.update {
-                it.copy(
-                    knownHosts = cachedHosts,
-                    activeHost = it.activeHost ?: cachedActive,
-                    hasPairedBackend = true,
-                )
+        if (!isBackgroundRecovery || !_state.value.hasPairedBackend || _state.value.knownHosts.isEmpty()) {
+            // Always hydrate cached knownHosts as offline until the live handshake confirms reachability,
+            // preventing stale disk cache from falsely showing a sleeping/powered-off host as online.
+            val cachedHosts = projectionStorage.loadKnownHosts().map { it.copy(isOnline = false) }
+            if (cachedHosts.isNotEmpty()) {
+                val cachedActive = cachedHosts.firstOrNull {
+                    it.instanceId == saved.resolvedInstanceUuid || it.hostname == saved.hostname
+                } ?: cachedHosts.first()
+                _state.update {
+                    it.copy(
+                        knownHosts = cachedHosts,
+                        activeHost = it.activeHost ?: cachedActive,
+                        hasPairedBackend = true,
+                    )
+                }
             }
         }
         return when (saved.channel) {
-            RemoteConnectionChannel.DIRECT_HOST -> connectDirectLan(
+            RemoteConnectionChannel.DIRECT_HOST -> connectDirectLanInternal(
                 endpointUrlString = saved.endpointUrlString,
                 csrfToken = saved.csrfToken.orEmpty(),
                 certSha256 = saved.certFingerprintSha256,
                 hostName = saved.hostname,
                 isRestoringSavedSession = true,
+                isBackgroundRecovery = isBackgroundRecovery,
             )
             RemoteConnectionChannel.CLOUD_RELAY -> {
                 val legacyCookie = saved.sessionCookie
@@ -1345,6 +1389,7 @@ public class ConnectionDomainStore(
                     isRestoringSavedSession = true,
                     strictTargetMatch = strictTargetMatchOverride ?: false,
                     skipLiveCookieRead = true,
+                    isBackgroundRecovery = isBackgroundRecovery,
                 )
             }
         }
@@ -1374,10 +1419,11 @@ public class ConnectionDomainStore(
                 throw AntigravityRpcError.Unauthorized("Google Sign-In required")
             }
             // Self-heal when an earlier cold-start handshake timed out or was cancelled before a KMP
-            // client could be retained: restore from persisted credentials instead of failing forever
-            // with `503 No active backend client` inside offline backoff probes.
+            // client could be retained: restore quietly from persisted credentials without flipping
+            // foreground `isConnecting` / `Connecting` state so Settings & Plugins never flash offline->connecting.
             val restored = restoreSavedSessionInternal(
                 strictTargetMatchOverride = !allowCrossHostFallback,
+                isBackgroundRecovery = true,
             ) ?: throw AntigravityRpcError.HttpError(503, "No active backend client")
             val matchedActive = restored.availableRelayInstances.firstOrNull {
                 it.uuid == restored.resolvedInstanceUuid
@@ -1510,7 +1556,7 @@ public class ConnectionDomainStore(
                         version = inst.version.ifBlank { base.version },
                         endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
                         isOnline = result.isSelectedHostOnline,
-                        latencyMs = result.latencyMs,
+                        latencyMs = if (result.isSelectedHostOnline) result.latencyMs else base.latencyMs,
                     )
                 } else {
                     RemoteHostInstance(
@@ -1520,7 +1566,7 @@ public class ConnectionDomainStore(
                         channel = RemoteConnectionChannel.CLOUD_RELAY,
                         endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
                         isOnline = result.isSelectedHostOnline,
-                        latencyMs = result.latencyMs,
+                        latencyMs = if (result.isSelectedHostOnline) result.latencyMs else 0,
                     )
                 }
             } ?: prevHost?.let { active ->
@@ -1539,14 +1585,16 @@ public class ConnectionDomainStore(
                     val activeStillPresent = !hasFreshRelaySnapshot ||
                         active.channel != RemoteConnectionChannel.CLOUD_RELAY ||
                         nextRelayInstances.any { it.uuid == active.instanceId && it.status.isReachable }
+                    val activeOnline = result.isSelectedHostOnline && activeStillPresent
                     active.copy(
-                        isOnline = result.isSelectedHostOnline && activeStillPresent,
-                        latencyMs = result.latencyMs,
+                        isOnline = activeOnline,
+                        latencyMs = if (activeOnline) result.latencyMs else active.latencyMs,
                     )
                 }
             }
 
             val nextKnownHosts = if (hasFreshRelaySnapshot) {
+                val existingLatencyById = prev.knownHosts.associate { it.instanceId to it.latencyMs }
                 val incomingRelayHosts = nextRelayInstances.map { inst ->
                     RemoteHostInstance(
                         instanceId = inst.uuid,
@@ -1555,7 +1603,7 @@ public class ConnectionDomainStore(
                         channel = RemoteConnectionChannel.CLOUD_RELAY,
                         endpointUrl = "${originPrefix.trimEnd('/')}/r/${inst.uuid}",
                         isOnline = inst.status.isReachable,
-                        latencyMs = result.latencyMs,
+                        latencyMs = if (inst.status.isReachable) result.latencyMs else (existingLatencyById[inst.uuid] ?: 0),
                     )
                 }
                 val merged = mergeHostList(
@@ -2301,6 +2349,7 @@ public class ConnectionDomainStore(
         error: Throwable,
         isRestoringSavedSession: Boolean,
         wasOptimisticInitial: Boolean = false,
+        isBackgroundRecovery: Boolean = false,
     ) {
         if (wasOptimisticInitial) {
             isOptimisticInitialPairing = false
@@ -2315,8 +2364,23 @@ public class ConnectionDomainStore(
             reconnectAttempt,
             powerStateProvider.isLowPowerModeEnabled,
         )
-        reconnectAttempt += 1
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(ConnectionPowerPolicy.offlineBackoffScheduleSeconds.size)
         _state.update { prev ->
+            if (isBackgroundRecovery && prev.hasPairedBackend && !isAuthError && !prev.isConnected && !prev.isConnecting) {
+                val nextPhase = if (!prev.isDeviceNetworkReachable) {
+                    ConnectionLifecyclePhase.NoNetwork
+                } else {
+                    ConnectionLifecyclePhase.OfflineBackoff(reconnectAttempt, nextDelay)
+                }
+                return@update prev.copy(
+                    lifecyclePhase = nextPhase,
+                    nextReconnectAtEpochMs = if (prev.isDeviceNetworkReachable) {
+                        currentTimeMillis() + (nextDelay * 1_000.0).toLong()
+                    } else {
+                        null
+                    },
+                )
+            }
             val keepPaired = isRestoringSavedSession || (prev.hasPairedBackend && !wasOptimisticInitial)
             val resolvedHost = if (keepPaired) {
                 val prevHost = prev.activeHost
