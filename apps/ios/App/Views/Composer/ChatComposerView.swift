@@ -54,6 +54,17 @@ public struct ChatComposerView: View {
     public var onRequestOpenMentions: ((String) -> Void)?
     public var onRequestOpenActions: (() -> Void)?
     public var onSubmitDraft: ((String) -> Void)?
+    public var isWaitingForApproval: Bool?
+    public var isWaitingForQuestion: Bool?
+    public var hasExistingMessages: Bool?
+    public var showsQueuedMessagesPill: Bool
+    public var isEditingQueuedMessage: Bool
+    public var onSendNow: ((String) -> Void)?
+    public var onConfirmQueuedEdit: (() -> Void)?
+    public var onUnsendQueuedEdit: (() -> Void)?
+    public var onCancelQueuedEdit: (() -> Void)?
+    public var onSubmitApprovalFeedback: ((String) -> Void)?
+    public var onSubmitQuestionAnswer: ((String) -> Void)?
     @FocusState private var isInputFocused: Bool
 
     @State private var attachedChipLabels: [String]
@@ -89,7 +100,18 @@ public struct ChatComposerView: View {
         isSendBlocked: Bool = false,
         onRequestOpenMentions: ((String) -> Void)? = nil,
         onRequestOpenActions: (() -> Void)? = nil,
-        onSubmitDraft: ((String) -> Void)? = nil
+        onSubmitDraft: ((String) -> Void)? = nil,
+        isWaitingForApproval: Bool? = nil,
+        isWaitingForQuestion: Bool? = nil,
+        hasExistingMessages: Bool? = nil,
+        showsQueuedMessagesPill: Bool = true,
+        isEditingQueuedMessage: Bool = false,
+        onSendNow: ((String) -> Void)? = nil,
+        onConfirmQueuedEdit: (() -> Void)? = nil,
+        onUnsendQueuedEdit: (() -> Void)? = nil,
+        onCancelQueuedEdit: (() -> Void)? = nil,
+        onSubmitApprovalFeedback: ((String) -> Void)? = nil,
+        onSubmitQuestionAnswer: ((String) -> Void)? = nil
     ) {
         self.store = store
         self.placeholderOverride = placeholderOverride
@@ -103,6 +125,17 @@ public struct ChatComposerView: View {
         self.onRequestOpenMentions = onRequestOpenMentions
         self.onRequestOpenActions = onRequestOpenActions
         self.onSubmitDraft = onSubmitDraft
+        self.isWaitingForApproval = isWaitingForApproval
+        self.isWaitingForQuestion = isWaitingForQuestion
+        self.hasExistingMessages = hasExistingMessages
+        self.showsQueuedMessagesPill = showsQueuedMessagesPill
+        self.isEditingQueuedMessage = isEditingQueuedMessage
+        self.onSendNow = onSendNow
+        self.onConfirmQueuedEdit = onConfirmQueuedEdit
+        self.onUnsendQueuedEdit = onUnsendQueuedEdit
+        self.onCancelQueuedEdit = onCancelQueuedEdit
+        self.onSubmitApprovalFeedback = onSubmitApprovalFeedback
+        self.onSubmitQuestionAnswer = onSubmitQuestionAnswer
         if isHomeComposer || !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected {
             self._attachedChipLabels = State(initialValue: isHomeComposer ? [] : store.composerAttachments.map(\.label))
             self._draftMessageText = State(initialValue: externalDraftText?.wrappedValue ?? (isHomeComposer ? store.homeDraftText : store.composerDraftText))
@@ -227,12 +260,52 @@ public struct ChatComposerView: View {
         return store.queuedMessages.filter { $0.cascadeId == store.activeCascadeId }
     }
 
-    private var isMidTurnStreaming: Bool {
-        !isHomeComposer && store.isMidTurnStreamingForComposer
+    private var resolvedIsWaitingForQuestion: Bool {
+        guard !isHomeComposer else { return false }
+        if let isWaitingForQuestion {
+            return isWaitingForQuestion
+        }
+        guard let kind = store.pendingWaitingStep?.effectiveRequestedInteraction?.kind else {
+            return false
+        }
+        return kind == .askQuestion || kind == .elicitation
     }
 
-    private var defaultMidTurnIsSteer: Bool {
-        store.appearancePreferences.queuedMessageDeliveryStrategy.isSteer
+    private var resolvedIsWaitingForApproval: Bool {
+        guard !isHomeComposer else { return false }
+        if let isWaitingForApproval {
+            return isWaitingForApproval
+        }
+        guard let waitingStep = store.pendingWaitingStep else { return false }
+        if let kind = waitingStep.effectiveRequestedInteraction?.kind,
+           kind == .askQuestion || kind == .elicitation {
+            return false
+        }
+        return true
+    }
+
+    private var isWaitingForUserDecision: Bool {
+        resolvedIsWaitingForApproval || resolvedIsWaitingForQuestion
+    }
+
+    private var effectiveIsSendBlocked: Bool {
+        isWaitingForUserDecision ? false : isSendBlocked
+    }
+
+    private var resolvedIsExistingChat: Bool {
+        guard !isHomeComposer else { return false }
+        if let hasExistingMessages {
+            return hasExistingMessages
+        }
+        guard !store.activeCascadeId.isEmpty else { return false }
+        if !store.activeSteps.isEmpty {
+            return true
+        }
+        return (store.activeSummary?.stepCount ?? 0) > 0
+    }
+
+    private var isMidTurnStreaming: Bool {
+        !isHomeComposer && !isWaitingForUserDecision && store.isMidTurnStreamingForComposer
     }
 
     private var activeWorkspaceShortName: String? {
@@ -263,6 +336,9 @@ public struct ChatComposerView: View {
         if voiceManager.isVoiceSessionUIActive {
             return .voiceStop
         }
+        if isEditingQueuedMessage {
+            return .confirmEdit
+        }
         if canSendDraft {
             return .send
         }
@@ -279,10 +355,13 @@ public struct ChatComposerView: View {
     }
 
     /// Two-state floating Liquid Glass composer (`v2-ds-composer-model`):
-    /// - Collapsed (`50pt` `r=25` single row): empty draft, not focused, no attachments/workflow, voice inactive.
-    /// - Expanded (concentric `r=29` two rows): focused, holding a draft, holding attachments/workflow, or voice active.
+    /// - Collapsed (`50pt` `r=25` single row): empty draft, not focused, no attachments/workflow, voice inactive, not editing queued message.
+    /// - Expanded (concentric `r=29` two rows): focused, holding a draft, holding attachments/workflow, voice active, or editing a queued message.
     private var isComposerExpanded: Bool {
-        ComposerModelChipFormatting.isComposerExpanded(
+        if isEditingQueuedMessage {
+            return true
+        }
+        return ComposerModelChipFormatting.isComposerExpanded(
             isInputFocused: isInputFocused,
             draftText: currentDraftText,
             hasAttachmentsOrWorkflow: hasAttachmentsOrWorkflow,
@@ -300,28 +379,35 @@ public struct ChatComposerView: View {
             return "composer-btn-stop"
         case .voiceStop:
             return "composer-btn-voice-stop"
+        case .confirmEdit:
+            return "composer-btn-confirm-queued-edit"
         }
     }
 
     private func trailingActionAccessibilityLabel(
         for mode: PocketIonComposerActionMode,
-        isMidTurn: Bool,
-        isSteer: Bool
+        isMidTurn: Bool
     ) -> String {
         switch mode {
         case .mic:
             return lang.t("Dictate message", "语音输入")
         case .send:
             if isMidTurn {
-                return isSteer
-                    ? lang.t("Steer agent at next step", "下一步立即引导代理")
-                    : lang.t("Queue follow-up message", "排队等待当前轮结束发送")
+                return lang.t(
+                    "Send (queues while the agent runs). Long-press to send now",
+                    "发送（运行中将排队发送，长按立即发送）"
+                )
             }
             return lang.t("Send message", "发送消息")
         case .stop:
             return lang.t("Stop response", "停止回复")
         case .voiceStop:
             return lang.t("Stop dictation and edit", "停止收音并编辑")
+        case .confirmEdit:
+            if currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return lang.t("Unsend queued message", "撤回排队消息")
+            }
+            return lang.t("Save", "保存")
         }
     }
 
@@ -335,13 +421,25 @@ public struct ChatComposerView: View {
         if let placeholderOverride {
             return placeholderOverride
         }
-        if isHostOffline && !isHomeComposer {
-            return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")
+        if isEditingQueuedMessage {
+            return lang.t("Edit message (empty to unsend)…", "编辑消息（清空即撤回）…")
         }
-        if isMidTurnStreaming {
-            return defaultMidTurnIsSteer
-                ? lang.t("Steer the agent…", "输入引导指令…")
-                : lang.t("Queue a message…", "输入排队消息…")
+        if !isHomeComposer {
+            if resolvedIsWaitingForQuestion {
+                return lang.t("Or type your own answer…", "或输入你的回答…")
+            }
+            if resolvedIsWaitingForApproval {
+                return lang.t("Or tell the agent what to do instead…", "或直接告诉代理该怎么做…")
+            }
+            if isHostOffline {
+                return lang.t("Queue a message for when it’s back", "离线排队，恢复连接后自动发送")
+            }
+            if isMidTurnStreaming {
+                return lang.t("Queue for after this turn…", "本轮结束后发送…")
+            }
+            if resolvedIsExistingChat {
+                return lang.t("Reply…", "回复…")
+            }
         }
         return lang.t("Ask anything…", "输入任何问题…")
     }
@@ -421,8 +519,8 @@ public struct ChatComposerView: View {
                 .layoutPriority(2)
             }
 
-            // Floating Liquid Glass "Queued · N" Pill (Board 045 & Board 158)
-            if !isHomeComposer && !activeQueuedMessages.isEmpty && !isVoiceActive {
+            // Floating Liquid Glass "Queued · N" Pill (legacy fallback; disabled once v3 inline queued bubbles are wired)
+            if showsQueuedMessagesPill && !isHomeComposer && !activeQueuedMessages.isEmpty && !isVoiceActive && !isEditingQueuedMessage {
                 queuedMessagesTray
                     .transition(
                         reduceMotion
@@ -446,6 +544,21 @@ public struct ChatComposerView: View {
             // 3-Part Floating Liquid Glass Composer (`+ │ text │ one action`, Board 002 & Board 158)
             AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s6) {
                 VStack(alignment: .leading, spacing: expanded ? PocketIonSpacing.s8 : 0) {
+                    // In-Place Queued Message Edit Header Strip (`v2-ios-queued-edit`)
+                    if isEditingQueuedMessage && !isVoiceActive {
+                        PocketIonComposerQueuedEditBar(
+                            title: lang.t("Editing queued message", "正在编辑排队消息"),
+                            cancelAccessibilityLabel: lang.t("Cancel editing", "取消编辑")
+                        ) {
+                            cancelQueuedMessageEdit()
+                        }
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .move(edge: .top).combined(with: .opacity)
+                        )
+                    }
+
                     // Context & Image Preview Chips Strip (Glass-on-glass r=15pt chips, Board 002 & 041)
                     if (!attachedChipLabels.isEmpty || isImportingMedia) && !isVoiceActive {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -578,7 +691,11 @@ public struct ChatComposerView: View {
                                 }
                             }
                             .onSubmit {
-                                submitMessage()
+                                if isEditingQueuedMessage {
+                                    confirmQueuedMessageEdit()
+                                } else {
+                                    submitMessage()
+                                }
                             }
                             .padding(.horizontal, expanded ? PocketIonSpacing.s6 : PocketIonSpacing.s4)
                             .padding(.vertical, expandedTextInput ? PocketIonSpacing.s6 : (expanded ? PocketIonSpacing.s4 : PocketIonSpacing.s8))
@@ -712,6 +829,10 @@ public struct ChatComposerView: View {
                         : AntigravityMotion.voiceStopMorph(reduceMotion: reduceMotion),
                     value: isVoiceActive
                 )
+                .animation(
+                    AntigravityMotion.composerHeight(reduceMotion: reduceMotion),
+                    value: isEditingQueuedMessage
+                )
             }
         }
         .animation(AntigravityMotion.composerQueuePill(reduceMotion: reduceMotion), value: activeQueuedMessages.count)
@@ -740,6 +861,11 @@ public struct ChatComposerView: View {
                     : .easeOut(duration: 0.08)
             ) {
                 isExpandedToolbarVisible = expandedNow
+            }
+        }
+        .onChange(of: isEditingQueuedMessage) { _, editingNow in
+            if editingNow && !voiceManager.isVoiceSessionUIActive {
+                isInputFocused = true
             }
         }
         .onChange(of: voiceManager.isVoiceSessionUIActive) { _, isActive in
@@ -1305,15 +1431,14 @@ public struct ChatComposerView: View {
     @ViewBuilder
     private func composerTrailingActionSlot(isExpanded: Bool) -> some View {
         let mode = trailingActionMode
-        let isActionDisabled = (mode == .send && isSendBlocked)
+        let isActionDisabled = (mode == .send && effectiveIsSendBlocked)
         let isMidTurn = (mode == .send && isMidTurnStreaming)
-        let isSteer = isMidTurn && defaultMidTurnIsSteer
 
         PocketIonComposerActionButton(
             mode: mode,
             isExpanded: isExpanded,
             isDisabled: isActionDisabled,
-            accessibilityLabel: trailingActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn, isSteer: isSteer),
+            accessibilityLabel: trailingActionAccessibilityLabel(for: mode, isMidTurn: isMidTurn),
             accessibilityIdentifier: trailingActionAccessibilityId(for: mode)
         ) {
             handleTrailingAction()
@@ -1340,43 +1465,18 @@ public struct ChatComposerView: View {
                         }
                     }
                 }
-            } else if isMidTurn && !isSendBlocked {
-                // Board 041: Running Send Menu (`Queue` / `Steer now` / `Stop & send now`)
-                Section(lang.t("Send while running", "运行中发送方式")) {
-                    Button {
-                        AntigravityHaptics.lightImpact()
-                        submitMessage(deliveryStrategyOverride: .whenIdle)
-                    } label: {
-                        Text(lang.t("Queue", "排队发送"))
-                        Text(lang.t("Send after this step", "本轮结束后自动发送"))
-                        Image(systemName: !isSteer ? "checkmark" : "clock")
-                    }
-                    .accessibilityIdentifier("btn-send-menu-queue")
-
-                    Button {
-                        AntigravityHaptics.lightImpact()
-                        submitMessage(deliveryStrategyOverride: .nextInvocation)
-                    } label: {
-                        Text(lang.t("Steer now", "立即引导"))
-                        Text(lang.t("Agent reads it mid-step", "代理在下一步直接读取"))
-                        Image(systemName: isSteer ? "checkmark" : "bolt.fill")
-                    }
-                    .accessibilityIdentifier("btn-send-menu-steer")
-                }
-
-                Divider()
-
-                Button(role: .destructive) {
+            } else if isMidTurn && !effectiveIsSendBlocked {
+                // v3 Simple (`v2-ios-typing`): tap Send queues; long-press offers single "Send now" action.
+                Button {
                     AntigravityHaptics.lightImpact()
-                    store.stopActiveCascadeStreaming()
-                    submitMessage(deliveryStrategyOverride: .whenIdle)
+                    submitMessage(deliveryStrategyOverride: .nextInvocation, isSendNowAction: true)
                 } label: {
                     Label(
-                        lang.t("Stop & send now", "停止并立即发送"),
-                        systemImage: "stop.circle"
+                        lang.t("Send now", "立即发送"),
+                        systemImage: "arrow.up"
                     )
                 }
-                .accessibilityIdentifier("btn-send-menu-stop-and-send")
+                .accessibilityIdentifier("btn-send-menu-send-now")
             }
         }
     }
@@ -1869,18 +1969,49 @@ public struct ChatComposerView: View {
             triggerVoiceHaptic(.light)
             voiceManager.stopRecordingAndKeepDraft()
             triggerVoiceEditHandoffHighlight()
+        case .confirmEdit:
+            confirmQueuedMessageEdit()
         }
     }
 
-    private func submitMessage(deliveryStrategyOverride: MessageDeliveryStrategy? = nil) {
-        guard !isSendBlocked else { return }
+    private func confirmQueuedMessageEdit() {
+        voiceManager.stopRecording()
+        mediaErrorMessage = nil
+        let trimmed = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if externalDraftText == nil && store.composerDraftText != currentDraftText {
+            store.composerDraftText = currentDraftText
+        }
+        if trimmed.isEmpty, let onUnsendQueuedEdit {
+            onUnsendQueuedEdit()
+        } else {
+            onConfirmQueuedEdit?()
+        }
+        if !isHomeComposer {
+            dismissComposerKeyboard()
+        }
+    }
+
+    private func cancelQueuedMessageEdit() {
+        voiceManager.stopRecording()
+        mediaErrorMessage = nil
+        onCancelQueuedEdit?()
+        if !isHomeComposer {
+            dismissComposerKeyboard()
+        }
+    }
+
+    private func submitMessage(
+        deliveryStrategyOverride: MessageDeliveryStrategy? = nil,
+        isSendNowAction: Bool = false
+    ) {
+        guard !effectiveIsSendBlocked else { return }
         voiceManager.stopRecording()
         mediaErrorMessage = nil
         let trimmed = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasWorkflow = !(store.composerWorkflowCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         guard !trimmed.isEmpty || !attachedChipLabels.isEmpty || !store.composerAttachments.isEmpty || hasWorkflow else { return }
 
-        if !hasWorkflow, let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {
+        if !hasWorkflow, !isWaitingForUserDecision, let clientCmd = SlashCommandItem.matchImmediateClientAction(for: trimmed) {
             setCurrentDraftText("")
             handleImmediateClientAction(clientCmd)
             return
@@ -1923,8 +2054,26 @@ public struct ChatComposerView: View {
         if store.composerAttachments != resolvedAttachments {
             store.composerAttachments = resolvedAttachments
         }
+        let resolvedStrategy: MessageDeliveryStrategy? = {
+            if let deliveryStrategyOverride {
+                return deliveryStrategyOverride
+            }
+            if isMidTurnStreaming {
+                return .whenIdle
+            }
+            return nil
+        }()
         let didDispatch: Bool
-        if let onSubmitDraft {
+        if isSendNowAction, let onSendNow {
+            onSendNow(trimmed)
+            didDispatch = true
+        } else if resolvedIsWaitingForQuestion, let onSubmitQuestionAnswer {
+            onSubmitQuestionAnswer(trimmed)
+            didDispatch = true
+        } else if resolvedIsWaitingForApproval, let onSubmitApprovalFeedback {
+            onSubmitApprovalFeedback(trimmed)
+            didDispatch = true
+        } else if let onSubmitDraft {
             onSubmitDraft(trimmed)
             didDispatch = true
         } else {
@@ -1932,8 +2081,8 @@ public struct ChatComposerView: View {
                 store.composerDraftText = trimmed
             }
             didDispatch = store.sendCurrentDraft(
-                bypassStreamingQueue: deliveryStrategyOverride == .nextInvocation,
-                deliveryStrategyOverride: deliveryStrategyOverride
+                bypassStreamingQueue: isSendNowAction || resolvedStrategy == .nextInvocation || isWaitingForUserDecision,
+                deliveryStrategyOverride: isWaitingForUserDecision ? nil : resolvedStrategy
             )
         }
         if didDispatch {

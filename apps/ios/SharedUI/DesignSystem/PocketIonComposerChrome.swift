@@ -13,6 +13,8 @@ public enum PocketIonComposerActionMode: Sendable, Equatable, Hashable {
     case stop
     /// Inline voice recording active → inverted monochrome circle with stop square (returns to editable draft).
     case voiceStop
+    /// In-place queued message editing active → high-contrast monochrome confirm (`✓`); empty draft + `✓` unsends.
+    case confirmEdit
 }
 
 // MARK: - 2. 3-Stage Floating Glass Composer Chrome Container (Board 002 & Board 158)
@@ -162,11 +164,11 @@ public struct PocketIonComposerPlusButton: View {
     }
 }
 
-/// Morphing single trailing action slot (`mic` → `send` → `stop` → `voiceStop`) per Board 002 & Board 158:
+/// Morphing single trailing action slot (`mic` → `send` → `stop` → `voiceStop` → `confirmEdit`) per Board 002, Board 158 & v3 `queued-edit`:
 /// - Shares one `glassEffectID` inside the composer's `GlassEffectContainer` on iOS 26.
 /// - Animates transitions with `composerActionMorph` (`160ms`, scale `0.7 → 1`) / `composerStopMorph` (`180ms`).
 /// - Degrades to clean opacity cross-fade under Reduce Motion.
-/// - Supports optional `showsLongPressHalo` when the running send menu (Board 041) is open.
+/// - Supports optional `showsLongPressHalo` when a long-press affordance halo is active.
 public struct PocketIonComposerActionButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var actionMorphNamespace
@@ -210,7 +212,7 @@ public struct PocketIonComposerActionButton: View {
             switch mode {
             case .mic:
                 AntigravityHaptics.lightImpact()
-            case .send:
+            case .send, .confirmEdit:
                 AntigravityHaptics.lightImpact()
             case .stop, .voiceStop:
                 AntigravityHaptics.softImpact()
@@ -273,6 +275,16 @@ public struct PocketIonComposerActionButton: View {
                             )
                         }
                         .transition(morphTransition)
+
+                case .confirmEdit:
+                    Circle()
+                        .fill(AntigravityTheme.monochromeCTABackground)
+                        .overlay {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: PocketIonMetrics.IconSize.row, weight: .bold))
+                                .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
+                        }
+                        .transition(morphTransition)
                 }
             }
             .frame(width: slotSize, height: slotSize)
@@ -299,7 +311,68 @@ public struct PocketIonComposerActionButton: View {
         case .send: return "Send message"
         case .stop: return "Stop agent"
         case .voiceStop: return "Stop recording"
+        case .confirmEdit: return "Save"
         }
+    }
+}
+
+// MARK: - 3b. In-Place Queued Message Edit Header Strip (`v2-ios-queued-edit`)
+
+/// Compact header strip docked at the top of the expanded composer while editing a queued message in place:
+/// pencil glyph + `"Editing queued message"` + trailing `✕` cancel button.
+/// Zero `GeometryReader`, zero `UIApplication.shared`.
+public struct PocketIonComposerQueuedEditBar: View {
+    public var title: String
+    public var cancelAccessibilityLabel: String
+    public var accessibilityIdentifier: String
+    public var cancelAccessibilityIdentifier: String
+    public var onCancel: () -> Void
+
+    public init(
+        title: String = "Editing queued message",
+        cancelAccessibilityLabel: String = "Cancel editing",
+        accessibilityIdentifier: String = "composer-queued-edit-bar",
+        cancelAccessibilityIdentifier: String = "composer-btn-cancel-queued-edit",
+        onCancel: @escaping () -> Void
+    ) {
+        self.title = title
+        self.cancelAccessibilityLabel = cancelAccessibilityLabel
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.cancelAccessibilityIdentifier = cancelAccessibilityIdentifier
+        self.onCancel = onCancel
+    }
+
+    public var body: some View {
+        HStack(spacing: PocketIonSpacing.s8) {
+            Image(systemName: "pencil")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .accessibilityHidden(true)
+
+            Text(title)
+                .pocketIonFont(.footnote, maxPointSize: 15)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                AntigravityHaptics.selection()
+                onCancel()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.88, pressedOpacity: 0.72))
+            .accessibilityLabel(cancelAccessibilityLabel)
+            .accessibilityIdentifier(cancelAccessibilityIdentifier)
+        }
+        .frame(height: 28)
+        .padding(.horizontal, PocketIonSpacing.s6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
 
