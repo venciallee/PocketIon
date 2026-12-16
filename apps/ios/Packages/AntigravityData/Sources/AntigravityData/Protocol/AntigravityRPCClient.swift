@@ -1110,8 +1110,13 @@ public actor AntigravityRPCClient {
         "GetSlashCommands",
         "GetAllWorkflows",
         "ListMcpPrompts",
-        "GetSidecars"
+        "GetSidecars",
+        "ListTriggers",
+        "GetTriggerOptions"
     ]
+
+    /// Minimum timeout floor for explicit user-initiated interactive write RPCs over overseas VPNs.
+    internal static let interactiveWriteMinTimeoutSeconds: TimeInterval = 20.0
 
     /// Best-effort workspace file/folder search RPCs that walk disk on Desktop (`RipgrepSearchFiles` /
     /// `LocalSearchFiles`): a slow search timeout must never poison an online host or reset the unary pool,
@@ -2464,7 +2469,12 @@ public actor AntigravityRPCClient {
         let isPreWarmLeader = await acquirePostResetPreWarmLeader()
         defer { releasePostResetPreWarmLeader(isPreWarmLeader) }
         let originStr = SAPISIDHashGenerator.normalizeOrigin(relayOriginURL.absoluteString)
-        let effectiveRequestTimeout = timeoutInterval ?? adaptiveDefaultProxyTimeoutSeconds()
+        let defaultTimeout = adaptiveDefaultProxyTimeoutSeconds()
+        let effectiveRequestTimeout = timeoutInterval ?? (
+            Self.explicitUserInteractiveWriteMethods.contains(method)
+                ? max(defaultTimeout, Self.interactiveWriteMinTimeoutSeconds)
+                : defaultTimeout
+        )
         let callStartedAt = Date()
         guard var comps = URLComponents(string: "\(originStr)\(SAPISIDHashGenerator.apiServicePrefix)/ProxyCommand") else {
             throw AntigravityRPCError.invalidEndpoint
@@ -2669,7 +2679,7 @@ public actor AntigravityRPCClient {
             if firstErr is CancellationError {
                 throw firstErr
             }
-            let isHeavyInteractiveWrite = (method == "SendUserCascadeMessage" || method == "StartCascade")
+            let isHeavyInteractiveWrite = Self.explicitUserInteractiveWriteMethods.contains(method)
             let firstIsUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(firstErr)
             let firstIsRelay502Or503: Bool = {
                 if case let AntigravityRPCError.httpError(code, _) = firstErr {
@@ -2757,6 +2767,7 @@ public actor AntigravityRPCClient {
             }
             if allowTimeoutPoolResetRetry
                 && isTransportTimeout
+                && !isHeavyInteractiveWrite
                 && !isNonCriticalMetadataRpc
                 && !isBestEffortSearchRpc
                 && !isTightBudgetTimeout

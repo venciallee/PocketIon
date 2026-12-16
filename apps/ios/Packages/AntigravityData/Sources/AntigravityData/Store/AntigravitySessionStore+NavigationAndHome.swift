@@ -1585,13 +1585,20 @@ extension AntigravitySessionStore {
                         shouldMarkOffline = true
                     } else {
                         consecutiveSyncFailures += 1
-                        let threshold = ConnectionPowerPolicy.offlineFailureThreshold(
+                        let baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
                             channel: activeHost.channel,
                             error: error
                         )
+                        let threshold = (activeHost.channel == .cloudRelay && isSummaryStreamHealthy)
+                            ? max(baseThreshold, 3)
+                            : baseThreshold
                         shouldMarkOffline = consecutiveSyncFailures >= threshold
                     }
                     if shouldMarkOffline {
+                        recordConnectionDiagnostic(
+                            code: "scoped-sync-local-host-offline",
+                            detail: "\(name) scoped sync failed: \(ProtocolCompatibilityEngine.formatUserFacingRpcError(error))"
+                        )
                         if let idx = hosts.firstIndex(where: { $0.instanceId == id || $0.hostname == name }) {
                             hosts[idx].isOnline = false
                         }
@@ -1636,17 +1643,22 @@ extension AntigravitySessionStore {
             }()
             if activeHost.channel == .cloudRelay && listReportsReachable {
                 consecutiveSyncFailures += 1
-                let threshold = ConnectionPowerPolicy.offlineFailureThreshold(
+                let baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
                     channel: activeHost.channel,
                     error: AntigravityRPCError.httpError(
                         statusCode: 504,
                         body: "\(targetName) sync timed out"
                     )
                 )
+                let threshold = isSummaryStreamHealthy ? max(baseThreshold, 3) : baseThreshold
                 if consecutiveSyncFailures < threshold {
                     return
                 }
             }
+            recordConnectionDiagnostic(
+                code: "scoped-sync-local-host-offline",
+                detail: "\(targetName) scoped sync unreachable (listReachable=\(listReportsReachable), failures=\(consecutiveSyncFailures))"
+            )
             if let idx = hosts.firstIndex(where: { $0.instanceId == targetId || $0.hostname == targetName }) {
                 hosts[idx].isOnline = false
             }

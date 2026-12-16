@@ -506,7 +506,7 @@ extension AntigravityRPCClient {
                 instanceUuidOverride: targetUuid,
                 allowCrossHostFailover: false,
                 allowNonCriticalRepair: allowNonCriticalRepair,
-                timeoutInterval: (channel == .cloudRelay) ? 7.0 : nil
+                timeoutInterval: (channel == .cloudRelay) ? 10.0 : nil
             )
         } catch let AntigravityRPCError.unauthorized(msg) {
             throw AntigravityRPCError.unauthorized(msg)
@@ -3213,7 +3213,8 @@ extension AntigravityRPCClient {
 
             // Adaptive tail shrink on timeout: on media/log-heavy coding sessions over Cloud Relay,
             // even 20 steps can exceed several MB and time out. Immediately retry a compact 10-step tail
-            // (~1-2 recent turns) with a tight 6s deadline before falling back to streaming.
+            // (~1-2 recent turns) with a 10s deadline so screenshot-heavy sessions finish cleanly before
+            // falling back to streaming.
             if tailHitTimeout,
                channel == .cloudRelay,
                !isBinaryProtobufStepsUnsupported(for: targetUuid),
@@ -3231,7 +3232,7 @@ extension AntigravityRPCClient {
                         allowCrossHostFailover: false,
                         allowNonCriticalRepair: false,
                         repairUnknownSteps: false,
-                        timeoutInterval: 6.0
+                        timeoutInterval: 10.0
                     )
                     if !compactSteps.isEmpty {
                         tailFastPainted = true
@@ -3517,7 +3518,7 @@ extension AntigravityRPCClient {
             }()
             if shouldFastTryLocalStream {
                 didAttemptAgentStream = true
-                let localStreamTimeout: TimeInterval = (Self.isTransportTimeoutError(lastError) || !cachedTailSteps.isEmpty) ? 6.0 : 3.5
+                let localStreamTimeout: TimeInterval = (Self.isTransportTimeoutError(lastError) || !cachedTailSteps.isEmpty) ? 10.0 : 3.5
                 do {
                     let streamOutcome = try await fetchStepsViaAgentStateStreamOutcome(
                         cascadeId: cascadeId,

@@ -276,6 +276,8 @@ public class AntigravityKmpRpcClient(
             "GetAllWorkflows",
             "ListMcpPrompts",
             "GetSidecars",
+            "ListTriggers",
+            "GetTriggerOptions",
         )
         private val TRAJECTORY_READ_METHODS: Set<String> = setOf(
             "GetCascadeTrajectorySteps",
@@ -296,6 +298,7 @@ public class AntigravityKmpRpcClient(
             "StartCascade",
             "CancelCascadeInvocation",
         )
+        internal const val INTERACTIVE_WRITE_MIN_TIMEOUT_MS: Long = 20_000L
         private const val MAX_PROTOCOL_DIAGNOSTIC_TRACE_ENTRIES: Int = 40
 
         /**
@@ -4075,7 +4078,12 @@ public class AntigravityKmpRpcClient(
     ): Pair<DecodedProxyCommandResponse, String> {
         val preWarmLeaderGate = acquirePostResetPreWarmLeader()
         val url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ProxyCommand?\$unique=$method"
-        val effectiveTimeoutMs = perCallTimeoutMs ?: adaptiveDefaultProxyTimeoutMs()
+        val defaultTimeoutMs = adaptiveDefaultProxyTimeoutMs()
+        val effectiveTimeoutMs = perCallTimeoutMs ?: if (method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS) {
+            maxOf(defaultTimeoutMs, INTERACTIVE_WRITE_MIN_TIMEOUT_MS)
+        } else {
+            defaultTimeoutMs
+        }
         val callStartMs = currentTimeMillis()
 
         try {
@@ -4363,7 +4371,7 @@ public class AntigravityKmpRpcClient(
             }
         } catch (firstErr: Throwable) {
             if (firstErr is CancellationException) throw firstErr
-            val isHeavyInteractiveWrite = method == "SendUserCascadeMessage" || method == "StartCascade"
+            val isHeavyInteractiveWrite = method in EXPLICIT_USER_INTERACTIVE_WRITE_METHODS
             val firstIsUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(firstErr)
             val firstIsRelay502Or503 = firstErr is AntigravityRpcError.HttpError && firstErr.statusCode in setOf(502, 503)
             val canGraceRetrySameHost = !ignoreCachedOfflineStatus &&
@@ -4428,6 +4436,7 @@ public class AntigravityKmpRpcClient(
             }
             if (allowTimeoutPoolResetRetry &&
                 isTransportTimeout &&
+                !isHeavyInteractiveWrite &&
                 !isNonCriticalMetadataRpc &&
                 !isBestEffortSearchRpc &&
                 !isTightBudgetTimeout &&
@@ -6611,7 +6620,7 @@ public class AntigravityKmpRpcClient(
                 instanceUuidOverride = targetUuid,
                 allowCrossHostFailover = false,
                 allowNonCriticalRepair = allowNonCriticalRepair,
-                perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 7_000L else null,
+                perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 10_000L else null,
             )
         } catch (e: AntigravityRpcError.Unauthorized) {
             throw e
@@ -9316,7 +9325,8 @@ public class AntigravityKmpRpcClient(
 
             // Adaptive tail shrink on timeout: on media/log-heavy coding sessions over Cloud Relay,
             // even 20 steps can exceed several MB and time out. Immediately retry a compact 10-step tail
-            // (~1-2 recent turns) with a tight 6s deadline before falling back to streaming.
+            // (~1-2 recent turns) with a 10s deadline so screenshot-heavy sessions finish cleanly before
+            // falling back to streaming.
             if (tailHitTimeout &&
                 channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !isBinaryProtobufStepsUnsupported(targetUuid) &&
@@ -9335,7 +9345,7 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = false,
                         repairUnknownSteps = false,
-                        perCallTimeoutMs = 6_000L,
+                        perCallTimeoutMs = 10_000L,
                     )
                     if (compactSteps.isNotEmpty()) {
                         tailFastPainted = true
@@ -9614,7 +9624,7 @@ public class AntigravityKmpRpcClient(
             if (shouldFastTryLocalStream) {
                 didAttemptAgentStream = true
                 val localStreamTimeoutMs = if (isTransportTimeoutError(lastError) || cachedTailSteps.isNotEmpty()) {
-                    6_000L
+                    10_000L
                 } else {
                     3_500L
                 }

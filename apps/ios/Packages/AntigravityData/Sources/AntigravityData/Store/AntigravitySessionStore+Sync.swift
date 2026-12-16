@@ -3730,11 +3730,29 @@ extension AntigravitySessionStore {
                                     in: currentSteps,
                                     ignoringStepIndices: self.unconfirmedOptimisticStepIndices(for: cascadeId)
                                 ).isEmpty
-                            let shouldSurfaceLoadError = forceRefresh
-                                || showLatestSyncIndicator
-                                || !hasServerSteps
-                                || summaryExpectsUpdates
-                                || stepsExpectUpdates
+                            let isTransientTimeout: Bool = {
+                                if let urlErr = error as? URLError, urlErr.code == .timedOut {
+                                    return true
+                                }
+                                if case let AntigravityRPCError.httpError(code, _) = error,
+                                   code == 408 || code == 504 {
+                                    return true
+                                }
+                                let lower = error.localizedDescription.lowercased()
+                                return lower.contains("timed out") || lower.contains("timeout")
+                            }()
+                            let suppressPassiveTimeout = hasServerSteps
+                                && !forceRefresh
+                                && !showLatestSyncIndicator
+                                && self.isSummaryStreamHealthy
+                                && isTransientTimeout
+                            let shouldSurfaceLoadError = !suppressPassiveTimeout && (
+                                forceRefresh
+                                    || showLatestSyncIndicator
+                                    || !hasServerSteps
+                                    || summaryExpectsUpdates
+                                    || stepsExpectUpdates
+                            )
                             if self.lastFailedSendByCascadeId[cascadeId] == nil
                                 && shouldSurfaceLoadError
                                 && !(hasServerSteps && isLocalHostOfflineError)

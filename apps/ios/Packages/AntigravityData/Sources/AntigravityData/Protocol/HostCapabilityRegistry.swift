@@ -774,10 +774,17 @@ public enum ProtocolCompatibilityEngine: Sendable {
             || trimmed.hasPrefix("This conversation was not found on this host")
             || trimmed.hasPrefix("This Cloud conversation is no longer accessible")
             || trimmed.hasPrefix("Antigravity Cloud denied access (403)")
+            || trimmed.hasPrefix("Request timed out over Cloud Relay")
+    }
+
+    private static func isRelayGatewayTimeoutResponse(statusCode: Int, detail: String) -> Bool {
+        if statusCode == 504 { return true }
+        let lower = detail.lowercased()
+        return lower.contains("proxycommand/") && lower.contains("timed out")
     }
 
     /// Formats an RPC/transport failure cleanly for UI presentation (never doubling `HTTP 404: HTTP 404:`
-    /// or leaking raw Boq JSON-array brackets like `[5,"not_found: ..."]`).
+    /// or leaking raw Boq JSON-array brackets like `[5,"not_found: ..."]` or internal `ProxyCommand/...` jargon).
     public static func formatUserFacingRpcError(_ error: Error) -> String {
         if case let AntigravityRPCError.httpError(code, body) = error {
             let detail = unwrapErrorDetail(from: body, statusCode: code)
@@ -792,6 +799,9 @@ public enum ProtocolCompatibilityEngine: Sendable {
                     return "Conversation history could not be found on this host (\(detail)). Try Retry or open it once on Antigravity Desktop."
                 }
                 return "Conversation history could not be found on this host. Try Retry or open it once on Antigravity Desktop."
+            }
+            if isRelayGatewayTimeoutResponse(statusCode: code, detail: detail) {
+                return "Request timed out over Cloud Relay (504). Tap Retry to try again."
             }
             return detail.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(detail)"
         }
@@ -814,6 +824,9 @@ public enum ProtocolCompatibilityEngine: Sendable {
                     return "This conversation was not found on this host (\(detail)). Tap Retry or start a new chat."
                 }
                 return "This conversation was not found on this host. Tap Retry or start a new chat."
+            }
+            if isRelayGatewayTimeoutResponse(statusCode: code, detail: detail) {
+                return "Request timed out over Cloud Relay (504). Check whether it arrived before retrying."
             }
             return detail.isEmpty ? "HTTP \(code)" : "HTTP \(code): \(detail)"
         }

@@ -4130,4 +4130,121 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testInteractiveWriteAndMetadataTimeoutGuardAndPlain504Formatting() = runTest {
+        withContext(Dispatchers.Default) {
+            assertTrue("ListTriggers" in AntigravityKmpRpcClient.NON_CRITICAL_METADATA_RPC_METHODS)
+            assertTrue("GetTriggerOptions" in AntigravityKmpRpcClient.NON_CRITICAL_METADATA_RPC_METHODS)
+            assertTrue("HandleCascadeUserInteraction" in AntigravityKmpRpcClient.EXPLICIT_USER_INTERACTIVE_WRITE_METHODS)
+            assertTrue("SendUserCascadeMessage" in AntigravityKmpRpcClient.EXPLICIT_USER_INTERACTIVE_WRITE_METHODS)
+            assertTrue("StartCascade" in AntigravityKmpRpcClient.EXPLICIT_USER_INTERACTIVE_WRITE_METHODS)
+            assertTrue("CancelCascadeInvocation" in AntigravityKmpRpcClient.EXPLICIT_USER_INTERACTIVE_WRITE_METHODS)
+            assertTrue(AntigravityKmpRpcClient.INTERACTIVE_WRITE_MIN_TIMEOUT_MS >= 20_000L)
+
+            val rpc504 = AntigravityRpcError.HttpError(504, "ProxyCommand/GetCascadeTrajectorySteps timed out")
+            val formattedRpc = ProtocolCompatibilityEngine.formatUserFacingRpcError(rpc504)
+            assertFalse(formattedRpc.contains("ProxyCommand/"), "Must not leak internal RPC path: $formattedRpc")
+            assertFalse(formattedRpc.contains("HTTP 504:"), "Must not leak raw HTTP 504 code: $formattedRpc")
+            assertEquals("Request timed out over Cloud Relay (504). Tap Retry to try again.", formattedRpc)
+            assertEquals(
+                formattedRpc,
+                ProtocolCompatibilityEngine.formatUserFacingRpcError(AntigravityRpcError.HttpError(500, formattedRpc)),
+                "Already formatted timeout message must not double-wrap",
+            )
+
+            val send504 = AntigravityRpcError.HttpError(504, "ProxyCommand/SendUserCascadeMessage timed out")
+            val formattedSend = ProtocolCompatibilityEngine.formatUserFacingSendError(send504)
+            assertFalse(formattedSend.contains("ProxyCommand/"), "Must not leak internal RPC path: $formattedSend")
+            assertEquals(
+                "Request timed out over Cloud Relay (504). Check whether it arrived before retrying.",
+                formattedSend,
+            )
+
+            val hostUuid = "demo-uuid-504-guard-001"
+            val validKey = "AI" + "zaSyKMP504GUARD0000000000000000000000"
+            val listPayload = """[[["$hostUuid",["demo01a2b3c-dark-ray","2.40.0",true],1,[1740000000,0]]],5]"""
+            val mockEngine = MockEngine { request ->
+                val urlStr = request.url.toString()
+                when {
+                    urlStr.contains("ListInstances") -> {
+                        respond(
+                            content = listPayload,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    urlStr.contains("ProxyCommand") -> {
+                        respond(
+                            content = "ProxyCommand timed out",
+                            status = HttpStatusCode.GatewayTimeout,
+                            headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                        )
+                    }
+                    else -> respond(content = "{}", status = HttpStatusCode.OK)
+                }
+            }
+            val host = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo01a2b3c-dark-ray",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=test-sapisid-value; SID=test-sid-value",
+                resolvedInstanceUuid = hostUuid,
+                relayApiKey = validKey,
+                httpClientOverride = HttpClient(mockEngine),
+            )
+            client.transportRetryDelayMs = 0L
+            client.enableReadMicroCache = false
+            client.enablePostResetPreWarm = false
+
+            val instances = client.listRelayInstances()
+            client.seedRelayState(
+                resolvedInstanceUuid = hostUuid,
+                authUser = "0",
+                relayInstances = instances,
+            )
+            client.markRelayInstanceVerified(hostUuid)
+            assertTrue(client.isRelayInstanceKnownLive(hostUuid))
+
+            // 1. Repeated 504 timeouts on HandleCascadeUserInteraction and ListTriggers must NOT mark
+            //    the verified Desktop host dead or reset the unary HTTP/2 pool.
+            val beforeResets = client.unaryPoolResetCount
+            repeat(3) {
+                runCatching {
+                    client.callUnaryJson(
+                        method = "HandleCascadeUserInteraction",
+                        body = kotlinx.serialization.json.JsonObject(emptyMap()),
+                        instanceUuidOverride = hostUuid,
+                    )
+                }
+                runCatching {
+                    client.callUnaryJson(
+                        method = "ListTriggers",
+                        body = kotlinx.serialization.json.JsonObject(emptyMap()),
+                        instanceUuidOverride = hostUuid,
+                    )
+                }
+            }
+            assertTrue(
+                client.isRelayInstanceKnownLive(hostUuid),
+                "HandleCascadeUserInteraction and ListTriggers 504 timeouts must not clear verified liveness",
+            )
+            assertEquals(
+                RelayInstanceStatus.CONNECTED,
+                client.currentCachedRelayInstances().first { it.uuid == hostUuid }.status,
+                "HandleCascadeUserInteraction and ListTriggers 504 timeouts must not downgrade host to DISCONNECTED",
+            )
+            assertEquals(
+                beforeResets,
+                client.unaryPoolResetCount,
+                "HandleCascadeUserInteraction and ListTriggers 504 timeouts must not trigger unary pool resets",
+            )
+
+            client.close()
+        }
+    }
 }

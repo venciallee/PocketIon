@@ -8101,6 +8101,42 @@ final class AntigravityCompatibilityTests: XCTestCase {
             XCTFail("Expected failed evidenceGroup before error card")
         }
     }
+
+    func testSwiftInteractiveWriteMetadataGuardsAndPlain504Formatting() {
+        XCTAssertTrue(AntigravityRPCClient.nonCriticalMetadataRpcMethods.contains("ListTriggers"))
+        XCTAssertTrue(AntigravityRPCClient.nonCriticalMetadataRpcMethods.contains("GetTriggerOptions"))
+        XCTAssertTrue(AntigravityRPCClient.explicitUserInteractiveWriteMethods.contains("HandleCascadeUserInteraction"))
+        XCTAssertTrue(AntigravityRPCClient.explicitUserInteractiveWriteMethods.contains("SendUserCascadeMessage"))
+        XCTAssertTrue(AntigravityRPCClient.explicitUserInteractiveWriteMethods.contains("StartCascade"))
+        XCTAssertTrue(AntigravityRPCClient.explicitUserInteractiveWriteMethods.contains("CancelCascadeInvocation"))
+        XCTAssertGreaterThanOrEqual(AntigravityRPCClient.interactiveWriteMinTimeoutSeconds, 20.0)
+
+        let rpc504 = AntigravityRPCError.httpError(
+            statusCode: 504,
+            body: "ProxyCommand/GetCascadeTrajectorySteps timed out"
+        )
+        let formattedRpc = ProtocolCompatibilityEngine.formatUserFacingRpcError(rpc504)
+        XCTAssertFalse(formattedRpc.contains("ProxyCommand/"))
+        XCTAssertFalse(formattedRpc.contains("HTTP 504:"))
+        XCTAssertEqual(formattedRpc, "Request timed out over Cloud Relay (504). Tap Retry to try again.")
+        XCTAssertEqual(
+            ProtocolCompatibilityEngine.formatUserFacingRpcError(
+                AntigravityRPCError.httpError(statusCode: 500, body: formattedRpc)
+            ),
+            formattedRpc
+        )
+
+        let send504 = AntigravityRPCError.httpError(
+            statusCode: 504,
+            body: "ProxyCommand/SendUserCascadeMessage timed out"
+        )
+        let formattedSend = ProtocolCompatibilityEngine.formatUserFacingSendError(send504)
+        XCTAssertFalse(formattedSend.contains("ProxyCommand/"))
+        XCTAssertEqual(
+            formattedSend,
+            "Request timed out over Cloud Relay (504). Check whether it arrived before retrying."
+        )
+    }
 }
 
 private final class LockedArray<Element>: @unchecked Sendable {

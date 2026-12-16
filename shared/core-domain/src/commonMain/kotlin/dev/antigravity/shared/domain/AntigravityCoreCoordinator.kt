@@ -2085,10 +2085,13 @@ public class AntigravityCoreCoordinator(
                     wakeOfflineRecoveryLoopIfNeeded()
                 } else {
                     consecutiveSyncFailures += 1
-                    val threshold = ConnectionPowerPolicy.offlineFailureThreshold(
+                    val baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
                         effectiveHost.channel,
                         AntigravityRpcError.HttpError(504, "Sync timed out"),
                     )
+                    val hasActiveRelayPushStream = effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                        conversationSyncStore.state.value.isStreamHealthy
+                    val threshold = if (hasActiveRelayPushStream) maxOf(baseThreshold, 3) else baseThreshold
                     if (consecutiveSyncFailures >= threshold) {
                         connectionStore.markInstanceOffline(
                             instanceUuid = effectiveHost.instanceId,
@@ -3467,6 +3470,7 @@ public class AntigravityCoreCoordinator(
                 hasIncompleteSummarySync = conversationSyncStore.state.value.hasIncompleteSummarySync,
                 preferTailOnly = preferTailOnly && !forceRefresh,
                 showLatestSyncIndicator = showLatestSyncIndicator,
+                suppressTransientTimeoutBanner = conversationSyncStore.state.value.isStreamHealthy,
                 onPartialSteps = { partial ->
                     if (partial.isNotEmpty() && partial != lastEmittedPartialSteps) {
                         lastEmittedPartialSteps = partial

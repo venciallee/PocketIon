@@ -775,12 +775,19 @@ public object ProtocolCompatibilityEngine {
             trimmed.startsWith("Conversation history could not be found on this host") ||
             trimmed.startsWith("This conversation was not found on this host") ||
             trimmed.startsWith("This Cloud conversation is no longer accessible") ||
-            trimmed.startsWith("Antigravity Cloud denied access (403)")
+            trimmed.startsWith("Antigravity Cloud denied access (403)") ||
+            trimmed.startsWith("Request timed out over Cloud Relay")
+    }
+
+    private fun isRelayGatewayTimeoutResponse(statusCode: Int, detail: String): Boolean {
+        if (statusCode == 504) return true
+        val lower = detail.lowercase()
+        return lower.contains("proxycommand/") && lower.contains("timed out")
     }
 
     /**
      * Formats an RPC/transport failure cleanly for UI presentation (never doubling `HTTP 404: HTTP 404:`
-     * or leaking raw Boq JSON-array brackets like `[5,"not_found: ..."]`).
+     * or leaking raw Boq JSON-array brackets like `[5,"not_found: ..."]` or internal `ProxyCommand/...` jargon).
      */
     public fun formatUserFacingRpcError(error: Throwable): String {
         val http = error as? AntigravityRpcError.HttpError
@@ -798,6 +805,9 @@ public object ProtocolCompatibilityEngine {
                 } else {
                     "Conversation history could not be found on this host. Try Retry or open it once on Antigravity Desktop."
                 }
+            }
+            if (isRelayGatewayTimeoutResponse(http.statusCode, detail)) {
+                return "Request timed out over Cloud Relay (504). Tap Retry to try again."
             }
             return if (detail.isNotEmpty()) "HTTP ${http.statusCode}: $detail" else "HTTP ${http.statusCode}"
         }
@@ -824,6 +834,9 @@ public object ProtocolCompatibilityEngine {
                 } else {
                     "This conversation was not found on this host. Tap Retry or start a new chat."
                 }
+            }
+            if (isRelayGatewayTimeoutResponse(http.statusCode, detail)) {
+                return "Request timed out over Cloud Relay (504). Check whether it arrived before retrying."
             }
             return if (detail.isNotEmpty()) "HTTP ${http.statusCode}: $detail" else "HTTP ${http.statusCode}"
         }

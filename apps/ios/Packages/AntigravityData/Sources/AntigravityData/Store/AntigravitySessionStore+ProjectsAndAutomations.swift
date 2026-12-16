@@ -878,13 +878,16 @@ extension AntigravitySessionStore {
                     }
                     if listReportsReachable || (isLiveBackendConnected && activeHost.isOnline && consecutiveSyncFailures == 0) {
                         consecutiveSyncFailures += 1
-                        let threshold = ConnectionPowerPolicy.offlineFailureThreshold(
+                        let baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(
                             channel: activeHost.channel,
                             error: AntigravityRPCError.httpError(
                                 statusCode: 504,
                                 body: "\(targetName) sync timed out"
                             )
                         )
+                        let threshold = (activeHost.channel == .cloudRelay && isSummaryStreamHealthy)
+                            ? max(baseThreshold, 3)
+                            : baseThreshold
                         if consecutiveSyncFailures < threshold {
                             if !listReportsReachable {
                                 recordConnectionDiagnostic(
@@ -899,6 +902,10 @@ extension AntigravitySessionStore {
                             return
                         }
                     }
+                    recordConnectionDiagnostic(
+                        code: "sync-local-host-offline",
+                        detail: "\(targetName) sync returned empty (listReachable=\(listReportsReachable), failures=\(consecutiveSyncFailures))"
+                    )
                     var offlineHost = activeHost
                     offlineHost.isOnline = false
                     activeHost = offlineHost

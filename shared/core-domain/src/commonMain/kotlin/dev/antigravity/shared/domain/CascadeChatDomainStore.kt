@@ -1939,6 +1939,7 @@ public class CascadeChatDomainStore(
         preferTailOnly: Boolean = true,
         showLatestSyncIndicator: Boolean = false,
         hasIncompleteSummarySync: Boolean = false,
+        suppressTransientTimeoutBanner: Boolean = false,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
         onPartialStatus: (suspend (CortexStepStatus?, Int?) -> Unit)? = null,
     ): List<CascadeStep> {
@@ -2235,6 +2236,8 @@ public class CascadeChatDomainStore(
             throw e
         } catch (e: Throwable) {
             val isLocalHostOfflineError = !isCloud && isLocalHostOfflineSyncError(e)
+            val isTransientTimeout = (e is AntigravityRpcError.HttpError && e.statusCode in setOf(408, 504)) ||
+                (e.message?.lowercase()?.let { it.contains("timed out") || it.contains("timeout") } == true)
             val formatted = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
             _state.update {
                 if (it.activeCascadeId == cascadeId && activeSyncGenerationByCascadeId.value[cascadeId] == generation) {
@@ -2246,11 +2249,18 @@ public class CascadeChatDomainStore(
                     val stepsExpectUpdates = CascadeStep.hasUnansweredLatestUserTurn(existingForChat) ||
                         CascadeStep.hasActiveTrailingStep(existingForChat) ||
                         it.pendingWaitingStepsFor(cascadeId).isNotEmpty()
-                    val shouldSurfaceLoadError = forceRefresh ||
-                        showLatestSyncIndicator ||
-                        !hasServerSteps ||
-                        summaryExpectsUpdates ||
-                        stepsExpectUpdates
+                    val suppressPassiveTimeout = hasServerSteps &&
+                        !forceRefresh &&
+                        !showLatestSyncIndicator &&
+                        suppressTransientTimeoutBanner &&
+                        isTransientTimeout
+                    val shouldSurfaceLoadError = !suppressPassiveTimeout && (
+                        forceRefresh ||
+                            showLatestSyncIndicator ||
+                            !hasServerSteps ||
+                            summaryExpectsUpdates ||
+                            stepsExpectUpdates
+                        )
                     val nextErrorText = when {
                         keepFailedSendError -> it.stepLoadErrorText
                         hasServerSteps && isLocalHostOfflineError -> null
@@ -3316,7 +3326,7 @@ public class CascadeChatDomainStore(
                     projectionStorage.saveSteps(targetCascadeId, rolledBack)
                 }
             }
-            val detail = (e.message ?: e::class.simpleName ?: "Unknown error").trim()
+            val detail = ProtocolCompatibilityEngine.formatUserFacingRpcError(e).trim()
             _state.update { prev ->
                 prev.copy(
                     approvalFailureByKey = prev.approvalFailureByKey + (approvalKey to detail),
