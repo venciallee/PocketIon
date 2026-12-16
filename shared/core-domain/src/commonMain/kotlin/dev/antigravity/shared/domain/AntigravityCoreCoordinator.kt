@@ -65,6 +65,7 @@ import dev.antigravity.shared.platform.PowerStateProviding
 import dev.antigravity.shared.platform.SecretStore
 import dev.antigravity.shared.platform.SilentCookieRenewalResult
 import dev.antigravity.shared.platform.StaticPowerStateProvider
+import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.AgentStateLiveUpdate
 import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.model.AppUpdateCheckResult

@@ -91,6 +91,8 @@ public class ConversationSyncStore(
     )
 
     private var summaryStreamJob: Job? = null
+    private val summaryStreamGeneration = MutableStateFlow(0L)
+    private val clearEpoch = MutableStateFlow(0L)
     internal var summaryStreamRetryDelaysMs: LongArray = longArrayOf(1_500L, 5_000L)
     internal var summaryStreamDegradedRetryDelayMs: Long = ConnectionPowerPolicy.STREAM_SHORT_POLL_DEGRADED_RETRY_MS
     internal var activeStreamSilenceWatchdogMs: Long = ConnectionPowerPolicy.STREAM_ACTIVE_SILENCE_WATCHDOG_MS
@@ -304,6 +306,7 @@ public class ConversationSyncStore(
             cur.copy(activeCount = cur.activeCount + 1, latestGeneration = cur.latestGeneration + 1L)
         }
         val myGeneration = started.latestGeneration
+        val capturedClearEpoch = clearEpoch.value
         _state.update { it.copy(isRefreshing = true, errorText = null) }
         return try {
             val isRelay = host.channel == RemoteConnectionChannel.CLOUD_RELAY
@@ -360,6 +363,9 @@ public class ConversationSyncStore(
                 null
             }
 
+            if (clearEpoch.value != capturedClearEpoch) {
+                return result
+            }
             mergeAndPersist(
                 host = host,
                 incomingWorkspaces = result.workspaces,
@@ -445,10 +451,14 @@ public class ConversationSyncStore(
         host: RemoteHostInstance,
     ) {
         if (host.channel != RemoteConnectionChannel.CLOUD_RELAY) return
+        val capturedClearEpoch = clearEpoch.value
         for (page in 0 until 2) {
             if (!client.hasPendingCloudConversationsPage()) break
             val extra = client.fetchNextCloudConversationsPageIfAvailable(pageSize = 100)
             if (extra.isEmpty()) break
+            if (clearEpoch.value != capturedClearEpoch) {
+                return
+            }
             mergeAndPersist(
                 host = host,
                 incomingWorkspaces = emptyList(),
@@ -477,6 +487,7 @@ public class ConversationSyncStore(
         onStreamReconnected: ((targetUuid: String?) -> Unit)? = null,
     ) {
         stopSummarySubscriptionStream()
+        val capturedStreamGeneration = summaryStreamGeneration.value
         val isRelay = host.channel == RemoteConnectionChannel.CLOUD_RELAY
         val cleanEofDelayMs = if (isRelay) 5_000L else 2_000L
         val effectiveTargets: List<Pair<String?, String>> = if (isRelay && relayTargets.isNotEmpty()) {
@@ -516,6 +527,9 @@ public class ConversationSyncStore(
                                                     instanceUuidOverride = targetUuid,
                                                     allowCrossHostFailover = false,
                                                 ).collect { jsonObj ->
+                                                    if (summaryStreamGeneration.value != capturedStreamGeneration) {
+                                                        return@collect
+                                                    }
                                                     val isFirstFrameOfAttempt = !receivedFrame
                                                     receivedFrame = true
                                                     lastFrameAtMs = currentTimeMillis()
@@ -560,18 +574,23 @@ public class ConversationSyncStore(
                                                     } else {
                                                         rawEvent.copy(summaries = enrichedSummaries)
                                                     }
+                                                    if (summaryStreamGeneration.value != capturedStreamGeneration) {
+                                                        return@collect
+                                                    }
                                                     if (event.summaries.isNotEmpty() ||
                                                         event.removedCascadeIds.isNotEmpty() ||
                                                         event.childWaitingUpdates.isNotEmpty()
                                                     ) {
                                                         applyStreamEvent(event)
-                                                        _state.update { prev ->
-                                                            prev.copy(
-                                                                isStreamHealthy = anyHealthy,
-                                                                isUsingShortPollingFallback = anyDegraded,
-                                                            )
+                                                        if (summaryStreamGeneration.value == capturedStreamGeneration) {
+                                                            _state.update { prev ->
+                                                                prev.copy(
+                                                                    isStreamHealthy = anyHealthy,
+                                                                    isUsingShortPollingFallback = anyDegraded,
+                                                                )
+                                                            }
                                                         }
-                                                    } else {
+                                                    } else if (summaryStreamGeneration.value == capturedStreamGeneration) {
                                                         _state.update { prev ->
                                                             prev.copy(
                                                                 isStreamHealthy = anyHealthy,
@@ -824,6 +843,7 @@ public class ConversationSyncStore(
     public fun hasActiveSummaryStream(): Boolean = summaryStreamJob?.isActive == true
 
     public fun stopSummarySubscriptionStream() {
+        summaryStreamGeneration.update { it + 1L }
         summaryStreamJob?.cancel()
         summaryStreamJob = null
         _state.update { it.copy(isStreamHealthy = false, isUsingShortPollingFallback = false) }
@@ -2224,6 +2244,7 @@ public class ConversationSyncStore(
     }
 
     public fun clear() {
+        clearEpoch.update { it + 1L }
         stopSummarySubscriptionStream()
         refreshTracker.value = RefreshConcurrencyTracker()
         protectedSummaryExpiryMs.value = emptyMap()

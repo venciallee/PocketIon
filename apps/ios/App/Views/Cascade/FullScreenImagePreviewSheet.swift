@@ -134,6 +134,11 @@ internal enum AntigravityImageCache {
         remoteFullImageCache.removeAllObjects()
     }
 
+    nonisolated private static func imageCostBytes(_ image: UIImage) -> Int {
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        return max(1, Int(pixels * 4.0))
+    }
+
     /// O(1) string length for cache-key fingerprinting across both native UTF-8 Swift strings and
     /// bridged ObjC/Kotlin `__NSCFString` payloads (avoids O(N) `String.count` grapheme iteration
     /// over multi-megabyte base64 image payloads on the Main Thread).
@@ -240,11 +245,12 @@ internal enum AntigravityImageCache {
     static func cacheThumbnail(_ image: UIImage, itemId: String?, uri: String?) {
         guard image.size.width > 0 && image.size.height > 0 else { return }
         let thumb = downsampled(image, maxPixelSide: 420)
+        let cost = imageCostBytes(thumb)
         if let id = itemId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
-            thumbnailByIdentityCache.setObject(thumb, forKey: "id:\(id)" as NSString)
+            thumbnailByIdentityCache.setObject(thumb, forKey: "id:\(id)" as NSString, cost: cost)
         }
         if let normUri = normalizedIdentityURI(uri) {
-            thumbnailByIdentityCache.setObject(thumb, forKey: "uri:\(normUri)" as NSString)
+            thumbnailByIdentityCache.setObject(thumb, forKey: "uri:\(normUri)" as NSString, cost: cost)
         }
     }
 
@@ -269,7 +275,7 @@ internal enum AntigravityImageCache {
         let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
         if let cachedResp = URLCache.shared.cachedResponse(for: request),
            let image = decodeImage(from: cachedResp.data) {
-            remoteFullImageCache.setObject(image, forKey: key)
+            remoteFullImageCache.setObject(image, forKey: key, cost: imageCostBytes(image))
             cacheThumbnail(image, itemId: nil, uri: url.absoluteString)
             return image
         }
@@ -288,7 +294,7 @@ internal enum AntigravityImageCache {
         guard let image = decodeImage(from: data) else {
             return nil
         }
-        remoteFullImageCache.setObject(image, forKey: url.absoluteString as NSString)
+        remoteFullImageCache.setObject(image, forKey: url.absoluteString as NSString, cost: imageCostBytes(image))
         cacheThumbnail(image, itemId: nil, uri: url.absoluteString)
         return image
     }
@@ -307,7 +313,7 @@ internal enum AntigravityImageCache {
         maxPixelSide: CGFloat = 360
     ) {
         let nsKey = "\(cacheKey):\(Int(maxPixelSide))" as NSString
-        thumbnailCache.setObject(image, forKey: nsKey)
+        thumbnailCache.setObject(image, forKey: nsKey, cost: imageCostBytes(image))
     }
 
     static func thumbnail(
@@ -323,7 +329,7 @@ internal enum AntigravityImageCache {
               let thumb = decodeDownsampledThumbnail(binaryData: binaryData, maxPixelSide: maxPixelSide) else {
             return nil
         }
-        thumbnailCache.setObject(thumb, forKey: nsKey)
+        thumbnailCache.setObject(thumb, forKey: nsKey, cost: imageCostBytes(thumb))
         return thumb
     }
 
@@ -340,7 +346,7 @@ internal enum AntigravityImageCache {
               let thumb = decodeDownsampledThumbnail(base64Data: base64Data, maxPixelSide: maxPixelSide) else {
             return nil
         }
-        thumbnailCache.setObject(thumb, forKey: nsKey)
+        thumbnailCache.setObject(thumb, forKey: nsKey, cost: imageCostBytes(thumb))
         return thumb
     }
 
@@ -362,7 +368,7 @@ internal enum AntigravityImageCache {
         guard let image = decodeImage(from: resolvedData) else {
             return nil
         }
-        fullImageCache.setObject(image, forKey: nsKey)
+        fullImageCache.setObject(image, forKey: nsKey, cost: imageCostBytes(image))
         return image
     }
 
