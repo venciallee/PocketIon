@@ -26,6 +26,7 @@ struct ApproveAllSheet: View {
     @State private var rowStates: [String: RowExecutionState] = [:]
     @State private var isRunningBatch: Bool = false
     @State private var hasRunBatch: Bool = false
+    @State private var completedAllowedCount: Int? = nil
 
     private var lang: AppLanguage {
         store.appearancePreferences.language
@@ -122,7 +123,7 @@ struct ApproveAllSheet: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isRunningBatch)
+            .disabled(isRunningBatch || completedAllowedCount != nil)
             .accessibilityIdentifier("btn-cancel-approve-all")
 
             Spacer(minLength: 0)
@@ -367,30 +368,56 @@ struct ApproveAllSheet: View {
     }
 
     private var footerActionButton: some View {
-        let isDisabled = isRunningBatch || selectedCount == 0
+        let isCompleted = completedAllowedCount != nil
+        let isDisabled = isRunningBatch || isCompleted || selectedCount == 0
         return Button {
             Task {
                 await executeBatchApproval()
             }
         } label: {
             HStack(spacing: PocketIonSpacing.s8) {
-                if isRunningBatch {
-                    ProgressView()
-                        .tint(AntigravityTheme.monochromeCTAForeground)
+                if let allowedCount = completedAllowedCount {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                    Text(lang.t("Allowed \(allowedCount)", "已允许 \(allowedCount) 项"))
+                        .pocketIonFont(.headline, maxPointSize: 20)
                 } else {
-                    Image(systemName: "faceid")
-                        .font(.system(size: 18, weight: .semibold))
+                    if isRunningBatch {
+                        ProgressView()
+                            .tint(AntigravityTheme.monochromeCTAForeground)
+                    } else {
+                        Image(systemName: "faceid")
+                            .font(.system(size: 18, weight: .semibold))
+                    }
+                    Text(lang.t("Allow \(selectedCount)", "允许 \(selectedCount) 项"))
+                        .pocketIonFont(.headline, maxPointSize: 20)
                 }
-                Text(lang.t("Allow \(selectedCount)", "允许 \(selectedCount) 项"))
-                    .pocketIonFont(.headline, maxPointSize: 20)
             }
             .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
             .frame(maxWidth: .infinity)
             .frame(height: 50)
             .background(
                 Capsule()
-                    .fill(AntigravityTheme.monochromeCTABackground.opacity(isDisabled ? 0.35 : 1.0))
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AntigravityTheme.glassProminentTop,
+                                AntigravityTheme.glassProminentBottom
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .opacity(isDisabled && !isCompleted ? 0.35 : 1.0)
             )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        AntigravityTheme.glassProminentBorder.opacity(isDisabled && !isCompleted ? 0.35 : 1.0),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(Capsule())
         }
         .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.9))
         .disabled(isDisabled)
@@ -449,7 +476,9 @@ struct ApproveAllSheet: View {
 
         isRunningBatch = false
         if !anyIncomplete {
+            completedAllowedCount = chosen.count
             AntigravityHaptics.successNotification()
+            try? await Task.sleep(for: .milliseconds(800))
             onDismiss()
         }
     }
