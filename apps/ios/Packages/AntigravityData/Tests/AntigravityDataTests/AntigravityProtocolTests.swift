@@ -10359,5 +10359,125 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         XCTAssertEqual(stats.loads, 1)
         XCTAssertEqual(stats.streams, 0, "Must not open doomed StreamAgentStateUpdates after LoadTrajectory 500")
     }
+
+    func testSwiftDeltaProtoSkipsNonCriticalRepairLogsTraceAndSlashCommandsNeverMarksDead() async throws {
+        let instanceUuid = "a1b2c3d4-0001-4000-8000-0000000000b4-v2"
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var jsonRepairCalls = 0
+            func incJsonRepair() { lock.lock(); jsonRepairCalls += 1; lock.unlock() }
+            func snapshot() -> Int { lock.lock(); defer { lock.unlock() }; return jsonRepairCalls }
+        }
+        let recorder = Recorder()
+
+        @Sendable func encodeVarint(_ v: Int) -> [UInt8] {
+            var out: [UInt8] = []
+            var x = UInt64(bitPattern: Int64(v))
+            while x >= 0x80 {
+                out.append(UInt8((x & 0x7F) | 0x80))
+                x >>= 7
+            }
+            out.append(UInt8(x))
+            return out
+        }
+        @Sendable func encodeLd(_ fieldNum: Int, _ bytes: [UInt8]) -> [UInt8] {
+            encodeVarint((fieldNum << 3) | 2) + encodeVarint(bytes.count) + bytes
+        }
+        @Sendable func encodeVarintField(_ fieldNum: Int, _ value: Int) -> [UInt8] {
+            encodeVarint((fieldNum << 3) | 0) + encodeVarint(value)
+        }
+        @Sendable func buildDeltaProto() -> Data {
+            let s1 = encodeVarintField(1, 15) + encodeVarintField(4, 3) + encodeLd(20, encodeLd(1, Array("Reply #1".utf8)))
+            let s2 = encodeVarintField(1, 5) + encodeVarintField(4, 3) + encodeLd(10, encodeLd(1, Array("file:///Users/dev/demo.swift".utf8)))
+            let s3 = encodeVarintField(1, 15) + encodeVarintField(4, 3) + encodeLd(20, encodeLd(1, Array("Reply #3".utf8)))
+            return Data(encodeLd(1, s1) + encodeLd(1, s2) + encodeLd(1, s3))
+        }
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let path = url.path
+            let makeResp: (Int, String, String) -> (HTTPURLResponse, Data) = { code, contentType, body in
+                let resp = HTTPURLResponse(
+                    url: url,
+                    statusCode: code,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": contentType]
+                )!
+                return (resp, Data(body.utf8))
+            }
+            if path.hasSuffix("/ListInstances") {
+                return makeResp(200, "application/json+protobuf", #"[[["\#(instanceUuid)","demo-mac",1,null,null,null,"2.36.0"]]]"#)
+            }
+            if path.hasSuffix("/ProxyCommand") {
+                let body = HostIsolationMockRelayURLProtocol.readBody(from: request)
+                let arr = (try? JSONSerialization.jsonObject(with: body)) as? [Any]
+                let rpcPath = (arr?.count ?? 0) > 1 ? (arr?[1] as? String ?? "") : ""
+                let headersDesc = (arr?.count ?? 0) > 3 ? String(describing: arr?[3] ?? "") : ""
+                if rpcPath.hasSuffix("/GetSlashCommands") {
+                    return makeResp(504, "application/json+protobuf", #"[4,"deadline_exceeded"]"#)
+                }
+                if rpcPath.hasSuffix("/GetCascadeTrajectorySteps") {
+                    if headersDesc.contains("application/json") {
+                        recorder.incJsonRepair()
+                        let okB64 = Data(#"{"steps":[]}"#.utf8).base64EncodedString()
+                        return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+                    }
+                    let protoB64 = buildDeltaProto().base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(protoB64)",[["content-type","application/proto"]]]"#)
+                }
+            }
+            let okB64 = Data("{}".utf8).base64EncodedString()
+            return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+        }
+        defer { HostIsolationMockRelayURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: instanceUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(instanceUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: instanceUuid,
+            relayApiKey: "AI" + "zaSySWIFTDELTA000000000000000000000",
+            urlSession: session
+        )
+        _ = try await client.resolveCloudRelayInstance(preferredIdentifier: "demo-mac")
+
+        // 1. GetSlashCommands 504 must never reset pool or open metadata shedding.
+        _ = try? await client.callUnaryJSON(method: "GetSlashCommands", body: [:], instanceUuidOverride: instanceUuid)
+        let resets = await client.transportPoolResetCount
+        let shedding = await client.isMetadataSheddingActive()
+        XCTAssertEqual(resets, 0)
+        XCTAssertFalse(shedding)
+
+        // 2. Cloud Relay preferTailOnly incremental delta skips blocking non-critical JSON repair and logs trace.
+        let existing = [
+            CascadeStep(cascadeId: "cas-swift-delta-1", stepIndex: 0, type: .userInput, status: .done, userInput: "Prompt #0"),
+            CascadeStep(cascadeId: "cas-swift-delta-1", stepIndex: 1, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Reply #1")),
+        ]
+        let updated = try await client.fetchAllTrajectorySteps(
+            cascadeId: "cas-swift-delta-1",
+            knownStepCount: 4,
+            isCloud: false,
+            instanceUuidOverride: instanceUuid,
+            existingSteps: existing,
+            preferTailOnly: true
+        )
+        XCTAssertEqual(updated.count, 4)
+        XCTAssertEqual(recorder.snapshot(), 0, "Swift Cloud Relay preferTailOnly delta must skip blocking non-critical JSON repair")
+        let trace = AntigravityRPCClient.recentProtocolDiagnosticsSnapshot()
+        XCTAssertTrue(
+            trace.contains(where: { $0.contains("StepSync DeltaProto OK") && $0.contains("cas-swift-delta-1") }),
+            "Swift foreground delta must log StepSync DeltaProto OK into Copy Diagnostics: \(trace)"
+        )
+    }
 }
 

@@ -1092,7 +1092,10 @@ public actor AntigravityRPCClient {
         "JetboxReadUserConfig",
         "GetPermissionSettings",
         "ListProjects",
-        "ReadProject"
+        "ReadProject",
+        "GetSlashCommands",
+        "GetAllWorkflows",
+        "ListMcpPrompts"
     ]
 
     public init(

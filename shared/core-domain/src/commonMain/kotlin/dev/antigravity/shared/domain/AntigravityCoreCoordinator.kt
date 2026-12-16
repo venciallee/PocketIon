@@ -1873,7 +1873,12 @@ public class AntigravityCoreCoordinator(
                 }
             } else if (ConnectionDomainStore.isBackendOfflineError(e)) {
                 consecutiveSyncFailures += 1
-                val threshold = ConnectionPowerPolicy.offlineFailureThreshold(effectiveHost.channel, e)
+                val baseThreshold = ConnectionPowerPolicy.offlineFailureThreshold(effectiveHost.channel, e)
+                val hasActiveRelayPushStream = effectiveHost.channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                    conversationSyncStore.state.value.isStreamHealthy &&
+                    e is AntigravityRpcError.HttpError &&
+                    e.statusCode == 504
+                val threshold = if (hasActiveRelayPushStream) maxOf(baseThreshold, 3) else baseThreshold
                 if (consecutiveSyncFailures >= threshold) {
                     connectionStore.markAllChannelHostsOffline(
                         error = e,

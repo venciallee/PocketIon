@@ -475,7 +475,8 @@ extension AntigravityRPCClient {
         existingSteps: [CascadeStep],
         knownStepCount: Int,
         targetUuid: String?,
-        allowNonCriticalRepair: Bool = true
+        allowNonCriticalRepair: Bool = true,
+        isBackgroundPreload: Bool = false
     ) async throws -> [CascadeStep]? {
         guard CascadeStep.hasContiguousStepRange(in: existingSteps),
               let baseIndex = existingSteps.first?.stepIndex,
@@ -494,6 +495,7 @@ extension AntigravityRPCClient {
         if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
             return nil
         }
+        let deltaStart = Date()
         let deltaSteps: [CascadeStep]
         do {
             deltaSteps = try await fetchTrajectoryStepsProtobuf(
@@ -502,7 +504,8 @@ extension AntigravityRPCClient {
                 endIndex: knownStepCount,
                 instanceUuidOverride: targetUuid,
                 allowCrossHostFailover: false,
-                allowNonCriticalRepair: allowNonCriticalRepair
+                allowNonCriticalRepair: allowNonCriticalRepair,
+                timeoutInterval: (channel == .cloudRelay) ? 9.0 : nil
             )
         } catch let AntigravityRPCError.unauthorized(msg) {
             throw AntigravityRPCError.unauthorized(msg)
@@ -512,9 +515,23 @@ extension AntigravityRPCClient {
             if Self.isBinaryProtobufUnsupportedError(error) {
                 recordBinaryProtobufStepsUnsupported(for: targetUuid)
             }
+            if !isBackgroundPreload {
+                let elapsedMs = Int(Date().timeIntervalSince(deltaStart) * 1000)
+                let targetTag = targetUuid.map { String($0.prefix(8)) } ?? "direct"
+                Self.logStepSyncDiagnostic(
+                    "StepSync DeltaProto fail cid=\(String(cascadeId.prefix(28))) target=\(targetTag) offset=\(deltaOffset) err=\(String(error.localizedDescription.prefix(80))) t=\(elapsedMs)ms"
+                )
+            }
             return nil
         }
         guard let firstDelta = deltaSteps.first else { return nil }
+        if !isBackgroundPreload {
+            let elapsedMs = Int(Date().timeIntervalSince(deltaStart) * 1000)
+            let targetTag = targetUuid.map { String($0.prefix(8)) } ?? "direct"
+            Self.logStepSyncDiagnostic(
+                "StepSync DeltaProto OK cid=\(String(cascadeId.prefix(28))) target=\(targetTag) steps=\(deltaSteps.count) offset=\(deltaOffset) t=\(elapsedMs)ms"
+            )
+        }
 
         let anchorStep = existingSteps[anchorPos]
         let matchesAnchor = Self.isStepAnchorMatch(cached: anchorStep, remote: firstDelta)
@@ -2634,7 +2651,8 @@ extension AntigravityRPCClient {
                         existingSteps: existingSteps,
                         knownStepCount: knownStepCount,
                         targetUuid: primaryTarget,
-                        allowNonCriticalRepair: allowNonCriticalRepair
+                        allowNonCriticalRepair: (channel == .cloudRelay && preferTailOnly) ? false : allowNonCriticalRepair,
+                        isBackgroundPreload: isBackgroundPreload
                     ), !incremental.isEmpty {
                         let wakeKey = "\(primaryTarget ?? "direct")|\(cascadeId)"
                         wokenInstanceCascadeKeys.insert(wakeKey)

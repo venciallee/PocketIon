@@ -1678,7 +1678,7 @@ extension AntigravityRPCClient {
             : timeoutInterval
         let secondaryPeerHandshakeTimeout: TimeInterval = min(boundedRelayCallTimeout ?? 2.5, 2.5)
         let boundedTrajectoriesTimeout: TimeInterval? = (channel == .cloudRelay)
-            ? min(timeoutInterval ?? 14.0, 14.0)
+            ? min(timeoutInterval ?? 9.0, 9.0)
             : timeoutInterval
         let cloudProjectsTimeout: TimeInterval? = isInitialHandshake
             ? min(boundedRelayCallTimeout ?? 3.5, 3.5)

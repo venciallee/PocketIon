@@ -269,6 +269,9 @@ public class AntigravityKmpRpcClient(
             "GetPermissionSettings",
             "ListProjects",
             "ReadProject",
+            "GetSlashCommands",
+            "GetAllWorkflows",
+            "ListMcpPrompts",
         )
         private val TRAJECTORY_READ_METHODS: Set<String> = setOf(
             "GetCascadeTrajectorySteps",
@@ -4801,7 +4804,7 @@ public class AntigravityKmpRpcClient(
 
         val boundedRelayCallTimeoutMs = minOf(perCallTimeoutMs ?: 8_000L, 8_000L)
         val secondaryPeerHandshakeBudgetMs = minOf(boundedRelayCallTimeoutMs, 2_500L)
-        val boundedTrajectoriesTimeoutMs = minOf(perCallTimeoutMs ?: 14_000L, 14_000L)
+        val boundedTrajectoriesTimeoutMs = minOf(perCallTimeoutMs ?: 9_000L, 9_000L)
         val isMixedLocalAndCloudSync = includeLocal && includeCloud && targets.isNotEmpty()
         val cloudProjectsBudgetMs = if (isInitialHandshake) {
             minOf(boundedRelayCallTimeoutMs, 3_500L)
@@ -4900,10 +4903,16 @@ public class AntigravityKmpRpcClient(
                 }
                 val instJetboxTimeoutMs = minOf(instTrajectoriesTimeoutMs, 5_000L).coerceAtLeast(3_000L)
                 val shouldFetchLocalJetbox = includeJetboxSnapshot
+                // Allow enough headroom for TIMEOUT_RETRYABLE_PROXY_METHODS (GetWorkspaceInfos,
+                // GetAllCascadeTrajectories) to complete their 1-shot unary pool-reset + retry
+                // on stale half-open VPN sockets, and bound each deferred independently so a slow
+                // trajectories call never discards an already-succeeded workspace probe.
+                val wsOuterCeilingMs = instCallTimeoutMs + if (isInitialHandshake && !isPrimaryTarget) 500L else 7_000L
+                val trajOuterCeilingMs = instTrajectoriesTimeoutMs + if (isInitialHandshake && !isPrimaryTarget) 500L else 7_000L
                 async {
-                    val fetchedOutcome = withSafeTimeoutOrNull(maxOf(instCallTimeoutMs, instTrajectoriesTimeoutMs) + 250L) {
-                        coroutineScope {
-                            val wsDeferred = async {
+                    coroutineScope {
+                        val wsDeferred = async {
+                            withSafeTimeoutOrNull(wsOuterCeilingMs) {
                                 try {
                                     Triple(
                                         true,
@@ -4929,8 +4938,14 @@ public class AntigravityKmpRpcClient(
                                 } catch (e: Throwable) {
                                     Triple(false, emptyList(), e)
                                 }
-                            }
-                            val trajDeferred = async {
+                            } ?: Triple(
+                                false,
+                                emptyList(),
+                                AntigravityRpcError.HttpError(504, "ProxyCommand timed out for ${inst.name}") as Throwable?,
+                            )
+                        }
+                        val trajDeferred = async {
+                            withSafeTimeoutOrNull(trajOuterCeilingMs) {
                                 try {
                                     Result.success(
                                         getAllCascadeTrajectories(
@@ -4944,61 +4959,53 @@ public class AntigravityKmpRpcClient(
                                 } catch (e: Throwable) {
                                     Result.failure(e)
                                 }
-                            }
-                            val jbDeferred = async {
-                                if (shouldFetchLocalJetbox) {
-                                    fetchJetboxSummariesSnapshot(
-                                        cloud = false,
-                                        instanceUuidOverride = inst.uuid,
-                                        originHostName = inst.name,
-                                        timeoutMs = instJetboxTimeoutMs,
-                                    )
-                                } else {
-                                    JetboxSnapshotOutcome(emptyList(), JetboxSnapshotStatus.SKIPPED)
-                                }
-                            }
-                            val localProjBudgetMs = if (isInitialHandshake) {
-                                minOf(instCallTimeoutMs / 2L, 1_500L).coerceAtLeast(600L)
-                            } else {
-                                minOf(instCallTimeoutMs, 3_000L).coerceAtLeast(1_000L)
-                            }
-                            val localProjDeferred = async {
-                                if (!lightweightPoll && (!isInitialHandshake || isPrimaryTarget)) {
-                                    try {
-                                        withSafeTimeoutOrNull(localProjBudgetMs + 150L) {
-                                            ensureLocalProjectIndex(
-                                                instanceUuidOverride = inst.uuid,
-                                                forceRefresh = false,
-                                                perCallTimeoutMs = minOf(instCallTimeoutMs, 2_500L),
-                                                totalBudgetMs = localProjBudgetMs,
-                                            )
-                                        }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Throwable) {
-                                        // Best-effort authoritative local project metadata refresh;
-                                        // bounded independently so ReadProject batches never starve or cancel
-                                        // GetWorkspaceInfos / GetAllCascadeTrajectories.
-                                    }
-                                }
-                            }
-                            val (wsOk, wsList, wsErr) = wsDeferred.await()
-                            val trajRes = trajDeferred.await()
-                            val jbResult = jbDeferred.await()
-                            localProjDeferred.await()
-                            LocalInstanceFetchOutcome(inst, wsOk, wsList, trajRes, jbResult, wsErr)
+                            } ?: Result.failure(
+                                AntigravityRpcError.HttpError(504, "ProxyCommand timed out for ${inst.name}")
+                            )
                         }
+                        val jbDeferred = async {
+                            if (shouldFetchLocalJetbox) {
+                                fetchJetboxSummariesSnapshot(
+                                    cloud = false,
+                                    instanceUuidOverride = inst.uuid,
+                                    originHostName = inst.name,
+                                    timeoutMs = instJetboxTimeoutMs,
+                                )
+                            } else {
+                                JetboxSnapshotOutcome(emptyList(), JetboxSnapshotStatus.SKIPPED)
+                            }
+                        }
+                        val localProjBudgetMs = if (isInitialHandshake) {
+                            minOf(instCallTimeoutMs / 2L, 1_500L).coerceAtLeast(600L)
+                        } else {
+                            minOf(instCallTimeoutMs, 3_000L).coerceAtLeast(1_000L)
+                        }
+                        val localProjDeferred = async {
+                            if (!lightweightPoll && (!isInitialHandshake || isPrimaryTarget)) {
+                                try {
+                                    withSafeTimeoutOrNull(localProjBudgetMs + 150L) {
+                                        ensureLocalProjectIndex(
+                                            instanceUuidOverride = inst.uuid,
+                                            forceRefresh = false,
+                                            perCallTimeoutMs = minOf(instCallTimeoutMs, 2_500L),
+                                            totalBudgetMs = localProjBudgetMs,
+                                        )
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    // Best-effort authoritative local project metadata refresh;
+                                    // bounded independently so ReadProject batches never starve or cancel
+                                    // GetWorkspaceInfos / GetAllCascadeTrajectories.
+                                }
+                            }
+                        }
+                        val (wsOk, wsList, wsErr) = wsDeferred.await()
+                        val trajRes = trajDeferred.await()
+                        val jbResult = jbDeferred.await()
+                        localProjDeferred.await()
+                        LocalInstanceFetchOutcome(inst, wsOk, wsList, trajRes, jbResult, wsErr)
                     }
-                    fetchedOutcome ?: LocalInstanceFetchOutcome(
-                        inst = inst,
-                        wsOk = false,
-                        workspaces = emptyList(),
-                        trajResult = Result.failure(
-                            AntigravityRpcError.HttpError(504, "ProxyCommand timed out for ${inst.name}")
-                        ),
-                        jbOutcome = JetboxSnapshotOutcome(emptyList(), JetboxSnapshotStatus.PARTIAL_OR_FAILED),
-                        wsError = AntigravityRpcError.HttpError(504, "ProxyCommand timed out for ${inst.name}"),
-                    )
                 }
             }
             Triple(localDeferreds.awaitAll(), cloudProjectsDeferred.await(), cloudSummariesDeferred.await())
@@ -6447,6 +6454,7 @@ public class AntigravityKmpRpcClient(
         knownStepCount: Int,
         targetUuid: String?,
         allowNonCriticalRepair: Boolean = true,
+        isBackgroundPreload: Boolean = false,
     ): List<CascadeStep>? {
         if (!CascadeStep.hasContiguousStepRange(existingSteps)) return null
         val baseIndex = existingSteps.first().stepIndex
@@ -6471,6 +6479,7 @@ public class AntigravityKmpRpcClient(
         if (knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap) {
             return null
         }
+        val deltaStartMs = currentTimeMillis()
         val deltaSteps = try {
             fetchTrajectoryStepsProtobuf(
                 cascadeId = cascadeId,
@@ -6479,6 +6488,7 @@ public class AntigravityKmpRpcClient(
                 instanceUuidOverride = targetUuid,
                 allowCrossHostFailover = false,
                 allowNonCriticalRepair = allowNonCriticalRepair,
+                perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 9_000L else null,
             )
         } catch (e: AntigravityRpcError.Unauthorized) {
             throw e
@@ -6488,9 +6498,19 @@ public class AntigravityKmpRpcClient(
             if (isBinaryProtobufUnsupportedError(e)) {
                 recordBinaryProtobufStepsUnsupported(targetUuid)
             }
+            if (!isBackgroundPreload) {
+                logStepSyncDiag(
+                    "StepSync DeltaProto fail cid=${cascadeId.take(28)} target=${targetUuid?.take(8) ?: "direct"} offset=$deltaOffset err=${e.message?.take(80)} t=${currentTimeMillis() - deltaStartMs}ms"
+                )
+            }
             return null
         }
         if (deltaSteps.isEmpty()) return null
+        if (!isBackgroundPreload) {
+            logStepSyncDiag(
+                "StepSync DeltaProto OK cid=${cascadeId.take(28)} target=${targetUuid?.take(8) ?: "direct"} steps=${deltaSteps.size} offset=$deltaOffset t=${currentTimeMillis() - deltaStartMs}ms"
+            )
+        }
 
         val firstDelta = deltaSteps.first()
         val anchorStep = existingSteps[anchorPos]
@@ -8627,7 +8647,8 @@ public class AntigravityKmpRpcClient(
                         existingSteps = existingSteps,
                         knownStepCount = knownStepCount,
                         targetUuid = primaryTarget,
-                        allowNonCriticalRepair = allowNonCriticalRepair,
+                        allowNonCriticalRepair = if (channel == RemoteConnectionChannel.CLOUD_RELAY && preferTailOnly) false else allowNonCriticalRepair,
+                        isBackgroundPreload = isBackgroundPreload,
                     )
                     if (!incremental.isNullOrEmpty()) {
                         val wakeKey = "${primaryTarget ?: "direct"}|$cascadeId"

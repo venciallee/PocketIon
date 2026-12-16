@@ -8071,4 +8071,176 @@ class AdaptiveTrajectorySyncTest {
             assertEquals(0, mutex.withLock { streamCalls }, "Must not open doomed StreamAgentStateUpdates after LoadTrajectory 500")
         }
     }
+
+    @Test
+    fun testFederatedSyncAllowsTrajectoriesTimeoutRetryPreservesWorkspaceSuccessAndDeltaLogsTrace() = runTest {
+        withContext(Dispatchers.Default) {
+            val instanceUuid = "a1b2c3d4-0001-4000-8000-0000000000b3-v2"
+            val mutex = Mutex()
+            var trajAttempts = 0
+            var jsonStepRepairCalls = 0
+
+            fun encodeVarint(v: Int): ByteArray {
+                val out = mutableListOf<Byte>()
+                var x = v.toLong() and 0xFFFFFFFFL
+                while (x >= 0x80L) {
+                    out.add(((x and 0x7FL) or 0x80L).toByte())
+                    x = x ushr 7
+                }
+                out.add(x.toByte())
+                return out.toByteArray()
+            }
+            fun encodeLd(fieldNum: Int, bytes: ByteArray): ByteArray =
+                encodeVarint((fieldNum shl 3) or 2) + encodeVarint(bytes.size) + bytes
+            fun encodeVarintField(fieldNum: Int, value: Int): ByteArray =
+                encodeVarint((fieldNum shl 3) or 0) + encodeVarint(value)
+            fun buildDeltaProtoBytes(): ByteArray {
+                // Step 1 (anchor): PLANNER_RESPONSE DONE "Reply #1"
+                val s1 = encodeVarintField(1, 15) + encodeVarintField(4, 3) +
+                    encodeLd(20, encodeLd(1, "Reply #1".encodeToByteArray()))
+                // Step 2 (new): CODE_ACTION DONE without diff preview (non-critical repair candidate)
+                val s2 = encodeVarintField(1, 5) + encodeVarintField(4, 3) +
+                    encodeLd(10, encodeLd(1, "file:///Users/dev/demo.kt".encodeToByteArray()))
+                // Step 3 (new): PLANNER_RESPONSE DONE "Reply #3"
+                val s3 = encodeVarintField(1, 15) + encodeVarintField(4, 3) +
+                    encodeLd(20, encodeLd(1, "Reply #3".encodeToByteArray()))
+                return encodeLd(1, s1) + encodeLd(1, s2) + encodeLd(1, s3)
+            }
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bodyText = (request.body as? ByteArrayContent)?.bytes()?.decodeToString().orEmpty()
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$instanceUuid","demo-mac",1,null,null,null,"2.36.0"]]]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val arr = Json.parseToJsonElement(bodyText) as kotlinx.serialization.json.JsonArray
+                        val rpcPath = (arr[1] as JsonPrimitive).content
+                        val headersDesc = arr.getOrNull(3)?.toString().orEmpty()
+                        when (rpcPath.substringAfterLast('/')) {
+                            "GetWorkspaceInfos" -> respond(
+                                content = encodeJspbProxyResponse(
+                                    """{"workspaceInfos":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"""
+                                ),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            "GetAllCascadeTrajectories" -> {
+                                val attempt = mutex.withLock {
+                                    trajAttempts += 1
+                                    trajAttempts
+                                }
+                                if (attempt == 1) {
+                                    // Stall past perCallTimeoutMs (400ms) so TIMEOUT_RETRYABLE_PROXY_METHODS
+                                    // resets unary pool and retries; outer federated ceiling must NOT kill the retry!
+                                    delay(900L)
+                                }
+                                respond(
+                                    content = encodeJspbProxyResponse(
+                                        """{"trajectorySummaries":{"cas-delta-1":{"summary":"Delta test","stepCount":4,"status":"CASCADE_RUN_STATUS_IDLE","workspaces":[{"workspaceFolderAbsoluteUri":"file:///Users/dev/sample-svc"}]}}}"""
+                                    ),
+                                    status = HttpStatusCode.OK,
+                                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                )
+                            }
+                            "GetSlashCommands" -> respond(
+                                content = """[4,"deadline_exceeded"]""",
+                                status = HttpStatusCode.GatewayTimeout,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                            "GetCascadeTrajectorySteps" -> {
+                                if (headersDesc.contains("application/json")) {
+                                    mutex.withLock { jsonStepRepairCalls += 1 }
+                                    respond(
+                                        content = encodeJspbProxyResponse("""{"steps":[]}"""),
+                                        status = HttpStatusCode.OK,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                } else {
+                                    val b64Resp = buildDeltaProtoBytes().toByteString().base64()
+                                    respond(
+                                        content = """["$b64Resp",[["content-type","application/proto"]]]""",
+                                        status = HttpStatusCode.OK,
+                                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                                    )
+                                }
+                            }
+                            else -> respond(
+                                content = encodeJspbProxyResponse("{}"),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                            )
+                        }
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = instanceUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$instanceUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = instanceUuid,
+                relayApiKey = "AI" + "zaSyFEDRETRY000000000000000000000000",
+                httpClientOverride = HttpClient(engine),
+            )
+            client.transportRetryDelayMs = 20L
+            client.resolveCloudRelayInstance()
+
+            // 1. Federated sync with perCallTimeoutMs=400ms: attempt 1 times out, triggers unary pool reset
+            //    + retry, and completes cleanly instead of getting killed at +250ms and throwing fake 504!
+            val sync = client.fetchFederatedWorkspacesAndSummaries(
+                skipRelayListRefresh = true,
+                targetInstanceUuid = instanceUuid,
+                includeLocal = true,
+                includeCloud = false,
+                includeJetboxSnapshot = false,
+                perCallTimeoutMs = 400L,
+            )
+            assertEquals(listOf(instanceUuid), sync.succeededInstanceUuids)
+            assertEquals(1, sync.summaries.size, "1-shot trajectories timeout retry must finish instead of being cancelled by outer +250ms timeout")
+            assertEquals(2, mutex.withLock { trajAttempts })
+
+            // 2. GetSlashCommands 504 must NOT reset the pool or trip metadata shedding.
+            val resetsBeforeSlash = client.transportPoolResetCount
+            runCatching {
+                client.callUnaryJson(
+                    method = "GetSlashCommands",
+                    body = JsonObject(emptyMap()),
+                    instanceUuidOverride = instanceUuid,
+                )
+            }
+            assertEquals(resetsBeforeSlash, client.transportPoolResetCount)
+            assertFalse(client.isMetadataSheddingActive())
+
+            // 3. Cloud Relay preferTailOnly incremental delta must skip blocking non-critical JSON repair
+            //    and record `StepSync DeltaProto OK` in protocol trace for Copy Diagnostics.
+            val existing = listOf(
+                CascadeStep("cas-delta-1", 0, CortexStepType.USER_INPUT, CortexStepStatus.DONE, userInput = "Prompt #0"),
+                CascadeStep("cas-delta-1", 1, CortexStepType.PLANNER_RESPONSE, CortexStepStatus.DONE, plannerResponse = PlannerResponsePayload(response = "Reply #1")),
+            )
+            val updated = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-delta-1",
+                knownStepCount = 4,
+                isCloud = false,
+                instanceUuidOverride = instanceUuid,
+                existingSteps = existing,
+                preferTailOnly = true,
+            )
+            assertEquals(4, updated.size)
+            assertEquals(0, mutex.withLock { jsonStepRepairCalls }, "Cloud Relay preferTailOnly delta must skip blocking non-critical JSON repair")
+            assertTrue(
+                client.recentProtocolDiagnosticsSnapshot().any { it.contains("StepSync DeltaProto OK") && it.contains("cas-delta-1") },
+                "Foreground incremental delta must log StepSync DeltaProto OK into Copy Diagnostics",
+            )
+        }
+    }
 }
