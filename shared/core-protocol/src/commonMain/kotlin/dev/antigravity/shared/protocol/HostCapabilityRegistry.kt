@@ -646,6 +646,23 @@ public object ProtocolCompatibilityEngine {
     }
 
     /**
+     * Returns `true` when a paged binary `GetCascadeTrajectorySteps` request failed because of the
+     * request itself — the host cannot serve binary steps, its answer could not be decoded, or the
+     * conversation is not loaded on the host — so the full-history path (JSON steps, trajectory
+     * wake) can still succeed.
+     *
+     * Returns `false` for everything else, in particular a device-side timeout, a transport error,
+     * a gateway status or an unavailable desktop tunnel: a download of the whole conversation
+     * cannot succeed over a link that just failed to deliver one small page.
+     */
+    public fun canFullHistoryRecoverPagedStepsFailure(error: Throwable): Boolean {
+        if (isInstanceNotRegisteredError(error)) return false
+        return error is AntigravityRpcError.DecodingError ||
+            AntigravityKmpRpcClient.isBinaryProtobufUnsupportedError(error) ||
+            isTrajectoryNotFoundError(error)
+    }
+
+    /**
      * Returns `true` when `HandleCascadeUserInteraction` fails because the waiting step's input gate
      * is no longer registered on `language_server` (e.g. HTTP 500
      * `[2,"input not registered for step 4 (error ID: ...)"]`) because the turn already advanced,

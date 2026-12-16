@@ -2253,6 +2253,10 @@ public class AntigravityCoreCoordinator(
      * discarding cached tail steps and downloading `0..N` in a single multi-MB RPC.
      * Falls back cleanly to [loadFullHistory] for Cloud conversations, unsupported hosts,
      * or when the remaining prefix fits within one page.
+     *
+     * A page that fails because the link or the relay failed (timeout, transport error, gateway
+     * status, desktop tunnel unavailable) is rethrown so the caller can show a retry: answering it
+     * with the whole conversation would put a far larger request on the link that just failed.
      */
     @Throws(Throwable::class)
     public suspend fun loadEarlierHistoryPage(
@@ -2394,13 +2398,14 @@ public class AntigravityCoreCoordinator(
                 }
                 merged
             }
-        } catch (e: AntigravityRpcError.Unauthorized) {
-            chatStore.clearLoadingState(cascadeId)
-            throw e
         } catch (e: CancellationException) {
             chatStore.clearLoadingState(cascadeId)
             throw e
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            if (!ProtocolCompatibilityEngine.canFullHistoryRecoverPagedStepsFailure(e)) {
+                chatStore.clearLoadingState(cascadeId)
+                throw e
+            }
             loadFullHistory(
                 cascadeId = cascadeId,
                 knownStepCount = effectiveKnownCount,
