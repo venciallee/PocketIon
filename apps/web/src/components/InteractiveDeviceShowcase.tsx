@@ -6,10 +6,15 @@ import iosHomeLightImg from '@repo/docs/images/screenshots/ios/ue01-agents-home-
 import iosDrawerImg from '@repo/docs/images/screenshots/ios/ue01b-sidebar-drawer.png';
 import iosSearchImg from '@repo/docs/images/screenshots/ios/ue01c-global-search.png';
 import iosAutomationsImg from '@repo/docs/images/screenshots/ios/ue06-automations.png';
-import iosChatImg from '@repo/docs/images/screenshots/ios/ue07-chat-and-composer.png';
-import iosChatLightImg from '@repo/docs/images/screenshots/ios/ue07-chat-and-composer-light.png';
+import iosChatImg from '@repo/docs/ue/ios/v2-ios-chat.png';
+import iosChatLightImg from '@repo/docs/ue/ios/v2-ios-chat-light.png';
+import iosChatMenuImg from '@repo/docs/ue/ios/v2-ios-chat-menu.png';
+import iosStepsImg from '@repo/docs/ue/ios/v2-ios-steps-tools.png';
+import iosQueuedImg from '@repo/docs/ue/ios/v2-ios-queued.png';
+import iosAskQuestionImg from '@repo/docs/ue/ios/v2-ios-ask-question.png';
 import iosPermissionsImg from '@repo/docs/images/screenshots/ios/ue07b-permissions-preset.png';
-import iosOverviewImg from '@repo/docs/images/screenshots/ios/ue07c-conversation-overview.png';
+import iosOverviewImg from '@repo/docs/ue/ios/v2-ios-artifacts.png';
+import iosOverviewLightImg from '@repo/docs/ue/ios/v2-ios-artifacts-light.png';
 import iosAddContextImg from '@repo/docs/images/screenshots/ios/ue08-add-context.png';
 import iosModelImg from '@repo/docs/images/screenshots/ios/ue09-model-and-mode.png';
 import iosPlanImg from '@repo/docs/images/screenshots/ios/ue11-plan-review.png';
@@ -24,10 +29,13 @@ import androidHomeLightImg from '@repo/docs/images/screenshots/android/ue01-agen
 import androidDrawerImg from '@repo/docs/images/screenshots/android/ue01b-sidebar-drawer.png';
 import androidSearchImg from '@repo/docs/images/screenshots/android/ue01c-global-search.png';
 import androidAutomationsImg from '@repo/docs/images/screenshots/android/ue06-automations.png';
-import androidChatImg from '@repo/docs/images/screenshots/android/ue07-chat-and-composer.png';
-import androidChatLightImg from '@repo/docs/images/screenshots/android/ue07-chat-and-composer-light.png';
+import androidChatImg from '@repo/docs/ue/android/v2-and-chat.png';
+import androidChatMenuImg from '@repo/docs/ue/android/v2-and-chat-menu.png';
+import androidStepsImg from '@repo/docs/ue/android/v2-and-steps-tools.png';
+import androidQueuedImg from '@repo/docs/ue/android/v2-and-queued.png';
+import androidAskQuestionImg from '@repo/docs/ue/android/v2-and-ask-question.png';
 import androidPermissionsImg from '@repo/docs/images/screenshots/android/ue07b-permissions-preset.png';
-import androidOverviewImg from '@repo/docs/images/screenshots/android/ue07c-conversation-overview.png';
+import androidOverviewImg from '@repo/docs/ue/android/v2-and-artifacts.png';
 import androidAddContextImg from '@repo/docs/images/screenshots/android/ue08-add-context.png';
 import androidModelImg from '@repo/docs/images/screenshots/android/ue09-model-and-mode.png';
 import androidPlanImg from '@repo/docs/images/screenshots/android/ue11-plan-review.png';
@@ -143,16 +151,61 @@ const IOS_SCREENS: Record<string, ScreenNode> = {
     lightSrc: iosChatLightImg,
     labelEn: 'iOS · Chat & Approval',
     labelZh: 'iOS · 会话与审批',
-    decisionTop: '61.5%',
+    decisionTop: '81.5%',
     hotspots: [
-      { id: 'back', label: 'Back to Home', left: '3%', top: '7.5%', width: '12.5%', height: '5.5%', target: 'home' },
-      { id: 'diff', label: 'Code Changes (+128 -14)', left: '61%', top: '7.5%', width: '23%', height: '5.5%', target: 'diff' },
-      { id: 'overview', label: 'Artifacts & Menu', left: '85.5%', top: '7.5%', width: '12%', height: '5.5%', target: 'overview' },
-      { id: 'plan', label: 'Implementation Plan', left: '3.5%', top: '22.5%', width: '93%', height: '7%', target: 'plan' },
-      { id: 'deny', label: 'Deny Command', left: '6.5%', top: '61.5%', width: '25%', height: '6.2%', action: 'deny' },
-      { id: 'allow', label: 'Allow Command', left: '33%', top: '61.5%', width: '60.5%', height: '6.2%', action: 'approve' },
-      { id: 'add-context', label: 'Add Context', left: '5%', top: '89.5%', width: '11.5%', height: '4.8%', target: 'addContext' },
-      { id: 'model', label: 'Choose Model', left: '17%', top: '89.5%', width: '32.5%', height: '4.8%', target: 'model' },
+      { id: 'drawer', label: 'Sidebar', left: '2.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'drawer' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'chatMenu' },
+      { id: 'steps', label: 'Worked for 2m 41s → Steps', left: '3%', top: '50.8%', width: '38%', height: '3.6%', target: 'steps' },
+      { id: 'deny', label: 'Deny Command', left: '7%', top: '81.2%', width: '27%', height: '6.2%', action: 'deny' },
+      { id: 'allow', label: 'Allow Command', left: '35.5%', top: '81.2%', width: '57.5%', height: '6.2%', action: 'approve' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '90.8%', width: '11.5%', height: '5.6%', target: 'addContext' },
+      { id: 'composer-queue', label: 'Queue Follow-up', left: '15.5%', top: '90.8%', width: '69%', height: '5.6%', target: 'queued' },
+    ],
+  },
+  chatMenu: {
+    src: iosChatMenuImg,
+    labelEn: 'iOS · Chat Menu',
+    labelZh: 'iOS · 会话菜单',
+    hotspots: [
+      { id: 'scrim-left', label: 'Close Menu', left: '0%', top: '0%', width: '32%', height: '100%', target: 'chat', subtle: true },
+      { id: 'scrim-bottom', label: 'Close Menu', left: '32%', top: '55.5%', width: '68%', height: '44.5%', target: 'chat', subtle: true },
+      { id: 'close', label: 'Close Menu', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'chat' },
+      { id: 'artifacts', label: 'Artifacts (+128 -14)', left: '33%', top: '13%', width: '64%', height: '6.5%', target: 'overview' },
+    ],
+  },
+  steps: {
+    src: iosStepsImg,
+    labelEn: 'iOS · Process Steps',
+    labelZh: 'iOS · 执行步骤',
+    hotspots: [
+      { id: 'drawer', label: 'Sidebar', left: '2.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'drawer' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'chatMenu' },
+      { id: 'collapse', label: 'Collapse Steps', left: '3%', top: '53.5%', width: '34%', height: '3.6%', target: 'chat' },
+      { id: 'diff', label: 'Edited ratelimit.go (+96 -4)', left: '5%', top: '63.5%', width: '91%', height: '3.6%', target: 'diff' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '90.8%', width: '11.5%', height: '5.6%', target: 'addContext' },
+      { id: 'composer-queue', label: 'Queue Follow-up', left: '15.5%', top: '90.8%', width: '69%', height: '5.6%', target: 'queued' },
+    ],
+  },
+  queued: {
+    src: iosQueuedImg,
+    labelEn: 'iOS · Queued Messages',
+    labelZh: 'iOS · 排队消息',
+    hotspots: [
+      { id: 'drawer', label: 'Sidebar', left: '2.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'drawer' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'chatMenu' },
+      { id: 'send-now', label: 'Send Now → Chat', left: '79%', top: '85.8%', width: '18%', height: '3.6%', target: 'chat' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '90.8%', width: '11.5%', height: '5.6%', target: 'addContext' },
+    ],
+  },
+  askQuestion: {
+    src: iosAskQuestionImg,
+    labelEn: 'iOS · Agent Question',
+    labelZh: 'iOS · 智能体提问',
+    hotspots: [
+      { id: 'drawer', label: 'Sidebar', left: '2.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'drawer' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'chatMenu' },
+      { id: 'submit', label: 'Submit Answer → Chat', left: '7%', top: '81.2%', width: '86%', height: '6.2%', target: 'chat' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '90.8%', width: '11.5%', height: '5.6%', target: 'addContext' },
     ],
   },
   home: {
@@ -163,24 +216,26 @@ const IOS_SCREENS: Record<string, ScreenNode> = {
     hotspots: [
       { id: 'drawer', label: 'Sidebar', left: '3%', top: '7.5%', width: '13%', height: '6%', target: 'drawer' },
       { id: 'search', label: 'Search', left: '84%', top: '7.5%', width: '13%', height: '6%', target: 'search' },
-      { id: 'approve-all', label: 'Approve All → Review List', left: '69%', top: '20.5%', width: '27%', height: '4%', target: 'reviewAsks' },
+      { id: 'approve-all', label: 'One-Tap Approve All', left: '69%', top: '20.5%', width: '27%', height: '4%', target: 'reviewAsks' },
       { id: 'approval-plan', label: 'Review Implementation Plan', left: '4%', top: '25.2%', width: '92%', height: '6.8%', target: 'plan' },
       { id: 'approval-chat', label: 'Approve Command → Chat', left: '4%', top: '32%', width: '92%', height: '6.8%', target: 'chat' },
-      { id: 'running', label: 'Running Session → Chat', left: '4%', top: '48%', width: '92%', height: '7%', target: 'chat' },
+      { id: 'running', label: 'Running Session → Steps', left: '4%', top: '48%', width: '92%', height: '7%', target: 'steps' },
       { id: 'add-context', label: 'Add Context', left: '5%', top: '89.5%', width: '11.5%', height: '4.8%', target: 'addContext' },
       { id: 'model', label: 'Choose Model', left: '17%', top: '89.5%', width: '32.5%', height: '4.8%', target: 'model' },
     ],
   },
   reviewAsks: {
     src: iosReviewAsksImg,
-    labelEn: 'iOS · Approve All',
-    labelZh: 'iOS · 全部批准',
+    labelEn: 'iOS · One-Tap Approve All',
+    labelZh: 'iOS · 一键全部批准',
     hotspots: [
-      { id: 'scrim', label: 'Back to Home', left: '0%', top: '0%', width: '100%', height: '14.5%', target: 'home', subtle: true },
-      { id: 'cancel', label: 'Cancel', left: '5%', top: '18%', width: '19%', height: '5%', target: 'home' },
-      { id: 'risky-row', label: 'Inspect Risky Command', left: '6%', top: '60%', width: '88%', height: '11.5%', target: 'chat' },
-      { id: 'question-row', label: 'Answer Question', left: '6%', top: '72%', width: '88%', height: '9.5%', target: 'chat' },
-      { id: 'allow-all', label: 'Allow Checked Commands', left: '6%', top: '90%', width: '88%', height: '6.8%', target: 'home' },
+      { id: 'drawer', label: 'Sidebar', left: '2.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'drawer' },
+      { id: 'search', label: 'Search', left: '85.5%', top: '6.5%', width: '12%', height: '5.5%', target: 'search' },
+      { id: 'approve-all', label: 'Back to Home', left: '65%', top: '23%', width: '30.5%', height: '4.2%', target: 'home' },
+      { id: 'approve-row', label: 'Open Command Approval', left: '4%', top: '28%', width: '92%', height: '7.2%', target: 'chat' },
+      { id: 'question-row', label: 'Answer Agent Question', left: '4%', top: '49%', width: '92%', height: '7%', target: 'askQuestion' },
+      { id: 'running-row', label: 'Running Session → Steps', left: '4%', top: '67.5%', width: '92%', height: '6.8%', target: 'steps' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '90.8%', width: '11.5%', height: '5.6%', target: 'addContext' },
     ],
   },
   drawer: {
@@ -198,12 +253,14 @@ const IOS_SCREENS: Record<string, ScreenNode> = {
   },
   overview: {
     src: iosOverviewImg,
+    lightSrc: iosOverviewLightImg,
     labelEn: 'iOS · Artifacts',
-    labelZh: 'iOS · 对话概览',
+    labelZh: 'iOS · 对话产物',
     hotspots: [
-      { id: 'done', label: 'Done', left: '79%', top: '8.5%', width: '17%', height: '5%', target: 'chat' },
-      { id: 'plan', label: 'Implementation Plan', left: '3.5%', top: '23%', width: '93%', height: '13%', target: 'plan' },
-      { id: 'diff', label: 'Review All Code Changes', left: '3.5%', top: '47%', width: '93%', height: '30%', target: 'diff' },
+      { id: 'scrim', label: 'Back to Chat', left: '0%', top: '0%', width: '100%', height: '10%', target: 'chat', subtle: true },
+      { id: 'done', label: 'Done', left: '74.5%', top: '13.5%', width: '20%', height: '4.8%', target: 'chat' },
+      { id: 'plan', label: 'Implementation Plan', left: '5%', top: '35.5%', width: '90%', height: '7%', target: 'plan' },
+      { id: 'diff', label: 'Review All Code Changes (+128 -14)', left: '5%', top: '54%', width: '90%', height: '32.5%', target: 'diff' },
     ],
   },
   diff: {
@@ -293,40 +350,87 @@ const ANDROID_SCREENS: Record<string, ScreenNode> = {
     hotspots: [
       { id: 'drawer', label: 'Sidebar', left: '3%', top: '5.5%', width: '13%', height: '5%', target: 'drawer' },
       { id: 'search', label: 'Search', left: '84%', top: '5.5%', width: '13%', height: '5%', target: 'search' },
-      { id: 'approve-all', label: 'Approve All → Review List', left: '71.5%', top: '45.5%', width: '24.5%', height: '4%', target: 'reviewAsks' },
+      { id: 'approve-all', label: 'One-Tap Approve All', left: '71.5%', top: '45.5%', width: '24.5%', height: '4%', target: 'reviewAsks' },
       { id: 'approval-plan', label: 'Review Implementation Plan', left: '4%', top: '50.5%', width: '92%', height: '7.8%', target: 'plan' },
       { id: 'approval-chat', label: 'Approve Command → Chat', left: '4%', top: '58.5%', width: '92%', height: '7.8%', target: 'chat' },
-      { id: 'running', label: 'Running Session → Chat', left: '4%', top: '75%', width: '92%', height: '8%', target: 'chat' },
+      { id: 'running', label: 'Running Session → Steps', left: '4%', top: '75%', width: '92%', height: '8%', target: 'steps' },
       { id: 'add-context', label: 'Add Context', left: '4.5%', top: '90.5%', width: '11%', height: '6%', target: 'addContext' },
       { id: 'composer-model', label: 'Composer → Choose Model', left: '16%', top: '90.5%', width: '67%', height: '6%', target: 'model' },
     ],
   },
   reviewAsks: {
     src: androidReviewAsksImg,
-    labelEn: 'Android · Approve All',
-    labelZh: 'Android · 全部批准',
+    labelEn: 'Android · One-Tap Approve All',
+    labelZh: 'Android · 一键全部批准',
     hotspots: [
-      { id: 'scrim', label: 'Back to Home', left: '0%', top: '0%', width: '100%', height: '15.5%', target: 'home', subtle: true },
-      { id: 'close', label: 'Close', left: '84%', top: '19%', width: '12%', height: '5%', target: 'home' },
-      { id: 'risky-row', label: 'Inspect Risky Command', left: '5%', top: '56%', width: '90%', height: '11.5%', target: 'chat' },
-      { id: 'question-row', label: 'Answer Question', left: '5%', top: '68%', width: '90%', height: '9%', target: 'chat' },
-      { id: 'allow-all', label: 'Allow Checked Commands', left: '4%', top: '92%', width: '92%', height: '6.5%', target: 'home' },
+      { id: 'drawer', label: 'Sidebar', left: '2%', top: '4.2%', width: '11%', height: '5.6%', target: 'drawer' },
+      { id: 'search', label: 'Search', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'search' },
+      { id: 'approve-all', label: 'Back to Home', left: '64.5%', top: '19.8%', width: '31.5%', height: '4.4%', target: 'home' },
+      { id: 'approve-row', label: 'Open Command Approval', left: '3%', top: '25.5%', width: '94%', height: '7.6%', target: 'chat' },
+      { id: 'question-row', label: 'Answer Agent Question', left: '3%', top: '50.2%', width: '94%', height: '7.6%', target: 'askQuestion' },
+      { id: 'running-row', label: 'Running Session → Steps', left: '3%', top: '70.2%', width: '94%', height: '7.6%', target: 'steps' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '92.2%', width: '11.5%', height: '6%', target: 'addContext' },
     ],
   },
   chat: {
     src: androidChatImg,
-    lightSrc: androidChatLightImg,
     labelEn: 'Android · Chat & Approval',
     labelZh: 'Android · 会话与审批',
-    decisionTop: '66%',
+    decisionTop: '83.5%',
     hotspots: [
-      { id: 'back', label: 'Back to Home', left: '2%', top: '5.5%', width: '11%', height: '5%', target: 'home' },
-      { id: 'diff', label: 'Code Changes (+128 -14)', left: '67.5%', top: '5.5%', width: '19.5%', height: '4.8%', target: 'diff' },
-      { id: 'overview', label: 'Artifacts & Menu', left: '88%', top: '5.5%', width: '10%', height: '5%', target: 'overview' },
-      { id: 'plan', label: 'Implementation Plan', left: '3.5%', top: '44.5%', width: '93%', height: '7.5%', target: 'plan' },
-      { id: 'allow', label: 'Approve Command', left: '3.5%', top: '62.5%', width: '93%', height: '16%', action: 'approve' },
-      { id: 'add-context', label: 'Add Context', left: '4.5%', top: '92%', width: '11%', height: '5%', target: 'addContext' },
-      { id: 'model', label: 'Choose Model', left: '16.5%', top: '92%', width: '50.5%', height: '5%', target: 'model' },
+      { id: 'back', label: 'Back to Home', left: '2%', top: '4.2%', width: '10.5%', height: '5.6%', target: 'home' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'chatMenu' },
+      { id: 'steps', label: 'Worked for 2m 41s → Steps', left: '3%', top: '51.5%', width: '38%', height: '3.6%', target: 'steps' },
+      { id: 'deny', label: 'Deny Command', left: '6.5%', top: '83.2%', width: '29.5%', height: '5.5%', action: 'deny' },
+      { id: 'allow', label: 'Allow Command', left: '37.5%', top: '83.2%', width: '56%', height: '5.5%', action: 'approve' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '92.2%', width: '11.5%', height: '6%', target: 'addContext' },
+      { id: 'composer-queue', label: 'Queue Follow-up', left: '15.5%', top: '92.2%', width: '69%', height: '6%', target: 'queued' },
+    ],
+  },
+  chatMenu: {
+    src: androidChatMenuImg,
+    labelEn: 'Android · Chat Menu',
+    labelZh: 'Android · 会话菜单',
+    hotspots: [
+      { id: 'scrim-left', label: 'Close Menu', left: '0%', top: '0%', width: '39%', height: '100%', target: 'chat', subtle: true },
+      { id: 'scrim-bottom', label: 'Close Menu', left: '39%', top: '53.5%', width: '61%', height: '46.5%', target: 'chat', subtle: true },
+      { id: 'close', label: 'Close Menu', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'chat' },
+      { id: 'artifacts', label: 'Artifacts (+128 -14)', left: '40%', top: '10%', width: '57%', height: '6.8%', target: 'overview' },
+    ],
+  },
+  steps: {
+    src: androidStepsImg,
+    labelEn: 'Android · Process Steps',
+    labelZh: 'Android · 执行步骤',
+    hotspots: [
+      { id: 'back', label: 'Back to Home', left: '2%', top: '4.2%', width: '10.5%', height: '5.6%', target: 'home' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'chatMenu' },
+      { id: 'collapse', label: 'Collapse Steps', left: '3%', top: '52.2%', width: '34%', height: '3.6%', target: 'chat' },
+      { id: 'diff', label: 'Edited ratelimit.go (+96 -4)', left: '5%', top: '63.2%', width: '91%', height: '3.6%', target: 'diff' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '92.2%', width: '11.5%', height: '6%', target: 'addContext' },
+      { id: 'composer-queue', label: 'Queue Follow-up', left: '15.5%', top: '92.2%', width: '69%', height: '6%', target: 'queued' },
+    ],
+  },
+  queued: {
+    src: androidQueuedImg,
+    labelEn: 'Android · Queued Messages',
+    labelZh: 'Android · 排队消息',
+    hotspots: [
+      { id: 'back', label: 'Back to Home', left: '2%', top: '4.2%', width: '10.5%', height: '5.6%', target: 'home' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'chatMenu' },
+      { id: 'send-now', label: 'Send Now → Chat', left: '79%', top: '87%', width: '18%', height: '3.6%', target: 'chat' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '92.2%', width: '11.5%', height: '6%', target: 'addContext' },
+    ],
+  },
+  askQuestion: {
+    src: androidAskQuestionImg,
+    labelEn: 'Android · Agent Question',
+    labelZh: 'Android · 智能体提问',
+    hotspots: [
+      { id: 'back', label: 'Back to Home', left: '2%', top: '4.2%', width: '10.5%', height: '5.6%', target: 'home' },
+      { id: 'menu', label: 'More Menu (Artifacts +128 -14)', left: '87%', top: '4.2%', width: '11%', height: '5.6%', target: 'chatMenu' },
+      { id: 'submit', label: 'Submit Answer → Chat', left: '6.5%', top: '83.2%', width: '87%', height: '5.5%', target: 'chat' },
+      { id: 'add-context', label: 'Add Context', left: '3.5%', top: '92.2%', width: '11.5%', height: '6%', target: 'addContext' },
     ],
   },
   drawer: {
@@ -345,12 +449,12 @@ const ANDROID_SCREENS: Record<string, ScreenNode> = {
   overview: {
     src: androidOverviewImg,
     labelEn: 'Android · Artifacts',
-    labelZh: 'Android · 对话概览',
+    labelZh: 'Android · 对话产物',
     hotspots: [
-      { id: 'scrim', label: 'Back to Chat', left: '0%', top: '0%', width: '100%', height: '7.5%', target: 'chat', subtle: true },
-      { id: 'close', label: 'Close', left: '84%', top: '11%', width: '12%', height: '5%', target: 'chat' },
-      { id: 'plan', label: 'Implementation Plan', left: '3.5%', top: '27%', width: '93%', height: '14.5%', target: 'plan' },
-      { id: 'diff', label: 'Code Changes (+128 -14)', left: '3.5%', top: '50.5%', width: '93%', height: '32%', target: 'diff' },
+      { id: 'scrim', label: 'Back to Chat', left: '0%', top: '0%', width: '100%', height: '6.5%', target: 'chat', subtle: true },
+      { id: 'close', label: 'Close', left: '84%', top: '10.2%', width: '12%', height: '5.2%', target: 'chat' },
+      { id: 'plan', label: 'Implementation Plan', left: '3%', top: '34%', width: '94%', height: '7.2%', target: 'plan' },
+      { id: 'diff', label: 'Code Changes (+128 -14)', left: '3%', top: '53.5%', width: '94%', height: '36%', target: 'diff' },
     ],
   },
   diff: {
@@ -503,12 +607,13 @@ const PRIORITY_PRELOAD_URLS = [
   iosDiffLightImg,
   iosHomeLightImg,
   iosChatLightImg,
+  iosChatMenuImg,
   androidDrawerImg,
   androidHomeImg,
   androidChatImg,
+  androidChatMenuImg,
   androidDiffLightImg,
   androidHomeLightImg,
-  androidChatLightImg,
   watchSessionsImg,
   watchApprovalImg,
   watchChatImg,
@@ -519,6 +624,10 @@ const SECONDARY_PRELOAD_URLS = [
   iosAutomationsImg,
   iosPermissionsImg,
   iosOverviewImg,
+  iosOverviewLightImg,
+  iosStepsImg,
+  iosQueuedImg,
+  iosAskQuestionImg,
   iosAddContextImg,
   iosModelImg,
   iosPlanImg,
@@ -530,6 +639,9 @@ const SECONDARY_PRELOAD_URLS = [
   androidAutomationsImg,
   androidPermissionsImg,
   androidOverviewImg,
+  androidStepsImg,
+  androidQueuedImg,
+  androidAskQuestionImg,
   androidAddContextImg,
   androidModelImg,
   androidPlanImg,
@@ -706,17 +818,17 @@ function InteractiveScreen({
             type="button"
             onClick={onClearDecision}
             style={{ left: '5%', top: screen.decisionTop ?? '61.5%', width: '90%' }}
-            className="absolute flex h-9 touch-manipulation items-center justify-center gap-1.5 rounded-full border border-white/15 bg-[#1B1C1E]/95 px-3 text-[11px] font-semibold text-[#F4F5F6] shadow-lg backdrop-blur-md transition-opacity hover:opacity-90"
+            className="absolute flex h-9 touch-manipulation items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-white/15 bg-[#1B1C1E]/95 px-3 text-[11px] font-semibold text-[#F4F5F6] shadow-lg backdrop-blur-md transition-opacity hover:opacity-90"
           >
             {decision === 'approve' ? (
               <>
-                <Check className="h-3.5 w-3.5 text-[#6FD8A6]" />
-                <span>{isZh ? '已批准 · 继续执行 Step 5' : 'Approved · Running step 5'}</span>
+                <Check className="h-3.5 w-3.5 shrink-0 text-[#6FD8A6]" />
+                <span>{isZh ? '已批准 · 正在运行' : 'Approved · Running'}</span>
               </>
             ) : (
               <>
-                <XCircle className="h-3.5 w-3.5 text-[#8B8D93]" />
-                <span>{isZh ? '已拒绝 · 跳过此命令' : 'Denied · Command skipped'}</span>
+                <XCircle className="h-3.5 w-3.5 shrink-0 text-[#8B8D93]" />
+                <span>{isZh ? '已拒绝 · 已跳过' : 'Denied · Skipped'}</span>
               </>
             )}
           </button>

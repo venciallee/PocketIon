@@ -1,4 +1,4 @@
-import iosApprovalImg from '@repo/docs/images/screenshots/ios/ue07-chat-and-composer.png';
+import iosApprovalImg from '@repo/docs/ue/ios/v2-ios-chat.png';
 import androidHomeImg from '@repo/docs/images/screenshots/android/ue01-agents-home.png';
 import watchApprovalImg from '@repo/docs/images/screenshots/watch/w08-approval-notification.png';
 
