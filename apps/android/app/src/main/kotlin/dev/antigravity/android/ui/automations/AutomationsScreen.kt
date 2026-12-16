@@ -462,7 +462,7 @@ fun AutomationsScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     },
-                                    shape = RoundedCornerShape(radii.pill),
+                                    shape = RoundedCornerShape(radii.capsule),
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = colors.surfaceElevated,
                                         labelColor = colors.inkSecondary,
@@ -504,7 +504,7 @@ fun AutomationsScreen(
                                             coordinator.selectHostScope(AgentsHostFilterScope.AllHosts)
                                         },
                                     )
-                                    HorizontalDivider(color = colors.hairline)
+                                    HorizontalDivider(color = colors.subtleDivider)
                                     pairedLocalHosts.forEach { host ->
                                         val isSelected = selectedHostScope is AgentsHostFilterScope.LocalHost &&
                                             selectedHostScope.id == host.instanceId
@@ -611,8 +611,8 @@ fun AutomationsScreen(
                                     .fillMaxWidth()
                                     .testTag("automations-error-banner"),
                                 shape = RoundedCornerShape(radii.lg16),
-                                color = colors.slotCoralBg,
-                                border = BorderStroke(1.dp, colors.slotCoralText.copy(alpha = 0.24f)),
+                                color = colors.slotCoral.copy(alpha = 0.12f),
+                                border = BorderStroke(style.metrics.dividerThickness, colors.slotCoral.copy(alpha = 0.30f)),
                             ) {
                                 Row(
                                     modifier = Modifier
