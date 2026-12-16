@@ -6811,6 +6811,54 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
+    fun atc63b_globalSearchSeparatesProjectsAndRejectsStatusSubtitleAndSlugNoise() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        composeRule.setContent {
+            AntigravityAppRoot(
+                coordinator = coordinator,
+                initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn-search").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("global-search-sheet").assertIsDisplayed()
+
+        // 1. statusSubtitle noise ("Walkthrough" in "Done · Walkthrough ready") must NOT match chats
+        composeRule.onNodeWithTag("search-input").performTextInput("Walkthrough")
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("search-result-cas-upgrade-go").fetchSemanticsNodes().size)
+
+        // 2. Project-name query surfaces Projects section without flooding Chats with unrelated chats
+        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-input").performTextInput("ledger-svc")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-project-ledger-svc").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("search-result-cas-rate-limiter").fetchSemanticsNodes().size)
+
+        // 3. Multi-token non-contiguous title query matches accurately
+        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-input").performTextInput("rate transfers")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-result-cas-rate-limiter").assertIsDisplayed()
+
+        // 4. Selecting a project match closes search and selects the project
+        composeRule.onNodeWithTag("btn-clear-search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-input").performTextInput("web-console")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search-project-web-console").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("global-search-sheet").assertDoesNotExist()
+        assertEquals("web-console", coordinator.workspaceState.value.selectedProjectId)
+
+        kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
     fun atc64_automationsPullToRefreshReloadsLiveAutomations() {
         val getSidecarsCalls = java.util.concurrent.atomic.AtomicInteger(0)
         val returnAutomation = java.util.concurrent.atomic.AtomicBoolean(false)

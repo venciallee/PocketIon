@@ -2364,12 +2364,30 @@ public struct AgentsSidebarDrawerPanelView: View {
     }
 
     private func computeSidebarSnapshot() -> DrawerSidebarSnapshot {
-        let normalizedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let hasQuery = !normalizedQuery.isEmpty
-        func matchesNormalizedSearch(_ row: DrawerConversationRow) -> Bool {
-            guard hasQuery else { return true }
-            return row.title.lowercased().contains(normalizedQuery)
-                || row.projectSlug.lowercased().contains(normalizedQuery)
+        let searchTokens = ConversationSearchMatcher.tokenize(searchQuery)
+        let normalizedQuery = searchTokens.joined(separator: " ")
+        let hasQuery = !searchTokens.isEmpty
+        func searchScore(_ row: DrawerConversationRow) -> Int? {
+            guard hasQuery else { return ConversationSearchMatcher.scoreEmptyQuery }
+            return ConversationSearchMatcher.scoreConversationTokens(
+                title: row.title,
+                projectDisplayName: row.projectDisplayName,
+                normalizedQuery: normalizedQuery,
+                tokens: searchTokens
+            )
+        }
+        func filterAndRankRows(_ rows: [DrawerConversationRow]) -> [DrawerConversationRow] {
+            guard hasQuery else { return rows }
+            return rows.enumerated()
+                .compactMap { index, row -> (row: DrawerConversationRow, score: Int, index: Int)? in
+                    guard let score = searchScore(row) else { return nil }
+                    return (row, score, index)
+                }
+                .sorted { lhs, rhs in
+                    if lhs.score != rhs.score { return lhs.score > rhs.score }
+                    return lhs.index < rhs.index
+                }
+                .map(\.row)
         }
 
         let displayOptions = store.displayOptions
@@ -2380,7 +2398,7 @@ public struct AgentsSidebarDrawerPanelView: View {
         if !usesLiveData {
             let pinnedRows: [DrawerConversationRow] = archivedOnly
                 ? []
-                : [
+                : filterAndRankRows([
                     DrawerConversationRow(
                         id: "cas-release-checklist",
                         title: "Release checklist v2.3",
@@ -2394,9 +2412,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                         timestampLabel: AppLocalizationFormatter.localizeRelativeTime("1h", language: currentLang),
                         isSelected: false
                     )
-                ].filter(matchesNormalizedSearch)
+                ])
 
-            let ledgerRows: [DrawerConversationRow] = [
+            let ledgerRows: [DrawerConversationRow] = filterAndRankRows([
                 DrawerConversationRow(
                     id: "cas-rate-limiter",
                     title: "Add rate limiter to /transfers",
@@ -2449,9 +2467,9 @@ public struct AgentsSidebarDrawerPanelView: View {
                     timestampLabel: AppLocalizationFormatter.localizeRelativeTime("1d", language: currentLang),
                     isSelected: false
                 )
-            ].filter(matchesNormalizedSearch)
+            ])
 
-            let webRows: [DrawerConversationRow] = [
+            let webRows: [DrawerConversationRow] = filterAndRankRows([
                 DrawerConversationRow(
                     id: "cas-dark-mode-settings",
                     title: "Dark mode for settings page",
@@ -2478,12 +2496,20 @@ public struct AgentsSidebarDrawerPanelView: View {
                     timestampLabel: AppLocalizationFormatter.localizeRelativeTime("2d", language: currentLang),
                     isSelected: false
                 )
-            ].filter(matchesNormalizedSearch)
+            ])
 
             var fixtureGroups = [
                 DrawerProjectGroup(id: "ledger-svc", displayName: "ledger-svc", isCloud: false, conversations: ledgerRows),
                 DrawerProjectGroup(id: "web-console", displayName: "acme/web-console", isCloud: true, conversations: webRows)
-            ].filter { !$0.conversations.isEmpty || !hasQuery }
+            ].filter { group in
+                !group.conversations.isEmpty
+                    || !hasQuery
+                    || ConversationSearchMatcher.scoreProjectTokens(
+                        name: group.displayName,
+                        normalizedQuery: normalizedQuery,
+                        tokens: searchTokens
+                    ) != nil
+            }
             if displayOptions.sortProjectsOrder == "Alphabetical" {
                 fixtureGroups.sort {
                     let cmp = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
@@ -2667,7 +2693,7 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
         }
 
-        var pinnedRows: [DrawerConversationRow] = []
+        var pinnedScored: [(row: DrawerConversationRow, score: Int, index: Int)] = []
         var mainSummaries: [(summary: CascadeSummary, isCloud: Bool)] = []
         mainSummaries.reserveCapacity(store.summaries.count)
 
@@ -2678,8 +2704,8 @@ public struct AgentsSidebarDrawerPanelView: View {
             let summaryIsCloud = cloudIndex.isSummaryCloudRuntime(summary)
             if !archivedOnly && summary.isPinned && !summary.isArchived {
                 let row = makeRowModel(from: summary, isCloud: summaryIsCloud)
-                if matchesNormalizedSearch(row) {
-                    pinnedRows.append(row)
+                if let score = searchScore(row) {
+                    pinnedScored.append((row, score, pinnedScored.count))
                 }
                 continue
             }
@@ -2698,6 +2724,12 @@ public struct AgentsSidebarDrawerPanelView: View {
             }
             mainSummaries.append((summary, summaryIsCloud))
         }
+        let pinnedRows: [DrawerConversationRow] = hasQuery
+            ? pinnedScored.sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.index < rhs.index
+            }.map(\.row)
+            : pinnedScored.map(\.row)
 
         mainSummaries.sort { lhs, rhs in
             switch displayOptions.sortBy {
@@ -2720,15 +2752,21 @@ public struct AgentsSidebarDrawerPanelView: View {
         if groupBy == .none {
             var seenFlatIds: Set<String> = []
             seenFlatIds.reserveCapacity(mainSummaries.count)
-            var flatRows: [DrawerConversationRow] = []
-            flatRows.reserveCapacity(mainSummaries.count)
+            var flatScored: [(row: DrawerConversationRow, score: Int, index: Int)] = []
+            flatScored.reserveCapacity(mainSummaries.count)
             for item in mainSummaries {
                 guard seenFlatIds.insert(item.summary.cascadeId).inserted else { continue }
                 let row = makeRowModel(from: item.summary, isCloud: item.isCloud)
-                if matchesNormalizedSearch(row) {
-                    flatRows.append(row)
+                if let score = searchScore(row) {
+                    flatScored.append((row, score, flatScored.count))
                 }
             }
+            let flatRows = hasQuery
+                ? flatScored.sorted { lhs, rhs in
+                    if lhs.score != rhs.score { return lhs.score > rhs.score }
+                    return lhs.index < rhs.index
+                }.map(\.row)
+                : flatScored.map(\.row)
             return DrawerSidebarSnapshot(
                 pinned: pinnedRows,
                 projects: [],
@@ -2738,8 +2776,8 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
 
         // Single O(S) bucketing pass into named project groups + unified `Recents`.
-        var projectBuckets: [[DrawerConversationRow]] = Array(repeating: [], count: scopedNamedProjects.count)
-        var recentsRows: [DrawerConversationRow] = []
+        var projectBuckets: [[(row: DrawerConversationRow, score: Int, index: Int)]] = Array(repeating: [], count: scopedNamedProjects.count)
+        var recentsScored: [(row: DrawerConversationRow, score: Int, index: Int)] = []
         var seenMainIds: Set<String> = []
         seenMainIds.reserveCapacity(mainSummaries.count)
 
@@ -2747,20 +2785,38 @@ public struct AgentsSidebarDrawerPanelView: View {
             guard seenMainIds.insert(item.summary.cascadeId).inserted else { continue }
             let bucketIdx = resolvedNamedProjectIndex(for: item.summary, isCloud: item.isCloud)
             let row = makeRowModel(from: item.summary, isCloud: item.isCloud)
-            guard matchesNormalizedSearch(row) else { continue }
+            guard let score = searchScore(row) else { continue }
             if let bucketIdx {
-                projectBuckets[bucketIdx].append(row)
+                projectBuckets[bucketIdx].append((row, score, projectBuckets[bucketIdx].count))
             } else {
-                recentsRows.append(row)
+                recentsScored.append((row, score, recentsScored.count))
             }
         }
+
+        let recentsRows: [DrawerConversationRow] = hasQuery
+            ? recentsScored.sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.index < rhs.index
+            }.map(\.row)
+            : recentsScored.map(\.row)
 
         let duplicateLocalProjectNames = DeviceGroupingHelper.duplicateLocalProjectNames(in: scopedNamedProjects)
         var groups: [DrawerProjectGroup] = []
         groups.reserveCapacity(scopedNamedProjects.count)
         for (idx, proj) in scopedNamedProjects.enumerated() {
-            let rows = projectBuckets[idx]
-            if !rows.isEmpty || !hasQuery {
+            let bucket = projectBuckets[idx]
+            let rows: [DrawerConversationRow] = hasQuery
+                ? bucket.sorted { lhs, rhs in
+                    if lhs.score != rhs.score { return lhs.score > rhs.score }
+                    return lhs.index < rhs.index
+                }.map(\.row)
+                : bucket.map(\.row)
+            let projectNameMatches = hasQuery && ConversationSearchMatcher.scoreProjectTokens(
+                name: proj.name,
+                normalizedQuery: normalizedQuery,
+                tokens: searchTokens
+            ) != nil
+            if !rows.isEmpty || !hasQuery || projectNameMatches {
                 let isCloudProj = (proj.runtime == .cloud)
                 let normalizedName = proj.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 let showDisambiguation = !isCloudProj && duplicateLocalProjectNames.contains(normalizedName)
@@ -3203,7 +3259,27 @@ public struct AgentsSidebarDrawerPanelView: View {
                             )
                         )
 
-                    if !hasAnyVisibleDrawerContent && searchQuery.isEmpty && (isPullRefreshing || store.isDrawerSyncing) {
+                    let trimmedDrawerSearchQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !hasAnyVisibleDrawerContent && !trimmedDrawerSearchQuery.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 22, weight: .regular))
+                                .foregroundStyle(AntigravityTheme.textMuted)
+                            Text(
+                                lang.t(
+                                    "No results for \"\(trimmedDrawerSearchQuery)\"",
+                                    "未找到与“\(trimmedDrawerSearchQuery)”匹配的内容"
+                                )
+                            )
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                        .accessibilityIdentifier("sidebar-empty-search-state")
+                    } else if !hasAnyVisibleDrawerContent && trimmedDrawerSearchQuery.isEmpty && (isPullRefreshing || store.isDrawerSyncing) {
                         if !isPullRefreshing {
                             VStack(spacing: 10) {
                                 ProgressView()
@@ -3217,7 +3293,7 @@ public struct AgentsSidebarDrawerPanelView: View {
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("sidebar-loading-state")
                         }
-                    } else if !hasAnyVisibleDrawerContent && searchQuery.isEmpty && (store.displayOptions.archivedOnly || store.displayOptions.filterScopeLabel != "All conversations") {
+                    } else if !hasAnyVisibleDrawerContent && trimmedDrawerSearchQuery.isEmpty && (store.displayOptions.archivedOnly || store.displayOptions.filterScopeLabel != "All conversations") {
                         VStack(spacing: 10) {
                             Image(systemName: store.displayOptions.archivedOnly ? "archivebox" : "line.3.horizontal.decrease.circle")
                                 .font(.system(size: 22, weight: .regular))
@@ -5063,6 +5139,7 @@ private struct GlobalConversationSearchSheet: View {
     @State private var query: String = ""
     @State private var debouncedMatches: [CascadeSummary] = []
     @State private var debouncedProjectMatches: [ProjectWorkspace] = []
+    @State private var resolvedProjectNamesById: [String: String] = [:]
     @State private var hasComputedInitialMatches: Bool = false
     @State private var searchTask: Task<Void, Never>? = nil
     @State private var preloadCoalescer = DrawerScrollPreloadCoalescer()
@@ -5075,13 +5152,23 @@ private struct GlobalConversationSearchSheet: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func baseSearchPool() -> (summaries: [CascadeSummary], titlesById: [String: String], projects: [ProjectWorkspace]) {
+    private func baseSearchPool() -> (
+        summaries: [CascadeSummary],
+        titlesById: [String: String],
+        projectNamesById: [String: String],
+        projects: [ProjectWorkspace]
+    ) {
         let isLive = !store.isVerificationMode || store.hasPairedBackend || store.isLiveBackendConnected
+        let projects = store.projects.filter { proj in
+            !proj.isNoProject && (!isLive || store.projectMatchesHostScope(proj))
+        }
         var seenIds = Set<String>()
         var pool: [CascadeSummary] = []
         pool.reserveCapacity(store.summaries.count)
         var titles: [String: String] = [:]
         titles.reserveCapacity(store.summaries.count)
+        var projectNames: [String: String] = [:]
+        projectNames.reserveCapacity(store.summaries.count)
         for s in store.summaries {
             guard !s.isArchived,
                   !store.isUnsentLocalNewConversation(s.cascadeId),
@@ -5091,17 +5178,71 @@ private struct GlobalConversationSearchSheet: View {
             }
             pool.append(s)
             titles[s.cascadeId] = store.displayTitle(for: s)
+            if let resolved = ConversationSearchMatcher.resolveProjectDisplayName(for: s, projects: projects) {
+                projectNames[s.cascadeId] = resolved
+            }
         }
-        let projects = store.projects.filter { proj in
-            !proj.isNoProject && (!isLive || store.projectMatchesHostScope(proj))
+        return (pool, titles, projectNames, projects)
+    }
+
+    private nonisolated static func filterAndRankGlobalSearch(
+        pool: [CascadeSummary],
+        titlesById: [String: String],
+        projectNamesById: [String: String],
+        projects: [ProjectWorkspace],
+        query: String
+    ) -> (chats: [CascadeSummary], projects: [ProjectWorkspace]) {
+        let tokens = ConversationSearchMatcher.tokenize(query)
+        guard !tokens.isEmpty else {
+            return (Array(pool.prefix(12)), [])
         }
-        return (pool, titles, projects)
+        let normalizedQuery = tokens.joined(separator: " ")
+        let chatMatches = pool.compactMap { s -> (summary: CascadeSummary, score: Int)? in
+            let title = titlesById[s.cascadeId] ?? s.title
+            guard let score = ConversationSearchMatcher.scoreConversationTokens(
+                title: title,
+                projectDisplayName: projectNamesById[s.cascadeId],
+                normalizedQuery: normalizedQuery,
+                tokens: tokens
+            ) else {
+                return nil
+            }
+            return (s, score)
+        }
+        .sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if lhs.summary.updatedAt != rhs.summary.updatedAt {
+                return lhs.summary.updatedAt > rhs.summary.updatedAt
+            }
+            return lhs.summary.cascadeId < rhs.summary.cascadeId
+        }
+        .map(\.summary)
+
+        let projectMatches = projects.compactMap { proj -> (project: ProjectWorkspace, score: Int)? in
+            guard let score = ConversationSearchMatcher.scoreProjectTokens(
+                name: proj.name,
+                normalizedQuery: normalizedQuery,
+                tokens: tokens
+            ) else {
+                return nil
+            }
+            return (proj, score)
+        }
+        .sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            let cmp = lhs.project.name.localizedCaseInsensitiveCompare(rhs.project.name)
+            return cmp == .orderedSame ? (lhs.project.id < rhs.project.id) : (cmp == .orderedAscending)
+        }
+        .map(\.project)
+
+        return (chatMatches, projectMatches)
     }
 
     private func scheduleOffMainSearch(immediate: Bool) {
         searchTask?.cancel()
         let currentQuery = trimmedQuery
-        let (pool, titlesById, projects) = baseSearchPool()
+        let (pool, titlesById, projectNamesById, projects) = baseSearchPool()
+        resolvedProjectNamesById = projectNamesById
         if currentQuery.isEmpty {
             debouncedMatches = Array(pool.prefix(12))
             debouncedProjectMatches = []
@@ -5109,16 +5250,15 @@ private struct GlobalConversationSearchSheet: View {
             return
         }
         if immediate || store.isVerificationMode {
-            let q = currentQuery.lowercased()
-            debouncedMatches = pool.filter { s in
-                let title = titlesById[s.cascadeId] ?? s.title
-                return title.lowercased().contains(q)
-                    || s.projectSlug.lowercased().contains(q)
-                    || s.statusSubtitle.lowercased().contains(q)
-            }
-            debouncedProjectMatches = projects.filter { proj in
-                proj.name.lowercased().contains(q) || proj.pathDisplay.lowercased().contains(q)
-            }
+            let result = Self.filterAndRankGlobalSearch(
+                pool: pool,
+                titlesById: titlesById,
+                projectNamesById: projectNamesById,
+                projects: projects,
+                query: currentQuery
+            )
+            debouncedMatches = result.chats
+            debouncedProjectMatches = result.projects
             hasComputedInitialMatches = true
             return
         }
@@ -5126,22 +5266,18 @@ private struct GlobalConversationSearchSheet: View {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
             let result = await Task.detached(priority: .userInitiated) {
-                let q = currentQuery.lowercased()
-                let chatMatches = pool.filter { s in
-                    let title = titlesById[s.cascadeId] ?? s.title
-                    return title.lowercased().contains(q)
-                        || s.projectSlug.lowercased().contains(q)
-                        || s.statusSubtitle.lowercased().contains(q)
-                }
-                let projectMatches = projects.filter { proj in
-                    proj.name.lowercased().contains(q) || proj.pathDisplay.lowercased().contains(q)
-                }
-                return (chatMatches, projectMatches)
+                Self.filterAndRankGlobalSearch(
+                    pool: pool,
+                    titlesById: titlesById,
+                    projectNamesById: projectNamesById,
+                    projects: projects,
+                    query: currentQuery
+                )
             }.value
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                debouncedMatches = result.0
-                debouncedProjectMatches = result.1
+                debouncedMatches = result.chats
+                debouncedProjectMatches = result.projects
                 hasComputedInitialMatches = true
             }
         }
@@ -5271,10 +5407,11 @@ private struct GlobalConversationSearchSheet: View {
     }
 
     private func searchResultRow(_ summary: CascadeSummary, showsDivider: Bool) -> some View {
-        let displayProject = AntigravityCloudDetector.displayProjectLabel(
-            summary.projectSlug,
-            fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
-        )
+        let displayProject = resolvedProjectNamesById[summary.cascadeId]
+            ?? AntigravityCloudDetector.displayProjectLabel(
+                summary.projectSlug,
+                fallback: lang.t(AntigravityCloudDetector.noProjectDisplayName, "最近")
+            )
         let subtitle = summary.statusSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? displayProject
             : "\(displayProject) · \(summary.statusSubtitle)"

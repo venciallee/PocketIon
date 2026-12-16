@@ -750,58 +750,73 @@ extension AntigravitySessionStore {
 
     /// Filtered and sorted conversation summaries driven by `quickFilter`, `displayOptions`, and `searchQuery`.
     public var filteredSummaries: [CascadeSummary] {
-        summaries
-            .filter { summary in
-                if displayOptions.archivedOnly {
-                    if !summary.isArchived { return false }
-                } else {
-                    if summary.isArchived { return false }
-                }
-                if let branch = selectedWorktreeFilter, !branch.isEmpty, summary.branchName != branch {
-                    return false
-                }
-                switch quickFilter {
-                case .all:
-                    break
-                case .running:
-                    if summary.status != .inProgress && summary.status != .pending { return false }
-                case .needsYou:
-                    if summary.status != .waiting && summary.status != .blocked { return false }
-                case .unread:
-                    if !summary.isUnread { return false }
-                }
-                switch selectedFilterCategory {
-                case .all:
-                    break
-                case .waitingApproval:
-                    if summary.status != .waiting && summary.status != .blocked { return false }
-                case .running:
-                    if summary.status != .inProgress && summary.status != .pending { return false }
-                case .pinned:
-                    if !summary.isPinned { return false }
-                case .done:
-                    if summary.status != .done { return false }
-                }
-                let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if !q.isEmpty {
-                    let matchesTitle = summary.title.lowercased().contains(q)
-                    let matchesProject = summary.projectSlug.lowercased().contains(q)
-                    let matchesSubtitle = summary.statusSubtitle.lowercased().contains(q)
-                    let matchesBranch = summary.branchName.lowercased().contains(q)
-                    let matchesPreview = (summary.lastMessagePreview ?? "").lowercased().contains(q)
-                    return matchesTitle || matchesProject || matchesSubtitle || matchesBranch || matchesPreview
-                }
-                return true
+        let searchTokens = ConversationSearchMatcher.tokenize(searchQuery)
+        let normalizedSearchQuery = searchTokens.joined(separator: " ")
+        let hasSearchQuery = !searchTokens.isEmpty
+
+        let scored: [(summary: CascadeSummary, score: Int)] = summaries.compactMap { summary in
+            if displayOptions.archivedOnly {
+                if !summary.isArchived { return nil }
+            } else {
+                if summary.isArchived { return nil }
             }
+            if let branch = selectedWorktreeFilter, !branch.isEmpty, summary.branchName != branch {
+                return nil
+            }
+            switch quickFilter {
+            case .all:
+                break
+            case .running:
+                if summary.status != .inProgress && summary.status != .pending { return nil }
+            case .needsYou:
+                if summary.status != .waiting && summary.status != .blocked { return nil }
+            case .unread:
+                if !summary.isUnread { return nil }
+            }
+            switch selectedFilterCategory {
+            case .all:
+                break
+            case .waitingApproval:
+                if summary.status != .waiting && summary.status != .blocked { return nil }
+            case .running:
+                if summary.status != .inProgress && summary.status != .pending { return nil }
+            case .pinned:
+                if !summary.isPinned { return nil }
+            case .done:
+                if summary.status != .done { return nil }
+            }
+            guard hasSearchQuery else {
+                return (summary, ConversationSearchMatcher.scoreEmptyQuery)
+            }
+            let resolvedProjectName = ConversationSearchMatcher.resolveProjectDisplayName(
+                for: summary,
+                projects: projects
+            )
+            guard let score = ConversationSearchMatcher.scoreConversationTokens(
+                title: displayTitle(for: summary),
+                projectDisplayName: resolvedProjectName,
+                normalizedQuery: normalizedSearchQuery,
+                tokens: searchTokens
+            ) else {
+                return nil
+            }
+            return (summary, score)
+        }
+
+        return scored
             .sorted { lhs, rhs in
+                if hasSearchQuery && lhs.score != rhs.score {
+                    return lhs.score > rhs.score
+                }
                 switch displayOptions.sortBy {
                 case .title:
-                    let cmp = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+                    let cmp = lhs.summary.title.localizedCaseInsensitiveCompare(rhs.summary.title)
                     return displayOptions.newestFirst ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
                 case .lastUpdated, .dateCreated:
-                    return displayOptions.newestFirst ? (lhs.updatedAt > rhs.updatedAt) : (lhs.updatedAt < rhs.updatedAt)
+                    return displayOptions.newestFirst ? (lhs.summary.updatedAt > rhs.summary.updatedAt) : (lhs.summary.updatedAt < rhs.summary.updatedAt)
                 }
             }
+            .map(\.summary)
     }
 
     public var pinnedSummaries: [CascadeSummary] {
