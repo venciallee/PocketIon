@@ -762,15 +762,8 @@ internal enum MarkdownLinkFormatting {
         return url.absoluteString
     }
 
-    static func cleanDisplayPath(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.lowercased().hasPrefix("file://") {
-            s = String(s.dropFirst("file://".count))
-        }
-        if let decoded = s.removingPercentEncoding {
-            s = decoded
-        }
-        return s
+    static func cleanDisplayPath(_ raw: String, workspacePath: String? = nil) -> String {
+        StepDisplayPathFormatter.cleanDisplayPath(raw, workspacePath: workspacePath)
     }
 
     static func shortFileBadge(_ raw: String) -> String {

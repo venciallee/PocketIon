@@ -56,6 +56,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
@@ -215,6 +216,7 @@ import dev.antigravity.shared.model.RevertPreviewResult
 import dev.antigravity.shared.model.PromptCapsuleKind
 import dev.antigravity.shared.model.SlashCommandExecutionKind
 import dev.antigravity.shared.model.SlashCommandItem
+import dev.antigravity.shared.model.StepDisplayPathFormatter
 import dev.antigravity.shared.model.StepPlanStatus
 import dev.antigravity.shared.model.availableForkTargets
 import dev.antigravity.shared.model.canForkAssistantStep
@@ -751,6 +753,7 @@ fun CascadeChatScreen(
     val permissionLabel = activePermissionPreset.localizedTitle(lang)
     val voiceController = rememberVoiceDictationController()
     var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(true) }
+    var isLiveLineVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var userSendScrollNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
     var pendingRevertStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
     var revertConversationOnlyPref by remember { mutableStateOf(false) }
@@ -2165,7 +2168,17 @@ fun CascadeChatScreen(
                             isRunning = isStripRunning,
                             completedCount = planCompleted,
                             totalCount = planTotal,
-                            currentStepLabel = activeTurnFocus,
+                            currentStepLabel = if (isLiveLineVisible) {
+                                null
+                            } else {
+                                activeTurnFocus?.let {
+                                    StepDisplayPathFormatter.sanitizeDisplayText(
+                                        text = it,
+                                        workspacePath = activeSummary?.workspaceUri,
+                                        isChinese = lang.isChinese,
+                                    )
+                                }
+                            },
                             startedAtEpochMs = activeTurnStartedAtEpochMs,
                             staticElapsedFallback = staticElapsed,
                             animated = !coordinator.isVerificationMode,
@@ -3565,6 +3578,28 @@ fun CascadeChatScreen(
                     }
                 }
                 val firstRenderedRowId = renderedRows.firstOrNull()?.id
+                val activeLiveLineRowKey = remember(renderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
+                    renderedRows.lastOrNull { row ->
+                        row is CascadeTimelineRow.EvidenceGroupHeader &&
+                            row.isTrailingItem &&
+                            !row.isExpanded &&
+                            row.group.currentStep != null &&
+                            (isCascadeStreaming || (coordinator.isVerificationMode && row.group.isRunningWork))
+                    }?.id
+                }
+                LaunchedEffect(listState, activeLiveLineRowKey) {
+                    if (activeLiveLineRowKey == null) {
+                        isLiveLineVisible = false
+                    } else {
+                        snapshotFlow {
+                            listState.layoutInfo.visibleItemsInfo.any { it.key == activeLiveLineRowKey }
+                        }
+                            .distinctUntilChanged()
+                            .collect { visible ->
+                                isLiveLineVisible = visible
+                            }
+                    }
+                }
                 val trailingTurnTerminalOutcome = remember(chatState.activeSteps, activeSummary?.status) {
                     val terminal = CascadeStep.latestTurnTerminalStatus(chatState.activeSteps)
                     when {
@@ -4070,7 +4105,7 @@ fun CascadeChatScreen(
                         .fillMaxSize()
                         .antigravityInteractiveScrollDismissIme()
                         .testTag("chat-steps-list"),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 56.dp),
                     verticalArrangement = Arrangement.Top,
                 ) {
                     if (hiddenPrefixCount > 0) {
@@ -4204,27 +4239,26 @@ fun CascadeChatScreen(
                                 }
                                 val isGroupStreaming = isCascadeStreaming ||
                                     (coordinator.isVerificationMode && group.isRunningWork)
-                                Box(modifier = Modifier.padding(top = if (isFirstRow) 0.dp else 8.dp)) {
-                                    EvidenceGroupHeaderRow(
-                                        item = group,
-                                        expanded = row.isExpanded,
-                                        planExpanded = group.id in chatState.expandedStepPlanGroupIds,
-                                        isTrailingItem = row.isTrailingItem,
-                                        isSessionStreaming = isGroupStreaming,
-                                        isVerificationMode = coordinator.isVerificationMode,
-                                        resolvedOutcome = resolvedOutcome,
-                                        onToggle = {
-                                            if (!row.isExpanded) {
-                                                // Unpin bottom-follow when manually expanding so streaming ticks
-                                                // do not yank the viewport away if expanded rows overflow below.
-                                                isAutoScrollPinnedToBottom = false
-                                            }
-                                            coordinator.chatStore.toggleEvidenceGroupExpanded(group.id)
-                                        },
-                                        onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
-                                        onOpenPlanReview = onOpenPlanReview,
-                                    )
-                                }
+                                EvidenceGroupHeaderRow(
+                                    item = group,
+                                    expanded = row.isExpanded,
+                                    planExpanded = group.id in chatState.expandedStepPlanGroupIds,
+                                    isTrailingItem = row.isTrailingItem,
+                                    isSessionStreaming = isGroupStreaming,
+                                    isVerificationMode = coordinator.isVerificationMode,
+                                    resolvedOutcome = resolvedOutcome,
+                                    workspacePath = activeSummary?.workspaceUri,
+                                    onToggle = {
+                                        if (!row.isExpanded) {
+                                            // Unpin bottom-follow when manually expanding so streaming ticks
+                                            // do not yank the viewport away if expanded rows overflow below.
+                                            isAutoScrollPinnedToBottom = false
+                                        }
+                                        coordinator.chatStore.toggleEvidenceGroupExpanded(group.id)
+                                    },
+                                    onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
+                                    onOpenPlanReview = onOpenPlanReview,
+                                )
                             }
 
                             is CascadeTimelineRow.EvidenceStepRow -> {
@@ -4247,6 +4281,7 @@ fun CascadeChatScreen(
                                         fullScreenCommandOutputPreview = preview
                                     },
                                     hostLabel = cleanHostLabel,
+                                    workspacePath = activeSummary?.workspaceUri,
                                 )
                             }
 
@@ -4494,6 +4529,7 @@ fun CascadeChatScreen(
                                         fullScreenCommandOutputPreview = preview
                                     },
                                     hostLabel = cleanHostLabel,
+                                    workspacePath = activeSummary?.workspaceUri,
                                 )
                                 }
                             }
@@ -4609,6 +4645,22 @@ fun CascadeChatScreen(
                     animated = !coordinator.isVerificationMode,
                     contentDescription = tr("Scroll to bottom", "滚动到底部"),
                     testTag = "btn-scroll-to-bottom",
+                )
+
+                // Soft top scroll edge so scrolled transcript lines fade cleanly beneath the top chrome
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(20.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    colors.canvasObsidian,
+                                    colors.canvasObsidian.copy(alpha = 0f),
+                                ),
+                            ),
+                        ),
                 )
             }
             }

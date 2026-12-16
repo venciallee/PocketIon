@@ -2914,7 +2914,8 @@ class AndroidInteractiveE2eTest {
         // Tapping Worked for 39s expands direct concrete actions only (Preview.kt + ./gradlew test, no Thought)
         composeRule.onNodeWithTag("row-worked-for-$cid-group-1", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Preview.kt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Preview.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("./gradlew test", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
@@ -11593,7 +11594,7 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Worked for 11m 29s", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("19 steps · 3 files changed", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("19 steps · 3 files", useUnmergedTree = true).assertIsDisplayed()
 
             // 5. Stopped turn renders "Stopped after …"
             val stoppedSteps = listOf(
@@ -11957,13 +11958,15 @@ class AndroidInteractiveE2eTest {
             val groupId = "$cid-group-1"
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasTestTag("row-worked-for-$groupId"))
-            composeRule.onNodeWithText("34 steps · 1 file changed · 1 failed", useUnmergedTree = true)
+            composeRule.onNodeWithText("34 steps · 1 file · 1 failed", useUnmergedTree = true)
                 .assertIsDisplayed()
 
             // Expanding reveals failed command open by default with last 7 lines and no legacy buttons
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Ran a command", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("/Users/dev/", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("··· 13 lines above", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("test-line-20", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("test-line-1", useUnmergedTree = true).assertDoesNotExist()
@@ -11986,8 +11989,8 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("row-worked-for-show-more-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("chat-steps-list")
-                .performScrollToNode(hasText("File34.go"))
-            composeRule.onNodeWithText("File34.go", useUnmergedTree = true).assertIsDisplayed()
+                .performScrollToNode(hasText("File34.go", substring = true))
+            composeRule.onNodeWithText("File34.go", substring = true, useUnmergedTree = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }

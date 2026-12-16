@@ -882,6 +882,7 @@ public struct CascadeChatViewController: View {
             let isPlanExpanded,
             let isActivelyStreamingTrailing
         ):
+            let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
             CascadeEvidenceGroupHeaderView(
                 groupId: groupId,
                 stepCount: stepCount,
@@ -894,6 +895,7 @@ public struct CascadeChatViewController: View {
                 isTrailingItem: isTrailingItem,
                 isCascadeStreaming: isActivelyStreamingTrailing,
                 shouldAnimateLive: shouldAnimateLive,
+                workspacePath: workspacePath,
                 lang: lang,
                 onToggleExpanded: {
                     store.toggleEvidenceGroupExpanded(groupId: groupId)
@@ -906,8 +908,9 @@ public struct CascadeChatViewController: View {
                 }
             )
             .equatable()
-            .padding(.top, isFirstRow ? 0 : 9)
+            .padding(.top, isFirstRow ? 0 : 2)
         case .evidenceStepRow(_, let step, let position, let isTerminalExpanded):
+            let workspacePath = store.activeSummary?.workspaceUri ?? store.selectedWorkspaceUri
             let hostLabel: String? = {
                 let origin = store.activeSummary?.originHostName?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let origin, !origin.isEmpty { return origin }
@@ -918,6 +921,7 @@ public struct CascadeChatViewController: View {
                 step: step,
                 position: position,
                 isTerminalExpanded: isTerminalExpanded,
+                workspacePath: workspacePath,
                 lang: lang,
                 onOpenCodeAction: { ca, stepIdx in
                     if ca.isArtifactFile {
@@ -2268,6 +2272,14 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(bottomDockedApproval != nil)
                                     return hasher.finalize()
                                 }()
+                                let liveLineEntryId: String? = timelineEntries.last(where: { entry in
+                                    if case .evidenceGroupHeader(
+                                        _, _, _, _, let currentStep, _, let isExpanded, let isTrailing, _, _, let isActivelyStreamingTrailing
+                                    ) = entry {
+                                        return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
+                                    }
+                                    return false
+                                })?.id
                                 ChatTimelineCollectionView(
                                     cascadeId: store.activeCascadeId,
                                     entries: timelineEntries,
@@ -2278,6 +2290,7 @@ public struct CascadeChatViewController: View {
                                     hiddenPrefixCount: hiddenPrefixCount,
                                     hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
                                     firstRenderedItemId: renderedItems.first?.id,
+                                    liveLineItemId: liveLineEntryId,
                                     isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
                                     scrollToBottomNonce: store.userScrollToBottomNonce,
                                     onAttachController: { controller in
@@ -2294,6 +2307,11 @@ public struct CascadeChatViewController: View {
                                         )
                                         if scrollOverlayState.isContentOccludedBelowComposer != occluded {
                                             scrollOverlayState.isContentOccludedBelowComposer = occluded
+                                        }
+                                    },
+                                    onLiveLineVisibilityChanged: { isVisible in
+                                        if scrollOverlayState.isLiveLineVisible != isVisible {
+                                            scrollOverlayState.isLiveLineVisible = isVisible
                                         }
                                     },
                                     onUserScrollingChanged: { userDriving in
@@ -2374,6 +2392,7 @@ public struct CascadeChatViewController: View {
                                         .environment(\.antigravityDuoLayoutProfile, duoLayout)
                                     }
                                 )
+                                .antigravitySoftTopScrollEdge()
                             } else {
                                 ScrollView {
                                     VStack(alignment: .leading, spacing: 9) {
@@ -2384,10 +2403,11 @@ public struct CascadeChatViewController: View {
                                     }
                                     .padding(.horizontal, 14)
                                     .padding(.top, effectiveTopInset + 4)
-                                    .padding(.bottom, 8)
+                                    .padding(.bottom, 56)
                                     .antigravityReadableContentWidth()
                                 }
                                 .id("chat-scroll-esdd")
+                                .antigravitySoftTopScrollEdge()
                                 .scrollBounceBehavior(.always, axes: .vertical)
                                 .scrollDismissesKeyboard(.interactively)
                                 .antigravityTrackBottomOcclusion(
@@ -2887,10 +2907,10 @@ public struct CascadeChatViewController: View {
             VStack(spacing: PocketIonSpacing.s8) {
                 chatTopNavigationBar
                     .antigravityDismissKeyboardOnTap()
-                    .antigravityTopChromeBackdrop(fadeHeight: 14)
 
                 ChatFloatingTopStatusStrip(
                     store: store,
+                    scrollOverlayState: scrollOverlayState,
                     isStaticESDDFixtureView: isStaticESDDFixtureView,
                     isPendingDraft: activePendingDraft != nil,
                     isHeaderOffline: isHeaderOffline,
@@ -2912,7 +2932,8 @@ public struct CascadeChatViewController: View {
                 .padding(.horizontal, PocketIonSpacing.s14)
                 .antigravityReadableContentWidth()
             }
-            .padding(.bottom, PocketIonSpacing.s4)
+            .padding(.bottom, PocketIonSpacing.s6)
+            .antigravityTopChromeBackdrop(fadeHeight: 20)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
                 if newHeight > 1, abs(topFloatingChromeHeight - newHeight) > 1 {
                     topFloatingChromeHeight = newHeight
@@ -2994,6 +3015,7 @@ public struct CascadeChatViewController: View {
         scrollBookkeeping.isScrollPhaseIdle = true
         scrollBookkeeping.isAutoScrollPinnedSnapshot = true
         store.isAutoScrollPinnedToBottom = true
+        scrollOverlayState.isLiveLineVisible = false
         if windowStateCascadeId != store.activeCascadeId {
             windowStateCascadeId = store.activeCascadeId
             anchoredTopItemId = nil
@@ -4778,6 +4800,7 @@ private final class ChatDraftUIState {
 private final class ChatScrollOverlayState {
     var isContentOccludedBelowComposer: Bool = false
     var isPinnedToBottom: Bool = true
+    var isLiveLineVisible: Bool = false
 }
 
 private struct CascadeScrollToBottomOverlayHost: ViewModifier {
@@ -5510,11 +5533,13 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
     private var hiddenPrefixCount: Int = 0
     private var hasUnloadedServerHistoryPrefix: Bool = false
     private var firstRenderedItemId: String?
+    private var liveLineItemId: String?
     private var isAutoScrollPinnedToBottom: Bool = true
     private var shouldPinToBottomOnLayout: Bool = false
     private var isAdjustingContentOffset: Bool = false
     private var isUserDragging: Bool = false
     private var lastReportedOccluded: Bool?
+    private var lastReportedLiveLineVisible: Bool?
     private var lastBoundsHeight: CGFloat = 0
     private var isPerformingRefresh: Bool = false
     private var pendingTopLoadAfterDeceleration: Bool = false
@@ -5523,6 +5548,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
 
     var onPullToRefresh: (@MainActor () async -> Void)?
     var onOcclusionChanged: (@MainActor (Bool) -> Void)?
+    var onLiveLineVisibilityChanged: (@MainActor (Bool) -> Void)?
     var onUserScrollingChanged: (@MainActor (Bool) -> Void)?
     var onAutoScrollPinnedChanged: (@MainActor (Bool) -> Void)?
     var onTriggerLoadOlder: (@MainActor (String?) -> Void)?
@@ -5613,7 +5639,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
             )
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 56, trailing: 14)
             return section
         }
     }
@@ -5680,6 +5706,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         hiddenPrefixCount: Int,
         hasUnloadedServerHistoryPrefix: Bool,
         firstRenderedItemId: String?,
+        liveLineItemId: String?,
         isAutoScrollPinnedToBottom: Bool,
         scrollToBottomNonce: Int
     ) {
@@ -5692,6 +5719,7 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
         self.hiddenPrefixCount = hiddenPrefixCount
         self.hasUnloadedServerHistoryPrefix = hasUnloadedServerHistoryPrefix
         self.firstRenderedItemId = firstRenderedItemId
+        self.liveLineItemId = liveLineItemId
         self.isAutoScrollPinnedToBottom = isAutoScrollPinnedToBottom
         syncRefreshControl(isEnabled: isPullToRefreshEnabled)
 
@@ -6007,6 +6035,32 @@ private final class ChatTimelineViewController: UIViewController, UICollectionVi
                 onOcclusionChanged?(occluded)
             }
         }
+
+        let liveVisible: Bool = {
+            guard let liveId = liveLineItemId else { return false }
+            guard let idxPath = dataSource?.indexPath(for: liveId) else { return false }
+            guard let attrs = collectionView.layoutAttributesForItem(at: idxPath) else {
+                return isAutoScrollPinnedToBottom
+            }
+            let visibleRect = CGRect(
+                x: collectionView.contentOffset.x,
+                y: collectionView.contentOffset.y + collectionView.adjustedContentInset.top,
+                width: collectionView.bounds.width,
+                height: max(1, collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom)
+            )
+            return attrs.frame.intersects(visibleRect)
+        }()
+        if lastReportedLiveLineVisible != liveVisible {
+            lastReportedLiveLineVisible = liveVisible
+            if deferCallback || isUpdatingFromSwiftUI {
+                Task { @MainActor [weak self] in
+                    guard let self, let latest = self.lastReportedLiveLineVisible else { return }
+                    self.onLiveLineVisibilityChanged?(latest)
+                }
+            } else {
+                onLiveLineVisibilityChanged?(liveVisible)
+            }
+        }
     }
 
     private func updatePinnedFromCurrentOffset() {
@@ -6118,11 +6172,13 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     let hiddenPrefixCount: Int
     let hasUnloadedServerHistoryPrefix: Bool
     let firstRenderedItemId: String?
+    let liveLineItemId: String?
     let isAutoScrollPinnedToBottom: Bool
     let scrollToBottomNonce: Int
     let onAttachController: @MainActor (ChatTimelineViewController?) -> Void
     let onPullToRefresh: @MainActor () async -> Void
     let onOcclusionChanged: @MainActor (Bool) -> Void
+    let onLiveLineVisibilityChanged: @MainActor (Bool) -> Void
     let onUserScrollingChanged: @MainActor (Bool) -> Void
     let onAutoScrollPinnedChanged: @MainActor (Bool) -> Void
     let onTriggerLoadOlder: @MainActor (String?) -> Void
@@ -6157,6 +6213,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
         let controller = ChatTimelineViewController()
         controller.onPullToRefresh = onPullToRefresh
         controller.onOcclusionChanged = onOcclusionChanged
+        controller.onLiveLineVisibilityChanged = onLiveLineVisibilityChanged
         controller.onUserScrollingChanged = onUserScrollingChanged
         controller.onAutoScrollPinnedChanged = onAutoScrollPinnedChanged
         controller.onTriggerLoadOlder = onTriggerLoadOlder
@@ -6169,6 +6226,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     func updateUIViewController(_ uiViewController: ChatTimelineViewController, context: Context) {
         uiViewController.onPullToRefresh = onPullToRefresh
         uiViewController.onOcclusionChanged = onOcclusionChanged
+        uiViewController.onLiveLineVisibilityChanged = onLiveLineVisibilityChanged
         uiViewController.onUserScrollingChanged = onUserScrollingChanged
         uiViewController.onAutoScrollPinnedChanged = onAutoScrollPinnedChanged
         uiViewController.onTriggerLoadOlder = onTriggerLoadOlder
@@ -6185,6 +6243,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
             hiddenPrefixCount: hiddenPrefixCount,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
             firstRenderedItemId: firstRenderedItemId,
+            liveLineItemId: liveLineItemId,
             isAutoScrollPinnedToBottom: isAutoScrollPinnedToBottom,
             scrollToBottomNonce: scrollToBottomNonce
         )
@@ -6193,6 +6252,7 @@ private struct ChatTimelineCollectionView<CellContent: View>: UIViewControllerRe
     static func dismantleUIViewController(_ uiViewController: ChatTimelineViewController, coordinator: ()) {
         uiViewController.onPullToRefresh = nil
         uiViewController.onOcclusionChanged = nil
+        uiViewController.onLiveLineVisibilityChanged = nil
         uiViewController.onUserScrollingChanged = nil
         uiViewController.onAutoScrollPinnedChanged = nil
         uiViewController.onTriggerLoadOlder = nil
@@ -6218,6 +6278,7 @@ private struct ChatScrollViewPullToRefreshBridge: View {
 /// and `ChatTimelineCollectionView` never re-diff on 1 Hz timer ticks.
 private struct ChatFloatingTopStatusStrip: View {
     @Bindable var store: AntigravitySessionStore
+    let scrollOverlayState: ChatScrollOverlayState
     let isStaticESDDFixtureView: Bool
     let isPendingDraft: Bool
     let isHeaderOffline: Bool
@@ -6262,7 +6323,7 @@ private struct ChatFloatingTopStatusStrip: View {
         let planTotal = activePlan?.totalCount ?? activeTB?.totalCount ?? 0
         let planCompleted = activePlan?.completedCount ?? activeTB?.completedCount ?? 0
         let hasPlan = planTotal > 0
-        let activeFocus = store.activeTurnLatestFocus
+        let activeFocus = scrollOverlayState.isLiveLineVisible ? nil : store.activeTurnLatestFocus
         let turnStartedAt = store.activeTurnStartedAt
 
         let stripModeKey: StripModeKey = {
