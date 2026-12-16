@@ -1886,6 +1886,7 @@ public sealed interface CascadeDisplayItem {
         public val hasActiveWork: Boolean = false,
         public val cachedWorkedDurationSeconds: Int? = null,
         public val filesChangedCount: Int = countDistinctChangedFiles(steps),
+        public val failedCommandCount: Int = countFailedCommands(steps),
         public val outcome: EvidenceGroupOutcome = EvidenceGroupOutcome.COMPLETED,
     ) : CascadeDisplayItem {
         public val isRunningWork: Boolean
@@ -1955,6 +1956,52 @@ public sealed interface CascadeDisplayItem {
                     }
                 }
                 return uniqueKeys.size + anonymousCount
+            }
+
+            public fun countFailedCommands(steps: List<CascadeStep>): Int {
+                var count = 0
+                for (step in steps) {
+                    val cmd = step.runCommand ?: continue
+                    val exitCode = cmd.exitCode
+                    if ((exitCode != null && exitCode != 0) || step.status == CortexStepStatus.ERROR) {
+                        count += 1
+                    }
+                }
+                return count
+            }
+
+            public data class SummarySubtitleParts(
+                public val baseText: String?,
+                public val failedSuffix: String?,
+            )
+
+            public fun formatSummarySubtitleParts(
+                stepCount: Int,
+                filesChangedCount: Int,
+                failedCommandCount: Int,
+                isChinese: Boolean,
+            ): SummarySubtitleParts {
+                val parts = ArrayList<String>(2)
+                if (stepCount > 0) {
+                    parts.add(
+                        if (isChinese) "$stepCount 个步骤"
+                        else if (stepCount == 1) "1 step" else "$stepCount steps",
+                    )
+                }
+                if (filesChangedCount > 0) {
+                    parts.add(
+                        if (isChinese) "改了 $filesChangedCount 个文件"
+                        else if (filesChangedCount == 1) "1 file changed" else "$filesChangedCount files changed",
+                    )
+                }
+                val baseText = parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                val failedSuffix = if (failedCommandCount > 0) {
+                    val label = if (isChinese) "$failedCommandCount 项失败" else "$failedCommandCount failed"
+                    if (baseText != null) " · $label" else label
+                } else {
+                    null
+                }
+                return SummarySubtitleParts(baseText = baseText, failedSuffix = failedSuffix)
             }
 
             public fun formatClockElapsedSeconds(seconds: Int): String {
@@ -2087,6 +2134,7 @@ public sealed interface CascadeDisplayItem {
                         hasActiveWork = bufferHasActiveWork,
                         cachedWorkedDurationSeconds = cachedDurationSec,
                         filesChangedCount = EvidenceGroup.countDistinctChangedFiles(snapshotSteps),
+                        failedCommandCount = EvidenceGroup.countFailedCommands(snapshotSteps),
                         outcome = groupOutcome,
                     )
                 )
@@ -2346,11 +2394,22 @@ public sealed interface CascadeTimelineRow {
         override val id: String get() = "$groupId-step-${step.id}"
     }
 
+    public data class EvidenceShowMoreRow(
+        public val groupId: String,
+        public val hiddenCount: Int,
+    ) : CascadeTimelineRow {
+        override val id: String get() = "$groupId-show-more"
+    }
+
     public companion object {
+        public const val DEFAULT_MAX_VISIBLE_STEPS_PER_GROUP: Int = 30
+
         public fun flatten(
             items: List<CascadeDisplayItem>,
             expandedEvidenceGroupIds: Set<String>,
             trailingDisplayItemId: String? = items.lastOrNull()?.id,
+            maxVisibleStepsPerGroup: Int? = null,
+            fullyExpandedEvidenceGroupIds: Set<String> = emptySet(),
         ): List<CascadeTimelineRow> {
             val out = ArrayList<CascadeTimelineRow>(items.size)
             for (item in items) {
@@ -2371,11 +2430,17 @@ public sealed interface CascadeTimelineRow {
                         )
                         if (isExpanded) {
                             val total = item.steps.size
-                            for (idx in 0 until total) {
+                            val cap = maxVisibleStepsPerGroup
+                            val shouldTruncate = cap != null &&
+                                cap > 0 &&
+                                item.id !in fullyExpandedEvidenceGroupIds &&
+                                total > cap
+                            val visibleCount = if (shouldTruncate) cap else total
+                            for (idx in 0 until visibleCount) {
                                 val pos = when {
-                                    total == 1 -> EvidenceRowPosition.ONLY
+                                    visibleCount == 1 && !shouldTruncate -> EvidenceRowPosition.ONLY
                                     idx == 0 -> EvidenceRowPosition.FIRST
-                                    idx == total - 1 -> EvidenceRowPosition.LAST
+                                    idx == visibleCount - 1 && !shouldTruncate -> EvidenceRowPosition.LAST
                                     else -> EvidenceRowPosition.MIDDLE
                                 }
                                 out.add(
@@ -2386,12 +2451,102 @@ public sealed interface CascadeTimelineRow {
                                     )
                                 )
                             }
+                            if (shouldTruncate) {
+                                out.add(
+                                    EvidenceShowMoreRow(
+                                        groupId = item.id,
+                                        hiddenCount = total - visibleCount,
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             }
             return out
         }
+    }
+}
+
+/**
+ * Tail-sliced preview of command output for inline expanded command rows (`v2-ds-turn-expanded`).
+ */
+public data class CommandOutputTailPreview(
+    public val tailLines: List<String>,
+    public val hiddenLineCount: Int,
+    public val totalLineCount: Int,
+    public val allLines: List<String>,
+)
+
+/**
+ * Pure formatting helpers for inline command expansion and full-screen command output viewer.
+ */
+public object CommandOutputFormatter {
+    public const val DEFAULT_TAIL_LINE_COUNT: Int = 7
+
+    public fun computeTail(
+        rawOutput: String,
+        maxLines: Int = DEFAULT_TAIL_LINE_COUNT,
+    ): CommandOutputTailPreview {
+        val normalized = rawOutput.replace("\r\n", "\n").replace("\r", "\n")
+        val trimmedTrailingNewlines = normalized.trimEnd('\n')
+        if (trimmedTrailingNewlines.isEmpty()) {
+            return CommandOutputTailPreview(
+                tailLines = emptyList(),
+                hiddenLineCount = 0,
+                totalLineCount = 0,
+                allLines = emptyList(),
+            )
+        }
+        val lines = trimmedTrailingNewlines.split('\n')
+        val limit = maxOf(1, maxLines)
+        val total = lines.size
+        val hidden = maxOf(0, total - limit)
+        val tail = if (hidden > 0) lines.subList(hidden, total) else lines
+        return CommandOutputTailPreview(
+            tailLines = tail,
+            hiddenLineCount = hidden,
+            totalLineCount = total,
+            allLines = lines,
+        )
+    }
+
+    public fun shouldDefaultExpand(exitCode: Int?): Boolean = exitCode != null && exitCode != 0
+
+    public fun isExpandedByDefaultOrToggle(
+        exitCode: Int?,
+        isToggled: Boolean,
+    ): Boolean = shouldDefaultExpand(exitCode) != isToggled
+
+    public fun formatDurationMs(durationMs: Int?): String? {
+        if (durationMs == null || durationMs <= 0) return null
+        if (durationMs < 1_000) return "${durationMs}ms"
+        if (durationMs < 60_000) {
+            val tenths = (durationMs + 50) / 100
+            val whole = tenths / 10
+            val frac = tenths % 10
+            return "$whole.${frac}s"
+        }
+        val totalSec = durationMs / 1_000
+        val mins = totalSec / 60
+        val remSec = totalSec % 60
+        return if (remSec == 0) "${mins}m" else "${mins}m ${remSec}s"
+    }
+
+    public fun formatMetadataLine(
+        durationMs: Int?,
+        totalLineCount: Int,
+        isChinese: Boolean,
+    ): String {
+        val parts = ArrayList<String>(2)
+        formatDurationMs(durationMs)?.let { parts.add(it) }
+        if (totalLineCount > 0) {
+            parts.add(
+                if (isChinese) "$totalLineCount 行"
+                else if (totalLineCount == 1) "1 line" else "$totalLineCount lines",
+            )
+        }
+        return parts.joinToString(" · ")
     }
 }
 

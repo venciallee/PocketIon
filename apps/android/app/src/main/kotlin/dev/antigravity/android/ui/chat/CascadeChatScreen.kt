@@ -750,6 +750,9 @@ fun CascadeChatScreen(
     var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(true) }
     var userSendScrollNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
     var pendingRevertStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
+    var fullScreenCommandOutput by remember(activeCascadeId) {
+        mutableStateOf<CommandOutputFullScreenPayload?>(null)
+    }
     var revertConversationOnlyPref by remember { mutableStateOf(false) }
     var isForkUnsupported by remember(activeCascadeId, activeSummary?.originInstanceUuid) { mutableStateOf(false) }
     LaunchedEffect(
@@ -3501,6 +3504,7 @@ fun CascadeChatScreen(
                     shouldOffloadRowFlatten,
                     renderedItems,
                     chatState.expandedEvidenceGroupIds,
+                    chatState.fullyExpandedEvidenceGroupIds,
                     trailingDisplayItemId,
                 ) {
                     if (shouldOffloadRowFlatten) {
@@ -3510,6 +3514,8 @@ fun CascadeChatScreen(
                             items = renderedItems,
                             expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
                             trailingDisplayItemId = trailingDisplayItemId,
+                            maxVisibleStepsPerGroup = CascadeTimelineRow.DEFAULT_MAX_VISIBLE_STEPS_PER_GROUP,
+                            fullyExpandedEvidenceGroupIds = chatState.fullyExpandedEvidenceGroupIds,
                         )
                     }
                 }
@@ -3517,13 +3523,14 @@ fun CascadeChatScreen(
                     initialValue = syncFlattenedRows.orEmpty(),
                     key1 = shouldOffloadRowFlatten,
                     key2 = renderedItems,
-                    key3 = chatState.expandedEvidenceGroupIds,
+                    key3 = chatState.expandedEvidenceGroupIds to chatState.fullyExpandedEvidenceGroupIds,
                 ) {
                     if (!shouldOffloadRowFlatten) {
                         value = syncFlattenedRows.orEmpty()
                         return@produceState
                     }
                     val expandedIds = chatState.expandedEvidenceGroupIds
+                    val fullIds = chatState.fullyExpandedEvidenceGroupIds
                     val trailingId = trailingDisplayItemId
                     val itemsSnapshot = renderedItems
                     value = withContext(Dispatchers.Default) {
@@ -3531,10 +3538,23 @@ fun CascadeChatScreen(
                             items = itemsSnapshot,
                             expandedEvidenceGroupIds = expandedIds,
                             trailingDisplayItemId = trailingId,
+                            maxVisibleStepsPerGroup = CascadeTimelineRow.DEFAULT_MAX_VISIBLE_STEPS_PER_GROUP,
+                            fullyExpandedEvidenceGroupIds = fullIds,
                         )
                     }
                 }
                 val rawRenderedRows = syncFlattenedRows ?: asyncFlattenedRows
+                val runningEvidenceGroupIds = remember(rawRenderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
+                    rawRenderedRows.asSequence()
+                        .filterIsInstance<CascadeTimelineRow.EvidenceGroupHeader>()
+                        .filter { header ->
+                            val isGroupStreaming = isCascadeStreaming ||
+                                (coordinator.isVerificationMode && header.group.isRunningWork)
+                            header.isTrailingItem && isGroupStreaming && header.group.isRunningWork
+                        }
+                        .map { it.group.id }
+                        .toSet()
+                }
                 val renderedRows = remember(rawRenderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
                     rawRenderedRows.filter { row ->
                         if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
@@ -3848,6 +3868,8 @@ fun CascadeChatScreen(
                             items = addedDisplayItems,
                             expandedEvidenceGroupIds = chatState.expandedEvidenceGroupIds,
                             trailingDisplayItemId = trailingDisplayItemId,
+                            maxVisibleStepsPerGroup = CascadeTimelineRow.DEFAULT_MAX_VISIBLE_STEPS_PER_GROUP,
+                            fullyExpandedEvidenceGroupIds = chatState.fullyExpandedEvidenceGroupIds,
                         ).size
                         val sentinelRemoved = nextHidden == 0
                         anchoredTopItemId = nextAnchorId
@@ -4157,6 +4179,7 @@ fun CascadeChatScreen(
                                     row.step.runCommand != null -> "evidence_row_cmd"
                                     else -> "evidence_row_generic"
                                 }
+                                is CascadeTimelineRow.EvidenceShowMoreRow -> "evidence_show_more"
                                 is CascadeTimelineRow.SingleStep -> {
                                     val resp = row.step.plannerResponse?.response
                                     if (resp != null && (
@@ -4213,6 +4236,25 @@ fun CascadeChatScreen(
                                     position = row.position,
                                     onOpenFileDiff = onOpenFileDiff,
                                     onOpenPlanReview = onOpenPlanReview,
+                                    attachesToCardHeader = row.groupId !in runningEvidenceGroupIds,
+                                    isTerminalToggled = row.step.id in chatState.toggledTerminalStepIds,
+                                    onToggleTerminal = { stepId ->
+                                        coordinator.chatStore.toggleTerminalStepExpanded(stepId)
+                                    },
+                                    onOpenCommandFullScreen = { payload ->
+                                        fullScreenCommandOutput = payload
+                                    },
+                                    isVerificationMode = coordinator.isVerificationMode,
+                                )
+                            }
+
+                            is CascadeTimelineRow.EvidenceShowMoreRow -> {
+                                EvidenceShowMoreVirtualizedRow(
+                                    groupId = row.groupId,
+                                    hiddenCount = row.hiddenCount,
+                                    onRevealAll = {
+                                        coordinator.chatStore.revealAllEvidenceSteps(row.groupId)
+                                    },
                                 )
                             }
 
@@ -4436,6 +4478,13 @@ fun CascadeChatScreen(
                                                 // Best-effort cleanup
                                             }
                                         }
+                                    },
+                                    isTerminalToggled = step.id in chatState.toggledTerminalStepIds,
+                                    onToggleTerminal = { stepId ->
+                                        coordinator.chatStore.toggleTerminalStepExpanded(stepId)
+                                    },
+                                    onOpenCommandFullScreen = { payload ->
+                                        fullScreenCommandOutput = payload
                                     },
                                 )
                                 }
@@ -4732,6 +4781,13 @@ fun CascadeChatScreen(
                 )
             }
         }
+    }
+
+    fullScreenCommandOutput?.let { payload ->
+        CommandOutputFullScreenDialog(
+            payload = payload,
+            onDismiss = { fullScreenCommandOutput = null },
+        )
     }
 
     pendingRevertStepIndex?.let { targetIndex ->

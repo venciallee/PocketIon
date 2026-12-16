@@ -1655,7 +1655,8 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isActivelyRunning)
-        .padding(.vertical, 2)
+        .padding(.top, 2)
+        .padding(.bottom, (isExpanded && !isActivelyRunning && canExpandActions) ? 0 : 2)
     }
 
     @ViewBuilder
@@ -1789,21 +1790,32 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
         }
     }
 
-    private var summarySubtitle: String? {
-        var parts: [String] = []
-        if stepCount > 0 {
-            let stepLabel = stepCount == 1
-                ? lang.t("1 step", "1 个步骤")
-                : lang.t("\(stepCount) steps", "\(stepCount) 个步骤")
-            parts.append(stepLabel)
+    private var summarySubtitleParts: CascadeEvidenceGroupMetadata.SummarySubtitleParts {
+        CascadeEvidenceGroupMetadata.formatSummarySubtitleParts(
+            stepCount: stepCount,
+            filesChangedCount: metadata.filesChangedCount,
+            failedCommandCount: metadata.failedCommandCount,
+            isChinese: lang == .chinese
+        )
+    }
+
+    @ViewBuilder
+    private var summarySubtitleView: some View {
+        let parts = summarySubtitleParts
+        if parts.baseText != nil || parts.failedSuffix != nil {
+            HStack(spacing: 0) {
+                if let base = parts.baseText {
+                    Text(base)
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
+                if let failed = parts.failedSuffix {
+                    Text(failed)
+                        .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                }
+            }
+            .font(.system(size: 12))
+            .lineLimit(1)
         }
-        if metadata.filesChangedCount > 0 {
-            let fileLabel = metadata.filesChangedCount == 1
-                ? lang.t("1 file changed", "1 个文件已修改")
-                : lang.t("\(metadata.filesChangedCount) files changed", "\(metadata.filesChangedCount) 个文件已修改")
-            parts.append(fileLabel)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -1829,37 +1841,58 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
 
     @ViewBuilder
     private var completedSummaryButton: some View {
-        let labelView = PocketIonGroupedCard {
-            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
-                summaryLeadingIcon
+        let isUnifiedCardHeader = isExpanded && canExpandActions
+        let headerShape = UnevenRoundedRectangle(
+            topLeadingRadius: PocketIonRadii.card,
+            bottomLeadingRadius: isUnifiedCardHeader ? 0 : PocketIonRadii.card,
+            bottomTrailingRadius: isUnifiedCardHeader ? 0 : PocketIonRadii.card,
+            topTrailingRadius: PocketIonRadii.card,
+            style: .continuous
+        )
+        let labelView = HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+            summaryLeadingIcon
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(summaryTitle)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                    if let subtitle = summarySubtitle {
-                        Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: PocketIonSpacing.s8)
-
-                if canExpandActions {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summaryTitle)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+                summarySubtitleView
             }
-            .padding(.leading, PocketIonSpacing.rowLeadingInset)
-            .padding(.trailing, PocketIonSpacing.s14)
-            .padding(.vertical, PocketIonSpacing.s10)
-            .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
-            .contentShape(Rectangle())
+
+            Spacer(minLength: PocketIonSpacing.s8)
+
+            if canExpandActions {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkSecondary)
+            }
         }
+        .padding(.leading, PocketIonSpacing.rowLeadingInset)
+        .padding(.trailing, PocketIonSpacing.s14)
+        .padding(.vertical, PocketIonSpacing.s10)
+        .frame(minHeight: PocketIonSpacing.streamCardMinHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(headerShape.fill(AntigravityTheme.surfaceCard))
+        .overlay {
+            if isUnifiedCardHeader {
+                // Top, left, and right hairline edges only so step rows attach seamlessly underneath.
+                ZStack {
+                    headerShape
+                        .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                        .mask(
+                            VStack(spacing: 0) {
+                                Rectangle()
+                                Color.clear.frame(height: 1)
+                            }
+                        )
+                }
+            } else {
+                headerShape
+                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+            }
+        }
+        .contentShape(Rectangle())
 
         if canExpandActions {
             Button(action: triggerToggleExpanded) {
@@ -1874,23 +1907,215 @@ public struct CascadeEvidenceGroupHeaderView: View, Equatable {
     }
 }
 
-/// Individual virtualized row inside an expanded evidence group, rendered directly as a top-level
-/// `LazyVStack` item so scrolling stays O(viewport) regardless of whether the group has 10 or 500 steps.
-public struct CascadeEvidenceStepRowView: View, Equatable {
-    private static let maxInlineTerminalOutputChars = 4_000
-    private static let maxInlineTerminalOutputLines = 40
+/// Shared inline expanded command block (`v2-ds-turn-expanded` panel ③):
+/// - Whole header row toggles expand/collapse (no separate "Expand command" / "Collapse" buttons).
+/// - `exit != 0` defaults to expanded.
+/// - Expanded shows `"Ran a command"` / `"运行了命令"` + exit code, full command, tail 7 lines
+///   with `"··· N lines above"`, `"duration · N lines"`, and `Copy` · `Full screen`.
+private struct InlineExecutedCommandView: View {
+    let command: RunCommandPayload
+    let isRunning: Bool
+    let isExpanded: Bool
+    let shouldAnimateLive: Bool
+    let leadingIndent: CGFloat
+    let horizontalLeadingPadding: CGFloat
+    let horizontalTrailingPadding: CGFloat
+    let lang: AppLanguage
+    let onToggle: () -> Void
+    let onOpenFullScreen: () -> Void
 
+    @State private var didCopy: Bool = false
+
+    private var tailPreview: CommandOutputTailPreview {
+        CommandOutputFormatter.computeTail(rawOutput: command.outputPreview ?? "")
+    }
+
+    private var firstLineCommand: String {
+        let trimmed = command.commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let nl = trimmed.firstIndex(of: "\n") {
+            return String(trimmed[..<nl])
+        }
+        return trimmed
+    }
+
+    var body: some View {
+        let tail = tailPreview
+        let metaLine = CommandOutputFormatter.formatMetadataLine(
+            durationMs: command.durationMs,
+            totalLineCount: tail.totalLineCount,
+            isChinese: lang == .chinese
+        )
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                AntigravityHaptics.selection()
+                onToggle()
+            } label: {
+                HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                    Group {
+                        if isRunning && shouldAnimateLive {
+                            PocketIonRingSpinner(
+                                size: 13,
+                                tint: AntigravityTheme.inkReading,
+                                respectsShowDelay: false
+                            )
+                        } else {
+                            Image(systemName: "terminal.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                        }
+                    }
+                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
+                    if isExpanded {
+                        Text(lang.t("Ran a command", "运行了命令"))
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                    } else {
+                        Text(firstLineCommand)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+
+                    Spacer(minLength: PocketIonSpacing.s6)
+
+                    if let code = command.exitCode {
+                        Text(code == 0 ? "exit 0" : "exit \(code)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(
+                                code == 0
+                                    ? PocketIonAccentSlot.emerald.textColor
+                                    : PocketIonAccentSlot.coral.textColor
+                            )
+                    } else if isRunning {
+                        Text(lang.t("running", "运行中"))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                }
+                .padding(.leading, horizontalLeadingPadding)
+                .padding(.trailing, horizontalTrailingPadding)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+                    Text(command.commandLine)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+
+                    if tail.totalLineCount > 0 {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if tail.hiddenLineCount > 0 {
+                                Text(
+                                    lang.t(
+                                        "··· \(tail.hiddenLineCount) lines above",
+                                        "··· 上方还有 \(tail.hiddenLineCount) 行"
+                                    )
+                                )
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .padding(.bottom, 2)
+                            }
+                            ForEach(Array(tail.tailLines.enumerated()), id: \.offset) { _, line in
+                                Text(line.isEmpty ? " " : line)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(AntigravityTheme.inkLabel)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                        .padding(.horizontal, PocketIonSpacing.s10)
+                        .padding(.vertical, PocketIonSpacing.s8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AntigravityTheme.surfaceCodeBlock)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    HStack(spacing: PocketIonSpacing.s12) {
+                        if !metaLine.isEmpty {
+                            Text(metaLine)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: PocketIonSpacing.s6)
+
+                        Button {
+                            AntigravityHaptics.selection()
+                            MarkdownClipboardHelper.copyText(command.commandLine)
+                            didCopy = true
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(1.2))
+                                didCopy = false
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(
+                                didCopy ? PocketIonAccentSlot.emerald.textColor : AntigravityTheme.inkSecondary
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            AntigravityHaptics.selection()
+                            onOpenFullScreen()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(lang.t("Full screen", "全屏"))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.leading, leadingIndent)
+                .padding(.trailing, horizontalTrailingPadding)
+                .padding(.bottom, PocketIonSpacing.s12)
+            }
+        }
+        .background(isExpanded ? Color.primary.opacity(0.025) : Color.clear)
+    }
+}
+
+/// Individual virtualized row inside an expanded evidence group, rendered directly as a top-level
+/// `LazyVStack` / `UICollectionView` item inside the same unified card as the summary header.
+public struct CascadeEvidenceStepRowView: View, Equatable {
     public let step: CascadeStep
     public let position: EvidenceRowPosition
+    public let attachesToCardHeader: Bool
     public let isTerminalExpanded: Bool
     public let lang: AppLanguage
     public let onOpenCodeAction: (CodeActionPayload, Int) -> Void
     public let onOpenViewFile: (ViewFilePayload, Int) -> Void
     public let onToggleTerminalOutput: (String) -> Void
+    public let onOpenCommandFullScreen: ((RunCommandPayload) -> Void)?
 
     nonisolated public static func == (lhs: CascadeEvidenceStepRowView, rhs: CascadeEvidenceStepRowView) -> Bool {
         lhs.step == rhs.step
             && lhs.position == rhs.position
+            && lhs.attachesToCardHeader == rhs.attachesToCardHeader
             && lhs.isTerminalExpanded == rhs.isTerminalExpanded
             && lhs.lang == rhs.lang
     }
@@ -1898,96 +2123,129 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
     public init(
         step: CascadeStep,
         position: EvidenceRowPosition,
+        attachesToCardHeader: Bool = true,
         isTerminalExpanded: Bool,
         lang: AppLanguage,
         onOpenCodeAction: @escaping (CodeActionPayload, Int) -> Void,
         onOpenViewFile: @escaping (ViewFilePayload, Int) -> Void,
-        onToggleTerminalOutput: @escaping (String) -> Void
+        onToggleTerminalOutput: @escaping (String) -> Void,
+        onOpenCommandFullScreen: ((RunCommandPayload) -> Void)? = nil
     ) {
         self.step = step
         self.position = position
+        self.attachesToCardHeader = attachesToCardHeader
         self.isTerminalExpanded = isTerminalExpanded
         self.lang = lang
         self.onOpenCodeAction = onOpenCodeAction
         self.onOpenViewFile = onOpenViewFile
         self.onToggleTerminalOutput = onToggleTerminalOutput
+        self.onOpenCommandFullScreen = onOpenCommandFullScreen
     }
 
     private var topCornerRadius: CGFloat {
-        (position == .first || position == .only) ? PocketIonRadii.card : 0
+        (!attachesToCardHeader && (position == .first || position == .only)) ? PocketIonRadii.card : 0
     }
 
     private var bottomCornerRadius: CGFloat {
         (position == .last || position == .only) ? PocketIonRadii.card : 0
     }
 
-    private var topPadding: CGFloat {
-        (position == .first || position == .only) ? 10 : 3
+    private var showsTopInsetDivider: Bool {
+        attachesToCardHeader || (position != .first && position != .only)
     }
 
-    private var bottomPadding: CGFloat {
-        (position == .last || position == .only) ? 10 : 3
+    private var dividerInsetLeading: CGFloat {
+        PocketIonSpacing.rowLeadingInset + PocketIonSpacing.rowLeadSlotWidth + PocketIonSpacing.rowLeadToTextGap
     }
 
-    private func boundedTerminalPreview(_ raw: String) -> String {
-        let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-        var text = raw
-        var truncated = false
-        if lines.count > Self.maxInlineTerminalOutputLines {
-            text = lines.prefix(Self.maxInlineTerminalOutputLines).joined(separator: "\n")
-            truncated = true
+    private var isWebStep: Bool {
+        switch step.type {
+        case .readUrlContent, .browserSubagent:
+            return true
+        default:
+            return false
         }
-        if text.count > Self.maxInlineTerminalOutputChars {
-            text = String(text.prefix(Self.maxInlineTerminalOutputChars))
-            truncated = true
-        }
-        if truncated {
-            return text + "\n" + lang.t("… output truncated", "… 输出已截断")
-        }
-        return text
     }
 
     public var body: some View {
-        rowContent
-            .padding(.horizontal, 10)
-            .padding(.top, topPadding)
-            .padding(.bottom, bottomPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                UnevenRoundedRectangle(
-                    topLeadingRadius: topCornerRadius,
-                    bottomLeadingRadius: bottomCornerRadius,
-                    bottomTrailingRadius: bottomCornerRadius,
-                    topTrailingRadius: topCornerRadius,
-                    style: .continuous
+        let rowShape = UnevenRoundedRectangle(
+            topLeadingRadius: topCornerRadius,
+            bottomLeadingRadius: bottomCornerRadius,
+            bottomTrailingRadius: bottomCornerRadius,
+            topTrailingRadius: topCornerRadius,
+            style: .continuous
+        )
+
+        VStack(spacing: 0) {
+            if showsTopInsetDivider {
+                Rectangle()
+                    .fill(AntigravityTheme.glassHairline)
+                    .frame(height: 1)
+                    .padding(.leading, dividerInsetLeading)
+            }
+            rowContent
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(rowShape.fill(AntigravityTheme.surfaceCard))
+        .clipShape(rowShape)
+        .overlay {
+            rowShape
+                .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                .mask(
+                    VStack(spacing: 0) {
+                        if attachesToCardHeader || (position != .first && position != .only) {
+                            Color.clear.frame(height: 1)
+                        }
+                        Rectangle()
+                        if position != .last && position != .only {
+                            Color.clear.frame(height: 1)
+                        }
+                    }
                 )
-                .fill(AntigravityTheme.surfaceCard)
-            )
+        }
     }
 
     @ViewBuilder
     private var rowContent: some View {
         if let ca = step.codeAction {
+            let cleanPath = MarkdownLinkFormatting.cleanDisplayPath(ca.targetFileUri)
+            let dirSubtitle: String? = {
+                let parent = (cleanPath as NSString).deletingLastPathComponent
+                guard !parent.isEmpty && parent != "/" && parent != "." else { return nil }
+                let parts = parent.split(separator: "/").suffix(2)
+                return parts.isEmpty ? nil : parts.joined(separator: "/") + "/"
+            }()
             Button {
                 onOpenCodeAction(ca, step.stepIndex)
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
                     AntigravityFileIconView(
                         path: ca.targetFileUri.isEmpty ? ca.fileName : ca.targetFileUri,
                         size: 18
                     )
-                    if ca.hasResolvedFilePath {
-                        Text(ca.fileName)
-                            .font(.system(size: 12.5, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                    } else {
-                        Text(lang.t("Edited file", "已编辑文件"))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .lineLimit(1)
+                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(
+                            ca.hasResolvedFilePath
+                                ? lang.t("Edited \(ca.fileName)", "已编辑 \(ca.fileName)")
+                                : lang.t("Edited file", "已编辑文件")
+                        )
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+
+                        if let dirSubtitle {
+                            Text(dirSubtitle)
+                                .font(.system(size: 11))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                     }
-                    Spacer()
+
+                    Spacer(minLength: PocketIonSpacing.s6)
+
                     if ca.additions > 0 || ca.deletions > 0 {
                         HStack(spacing: 4) {
                             if ca.additions > 0 {
@@ -1999,13 +2257,16 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
                                     .foregroundStyle(PocketIonAccentSlot.coral.textColor)
                             }
                         }
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(AntigravityTheme.inkMuted)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
-                .frame(minHeight: 26)
+                .padding(.leading, PocketIonSpacing.rowLeadingInset)
+                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s8)
+                .frame(minHeight: 40)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2013,120 +2274,212 @@ public struct CascadeEvidenceStepRowView: View, Equatable {
             Button {
                 onOpenViewFile(vf, step.stepIndex)
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
                     AntigravityFileIconView(
                         path: vf.fileUri.isEmpty ? vf.fileName : vf.fileUri,
                         isDirectory: step.type == .listDirectory,
                         size: 18
                     )
-                    Text(vf.fileName)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkReading)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("L\(vf.startLine)–\(vf.endLine)")
-                        .font(.system(size: 11, design: .monospaced))
+                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(vf.fileName)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                        if vf.endLine > 0 {
+                            Text("L\(vf.startLine)–\(vf.endLine)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                        }
+                    }
+
+                    Spacer(minLength: PocketIonSpacing.s6)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
-                .frame(minHeight: 24)
+                .padding(.leading, PocketIonSpacing.rowLeadingInset)
+                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s8)
+                .frame(minHeight: 40)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         } else if let sc = step.search {
             let isStepRunning = step.status == .inProgress || step.status == .pending
-            HStack(spacing: 8) {
-                if isStepRunning {
-                    PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
-                        .frame(width: 14, height: 14)
-                } else {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                Group {
+                    if isStepRunning {
+                        PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                    } else {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
                 }
-                Text(sc.query)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(2)
-                Spacer()
-                if sc.matchCount > 0 {
-                    Text(lang.t("\(sc.matchCount) matches", "\(sc.matchCount) 处匹配"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(sc.query)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineLimit(1)
+                    if sc.matchCount > 0 {
+                        Text(lang.t("\(sc.matchCount) matches", "\(sc.matchCount) 处匹配"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
                 }
+
+                Spacer(minLength: PocketIonSpacing.s6)
             }
-            .frame(minHeight: 24)
+            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+            .padding(.trailing, PocketIonSpacing.s14)
+            .padding(.vertical, PocketIonSpacing.s8)
+            .frame(minHeight: 40)
         } else if let cmd = step.runCommand {
             let isStepRunning = step.status == .inProgress || step.status == .pending
-            VStack(alignment: .leading, spacing: 4) {
-                Button {
-                    onToggleTerminalOutput(step.id)
-                } label: {
-                    HStack(spacing: 8) {
-                        if isStepRunning {
-                            PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
-                                .frame(width: 14, height: 14)
-                        } else {
-                            Image(systemName: "terminal")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(AntigravityTheme.accentPeriwinkle)
-                        }
-                        Text(cmd.commandLine)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(AntigravityTheme.inkReading)
-                            .lineLimit(1)
-                        Spacer()
-                        if let code = cmd.exitCode {
-                            Text(code == 0 ? "exit 0" : "exit \(code)")
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(code == 0 ? AntigravityTheme.statusDone : AntigravityTheme.statusError)
-                        }
-                    }
-                    .frame(minHeight: 24)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if isTerminalExpanded, let out = cmd.outputPreview, !out.isEmpty {
-                    Text(boundedTerminalPreview(out))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AntigravityTheme.surfaceCodeBlock)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-            }
+            let expanded = CommandOutputFormatter.isExpanded(exitCode: cmd.exitCode, isToggled: isTerminalExpanded)
+            InlineExecutedCommandView(
+                command: cmd,
+                isRunning: isStepRunning,
+                isExpanded: expanded,
+                shouldAnimateLive: true,
+                leadingIndent: dividerInsetLeading,
+                horizontalLeadingPadding: PocketIonSpacing.rowLeadingInset,
+                horizontalTrailingPadding: PocketIonSpacing.s14,
+                lang: lang,
+                onToggle: { onToggleTerminalOutput(step.id) },
+                onOpenFullScreen: { onOpenCommandFullScreen?(cmd) }
+            )
+            .accessibilityIdentifier("evidence-command-\(step.stepIndex)")
         } else if let summary = step.displayToolSummary, !summary.isEmpty {
             let isStepRunning = step.status == .inProgress || step.status == .pending
-            HStack(spacing: 8) {
-                if isStepRunning {
-                    PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
-                        .frame(width: 14, height: 14)
-                } else {
-                    Image(systemName: "wrench.and.screwdriver")
-                        .font(.system(size: 11.5))
+            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                Group {
+                    if isStepRunning {
+                        PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                    } else {
+                        Image(systemName: isWebStep ? "globe" : "wrench.and.screwdriver")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                    }
+                }
+                .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
+
+                Text(summary)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkReading)
+                    .lineLimit(1)
+
+                Spacer(minLength: PocketIonSpacing.s6)
+
+                if isWebStep {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(AntigravityTheme.inkSecondary)
                 }
-                Text(summary)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(2)
-                Spacer()
             }
-            .frame(minHeight: 24)
+            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+            .padding(.trailing, PocketIonSpacing.s14)
+            .padding(.vertical, PocketIonSpacing.s8)
+            .frame(minHeight: 40)
         } else if (step.isGenericToolStep || step.isUnrecognizedForwardStep)
                     && (step.status == .inProgress || step.status == .pending) {
-            HStack(spacing: 8) {
-                PocketIonRingSpinner(size: 12, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
-                    .frame(width: 14, height: 14)
+            HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
+                    .frame(width: PocketIonSpacing.rowLeadSlotWidth, alignment: .center)
                 Text(lang.t("Tool call", "工具调用"))
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(AntigravityTheme.inkSecondary)
                     .lineLimit(1)
-                Spacer()
+                Spacer(minLength: PocketIonSpacing.s6)
             }
-            .frame(minHeight: 24)
+            .padding(.leading, PocketIonSpacing.rowLeadingInset)
+            .padding(.trailing, PocketIonSpacing.s14)
+            .padding(.vertical, PocketIonSpacing.s8)
+            .frame(minHeight: 40)
         }
+    }
+}
+
+/// Trailing "Show N more" row inside a unified expanded turn card when a turn exceeds 30 steps.
+public struct CascadeEvidenceShowMoreRowView: View, Equatable {
+    public let groupId: String
+    public let hiddenCount: Int
+    public let lang: AppLanguage
+    public let onRevealAll: () -> Void
+
+    nonisolated public static func == (lhs: CascadeEvidenceShowMoreRowView, rhs: CascadeEvidenceShowMoreRowView) -> Bool {
+        lhs.groupId == rhs.groupId && lhs.hiddenCount == rhs.hiddenCount && lhs.lang == rhs.lang
+    }
+
+    public init(
+        groupId: String,
+        hiddenCount: Int,
+        lang: AppLanguage,
+        onRevealAll: @escaping () -> Void
+    ) {
+        self.groupId = groupId
+        self.hiddenCount = hiddenCount
+        self.lang = lang
+        self.onRevealAll = onRevealAll
+    }
+
+    private var dividerInsetLeading: CGFloat {
+        PocketIonSpacing.rowLeadingInset + PocketIonSpacing.rowLeadSlotWidth + PocketIonSpacing.rowLeadToTextGap
+    }
+
+    public var body: some View {
+        let bottomShape = UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: PocketIonRadii.card,
+            bottomTrailingRadius: PocketIonRadii.card,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+
+        Button {
+            AntigravityHaptics.selection()
+            onRevealAll()
+        } label: {
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(AntigravityTheme.glassHairline)
+                    .frame(height: 1)
+                    .padding(.leading, dividerInsetLeading)
+
+                HStack(spacing: PocketIonSpacing.rowLeadToTextGap) {
+                    Color.clear
+                        .frame(width: PocketIonSpacing.rowLeadSlotWidth, height: 1)
+                    Text(lang.t("Show \(hiddenCount) more", "显示其余 \(hiddenCount) 个步骤"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkSecondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, PocketIonSpacing.rowLeadingInset)
+                .padding(.trailing, PocketIonSpacing.s14)
+                .padding(.vertical, PocketIonSpacing.s10)
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
+            }
+            .background(bottomShape.fill(AntigravityTheme.surfaceCard))
+            .clipShape(bottomShape)
+            .overlay {
+                bottomShape
+                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
+                    .mask(
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: 1)
+                            Rectangle()
+                        }
+                    )
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("btn-evidence-show-more-\(groupId)")
     }
 }
 
@@ -2193,13 +2546,20 @@ public struct CascadeEvidenceGroupCardView: View {
             )
 
             if isExpanded {
-                ForEach(Array(visibleSteps.enumerated()), id: \.element.id) { idx, step in
-                    let pos: EvidenceRowPosition = visibleSteps.count == 1
+                let cap = CascadeTimelineRow.defaultMaxVisibleStepsPerGroup
+                let isFullyExpanded = store.fullyExpandedEvidenceGroupIds.contains(groupId)
+                let shouldTruncate = !isFullyExpanded && visibleSteps.count > cap
+                let displayedSteps = shouldTruncate ? Array(visibleSteps.prefix(cap)) : visibleSteps
+                let isRunningHeader = (hasActiveStep || metadata.hasActiveWork) && isTrailingItem && store.isCascadeStreaming
+
+                ForEach(Array(displayedSteps.enumerated()), id: \.element.id) { idx, step in
+                    let pos: EvidenceRowPosition = (displayedSteps.count == 1 && !shouldTruncate)
                         ? .only
-                        : (idx == 0 ? .first : (idx == visibleSteps.count - 1 ? .last : .middle))
+                        : (idx == 0 ? .first : ((idx == displayedSteps.count - 1 && !shouldTruncate) ? .last : .middle))
                     CascadeEvidenceStepRowView(
                         step: step,
                         position: pos,
+                        attachesToCardHeader: !isRunningHeader,
                         isTerminalExpanded: store.expandedTerminalStepIds.contains(step.id),
                         lang: lang,
                         onOpenCodeAction: { ca, stepIdx in
@@ -2221,9 +2581,29 @@ public struct CascadeEvidenceGroupCardView: View {
                         },
                         onToggleTerminalOutput: { stepId in
                             store.toggleTerminalOutputExpanded(stepId: stepId)
+                        },
+                        onOpenCommandFullScreen: { cmd in
+                            store.presentedSheet = .commandOutputFullScreen(
+                                commandLine: cmd.commandLine,
+                                output: cmd.outputPreview ?? "",
+                                exitCode: cmd.exitCode,
+                                durationMs: cmd.durationMs,
+                                cwd: cmd.cwd
+                            )
                         }
                     )
-                    .padding(.top, idx == 0 ? 8 : 0)
+                    .padding(.top, (idx == 0 && isRunningHeader) ? 6 : 0)
+                }
+
+                if shouldTruncate {
+                    CascadeEvidenceShowMoreRowView(
+                        groupId: groupId,
+                        hiddenCount: visibleSteps.count - displayedSteps.count,
+                        lang: lang,
+                        onRevealAll: {
+                            store.revealAllEvidenceSteps(groupId: groupId)
+                        }
+                    )
                 }
             }
         }
@@ -2467,106 +2847,41 @@ public struct CascadeStepCellView: View {
                 // terminal pill under `Worked for ...` (active gates render via `effectiveWaitingReq`,
                 // and superseded gates were never executed).
                 if let cmd = step.runCommand, !step.isWaitingForUser {
-                    let isExpanded = store.expandedTerminalStepIds.contains(step.id)
-                    let out = cmd.outputPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let previewOut: String = {
-                        guard !out.isEmpty else { return "" }
-                        if isExpanded { return out }
-                        let lines = out.components(separatedBy: "\n")
-                        if lines.count <= 3 { return out }
-                        return lines.prefix(3).joined(separator: "\n") + "\n…"
-                    }()
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                        Button {
+                    let isStepRunning = step.status == .inProgress || step.status == .pending
+                    let isExpanded = CommandOutputFormatter.isExpanded(
+                        exitCode: cmd.exitCode,
+                        isToggled: store.expandedTerminalStepIds.contains(step.id)
+                    )
+                    let indent = PocketIonSpacing.rowLeadingInset + PocketIonSpacing.rowLeadSlotWidth + PocketIonSpacing.rowLeadToTextGap
+                    InlineExecutedCommandView(
+                        command: cmd,
+                        isRunning: isStepRunning,
+                        isExpanded: isExpanded,
+                        shouldAnimateLive: shouldAnimateLive,
+                        leadingIndent: indent,
+                        horizontalLeadingPadding: PocketIonSpacing.rowLeadingInset,
+                        horizontalTrailingPadding: PocketIonSpacing.s14,
+                        lang: lang,
+                        onToggle: {
                             store.toggleTerminalOutputExpanded(stepId: step.id)
-                        } label: {
-                            HStack(spacing: PocketIonSpacing.s8) {
-                                Image(systemName: "terminal")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                Text(cmd.commandLine)
-                                    .font(.system(size: 12.5, design: .monospaced))
-                                    .foregroundStyle(AntigravityTheme.inkReading)
-                                    .lineLimit(isExpanded ? nil : 1)
-                                    .multilineTextAlignment(.leading)
-                                Spacer(minLength: PocketIonSpacing.s6)
-                                if let code = cmd.exitCode {
-                                    Text(code == 0 ? "exit 0" : "exit \(code)")
-                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(
-                                            code == 0
-                                                ? PocketIonAccentSlot.emerald.textColor
-                                                : PocketIonAccentSlot.coral.textColor
-                                        )
-                                } else if (step.status == .inProgress || step.status == .pending) && shouldAnimateLive {
-                                    HStack(spacing: 5) {
-                                        PocketIonRingSpinner(
-                                            size: 12,
-                                            tint: AntigravityTheme.inkReading,
-                                            respectsShowDelay: false
-                                        )
-                                        Text(lang.t("running", "运行中"))
-                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                                    }
-                                }
-                            }
-                            .contentShape(Rectangle())
+                        },
+                        onOpenFullScreen: {
+                            store.presentedSheet = .commandOutputFullScreen(
+                                commandLine: cmd.commandLine,
+                                output: cmd.outputPreview ?? "",
+                                exitCode: cmd.exitCode,
+                                durationMs: cmd.durationMs,
+                                cwd: cmd.cwd
+                            )
                         }
-                        .buttonStyle(.plain)
-
-                        if !previewOut.isEmpty {
-                            Text(previewOut)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(AntigravityTheme.inkSecondary)
-                                .multilineTextAlignment(.leading)
-                                .padding(.horizontal, PocketIonSpacing.s10)
-                                .padding(.vertical, PocketIonSpacing.s8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(AntigravityTheme.surfaceCodeBlock)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-
-                        // Board 075 Compact Bottom Action Row (`Expand command` · `Copy`)
-                        HStack(spacing: PocketIonSpacing.s14) {
-                            if !out.isEmpty || cmd.commandLine.contains("\n") || cmd.commandLine.count > 48 {
-                                Button {
-                                    AntigravityHaptics.selection()
-                                    store.toggleTerminalOutputExpanded(stepId: step.id)
-                                } label: {
-                                    Text(
-                                        isExpanded
-                                            ? lang.t("Collapse", "收起")
-                                            : lang.t("Expand command", "展开命令")
-                                    )
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            Button {
-                                MarkdownClipboardHelper.copyText(cmd.commandLine)
-                            } label: {
-                                Text(lang.t("Copy", "复制"))
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                            }
-                            .buttonStyle(.plain)
-
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    .padding(.top, PocketIonSpacing.s12)
-                    .padding(.bottom, PocketIonSpacing.s12)
-                    .padding(.leading, PocketIonSpacing.s16)
-                    .padding(.trailing, PocketIonSpacing.s14)
+                    )
                     .background(AntigravityTheme.surfaceCard)
                     .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
                             .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
                     )
+                    .accessibilityIdentifier("card-command-executed-\(step.stepIndex)")
                 }
 
             case .codeAction:

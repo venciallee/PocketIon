@@ -2284,6 +2284,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
     public var hasActiveWork: Bool
     public var cachedWorkedDurationSeconds: Int?
     public var filesChangedCount: Int
+    public var failedCommandCount: Int
     public var outcome: CascadeEvidenceGroupOutcome
 
     public static let empty = CascadeEvidenceGroupMetadata()
@@ -2297,6 +2298,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         hasActiveWork: Bool = false,
         cachedWorkedDurationSeconds: Int? = nil,
         filesChangedCount: Int = 0,
+        failedCommandCount: Int = 0,
         outcome: CascadeEvidenceGroupOutcome = .completed
     ) {
         self.absorbedThinkingSeconds = absorbedThinkingSeconds
@@ -2307,6 +2309,7 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
         self.hasActiveWork = hasActiveWork
         self.cachedWorkedDurationSeconds = cachedWorkedDurationSeconds
         self.filesChangedCount = filesChangedCount
+        self.failedCommandCount = failedCommandCount
         self.outcome = outcome
     }
 
@@ -2325,6 +2328,59 @@ public struct CascadeEvidenceGroupMetadata: Sendable, Equatable {
             }
         }
         return uniqueKeys.count + anonymousCount
+    }
+
+    public static func countFailedCommands(in steps: [CascadeStep]) -> Int {
+        var count = 0
+        for step in steps {
+            guard let cmd = step.runCommand else { continue }
+            if (cmd.exitCode != nil && cmd.exitCode != 0) || step.status == .error {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    public struct SummarySubtitleParts: Sendable, Equatable {
+        public let baseText: String?
+        public let failedSuffix: String?
+
+        public init(baseText: String?, failedSuffix: String?) {
+            self.baseText = baseText
+            self.failedSuffix = failedSuffix
+        }
+    }
+
+    public static func formatSummarySubtitleParts(
+        stepCount: Int,
+        filesChangedCount: Int,
+        failedCommandCount: Int,
+        isChinese: Bool
+    ) -> SummarySubtitleParts {
+        var parts: [String] = []
+        if stepCount > 0 {
+            if isChinese {
+                parts.append("\(stepCount) 个步骤")
+            } else {
+                parts.append(stepCount == 1 ? "1 step" : "\(stepCount) steps")
+            }
+        }
+        if filesChangedCount > 0 {
+            if isChinese {
+                parts.append("改了 \(filesChangedCount) 个文件")
+            } else {
+                parts.append(filesChangedCount == 1 ? "1 file changed" : "\(filesChangedCount) files changed")
+            }
+        }
+        let baseText = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        let failedSuffix: String?
+        if failedCommandCount > 0 {
+            let label = isChinese ? "\(failedCommandCount) 项失败" : "\(failedCommandCount) failed"
+            failedSuffix = baseText != nil ? " · \(label)" : label
+        } else {
+            failedSuffix = nil
+        }
+        return SummarySubtitleParts(baseText: baseText, failedSuffix: failedSuffix)
     }
 
     public static func formatClockElapsedSeconds(_ seconds: Int) -> String {
@@ -2484,6 +2540,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 return .completed
             }()
             let filesChangedCount = CascadeEvidenceGroupMetadata.countDistinctChangedFiles(in: bufferSteps)
+            let failedCommandCount = CascadeEvidenceGroupMetadata.countFailedCommands(in: bufferSteps)
             let rawMetadata = CascadeEvidenceGroupMetadata(
                 absorbedThinkingSeconds: bufferAbsorbedThinkingSec,
                 startedAt: bufferStart,
@@ -2492,6 +2549,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 stepPlan: plan,
                 hasActiveWork: bufferHasActiveWork,
                 filesChangedCount: filesChangedCount,
+                failedCommandCount: failedCommandCount,
                 outcome: groupOutcome
             )
             let cachedDuration = bufferSteps.resolveWorkedDurationSeconds(metadata: rawMetadata)
@@ -2750,6 +2808,12 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
         step: CascadeStep,
         position: EvidenceRowPosition
     )
+    case evidenceShowMoreRow(
+        groupId: String,
+        hiddenCount: Int
+    )
+
+    public static let defaultMaxVisibleStepsPerGroup: Int = 30
 
     public var id: String {
         switch self {
@@ -2759,13 +2823,17 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
             return groupId
         case .evidenceStepRow(let groupId, let step, _):
             return "\(groupId)-step-\(step.id)"
+        case .evidenceShowMoreRow(let groupId, _):
+            return "\(groupId)-show-more"
         }
     }
 
     public static func flatten(
         items: [CascadeDisplayItem],
         expandedEvidenceGroupIds: Set<String>,
-        trailingDisplayItemId: String? = nil
+        trailingDisplayItemId: String? = nil,
+        maxVisibleStepsPerGroup: Int? = nil,
+        fullyExpandedEvidenceGroupIds: Set<String> = []
     ) -> [CascadeTimelineRow] {
         let effectiveTrailingId = trailingDisplayItemId ?? items.last?.id
         var rows: [CascadeTimelineRow] = []
@@ -2791,6 +2859,9 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 if resolvedMetadata.filesChangedCount == 0 && !steps.isEmpty {
                     resolvedMetadata.filesChangedCount = CascadeEvidenceGroupMetadata.countDistinctChangedFiles(in: steps)
                 }
+                if resolvedMetadata.failedCommandCount == 0 && !steps.isEmpty {
+                    resolvedMetadata.failedCommandCount = CascadeEvidenceGroupMetadata.countFailedCommands(in: steps)
+                }
                 rows.append(
                     .evidenceGroupHeader(
                         groupId: groupId,
@@ -2804,23 +2875,140 @@ public enum CascadeTimelineRow: Identifiable, Sendable, Equatable {
                 )
                 if isExpanded {
                     let total = visibleSteps.count
-                    for (idx, step) in visibleSteps.enumerated() {
+                    let shouldTruncate: Bool
+                    let visibleCount: Int
+                    if let cap = maxVisibleStepsPerGroup,
+                       cap > 0,
+                       !fullyExpandedEvidenceGroupIds.contains(groupId),
+                       total > cap {
+                        shouldTruncate = true
+                        visibleCount = cap
+                    } else {
+                        shouldTruncate = false
+                        visibleCount = total
+                    }
+                    for idx in 0..<visibleCount {
                         let position: EvidenceRowPosition
-                        if total == 1 {
+                        if visibleCount == 1 && !shouldTruncate {
                             position = .only
                         } else if idx == 0 {
                             position = .first
-                        } else if idx == total - 1 {
+                        } else if idx == visibleCount - 1 && !shouldTruncate {
                             position = .last
                         } else {
                             position = .middle
                         }
-                        rows.append(.evidenceStepRow(groupId: groupId, step: step, position: position))
+                        rows.append(.evidenceStepRow(groupId: groupId, step: visibleSteps[idx], position: position))
+                    }
+                    if shouldTruncate {
+                        rows.append(.evidenceShowMoreRow(groupId: groupId, hiddenCount: total - visibleCount))
                     }
                 }
             }
         }
         return rows
+    }
+}
+
+/// Tail-sliced preview of command output for inline expanded command rows (`v2-ds-turn-expanded`).
+public struct CommandOutputTailPreview: Sendable, Equatable {
+    public let tailLines: [String]
+    public let hiddenLineCount: Int
+    public let totalLineCount: Int
+    public let allLines: [String]
+
+    public init(
+        tailLines: [String],
+        hiddenLineCount: Int,
+        totalLineCount: Int,
+        allLines: [String]
+    ) {
+        self.tailLines = tailLines
+        self.hiddenLineCount = hiddenLineCount
+        self.totalLineCount = totalLineCount
+        self.allLines = allLines
+    }
+}
+
+/// Pure formatting helpers for inline command expansion and full-screen command output viewer.
+public enum CommandOutputFormatter {
+    public static let defaultTailLineCount: Int = 7
+
+    public static func computeTail(
+        rawOutput: String,
+        maxLines: Int = defaultTailLineCount
+    ) -> CommandOutputTailPreview {
+        let normalized = rawOutput
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var trimmed = normalized
+        while trimmed.hasSuffix("\n") {
+            trimmed.removeLast()
+        }
+        guard !trimmed.isEmpty else {
+            return CommandOutputTailPreview(
+                tailLines: [],
+                hiddenLineCount: 0,
+                totalLineCount: 0,
+                allLines: []
+            )
+        }
+        let lines = trimmed.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let limit = max(1, maxLines)
+        let total = lines.count
+        let hidden = max(0, total - limit)
+        let tail = hidden > 0 ? Array(lines.suffix(limit)) : lines
+        return CommandOutputTailPreview(
+            tailLines: tail,
+            hiddenLineCount: hidden,
+            totalLineCount: total,
+            allLines: lines
+        )
+    }
+
+    public static func shouldDefaultExpand(exitCode: Int?) -> Bool {
+        guard let code = exitCode else { return false }
+        return code != 0
+    }
+
+    public static func isExpanded(exitCode: Int?, isToggled: Bool) -> Bool {
+        shouldDefaultExpand(exitCode: exitCode) != isToggled
+    }
+
+    public static func formatDurationMs(_ durationMs: Int?) -> String? {
+        guard let ms = durationMs, ms > 0 else { return nil }
+        if ms < 1_000 {
+            return "\(ms)ms"
+        }
+        if ms < 60_000 {
+            let tenths = (ms + 50) / 100
+            let whole = tenths / 10
+            let frac = tenths % 10
+            return "\(whole).\(frac)s"
+        }
+        let totalSec = ms / 1_000
+        let mins = totalSec / 60
+        let remSec = totalSec % 60
+        return remSec == 0 ? "\(mins)m" : "\(mins)m \(remSec)s"
+    }
+
+    public static func formatMetadataLine(
+        durationMs: Int?,
+        totalLineCount: Int,
+        isChinese: Bool
+    ) -> String {
+        var parts: [String] = []
+        if let duration = formatDurationMs(durationMs) {
+            parts.append(duration)
+        }
+        if totalLineCount > 0 {
+            if isChinese {
+                parts.append("\(totalLineCount) 行")
+            } else {
+                parts.append(totalLineCount == 1 ? "1 line" : "\(totalLineCount) lines")
+            }
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

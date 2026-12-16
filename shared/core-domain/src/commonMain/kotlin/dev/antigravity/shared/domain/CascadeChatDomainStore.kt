@@ -116,7 +116,9 @@ public data class CascadeChatState(
     public val activeQuestionStepIndex: Int = 1,
     public val expandedThinkingStepIds: Set<String> = emptySet(),
     public val expandedEvidenceGroupIds: Set<String> = emptySet(),
+    public val fullyExpandedEvidenceGroupIds: Set<String> = emptySet(),
     public val expandedStepPlanGroupIds: Set<String> = emptySet(),
+    public val toggledTerminalStepIds: Set<String> = emptySet(),
     public val draftInputText: String = "",
     public val homeDraftInputText: String = "",
     public val draftsByCascadeId: Map<String, String> = emptyMap(),
@@ -930,12 +932,41 @@ public class CascadeChatDomainStore(
 
     public fun toggleEvidenceGroupExpanded(groupId: String) {
         _state.update { prev ->
-            val next = if (groupId in prev.expandedEvidenceGroupIds) {
+            val collapsing = groupId in prev.expandedEvidenceGroupIds
+            val next = if (collapsing) {
                 prev.expandedEvidenceGroupIds - groupId
             } else {
                 prev.expandedEvidenceGroupIds + groupId
             }
-            prev.copy(expandedEvidenceGroupIds = next)
+            val nextFull = if (collapsing) {
+                prev.fullyExpandedEvidenceGroupIds - groupId
+            } else {
+                prev.fullyExpandedEvidenceGroupIds
+            }
+            prev.copy(
+                expandedEvidenceGroupIds = next,
+                fullyExpandedEvidenceGroupIds = nextFull,
+            )
+        }
+    }
+
+    public fun revealAllEvidenceSteps(groupId: String) {
+        _state.update { prev ->
+            prev.copy(
+                expandedEvidenceGroupIds = prev.expandedEvidenceGroupIds + groupId,
+                fullyExpandedEvidenceGroupIds = prev.fullyExpandedEvidenceGroupIds + groupId,
+            )
+        }
+    }
+
+    public fun toggleTerminalStepExpanded(stepId: String) {
+        _state.update { prev ->
+            val next = if (stepId in prev.toggledTerminalStepIds) {
+                prev.toggledTerminalStepIds - stepId
+            } else {
+                prev.toggledTerminalStepIds + stepId
+            }
+            prev.copy(toggledTerminalStepIds = next)
         }
     }
 

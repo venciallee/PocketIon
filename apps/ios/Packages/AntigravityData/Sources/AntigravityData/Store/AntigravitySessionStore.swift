@@ -55,6 +55,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
     case activityCenter(initialTab: ConversationActivityTab?, initialTaskId: String?)
     case richArtifactViewer(artifactPath: String)
     case fileDiffPreview(filePath: String, stepIndex: Int?)
+    case commandOutputFullScreen(commandLine: String, output: String, exitCode: Int?, durationMs: Int?, cwd: String?)
     case customizationsSettings
 
     public var id: String {
@@ -79,6 +80,7 @@ public enum AntigravityModalSheet: Identifiable, Sendable, Equatable {
             return "activity-center-\(tab?.rawValue ?? "auto")-\(taskId ?? "list")"
         case .richArtifactViewer(let path): return "rich-artifact-\(path)"
         case .fileDiffPreview(let path, let stepIndex): return "file-diff-\(path)-\(stepIndex ?? -1)"
+        case .commandOutputFullScreen(let cmd, _, let code, _, _): return "command-output-\(cmd.hashValue)-\(code ?? -999)"
         case .customizationsSettings: return "customizations-settings"
         }
     }
@@ -317,6 +319,7 @@ public final class AntigravitySessionStore {
     public var approvalFailureByKey: [String: String] = [:]
     public var expandedThinkingStepIds: Set<String> = []
     public var expandedEvidenceGroupIds: Set<String> = []
+    public var fullyExpandedEvidenceGroupIds: Set<String> = []
     public var expandedStepPlanGroupIds: Set<String> = []
     public var expandedTerminalStepIds: Set<String> = []
     /// Monotonic counter bumped whenever any timeline expand/collapse or step feedback state mutates,

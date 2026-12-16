@@ -627,6 +627,17 @@ public struct AntigravityRootContainerView: View {
                         RichArtifactViewerSheet(store: store, artifactPath: artifactPath)
                     case .fileDiffPreview(let filePath, let stepIndex):
                         SingleFileDiffSheetView(store: store, filePath: filePath, stepIndex: stepIndex)
+                    case .commandOutputFullScreen(let commandLine, let output, let exitCode, let durationMs, let cwd):
+                        CommandOutputFullScreenSheet(
+                            commandLine: commandLine,
+                            output: output,
+                            exitCode: exitCode,
+                            durationMs: durationMs,
+                            cwd: cwd,
+                            lang: store.appearancePreferences.language,
+                            onDismiss: { store.presentedSheet = nil }
+                        )
+                        .antigravityLiquidGlassSheet(detents: [.large], dragIndicator: .visible)
                     case .customizationsSettings:
                         CustomizationsSettingsView(store: store, scope: .global)
                     case .automationEdit(let automationId):
