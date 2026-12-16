@@ -50,8 +50,8 @@ GIF_WATCH_WIDTH = 280
 PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
     ("ue00-welcome", "Welcome & Get Started", "Clean onboarding & quick connect entry"),
     ("ue00b-connect-host", "Connect to Remote Host", "QR pairing & offline demo floating card"),
-    ("ue01-agents-home", "Agents Home", "Host switcher, approval banner & composer"),
-    ("ue01-agents-home-light", "Agents Home (Light)", "Light appearance home & composer"),
+    ("ue01-agents-home", "Agents Home", "Host switcher, Needs you & Approve all, inline model composer"),
+    ("ue01-agents-home-light", "Agents Home (Light)", "Porcelain light mode home & composer"),
     ("ue01b-sidebar-drawer", "Sidebar Drawer", "Local/Cloud projects, pinned & quick navigation"),
     ("ue01c-global-search", "Global Search", "Liquid Glass / M3 conversation & project search"),
     ("ue02-display-options", "Display Options", "Grouping, sorting, filtering & unread controls"),
@@ -60,13 +60,13 @@ PHONE_SCREEN_CATALOG: list[tuple[str, str, str]] = [
     ("ue06-automations", "Automations Hub", "Scheduled, Always On & Paused workflows"),
     ("ue06b-automation-detail", "Automation Detail", "Prompt summary, schedule & recent runs"),
     ("ue06c-automation-edit", "Edit Schedule & Prompt", "Recurrence, trigger & model configuration"),
-    ("ue07-chat-and-composer", "Cascade Chat & Approval", "7-segment progress & command approval"),
+    ("ue07-chat-and-composer", "Cascade Chat & Approval", "Unified turn status, task progress & command approval"),
     ("ue07-chat-and-composer-light", "Cascade Chat (Light)", "Light mode conversation & approval gate"),
     ("ue07b-permissions-preset", "Permissions Preset", "Per-conversation Request Review / Auto / Turbo"),
-    ("ue07c-conversation-overview", "Conversation Overview", "Changed files, artifacts & pull requests"),
+    ("ue07c-conversation-overview", "Conversation Artifacts", "Documents, changed files & pull requests"),
     ("ue08-add-context", "Add Context Menu", "Attach files, folders, mentions, actions & Drive"),
     ("ue08b-slash-menu", "/ Actions & Skills", "Slash command & project skill autocomplete"),
-    ("ue09-model-and-mode", "Model & Thinking Effort", "Claude-style model sheet & effort chips"),
+    ("ue09-model-and-mode", "Model & Thinking Effort", "Orchestrator, model catalog & thinking effort chips"),
     ("ue09b-model-usage", "Model Usage & Quotas", "5-hour & weekly remaining limit bars"),
     ("ue10-structured-question", "/plan Interview Card", "Multi-step multi-select interview prompt"),
     ("ue11-plan-review", "Implementation Plan", "Inline selection comments & Proceed gate"),
@@ -93,24 +93,24 @@ WATCH_SCREEN_CATALOG: list[tuple[str, str, str]] = [
 ]
 
 IOS_HERO_SLUGS = [
-    ("ue01-agents-home", "Agents Home", "Host switcher, approval banner & composer"),
-    ("ue07-chat-and-composer", "Cascade Chat & Approval", "7-segment progress & command approval"),
-    ("ue13c-dynamic-island-expanded", "Dynamic Island (Live)", "Real ActivityKit island on Home Screen"),
+    ("ue01-agents-home", "Agents Home", "Host switcher, Needs you & Approve all, inline model composer"),
+    ("ue07-chat-and-composer", "Cascade Chat & Approval", "Unified turn status, task progress & command approval"),
+    ("ue13-live-activity-spec", "Dynamic Island & Live Activity", "Compact, expanded & Lock Screen approval"),
     ("ue12-turn-diff-review", "Changed Files & Diff", "All changed files, sticky headers & line comments"),
 ]
 
 ANDROID_HERO_SLUGS = [
-    ("ue01-agents-home", "Agents Home", "Material 3 greeting & composer"),
-    ("ue07-chat-and-composer", "Cascade Chat & Approval", "Progress bar & command approval"),
+    ("ue01-agents-home", "Agents Home", "Needs you & Approve all, two-state composer"),
+    ("ue07-chat-and-composer", "Cascade Chat & Approval", "Worked-for summary, progress & command approval"),
     ("ue13b-live-update-notification", "Live Update (System Shade)", "Real Android ProgressStyle notification"),
-    ("ue09-model-and-mode", "Model & Thinking Effort", "Claude-style model sheet & effort chips"),
+    ("ue09-model-and-mode", "Model & Thinking Effort", "Orchestrator, model catalog & thinking effort chips"),
 ]
 
 WATCH_HERO_SLUGS = [
     ("w01-sessions", "W01 · Sessions", "Glance status & voice FAB"),
     ("w03-chat-stream", "W03 · Chat Stream", "Progress, walkthrough & voice"),
     ("w07-voice-input", "W07 · Voice Task", "Double Tap to send from wrist"),
-    ("w08-approval-notification", "W08 · Approval Gate", "Wrist-unlocked Allow / Deny"),
+    ("w08-approval-notification", "W08 · Approval Gate", "Hold to allow, Deny & On iPhone handoff"),
 ]
 
 # Preferred source filename overrides (e.g. SETTINGS_DARK is preferred over flaky UE15_SETTINGS)
