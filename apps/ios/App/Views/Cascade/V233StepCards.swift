@@ -234,11 +234,45 @@ internal enum CommandRiskAnalyzer {
     }
 }
 
-// MARK: - Antigravity 2.0 Step Cards (Boards 075 & 076 — Subagent, Workflow, Swarm, MCP, Voice Summary, PR Pills)
+// MARK: - UE v3 Plain Process Rows (Subagent, Workflow, Swarm & Ask History)
+
+/// Shared plain grey process-layer row (`v2_process.py` `row()`):
+/// 13pt secondary/muted text, 28pt min height, optional trailing muted chevron,
+/// zero card fill, zero border, zero icon badge, and zero per-step clock.
+private struct ProcessPlainSentenceRow: View {
+    let text: String
+    var textColor: Color = AntigravityTheme.inkSecondary
+    var showsChevron: Bool = true
+    var isChevronExpanded: Bool = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(text)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(textColor)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if showsChevron {
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .rotationEffect(.degrees(isChevronExpanded ? 90 : 0))
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
 
 internal struct SubagentStepCardView: View {
     let subagent: SubagentPayload
     let onStop: () -> Void
+    var agentCount: Int = 1
+    var doneCountOverride: Int? = nil
+    var onOpenActivity: (() -> Void)? = nil
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded: Bool = false
@@ -247,77 +281,91 @@ internal struct SubagentStepCardView: View {
         subagent.status == .inProgress || subagent.status == .waiting
     }
 
-    private var subtitleText: String {
-        let trimmed = subagent.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            return trimmed
+    private var totalCount: Int {
+        max(1, agentCount)
+    }
+
+    private var doneCount: Int {
+        if let doneCountOverride {
+            return max(0, min(totalCount, doneCountOverride))
         }
-        return "\(subagent.typeName) · \(subagent.modelLabel)"
+        return subagent.status == .done ? 1 : 0
+    }
+
+    private var sentenceText: String {
+        let total = totalCount
+        let done = doneCount
+        if total == 1 {
+            return lang.t(
+                "1 agent split the work · \(done) done",
+                "1 位代理协作 · 已完成 \(done) 项"
+            )
+        }
+        return lang.t(
+            "\(total) agents split the work · \(done) done",
+            "\(total) 位代理协作 · 已完成 \(done) 项"
+        )
     }
 
     var body: some View {
-        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    AntigravityHaptics.selection()
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                AntigravityHaptics.selection()
+                if let onOpenActivity {
+                    onOpenActivity()
+                } else {
                     let anim = isExpanded
                         ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
                         : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
                     withAnimation(anim) {
                         isExpanded.toggle()
                     }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "person.2.fill", slot: .violet),
-                        title: lang.t("Subagent · \(subagent.role)", "子代理 · \(subagent.role)"),
-                        subtitle: subtitleText,
-                        minHeight: PocketIonSpacing.streamCardMinHeight
-                    ) {
-                        if isRunning {
-                            PocketIonRingSpinner(isLoading: true, size: 13)
-                        } else {
-                            Text(subagent.status.localizedTitle(for: lang))
-                                .pocketIonFont(.caption1, maxPointSize: 14)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(
-                                    subagent.status == .done
-                                        ? PocketIonAccentSlot.emerald.textColor
-                                        : AntigravityTheme.inkSecondary
-                                )
-                        }
-                    }
                 }
-                .buttonStyle(.plain)
+            } label: {
+                ProcessPlainSentenceRow(
+                    text: sentenceText,
+                    showsChevron: true,
+                    isChevronExpanded: onOpenActivity == nil && isExpanded
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-subagent-step-\(subagent.subagentId)")
 
-                if isExpanded {
-                    PocketIonInsetDivider()
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
+            if onOpenActivity == nil && isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    let roleTitle = subagent.role.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !roleTitle.isEmpty {
+                        Text("\(roleTitle) · \(subagent.typeName) · \(subagent.modelLabel)")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
                         Text("\(subagent.typeName) · \(subagent.modelLabel)")
-                            .pocketIonFont(.monoSmall, maxPointSize: 14)
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-
-                        if !subagent.summary.isEmpty {
-                            Text(subagent.summary)
-                                .pocketIonFont(.footnote, maxPointSize: 16)
-                                .foregroundStyle(AntigravityTheme.inkLabel)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        if isRunning {
-                            PocketIonCapsuleButton(
-                                lang.t("Stop Subagent", "停止子代理"),
-                                role: .destructive,
-                                size: .compact,
-                                isFullWidth: false,
-                                action: onStop
-                            )
-                        }
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(AntigravityTheme.inkMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.leading, PocketIonSpacing.rowDividerInset)
-                    .padding(.trailing, PocketIonSpacing.s14)
-                    .padding(.vertical, PocketIonSpacing.s10)
-                    .transition(.opacity)
+
+                    let trimmedSummary = subagent.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedSummary.isEmpty {
+                        Text(trimmedSummary)
+                            .font(.system(size: 13))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if isRunning {
+                        Button(action: onStop) {
+                            Text(lang.t("Stop subagent", "停止子代理"))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.leading, 16)
+                .padding(.bottom, 6)
+                .transition(.opacity)
             }
         }
     }
@@ -325,93 +373,113 @@ internal struct SubagentStepCardView: View {
 
 internal struct DynamicWorkflowStepCardView: View {
     let workflow: DynamicWorkflowPayload
+    var onOpenActivity: (() -> Void)? = nil
     @Environment(\.appLanguage) private var lang
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded: Bool = false
 
-    private var subtitleText: String {
-        let total = max(1, workflow.phases.isEmpty ? workflow.totalAgents : workflow.phases.count)
-        let current = workflow.phases.isEmpty
-            ? min(total, max(1, workflow.completedAgents))
-            : min(total, workflow.phases.filter(\.isCompleted).count + 1)
+    private var workflowName: String {
+        let phase = workflow.currentPhase.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !phase.isEmpty {
+            return phase
+        }
+        let desc = workflow.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !desc.isEmpty {
+            return desc
+        }
+        return lang.t("workflow", "工作流")
+    }
+
+    private var phaseCount: Int {
+        max(1, workflow.phases.isEmpty ? workflow.totalAgents : workflow.phases.count)
+    }
+
+    private var sentenceText: String {
+        let count = phaseCount
+        let enPhases = count == 1 ? "1 phase" : "\(count) phases"
         return lang.t(
-            "Python orchestrator · phase \(current) of \(total)",
-            "Python 编排器 · 第 \(current)/\(total) 阶段"
+            "Ran the \(workflowName) workflow · \(enPhases)",
+            "已运行 \(workflowName) 工作流 · \(count) 阶段"
         )
     }
 
     var body: some View {
-        PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    AntigravityHaptics.selection()
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                AntigravityHaptics.selection()
+                if let onOpenActivity {
+                    onOpenActivity()
+                } else {
                     let anim = isExpanded
                         ? AntigravityMotion.collapseHeight(reduceMotion: reduceMotion)
                         : AntigravityMotion.expandHeight(reduceMotion: reduceMotion)
                     withAnimation(anim) {
                         isExpanded.toggle()
                     }
-                } label: {
-                    PocketIonListRow(
-                        leading: .badge(systemName: "sparkles", slot: .ionBlue),
-                        title: lang.t("Dynamic Workflow · \(workflow.currentPhase)", "动态工作流 · \(workflow.currentPhase)"),
-                        subtitle: subtitleText,
-                        trailingValue: isExpanded ? lang.t("Hide", "收起") : lang.t("Inspect", "查看"),
-                        minHeight: PocketIonSpacing.streamCardMinHeight
-                    )
                 }
-                .buttonStyle(.plain)
+            } label: {
+                ProcessPlainSentenceRow(
+                    text: sentenceText,
+                    showsChevron: true,
+                    isChevronExpanded: onOpenActivity == nil && isExpanded
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("row-workflow-step-\(workflow.workflowId)")
 
-                if isExpanded {
-                    PocketIonInsetDivider()
-                    VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-                        if !workflow.description.isEmpty {
-                            Text(workflow.description)
-                                .pocketIonFont(.footnote, maxPointSize: 16)
-                                .foregroundStyle(AntigravityTheme.inkLabel)
+            if onOpenActivity == nil && isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    let desc = workflow.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !desc.isEmpty {
+                        Text(desc)
+                            .font(.system(size: 13))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    ForEach(workflow.phases) { phase in
+                        HStack(spacing: 8) {
+                            ZStack {
+                                Circle()
+                                    .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.3)
+                                if phase.isCompleted {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(AntigravityTheme.inkMuted)
+                                }
+                            }
+                            .frame(width: 14, height: 14)
+
+                            Text(phase.name)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(
+                                    phase.isCompleted
+                                        ? AntigravityTheme.inkMuted
+                                        : AntigravityTheme.inkSecondary
+                                )
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-
-                        ForEach(workflow.phases) { phase in
-                            HStack(spacing: PocketIonSpacing.s8) {
-                                Image(systemName: phase.isCompleted ? "checkmark" : "circle")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(
-                                        phase.isCompleted
-                                            ? PocketIonAccentSlot.emerald.swatchColor
-                                            : AntigravityTheme.inkMuted
-                                    )
-                                    .frame(width: 14)
-                                Text(phase.name)
-                                    .pocketIonFont(.footnote, maxPointSize: 16)
-                                    .foregroundStyle(
-                                        phase.isCompleted
-                                            ? AntigravityTheme.inkReading
-                                            : AntigravityTheme.inkSecondary
-                                    )
-                            }
-                        }
-
-                        if !workflow.pythonScript.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                Text(workflow.pythonScript)
-                                    .pocketIonFont(.monoSmall, maxPointSize: 14)
-                                    .foregroundStyle(AntigravityTheme.inkLabel)
-                                    .textSelection(.enabled)
-                                    .padding(PocketIonSpacing.s10)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                AntigravityTheme.surfaceCodeBlock,
-                                in: RoundedRectangle(cornerRadius: PocketIonRadii.codeBlock, style: .continuous)
-                            )
-                        }
                     }
-                    .padding(.leading, PocketIonSpacing.rowDividerInset)
-                    .padding(.trailing, PocketIonSpacing.s14)
-                    .padding(.vertical, PocketIonSpacing.s10)
-                    .transition(.opacity)
+
+                    if !workflow.pythonScript.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(workflow.pythonScript)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            AntigravityTheme.surfaceCodeBlock,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                    }
                 }
+                .padding(.leading, 16)
+                .padding(.bottom, 6)
+                .transition(.opacity)
             }
         }
     }
@@ -422,10 +490,8 @@ internal struct SwarmStepCardView: View {
     let onOpenBoard: () -> Void
     @Environment(\.appLanguage) private var lang
 
-    private var runningCount: Int {
-        board.members.filter { member in
-            member.status == .inProgress || member.status == .pending
-        }.count
+    private var totalCount: Int {
+        board.members.count
     }
 
     private var doneCount: Int {
@@ -434,15 +500,19 @@ internal struct SwarmStepCardView: View {
         }.count
     }
 
-    private var summarySubtitle: String {
-        let total = board.members.count
-        if runningCount > 0 {
+    private var sentenceText: String {
+        let total = max(1, totalCount)
+        let done = doneCount
+        if total == 1 {
             return lang.t(
-                "\(total) agents · \(doneCount) done · \(runningCount) running",
-                "\(total) 位代理 · \(doneCount) 已完成 · \(runningCount) 运行中"
+                "1 agent split the work · \(done) done",
+                "1 位代理协作 · 已完成 \(done) 项"
             )
         }
-        return lang.t("\(total) specialists", "\(total) 位专家")
+        return lang.t(
+            "\(total) agents split the work · \(done) done",
+            "\(total) 位代理协作 · 已完成 \(done) 项"
+        )
     }
 
     var body: some View {
@@ -450,21 +520,91 @@ internal struct SwarmStepCardView: View {
             AntigravityHaptics.selection()
             onOpenBoard()
         } label: {
-            PocketIonGroupedCard(cornerRadius: PocketIonRadii.card) {
-                PocketIonListRow(
-                    leading: .badge(systemName: "person.2.fill", slot: .ionBlue),
-                    title: lang.t("Agent Swarm · \(board.title)", "多代理协作 · \(board.title)"),
-                    subtitle: summarySubtitle,
-                    showsChevron: runningCount == 0,
-                    minHeight: PocketIonSpacing.streamCardMinHeight
-                ) {
-                    if runningCount > 0 {
-                        PocketIonRingSpinner(isLoading: true, size: 13)
-                    }
-                }
-            }
+            ProcessPlainSentenceRow(
+                text: sentenceText,
+                showsChevron: true
+            )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("row-swarm-step-\(board.swarmId)")
+    }
+}
+
+/// Kind of resolved or desktop-only permission ask rendered in the process layer (UE v3 `v2-ios-steps-asks`).
+public enum ProcessAskHistoryKind: Sendable, Equatable {
+    case allowed(subject: String)
+    case denied(subject: String)
+    case desktopOnly
+}
+
+/// Plain grey process-layer sentence for ask history ("You allowed …", "You denied …",
+/// "This ask can only be answered on your computer") with no card, border, or icon badge.
+public struct ProcessAskHistoryRowView: View {
+    public let kind: ProcessAskHistoryKind
+    public let accessibilityId: String?
+    public let onTap: (() -> Void)?
+    @Environment(\.appLanguage) private var lang
+
+    public init(
+        kind: ProcessAskHistoryKind,
+        accessibilityId: String? = nil,
+        onTap: (() -> Void)? = nil
+    ) {
+        self.kind = kind
+        self.accessibilityId = accessibilityId
+        self.onTap = onTap
+    }
+
+    private var sentenceText: String {
+        switch kind {
+        case let .allowed(subject):
+            let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                return lang.t("You allowed this request", "你已允许此请求")
+            }
+            return lang.t("You allowed \(trimmed)", "你已允许 \(trimmed)")
+        case let .denied(subject):
+            let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                return lang.t("You denied this request", "你已拒绝此请求")
+            }
+            return lang.t("You denied \(trimmed)", "你已拒绝 \(trimmed)")
+        case .desktopOnly:
+            return lang.t(
+                "This ask can only be answered on your computer",
+                "此请求只能在电脑上处理"
+            )
+        }
+    }
+
+    private var textColor: Color {
+        switch kind {
+        case .allowed, .denied:
+            return AntigravityTheme.inkSecondary
+        case .desktopOnly:
+            return AntigravityTheme.inkMuted
+        }
+    }
+
+    public var body: some View {
+        let row = ProcessPlainSentenceRow(
+            text: sentenceText,
+            textColor: textColor,
+            showsChevron: false
+        )
+        if let onTap {
+            Button {
+                AntigravityHaptics.selection()
+                onTap()
+            } label: {
+                row
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(accessibilityId ?? "row-ask-history")
+        } else {
+            row
+                .accessibilityIdentifier(accessibilityId ?? "row-ask-history")
+        }
     }
 }
 

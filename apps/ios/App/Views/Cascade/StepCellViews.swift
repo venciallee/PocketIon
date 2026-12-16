@@ -1261,9 +1261,10 @@ public struct InlineCommandApprovalCardView: View {
 
 // MARK: - Live Trajectory Step Cell Views (Preserved & Expanded for Full Compatibility)
 
-/// Read-only live TODO checklist card rendered from Antigravity `update_steps` payloads (Board 076).
-/// While running (`isLive`), displays only the checklist and optional `Open` action — progress bars
-/// and `N of M` counters live exclusively in the top status strip.
+/// Read-only live TODO checklist hairline box rendered from Antigravity `update_steps` payloads
+/// (UE v3 `v2-ios-steps-plan` / `v2_process.py` `plan()`).
+/// Displays a single transparent hairline box with one row per item — no card fill, no header,
+/// and no progress bar or count. Tapping the box opens plan review when `onOpenPlanReview` is provided.
 public struct StepPlanCardView: View {
     public let plan: StepPlanPayload
     public let isLive: Bool
@@ -1284,96 +1285,111 @@ public struct StepPlanCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                Text(lang.t("Plan", "计划"))
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                Spacer(minLength: PocketIonSpacing.s6)
-                if let onOpenPlanReview {
-                    Button(action: onOpenPlanReview) {
-                        Text(lang.t("Open", "打开"))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("btn-step-plan-open-\(groupId)")
-                } else if !isLive {
-                    Text("\(plan.completedCount)/\(plan.totalCount)")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                }
-            }
-
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let box = VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(plan.steps.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .center, spacing: PocketIonSpacing.s10) {
+                HStack(alignment: .center, spacing: 10) {
                     statusIcon(for: item.status)
                     Text(item.title)
-                        .font(.system(size: 13.5, weight: item.status == .inProgress ? .semibold : .regular))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(textColor(for: item.status))
-                        .strikethrough(item.status == .skipped, color: AntigravityTheme.inkSecondary)
+                        .strikethrough(item.status == .skipped, color: AntigravityTheme.inkMuted)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
+                .frame(minHeight: 28, alignment: .leading)
             }
         }
-        .padding(.top, PocketIonSpacing.s12)
-        .padding(.bottom, PocketIonSpacing.s12)
-        .padding(.leading, PocketIonSpacing.s16)
-        .padding(.trailing, PocketIonSpacing.s14)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AntigravityTheme.surfaceCard)
-        .clipShape(RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: PocketIonRadii.card, style: .continuous)
+            shape
                 .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
         )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("card-step-plan-\(groupId)")
+        .contentShape(shape)
+
+        if let onOpenPlanReview {
+            Button {
+                AntigravityHaptics.selection()
+                onOpenPlanReview()
+            } label: {
+                box
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(lang.t("Opens plan review", "打开计划详情"))
+            .accessibilityIdentifier("card-step-plan-\(groupId)")
+        } else {
+            box
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("card-step-plan-\(groupId)")
+        }
     }
 
     @ViewBuilder
     private func statusIcon(for status: StepPlanStatus) -> some View {
         switch status {
         case .done:
-            Image(systemName: "checkmark")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(PocketIonAccentSlot.emerald.textColor)
-                .frame(width: 14, height: 14)
+            ZStack {
+                Circle()
+                    .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.4)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .frame(width: 10, height: 10)
+            }
+            .frame(width: 16, height: 16)
         case .inProgress:
             if isLive {
-                PocketIonRingSpinner(size: 13, tint: AntigravityTheme.inkReading, respectsShowDelay: false)
-                    .frame(width: 14, height: 14)
+                PocketIonRingSpinner(
+                    isLoading: true,
+                    size: 16,
+                    tint: AntigravityTheme.inkReading,
+                    respectsShowDelay: false
+                )
+                .frame(width: 16, height: 16)
             } else {
-                PocketIonStatusDot(slot: .amber, diameter: 8)
-                    .frame(width: 14, height: 14)
+                AntigravityRunningArcIndicatorView(
+                    isAnimated: false,
+                    size: 16,
+                    tint: AntigravityTheme.inkReading
+                )
+                .frame(width: 16, height: 16)
             }
         case .pending:
             Circle()
-                .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.5)
-                .frame(width: 10, height: 10)
-                .frame(width: 14, height: 14)
+                .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.4)
+                .frame(width: 16, height: 16)
         case .skipped:
-            Image(systemName: "minus")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .frame(width: 14, height: 14)
+            ZStack {
+                Circle()
+                    .strokeBorder(AntigravityTheme.inkMuted, lineWidth: 1.4)
+                Image(systemName: "minus")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .frame(width: 10, height: 10)
+            }
+            .frame(width: 16, height: 16)
         case .failed:
-            Image(systemName: "xmark")
-                .font(.system(size: 11.5, weight: .bold))
-                .foregroundStyle(PocketIonAccentSlot.coral.textColor)
-                .frame(width: 14, height: 14)
+            ZStack {
+                Circle()
+                    .strokeBorder(PocketIonAccentSlot.coral.textColor, lineWidth: 1.4)
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(PocketIonAccentSlot.coral.textColor)
+                    .frame(width: 10, height: 10)
+            }
+            .frame(width: 16, height: 16)
         }
     }
 
     private func textColor(for status: StepPlanStatus) -> Color {
         switch status {
-        case .done, .inProgress:
+        case .inProgress:
             return AntigravityTheme.inkReading
-        case .pending, .skipped:
-            return AntigravityTheme.inkSecondary
+        case .done, .pending, .skipped:
+            return AntigravityTheme.inkMuted
         case .failed:
             return PocketIonAccentSlot.coral.textColor
         }
