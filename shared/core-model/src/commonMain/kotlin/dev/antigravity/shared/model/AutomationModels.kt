@@ -151,7 +151,7 @@ public data class CloudTriggerAuthState(
     public val oauthAuthorizeUri: String? = null,
 ) {
     public val isGlobalOAuthConsentRequired: Boolean
-        get() = options.isNotEmpty() && oauthConsentRequired
+        get() = oauthConsentRequired && (options.isNotEmpty() || !oauthAuthorizeUri.isNullOrBlank())
 
     public fun pendingOptionIds(automations: List<AutomationItem>): List<String> {
         if (isGlobalOAuthConsentRequired || options.isEmpty()) return emptyList()

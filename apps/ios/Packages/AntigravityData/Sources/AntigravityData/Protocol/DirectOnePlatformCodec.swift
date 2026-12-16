@@ -1086,6 +1086,7 @@ public enum DirectOnePlatformCodec: Sendable {
         var lastErrorCode = 0
         var modelLabel: String? = nil
         var fieldsMap: [String: String] = [:]
+        var rawRecentRuns: [DecodedTriggerRunSummary] = []
 
         while r.hasRemaining {
             guard let (f, w) = r.readTag() else { break }
@@ -1147,11 +1148,115 @@ public enum DirectOnePlatformCodec: Sendable {
             case (25, 2):
                 let cid = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cid.isEmpty { lastErrorCid = cid }
+            case (30, 2):
+                if let runBytes = r.readLengthDelimited(),
+                   let run = decodeRemoteTriggerRunSummaryProto(runBytes) {
+                    rawRecentRuns.append(run)
+                }
             default:
                 r.skipField(wireType: w)
             }
         }
 
+        return buildRemoteTriggerAutomationItem(
+            triggerId: triggerId,
+            state: state,
+            displayName: displayName,
+            prompt: prompt,
+            workspaceUri: workspaceUri,
+            optionId: optionId,
+            summary: summary,
+            projectId: projectId,
+            interactionId: interactionId,
+            lastErrorCid: lastErrorCid,
+            credentialExpirationMs: credentialExpirationMs,
+            lastFired: lastFired,
+            lastErrorCode: lastErrorCode,
+            modelLabel: modelLabel,
+            fieldsMap: fieldsMap,
+            rawRecentRuns: rawRecentRuns,
+            cloudProjectsById: cloudProjectsById,
+            projectNameById: projectNameById,
+            now: now
+        )
+    }
+
+    public struct DecodedTriggerRunSummary: Sendable, Equatable {
+        public let runId: String
+        public let status: Int // 1=PENDING, 2=DELIVERED, 3=IGNORED, 4=FAILED
+        public let startTime: Date?
+        public let finishTime: Date?
+        public let conversationId: String?
+
+        public init(
+            runId: String,
+            status: Int,
+            startTime: Date?,
+            finishTime: Date?,
+            conversationId: String?
+        ) {
+            self.runId = runId
+            self.status = status
+            self.startTime = startTime
+            self.finishTime = finishTime
+            self.conversationId = conversationId
+        }
+    }
+
+    private static func decodeRemoteTriggerRunSummaryProto(_ data: Data) -> DecodedTriggerRunSummary? {
+        var r = Reader(data: data)
+        var runId = ""
+        var status = 0
+        var startTime: Date? = nil
+        var finishTime: Date? = nil
+        var cid: String? = nil
+        while r.hasRemaining {
+            guard let (f, w) = r.readTag() else { break }
+            switch (f, w) {
+            case (1, 2): runId = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            case (2, 0): status = Int(r.readVarint() ?? 0)
+            case (3, 2):
+                if let ts = r.readLengthDelimited() { startTime = decodeTimestampDate(ts) }
+            case (4, 2):
+                if let ts = r.readLengthDelimited() { finishTime = decodeTimestampDate(ts) }
+            case (5, 2):
+                let s = (r.readString() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !s.isEmpty { cid = s }
+            default:
+                r.skipField(wireType: w)
+            }
+        }
+        guard !runId.isEmpty || cid != nil || startTime != nil || finishTime != nil else { return nil }
+        return DecodedTriggerRunSummary(
+            runId: runId,
+            status: status,
+            startTime: startTime,
+            finishTime: finishTime,
+            conversationId: cid
+        )
+    }
+
+    public static func buildRemoteTriggerAutomationItem(
+        triggerId: String,
+        state: Int,
+        displayName: String,
+        prompt: String,
+        workspaceUri: String,
+        optionId: String,
+        summary: String,
+        projectId: String?,
+        interactionId: String?,
+        lastErrorCid: String?,
+        credentialExpirationMs: Int64?,
+        lastFired: Date?,
+        lastErrorCode: Int,
+        modelLabel: String?,
+        fieldsMap: [String: String],
+        rawRecentRuns: [DecodedTriggerRunSummary] = [],
+        cloudProjectsById: [String: ProjectWorkspace] = [:],
+        projectNameById: [String: String] = [:],
+        now: Date = Date()
+    ) -> AutomationItem? {
         guard !triggerId.isEmpty else { return nil }
         let isActive = (state == 1 || state == 5 || state == 0)
         let isCron = optionId.caseInsensitiveCompare("cron") == .orderedSame || optionId.isEmpty || fieldsMap["expression"] != nil
@@ -1190,10 +1295,16 @@ public enum DirectOnePlatformCodec: Sendable {
             ? summary
             : "\(projectSlug) · \(scheduleLabel) · \(resolvedModel)"
         let hasError = (state == 5) || (lastErrorCode != 0)
+        let sortedRuns = rawRecentRuns.sorted { lhs, rhs in
+            let lts = (lhs.startTime ?? lhs.finishTime)?.timeIntervalSince1970 ?? 0
+            let rts = (rhs.startTime ?? rhs.finishTime)?.timeIntervalSince1970 ?? 0
+            return lts > rts
+        }
+        let effectiveLastFired = lastFired ?? sortedRuns.compactMap { $0.finishTime ?? $0.startTime }.first
         let lastRunText: String = {
             if hasError { return "Needs review" }
             if !isActive { return state == 3 ? "Expired" : "Paused" }
-            if let lastFired { return "Ran · \(formatRelativeTimeLabel(from: lastFired, now: now))" }
+            if let effectiveLastFired { return "Ran · \(formatRelativeTimeLabel(from: effectiveLastFired, now: now))" }
             return "Cloud · Ready"
         }()
         let nextRunText: String = {
@@ -1204,6 +1315,33 @@ public enum DirectOnePlatformCodec: Sendable {
             return "Listening"
         }()
         let recentRuns: [AutomationRunRecord] = {
+            if !sortedRuns.isEmpty {
+                return sortedRuns.prefix(10).enumerated().map { idx, run in
+                    let tsDate = run.finishTime ?? run.startTime
+                    let rel = tsDate.map { AutomationScheduleCodec.relativeTimeLabel(from: Int64($0.timeIntervalSince1970 * 1000.0), now: now) } ?? "recently"
+                    let runStatus: AutomationRunStatus = {
+                        switch run.status {
+                        case 1: return .running
+                        case 4: return .failed
+                        default: return .succeeded
+                        }
+                    }()
+                    let summaryText: String = {
+                        switch runStatus {
+                        case .failed: return "Cloud trigger run failed"
+                        case .running, .starting: return "Run in progress"
+                        default: return isCron ? "Scheduled run completed" : "Event run completed"
+                        }
+                    }()
+                    return AutomationRunRecord(
+                        id: run.runId.isEmpty ? "\(triggerId)-run-\(idx)" : run.runId,
+                        status: runStatus,
+                        relativeTimeLabel: rel,
+                        summaryText: summaryText,
+                        cascadeId: run.conversationId ?? interactionId
+                    )
+                }
+            }
             if hasError {
                 let rel = lastFired.map { AutomationScheduleCodec.relativeTimeLabel(from: Int64($0.timeIntervalSince1970 * 1000.0), now: now) } ?? "recently"
                 return [
@@ -1230,6 +1368,7 @@ public enum DirectOnePlatformCodec: Sendable {
             }
             return []
         }()
+        let latestRunCid = sortedRuns.compactMap { $0.conversationId?.isEmpty == false ? $0.conversationId : nil }.first
 
         return AutomationItem(
             id: triggerId,
@@ -1240,14 +1379,14 @@ public enum DirectOnePlatformCodec: Sendable {
             nextRunText: nextRunText,
             lastRunText: lastRunText,
             needsReview: hasError,
-            isRunningNow: false,
+            isRunningNow: sortedRuns.first?.status == 1,
             descriptionText: summary.isEmpty ? prompt : summary,
             prompt: prompt.isEmpty ? resolvedTitle : prompt,
             cronExpression: cronExpr,
             projectId: projectId,
             allProjects: projectId == nil && workspaceUri.isEmpty,
             modelLabel: resolvedModel,
-            lastRunCascadeId: lastErrorCid ?? interactionId,
+            lastRunCascadeId: lastErrorCid ?? latestRunCid ?? interactionId,
             lastError: hasError ? "Cloud trigger error (\(lastErrorCode))" : nil,
             isEnabled: isActive,
             isScheduleBuiltin: isCron,
@@ -2318,7 +2457,7 @@ public enum DirectOnePlatformCodec: Sendable {
 
     // MARK: - Helpers
 
-    private static func shortModelBadge(_ protoModel: String) -> String {
+    internal static func shortModelBadge(_ protoModel: String) -> String {
         let upper = protoModel.uppercased()
         if upper.contains("FLASH") { return "Flash" }
         if upper.contains("SONNET") { return "Sonnet" }

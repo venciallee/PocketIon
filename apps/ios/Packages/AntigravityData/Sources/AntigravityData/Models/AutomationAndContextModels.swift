@@ -292,7 +292,7 @@ public struct CloudTriggerAuthState: Codable, Sendable, Equatable {
     }
 
     public var isGlobalOAuthConsentRequired: Bool {
-        !options.isEmpty && oauthConsentRequired
+        oauthConsentRequired && (!options.isEmpty || !(oauthAuthorizeUri ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     public func pendingOptionIds(for automations: [AutomationItem]) -> [String] {

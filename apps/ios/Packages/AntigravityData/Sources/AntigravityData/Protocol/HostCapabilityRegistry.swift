@@ -166,6 +166,11 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
                 "GetSidecars",
                 "ManageSidecar",
                 "GetSidecarEvents",
+                "ListTriggers",
+                "CreateTrigger",
+                "UpdateTrigger",
+                "RunTrigger",
+                "DeleteTrigger",
                 "ListTriggerOptions",
                 "RenewTriggerCredentials"
             ]
@@ -203,7 +208,7 @@ public enum HostCapability: String, Codable, Sendable, CaseIterable, Hashable {
         switch method {
         case "JetboxSubscribeToSummaries":
             return .jetboxSummaries
-        case "GetSidecars", "ManageSidecar", "GetSidecarEvents", "ListTriggerOptions", "RenewTriggerCredentials":
+        case "GetSidecars", "ManageSidecar", "GetSidecarEvents", "ListTriggers", "CreateTrigger", "UpdateTrigger", "RunTrigger", "DeleteTrigger", "ListTriggerOptions", "RenewTriggerCredentials":
             return .sidecarAutomations
         case "UpdateConversationAnnotations", "DeleteCascadeTrajectory":
             return .conversationAnnotations

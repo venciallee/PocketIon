@@ -15784,6 +15784,241 @@ public class AntigravityKmpRpcClient(
         return emptyList<AutomationItem>() to false
     }
 
+    private suspend fun canQueryDesktopForRemoteTriggers(): Boolean =
+        channel != RemoteConnectionChannel.CLOUD_RELAY ||
+            selectReachableRelayUuid(null, allowCrossHostFailover = true) != null
+
+    /**
+     * Queries Cloud Automations (Remote Triggers) via Desktop `LanguageServerService/ListTriggers`
+     * (`backend = BACKEND_TYPE_REMOTE_AICODE`) when 1-hop Direct OnePlatform is unavailable,
+     * bypassed (Direct LAN), or returned 0 triggers while a Desktop host is online.
+     */
+    private suspend fun fetchDesktopRemoteTriggers(
+        projectNameById: Map<String, String>,
+        cloudProjectsById: Map<String, ProjectWorkspace>,
+    ): Pair<List<AutomationItem>, Boolean> {
+        if (!canQueryDesktopForRemoteTriggers()) {
+            return emptyList<AutomationItem>() to false
+        }
+        val startMs = currentTimeMillis()
+        val combined = mutableListOf<AutomationItem>()
+        val seenIds = hashSetOf<String>()
+        var pageToken: String? = null
+        var succeeded = false
+        for (page in 0 until 2) {
+            val res = try {
+                callUnaryJson(
+                    method = "ListTriggers",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put("pageSize", 50)
+                        pageToken?.let { put("pageToken", it) }
+                    },
+                    allowCrossHostFailover = true,
+                    perCallTimeoutMs = 8_000L,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e is AntigravityRpcError.Unauthorized) throw e
+                logStepSyncDiag(
+                    "CloudTriggers(desktopFallback) err=${(e.message ?: e::class.simpleName ?: "error").take(80)} " +
+                        "t=${currentTimeMillis() - startMs}ms"
+                )
+                break
+            }
+            succeeded = true
+            val rawTriggers = res["triggers"] as? JsonArray
+            val nowMs = currentTimeMillis()
+            rawTriggers?.forEach { el ->
+                val obj = el as? JsonObject ?: return@forEach
+                decodeDesktopRemoteTriggerJson(
+                    obj = obj,
+                    cloudProjectsById = cloudProjectsById,
+                    projectNameById = projectNameById,
+                    nowEpochMs = nowMs,
+                )?.let { item ->
+                    if (seenIds.add(item.id)) combined.add(item)
+                }
+            }
+            pageToken = ((res["nextPageToken"] ?: res["next_page_token"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != pageToken }
+            if (pageToken == null) break
+        }
+        if (succeeded) {
+            stateMutex.withLock {
+                for (t in combined) cachedDirectCloudTriggerIds.add(t.id)
+            }
+            logStepSyncDiag("CloudTriggers(desktopFallback) OK count=${combined.size} t=${currentTimeMillis() - startMs}ms")
+            return combined to true
+        }
+        return emptyList<AutomationItem>() to false
+    }
+
+    internal fun decodeDesktopRemoteTriggerJson(
+        obj: JsonObject,
+        cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
+        projectNameById: Map<String, String> = emptyMap(),
+        nowEpochMs: Long = currentTimeMillis(),
+    ): AutomationItem? {
+        val triggerId = ((obj["triggerId"] ?: obj["trigger_id"] ?: obj["id"]) as? JsonPrimitive)
+            ?.contentOrNull?.trim().orEmpty()
+        if (triggerId.isEmpty()) return null
+
+        val rawState = (obj["state"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val state = rawState.toIntOrNull() ?: when (rawState.uppercase()) {
+            "TRIGGER_STATE_ACTIVE", "ACTIVE" -> 1
+            "TRIGGER_STATE_PAUSED", "PAUSED" -> 2
+            "TRIGGER_STATE_EXPIRED", "EXPIRED" -> 3
+            "TRIGGER_STATE_COMPLETED", "COMPLETED" -> 4
+            "TRIGGER_STATE_ERROR", "ERROR" -> 5
+            else -> 0
+        }
+        val displayName = ((obj["displayName"] ?: obj["display_name"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val prompt = (obj["prompt"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val workspaceUris = ((obj["workspaceUris"] ?: obj["workspace_uris"]) as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .orEmpty()
+        val workspaceUri = workspaceUris.firstOrNull().orEmpty()
+        val optionId = ((obj["optionId"] ?: obj["option_id"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val summary = (obj["summary"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val projectId = ((obj["projectId"] ?: obj["project_id"]) as? JsonPrimitive)?.contentOrNull
+            ?.let { AntigravityCloudDetector.nonSentinelCloudProjectId(it) }
+        val interactionId = ((obj["interactionId"] ?: obj["interaction_id"]) as? JsonPrimitive)
+            ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val lastErrorCid = ((obj["lastErrorConversationId"] ?: obj["last_error_conversation_id"]) as? JsonPrimitive)
+            ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val credentialExpirationMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(
+            obj["credentialExpirationTime"] ?: obj["credential_expiration_time"]
+        )
+        val lastFiredMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(
+            obj["lastFiredTime"] ?: obj["last_fired_time"]
+        )
+        val rawErrCode = ((obj["lastErrorCode"] ?: obj["last_error_code"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val lastErrorCode = rawErrCode.toIntOrNull() ?: when (rawErrCode.uppercase()) {
+            "", "OK", "0" -> 0
+            else -> 1
+        }
+        val cfgObj = (obj["configOverrides"] ?: obj["config_overrides"]) as? JsonObject
+        val modelLabel = run {
+            val rawModel = (cfgObj?.get("model") as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val fromModel = rawModel.toIntOrNull()?.let { ProtobufStepCodec.modelEnumName(it) }
+                ?: rawModel.takeIf { it.isNotEmpty() && !it.equals("MODEL_UNSPECIFIED", ignoreCase = true) }
+            if (fromModel != null) {
+                DirectOnePlatformCodec.shortModelBadge(fromModel)
+            } else {
+                val rawTier = ((cfgObj?.get("modelTier") ?: cfgObj?.get("model_tier")) as? JsonPrimitive)
+                    ?.contentOrNull?.trim().orEmpty()
+                when (rawTier.uppercase()) {
+                    "1", "MODEL_TIER_FLASH_LITE", "FLASH_LITE" -> "Flash Lite"
+                    "2", "MODEL_TIER_FLASH", "FLASH" -> "Flash"
+                    "3", "MODEL_TIER_PRO", "PRO" -> "Pro"
+                    else -> null
+                }
+            }
+        }
+        val fieldsMap = linkedMapOf<String, String>()
+        (obj["fields"] as? JsonObject)?.forEach { (k, v) ->
+            val firstVal = when (v) {
+                is JsonObject -> ((v["values"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull
+                is JsonArray -> (v.firstOrNull() as? JsonPrimitive)?.contentOrNull
+                is JsonPrimitive -> v.contentOrNull
+            }?.trim()
+            if (k.isNotEmpty() && !firstVal.isNullOrEmpty()) {
+                fieldsMap[k] = firstVal
+            }
+        }
+        val rawRecentRuns = ((obj["recentRuns"] ?: obj["recent_runs"]) as? JsonArray)?.mapNotNull { el ->
+            val rObj = el as? JsonObject ?: return@mapNotNull null
+            val runId = ((rObj["runId"] ?: rObj["run_id"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val rawRunStatus = (rObj["status"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val runStatus = rawRunStatus.toIntOrNull() ?: when (rawRunStatus.uppercase()) {
+                "TRIGGER_RUN_STATUS_PENDING", "PENDING" -> 1
+                "TRIGGER_RUN_STATUS_DELIVERED", "DELIVERED" -> 2
+                "TRIGGER_RUN_STATUS_IGNORED", "IGNORED" -> 3
+                "TRIGGER_RUN_STATUS_FAILED", "FAILED" -> 4
+                else -> 0
+            }
+            val startMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(rObj["startTime"] ?: rObj["start_time"])
+            val finishMs = JsonStepAndSummaryDecoder.parseProtoTimestampEpochMs(rObj["finishTime"] ?: rObj["finish_time"])
+            val cid = ((rObj["conversationId"] ?: rObj["conversation_id"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            if (runId.isEmpty() && cid == null && startMs == null && finishMs == null) return@mapNotNull null
+            DirectOnePlatformCodec.DecodedTriggerRunSummary(
+                runId = runId,
+                status = runStatus,
+                startTimeMs = startMs,
+                finishTimeMs = finishMs,
+                conversationId = cid,
+            )
+        }.orEmpty()
+
+        return DirectOnePlatformCodec.buildRemoteTriggerAutomationItem(
+            triggerId = triggerId,
+            state = state,
+            displayName = displayName,
+            prompt = prompt,
+            workspaceUri = workspaceUri,
+            optionId = optionId,
+            summary = summary,
+            projectId = projectId,
+            interactionId = interactionId,
+            lastErrorCid = lastErrorCid,
+            credentialExpirationMs = credentialExpirationMs,
+            lastFiredMs = lastFiredMs,
+            lastErrorCode = lastErrorCode,
+            modelLabel = modelLabel,
+            fieldsMap = fieldsMap,
+            rawRecentRuns = rawRecentRuns,
+            cloudProjectsById = cloudProjectsById,
+            projectNameById = projectNameById,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    private fun buildDesktopRemoteTriggerJson(
+        triggerId: String? = null,
+        state: String? = null,
+        displayName: String? = null,
+        prompt: String? = null,
+        optionId: String? = null,
+        cronExpression: String? = null,
+        timeZone: String? = null,
+        projectId: String? = null,
+    ): JsonObject = buildJsonObject {
+        triggerId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("triggerId", it) }
+        state?.trim()?.takeIf { it.isNotEmpty() }?.let { put("state", it) }
+        displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { put("displayName", it) }
+        prompt?.trim()?.takeIf { it.isNotEmpty() }?.let { put("prompt", it) }
+        optionId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("optionId", it) }
+        val hasCron = !cronExpression.isNullOrBlank()
+        val hasTz = !timeZone.isNullOrBlank()
+        if (hasCron || hasTz) {
+            put(
+                "fields",
+                buildJsonObject {
+                    if (hasCron) {
+                        put(
+                            "expression",
+                            buildJsonObject {
+                                put("values", buildJsonArray { add(JsonPrimitive(cronExpression!!.trim())) })
+                            },
+                        )
+                    }
+                    if (hasTz) {
+                        put(
+                            "time_zone",
+                            buildJsonObject {
+                                put("values", buildJsonArray { add(JsonPrimitive(timeZone!!.trim())) })
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("projectId", it) }
+    }
+
     private fun decodeLocalSidecarItem(
         obj: JsonObject,
         projectNameById: Map<String, String>,
@@ -15837,7 +16072,13 @@ public class AntigravityKmpRpcClient(
         val permWorkspaceUris = ((agentPerms?.get("workspaceUris") ?: agentPerms?.get("workspace_uris")) as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
             .orEmpty()
-        val firstWorkspaceName = permWorkspaceUris.firstOrNull()
+        val firstWorkspaceName = permWorkspaceUris.firstOrNull { uri ->
+            val normalizedPath = uri.removePrefix("file://").trimEnd('/')
+            val base = normalizedPath.substringAfterLast('/')
+            base.isNotBlank() &&
+                !base.equals(sidecarId, ignoreCase = true) &&
+                !normalizedPath.contains("/sidecars/$sidecarId", ignoreCase = true)
+        }
             ?.removePrefix("file://")
             ?.trimEnd('/')
             ?.substringAfterLast('/')
@@ -16121,7 +16362,7 @@ public class AntigravityKmpRpcClient(
             cloudDeferred.await() to localDeferreds.map { it.await() }
         }
 
-        val (cloudItems, _) = cloudResult
+        val (directCloudItems, _) = cloudResult
         val localItems = mutableListOf<AutomationItem>()
         var firstLocalErr: Throwable? = null
         for (outcome in localOutcomes) {
@@ -16130,6 +16371,20 @@ public class AntigravityKmpRpcClient(
             } else if (firstLocalErr == null) {
                 firstLocalErr = outcome.exceptionOrNull()
             }
+        }
+        val cloudItems = if (directCloudItems.isNotEmpty()) {
+            directCloudItems
+        } else if (localTargetUuids.isNotEmpty() || canQueryDesktopForRemoteTriggers()) {
+            val latestProjectNames = stateMutex.withLock {
+                val m = LinkedHashMap<String, String>(cachedLocalProjectNameById)
+                for ((pid, proj) in cachedCloudProjectsById) {
+                    if (!m.containsKey(pid)) m[pid] = proj.name
+                }
+                m
+            }
+            fetchDesktopRemoteTriggers(latestProjectNames, cloudProjectsSnapshot).first
+        } else {
+            emptyList()
         }
         // Never swallow a real local Desktop `GetSidecars` failure into an empty list just because
         // Direct Cloud `ListTriggers` returned 0 cloud triggers (`cloudSucceeded == true`) or
@@ -16192,16 +16447,18 @@ public class AntigravityKmpRpcClient(
         val sidecarId = V233RpcPayloadCodec.makeSidecarId(trimmedTitle)
         val (cronExpr, humanSchedule) = V233RpcPayloadCodec.inferCronAndScheduleLabel(prompt)
 
-        // Route Cloud-scoped automations (or when no local Mac mini is online) 1-hop direct to OnePlatform `CreateTrigger`.
-        if (channel == RemoteConnectionChannel.CLOUD_RELAY && !stateMutex.withLock { directOnePlatformCloudUnsupported }) {
-            val matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug)
-            val hasReachableLocal = selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover = true) != null
-            val targetsCloud = instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID ||
-                projectSlug.startsWith("cloud:", ignoreCase = true) ||
-                projectSlug.equals("Antigravity Cloud", ignoreCase = true) ||
-                matchedCloudProjId != null ||
-                !hasReachableLocal
-            if (targetsCloud) {
+        // Route Cloud-scoped automations (or when no local Mac mini is online) 1-hop direct to OnePlatform `CreateTrigger`,
+        // falling back to Desktop `LanguageServerService/CreateTrigger` (`BACKEND_TYPE_REMOTE_AICODE`) when Direct Cloud is unavailable.
+        val matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug)
+        val hasReachableLocal = channel != RemoteConnectionChannel.CLOUD_RELAY ||
+            selectReachableRelayUuid(instanceUuidOverride, allowCrossHostFailover = true) != null
+        val targetsCloud = instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID ||
+            projectSlug.startsWith("cloud:", ignoreCase = true) ||
+            projectSlug.equals("Antigravity Cloud", ignoreCase = true) ||
+            matchedCloudProjId != null ||
+            !hasReachableLocal
+        if (targetsCloud) {
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY && !stateMutex.withLock { directOnePlatformCloudUnsupported }) {
                 val startMs = currentTimeMillis()
                 val reqBytes = DirectOnePlatformCodec.encodeCreateTriggerRequest(
                     displayName = trimmedTitle,
@@ -16247,6 +16504,51 @@ public class AntigravityKmpRpcClient(
                     }
                     else -> Unit
                 }
+            }
+            if (canQueryDesktopForRemoteTriggers()) {
+                val res = callUnaryJson(
+                    method = "CreateTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put(
+                            "trigger",
+                            buildDesktopRemoteTriggerJson(
+                                state = "TRIGGER_STATE_ACTIVE",
+                                displayName = trimmedTitle,
+                                prompt = prompt.trim(),
+                                optionId = "cron",
+                                cronExpression = cronExpr,
+                                projectId = matchedCloudProjId,
+                            ),
+                        )
+                    },
+                    allowCrossHostFailover = true,
+                    perCallTimeoutMs = 15_000L,
+                )
+                val cloudProjectsSnapshot = stateMutex.withLock { cachedCloudProjectsById.toMap() }
+                val decoded = (res["trigger"] as? JsonObject)?.let {
+                    decodeDesktopRemoteTriggerJson(it, cloudProjectsById = cloudProjectsSnapshot)
+                }
+                val created = decoded ?: AutomationItem(
+                    id = sidecarId,
+                    title = trimmedTitle,
+                    projectSlug = matchedCloudProjId?.let { cloudProjectsSnapshot[it]?.name } ?: "Antigravity Cloud",
+                    scheduleSummary = "$humanSchedule · Flash",
+                    section = AutomationSectionKind.SCHEDULED,
+                    nextRunText = humanSchedule,
+                    lastRunText = "Cloud · Ready",
+                    descriptionText = prompt.trim(),
+                    prompt = prompt.trim(),
+                    cronExpression = cronExpr,
+                    projectId = matchedCloudProjId,
+                    allProjects = matchedCloudProjId == null,
+                    modelLabel = "Flash",
+                    isEnabled = true,
+                    isScheduleBuiltin = true,
+                    originInstanceUuid = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID,
+                )
+                stateMutex.withLock { cachedDirectCloudTriggerIds.add(created.id) }
+                return created
             }
         }
 
@@ -16349,37 +16651,74 @@ public class AntigravityKmpRpcClient(
     ) {
         val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
-        if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
-            isCloudTrigger &&
-            !stateMutex.withLock { directOnePlatformCloudUnsupported }
-        ) {
-            val startMs = currentTimeMillis()
+        if (isCloudTrigger) {
             val matchedCloudProjId = if (projectSlug.isNotBlank()) resolveCloudProjectIdForAutomation(projectSlug) else null
-            val reqBytes = DirectOnePlatformCodec.encodeUpdateTriggerRequest(
-                triggerId = automationId,
-                displayName = displayName.takeIf { it.isNotBlank() },
-                prompt = prompt.takeIf { it.isNotBlank() },
-                cronExpression = cronExpression.takeIf { it.isNotBlank() },
-                projectId = matchedCloudProjId,
-                paused = paused,
-            )
-            when (
-                val res = callDirectOnePlatformUnary(
-                    rpcMethod = "UpdateTrigger",
-                    requestBody = reqBytes,
+            var notFoundDetail: String? = null
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                !stateMutex.withLock { directOnePlatformCloudUnsupported }
+            ) {
+                val startMs = currentTimeMillis()
+                val reqBytes = DirectOnePlatformCodec.encodeUpdateTriggerRequest(
+                    triggerId = automationId,
+                    displayName = displayName.takeIf { it.isNotBlank() },
+                    prompt = prompt.takeIf { it.isNotBlank() },
+                    cronExpression = cronExpression.takeIf { it.isNotBlank() },
+                    projectId = matchedCloudProjId,
+                    paused = paused,
+                )
+                when (
+                    val res = callDirectOnePlatformUnary(
+                        rpcMethod = "UpdateTrigger",
+                        requestBody = reqBytes,
+                        perCallTimeoutMs = 12_000L,
+                    )
+                ) {
+                    is DirectOnePlatformUnaryResult.Ok -> {
+                        logStepSyncDiag("CloudTrigger(directCloud) update OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
+                        return
+                    }
+                    is DirectOnePlatformUnaryResult.NotFound -> {
+                        notFoundDetail = res.detail
+                    }
+                    is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                }
+            }
+            if (canQueryDesktopForRemoteTriggers()) {
+                val cleanId = DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId)
+                val mask = mutableListOf<String>()
+                if (paused != null) mask.add("state")
+                if (displayName.isNotBlank()) mask.add("display_name")
+                if (prompt.isNotBlank()) mask.add("prompt")
+                if (cronExpression.isNotBlank()) mask.add("fields")
+                if (matchedCloudProjId != null) mask.add("project_id")
+                callUnaryJson(
+                    method = "UpdateTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put(
+                            "trigger",
+                            buildDesktopRemoteTriggerJson(
+                                triggerId = cleanId,
+                                state = paused?.let { if (it) "TRIGGER_STATE_PAUSED" else "TRIGGER_STATE_ACTIVE" },
+                                displayName = displayName.takeIf { it.isNotBlank() },
+                                prompt = prompt.takeIf { it.isNotBlank() },
+                                optionId = if (cronExpression.isNotBlank()) "cron" else null,
+                                cronExpression = cronExpression.takeIf { it.isNotBlank() },
+                                projectId = matchedCloudProjId,
+                            ),
+                        )
+                        put("updateMask", buildJsonArray { mask.forEach { add(JsonPrimitive(it)) } })
+                    },
+                    allowCrossHostFailover = true,
                     perCallTimeoutMs = 12_000L,
                 )
-            ) {
-                is DirectOnePlatformUnaryResult.Ok -> {
-                    logStepSyncDiag("CloudTrigger(directCloud) update OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
-                    return
-                }
-                is DirectOnePlatformUnaryResult.NotFound -> {
-                    if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
-                        throw AntigravityRpcError.HttpError(404, res.detail)
-                    }
-                }
-                is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                return
+            }
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger update unavailable")
             }
         }
 
@@ -16426,32 +16765,58 @@ public class AntigravityKmpRpcClient(
     ) {
         val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
-        if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
-            isCloudTrigger &&
-            !stateMutex.withLock { directOnePlatformCloudUnsupported }
-        ) {
-            val startMs = currentTimeMillis()
-            val reqBytes = DirectOnePlatformCodec.encodeUpdateTriggerStateRequest(
-                triggerId = automationId,
-                paused = paused,
-            )
-            when (
-                val res = callDirectOnePlatformUnary(
-                    rpcMethod = "UpdateTrigger",
-                    requestBody = reqBytes,
+        if (isCloudTrigger) {
+            var notFoundDetail: String? = null
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                !stateMutex.withLock { directOnePlatformCloudUnsupported }
+            ) {
+                val startMs = currentTimeMillis()
+                val reqBytes = DirectOnePlatformCodec.encodeUpdateTriggerStateRequest(
+                    triggerId = automationId,
+                    paused = paused,
+                )
+                when (
+                    val res = callDirectOnePlatformUnary(
+                        rpcMethod = "UpdateTrigger",
+                        requestBody = reqBytes,
+                        perCallTimeoutMs = 10_000L,
+                    )
+                ) {
+                    is DirectOnePlatformUnaryResult.Ok -> {
+                        logStepSyncDiag("CloudTrigger(directCloud) state=${if (paused) "paused" else "active"} OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
+                        return
+                    }
+                    is DirectOnePlatformUnaryResult.NotFound -> {
+                        notFoundDetail = res.detail
+                    }
+                    is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                }
+            }
+            if (canQueryDesktopForRemoteTriggers()) {
+                val cleanId = DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId)
+                callUnaryJson(
+                    method = "UpdateTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put(
+                            "trigger",
+                            buildDesktopRemoteTriggerJson(
+                                triggerId = cleanId,
+                                state = if (paused) "TRIGGER_STATE_PAUSED" else "TRIGGER_STATE_ACTIVE",
+                            ),
+                        )
+                        put("updateMask", buildJsonArray { add(JsonPrimitive("state")) })
+                    },
+                    allowCrossHostFailover = true,
                     perCallTimeoutMs = 10_000L,
                 )
-            ) {
-                is DirectOnePlatformUnaryResult.Ok -> {
-                    logStepSyncDiag("CloudTrigger(directCloud) state=${if (paused) "paused" else "active"} OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
-                    return
-                }
-                is DirectOnePlatformUnaryResult.NotFound -> {
-                    if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
-                        throw AntigravityRpcError.HttpError(404, res.detail)
-                    }
-                }
-                is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                return
+            }
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger update unavailable")
             }
         }
 
@@ -16489,31 +16854,49 @@ public class AntigravityKmpRpcClient(
         automationId: String,
         instanceUuidOverride: String? = null,
     ) {
-        val isCloudTrigger = instanceUuidOverride == "cloud:aicode" ||
+        val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
-        if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
-            isCloudTrigger &&
-            !stateMutex.withLock { directOnePlatformCloudUnsupported }
-        ) {
-            val startMs = currentTimeMillis()
-            val reqBytes = ProtobufStepCodec.encodeRunTriggerRequest(triggerId = automationId)
-            when (
-                val res = callDirectOnePlatformUnary(
-                    rpcMethod = "RunTrigger",
-                    requestBody = reqBytes,
+        if (isCloudTrigger) {
+            var notFoundDetail: String? = null
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                !stateMutex.withLock { directOnePlatformCloudUnsupported }
+            ) {
+                val startMs = currentTimeMillis()
+                val reqBytes = ProtobufStepCodec.encodeRunTriggerRequest(triggerId = automationId)
+                when (
+                    val res = callDirectOnePlatformUnary(
+                        rpcMethod = "RunTrigger",
+                        requestBody = reqBytes,
+                        perCallTimeoutMs = 10_000L,
+                    )
+                ) {
+                    is DirectOnePlatformUnaryResult.Ok -> {
+                        logStepSyncDiag("CloudTrigger(directCloud) run OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
+                        return
+                    }
+                    is DirectOnePlatformUnaryResult.NotFound -> {
+                        notFoundDetail = res.detail
+                    }
+                    is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                }
+            }
+            if (canQueryDesktopForRemoteTriggers()) {
+                callUnaryJson(
+                    method = "RunTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put("triggerId", DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId))
+                    },
+                    allowCrossHostFailover = true,
                     perCallTimeoutMs = 10_000L,
                 )
-            ) {
-                is DirectOnePlatformUnaryResult.Ok -> {
-                    logStepSyncDiag("CloudTrigger(directCloud) run OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
-                    return
-                }
-                is DirectOnePlatformUnaryResult.NotFound -> {
-                    if (instanceUuidOverride == "cloud:aicode") {
-                        throw AntigravityRpcError.HttpError(404, res.detail)
-                    }
-                }
-                is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                return
+            }
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger run unavailable")
             }
         }
 
@@ -16556,32 +16939,52 @@ public class AntigravityKmpRpcClient(
         automationId: String,
         instanceUuidOverride: String? = null,
     ) {
-        val isCloudTrigger = instanceUuidOverride == "cloud:aicode" ||
+        val isCloudTrigger = DirectOnePlatformCodec.isCloudTriggerAutomationId(automationId, instanceUuidOverride) ||
             stateMutex.withLock { automationId in cachedDirectCloudTriggerIds }
-        if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
-            isCloudTrigger &&
-            !stateMutex.withLock { directOnePlatformCloudUnsupported }
-        ) {
-            val startMs = currentTimeMillis()
-            val reqBytes = ProtobufStepCodec.encodeDeleteTriggerRequest(triggerId = automationId)
-            when (
-                val res = callDirectOnePlatformUnary(
-                    rpcMethod = "DeleteTrigger",
-                    requestBody = reqBytes,
+        if (isCloudTrigger) {
+            var notFoundDetail: String? = null
+            if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                !stateMutex.withLock { directOnePlatformCloudUnsupported }
+            ) {
+                val startMs = currentTimeMillis()
+                val reqBytes = ProtobufStepCodec.encodeDeleteTriggerRequest(triggerId = automationId)
+                when (
+                    val res = callDirectOnePlatformUnary(
+                        rpcMethod = "DeleteTrigger",
+                        requestBody = reqBytes,
+                        perCallTimeoutMs = 10_000L,
+                    )
+                ) {
+                    is DirectOnePlatformUnaryResult.Ok -> {
+                        stateMutex.withLock { cachedDirectCloudTriggerIds.remove(automationId) }
+                        logStepSyncDiag("CloudTrigger(directCloud) delete OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
+                        return
+                    }
+                    is DirectOnePlatformUnaryResult.NotFound -> {
+                        notFoundDetail = res.detail
+                    }
+                    is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                }
+            }
+            if (canQueryDesktopForRemoteTriggers()) {
+                callUnaryJson(
+                    method = "DeleteTrigger",
+                    body = buildJsonObject {
+                        put("backend", "BACKEND_TYPE_REMOTE_AICODE")
+                        put("triggerId", DirectOnePlatformCodec.stripCloudTriggerPrefix(automationId))
+                        put("abortActiveRuns", true)
+                    },
+                    allowCrossHostFailover = true,
                     perCallTimeoutMs = 10_000L,
                 )
-            ) {
-                is DirectOnePlatformUnaryResult.Ok -> {
-                    stateMutex.withLock { cachedDirectCloudTriggerIds.remove(automationId) }
-                    logStepSyncDiag("CloudTrigger(directCloud) delete OK id=${automationId.take(24)} t=${currentTimeMillis() - startMs}ms")
-                    return
-                }
-                is DirectOnePlatformUnaryResult.NotFound -> {
-                    if (instanceUuidOverride == "cloud:aicode") {
-                        throw AntigravityRpcError.HttpError(404, res.detail)
-                    }
-                }
-                is DirectOnePlatformUnaryResult.Unavailable -> Unit
+                stateMutex.withLock { cachedDirectCloudTriggerIds.remove(automationId) }
+                return
+            }
+            if (notFoundDetail != null) {
+                throw AntigravityRpcError.HttpError(404, notFoundDetail)
+            }
+            if (instanceUuidOverride == DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID) {
+                throw AntigravityRpcError.HttpError(503, "Cloud trigger delete unavailable")
             }
         }
 
@@ -16639,7 +17042,9 @@ public class AntigravityKmpRpcClient(
                         "CloudTriggerOptions(directCloud) OK options=${decoded.options.size} " +
                             "consentRequired=${decoded.oauthConsentRequired} t=${currentTimeMillis() - startMs}ms"
                     )
-                    return decoded
+                    if (decoded.options.isNotEmpty() || decoded.oauthConsentRequired || !canQueryDesktopForRemoteTriggers()) {
+                        return decoded
+                    }
                 }
                 is DirectOnePlatformUnaryResult.NotFound -> {
                     stateMutex.withLock { unsupportedDirectOnePlatformMethods.add("ListTriggerOptions") }
@@ -16648,9 +17053,7 @@ public class AntigravityKmpRpcClient(
             }
         }
 
-        val canQueryDesktop = channel != RemoteConnectionChannel.CLOUD_RELAY ||
-            selectReachableRelayUuid(null, allowCrossHostFailover = true) != null
-        if (!canQueryDesktop) {
+        if (!canQueryDesktopForRemoteTriggers()) {
             return CloudTriggerAuthState()
         }
 
@@ -16661,6 +17064,7 @@ public class AntigravityKmpRpcClient(
                     put("backend", "BACKEND_TYPE_REMOTE_AICODE")
                     agentId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("agentId", it) }
                 },
+                allowCrossHostFailover = true,
                 perCallTimeoutMs = 8_000L,
             )
         } catch (e: CancellationException) {
@@ -16733,6 +17137,7 @@ public class AntigravityKmpRpcClient(
                 }
                 agentId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("agentId", it) }
             },
+            allowCrossHostFailover = true,
             perCallTimeoutMs = 15_000L,
         )
         val renewed = ((res["renewedCount"] ?: res["renewed_count"]) as? JsonPrimitive)?.intOrNull ?: 0

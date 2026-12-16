@@ -14,6 +14,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -228,5 +229,226 @@ class CloudTriggerOAuthProtocolTest {
             assertEquals(2, lanRenew.renewedCount)
             assertEquals(listOf("ListTriggerOptions", "RenewTriggerCredentials"), desktopMethods)
         }
+    }
+
+    @Test
+    fun testDesktopListTriggersAndCrudFallbackWhenDirectCloudUnavailableOrLan() = runTest {
+        withContext(Dispatchers.Default) {
+            val desktopMethods = mutableListOf<String>()
+            val desktopBodies = mutableMapOf<String, String>()
+
+            val listTriggersJson = """
+                {
+                  "triggers": [
+                    {
+                      "triggerId": "trig-remote-1",
+                      "state": "TRIGGER_STATE_ACTIVE",
+                      "displayName": "Morning Summary",
+                      "prompt": "Summarize yesterday's changes",
+                      "optionId": "cron",
+                      "fields": {
+                        "expression": { "values": ["0 9 * * *"] },
+                        "time_zone": { "values": ["UTC"] }
+                      },
+                      "summary": "Daily at 9:00 AM",
+                      "lastFiredTime": "2026-12-15T09:00:00Z",
+                      "recentRuns": [
+                        {
+                          "runId": "run-101",
+                          "status": "TRIGGER_RUN_STATUS_DELIVERED",
+                          "startTime": "2026-12-15T09:00:00Z",
+                          "finishTime": "2026-12-15T09:01:00Z",
+                          "conversationId": "conv-run-101"
+                        }
+                      ]
+                    },
+                    {
+                      "triggerId": "trig-remote-paused",
+                      "state": "TRIGGER_STATE_PAUSED",
+                      "displayName": "Evening Reminder",
+                      "prompt": "Send reminder",
+                      "optionId": "cron",
+                      "fields": {
+                        "expression": { "values": ["0 21 * * *"] }
+                      }
+                    }
+                  ]
+                }
+            """.trimIndent()
+
+            val getSidecarsJson = """
+                {
+                  "sidecars": [
+                    {
+                      "sidecarId": "demo-a7ade3",
+                      "status": "SIDECAR_STATUS_RUNNING",
+                      "config": {
+                        "builtin": "schedule",
+                        "displayName": "Local Check",
+                        "args": ["CRON_TZ=UTC 0 19 * * *", "agentapi", "new-conversation", "--", "say hello"],
+                        "agentPermissions": {
+                          "workspaceUris": ["file:///Users/dev/.gemini/config/sidecars/demo-a7ade3"]
+                        }
+                      },
+                      "userConfig": { "enabled": true }
+                    }
+                  ]
+                }
+            """.trimIndent()
+
+            // 1. Direct LAN client gets BOTH local sidecars AND Desktop LanguageServerService/ListTriggers
+            val lanEngine = MockEngine { req ->
+                val method = req.url.encodedPath.substringAfterLast('/')
+                desktopMethods.add(method)
+                val body = (req.body as? io.ktor.http.content.TextContent)?.text
+                    ?: (req.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString()
+                    ?: ""
+                desktopBodies[method] = body
+                when (method) {
+                    "ListTriggers" -> respond(listTriggersJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    "GetSidecars" -> respond(getSidecarsJson, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    "GetSidecarEvents" -> respond("""{"events":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    "ListProjects" -> respond("""{"projects":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val lanClient = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = "lan-01",
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.DIRECT_HOST,
+                    endpointUrl = "http://127.0.0.1:42424",
+                    isOnline = true,
+                ),
+                csrfToken = "demo-csrf",
+                httpClientOverride = HttpClient(lanEngine),
+            )
+            val automations = lanClient.listAutomations()
+            assertEquals(3, automations.size, "Must merge Desktop Remote Triggers (2) and local sidecars (1)")
+            val remote1 = automations.first { it.id == "trig-remote-1" }
+            assertEquals("Morning Summary", remote1.title)
+            assertEquals(dev.antigravity.shared.model.AutomationSectionKind.SCHEDULED, remote1.section)
+            assertEquals(1, remote1.recentRuns.size)
+            assertEquals("conv-run-101", remote1.recentRuns.first().cascadeId)
+            val remotePaused = automations.first { it.id == "trig-remote-paused" }
+            assertEquals(dev.antigravity.shared.model.AutomationSectionKind.PAUSED, remotePaused.section)
+
+            // Local sidecar must not leak its own sidecarId (`demo-a7ade3`) as projectSlug
+            val localItem = automations.first { it.id == "demo-a7ade3" }
+            assertEquals("This Computer", localItem.projectSlug)
+            assertFalse(localItem.scheduleSummary.contains("demo-a7ade3"))
+
+            // Cloud Trigger CRUD over LAN must call Desktop UpdateTrigger / RunTrigger / DeleteTrigger (never ManageSidecar)
+            desktopMethods.clear()
+            lanClient.setAutomationPaused("trig-remote-1", paused = true, instanceUuidOverride = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID)
+            lanClient.triggerAutomationNow("trig-remote-1", instanceUuidOverride = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID)
+            lanClient.deleteAutomation("trig-remote-paused", instanceUuidOverride = DirectOnePlatformCodec.CLOUD_TRIGGER_ORIGIN_UUID)
+            assertTrue("UpdateTrigger" in desktopMethods)
+            assertTrue("RunTrigger" in desktopMethods)
+            assertTrue("DeleteTrigger" in desktopMethods)
+            assertFalse("ManageSidecar" in desktopMethods)
+            assertTrue(desktopBodies["UpdateTrigger"].orEmpty().contains("BACKEND_TYPE_REMOTE_AICODE"))
+            assertTrue(desktopBodies["RunTrigger"].orEmpty().contains("trig-remote-1"))
+            assertTrue(desktopBodies["DeleteTrigger"].orEmpty().contains("trig-remote-paused"))
+
+            // 2. Cloud Relay falls back to Desktop ListTriggers & ListTriggerOptions when Direct OnePlatform returns empty/403
+            val instanceUuid = "a1b2c3d4-0088-4000-8000-000000000088"
+            var desktopProxyListTriggers = 0
+            var desktopProxyListOptions = 0
+            val relayEngine = MockEngine { req ->
+                val path = req.url.encodedPath
+                val rawBody = (req.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString() ?: ""
+                when {
+                    path.endsWith("/ListInstances") -> respond(
+                        content = """[[["$instanceUuid",["demo-mac","2.40.0",true],1,[1740000000,0]]],5]""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    req.url.host == "aicode.clients6.google.com" && path.endsWith("/ListTriggers") -> respond(
+                        content = ByteArray(0),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                    )
+                    req.url.host == "aicode.clients6.google.com" && path.endsWith("/ListTriggerOptions") -> respond(
+                        content = ByteArray(0),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                    )
+                    path.endsWith("/ProxyCommand") -> {
+                        val b64Payload = when {
+                            rawBody.contains("/ListTriggers") -> {
+                                desktopProxyListTriggers += 1
+                                listTriggersJson.encodeToByteArray().toByteString().base64()
+                            }
+                            rawBody.contains("/ListTriggerOptions") -> {
+                                desktopProxyListOptions += 1
+                                val optJson = """{"options":[],"oauthConsentRequired":true,"oauthAuthorizeUri":"https://accounts.google.com/o/oauth2/v2/auth?state=desktop_fallback"}"""
+                                optJson.encodeToByteArray().toByteString().base64()
+                            }
+                            rawBody.contains("/GetSidecars") -> {
+                                getSidecarsJson.encodeToByteArray().toByteString().base64()
+                            }
+                            else -> "{}".encodeToByteArray().toByteString().base64()
+                        }
+                        respond(
+                            content = """["$b64Payload",[["content-type","application/json"]]]""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                        )
+                    }
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+            val relayClient = AntigravityKmpRpcClient(
+                host = RemoteHostInstance(
+                    instanceId = instanceUuid,
+                    hostname = "demo-mac",
+                    channel = RemoteConnectionChannel.CLOUD_RELAY,
+                    endpointUrl = "https://antigravity.google.com/r/$instanceUuid",
+                    isOnline = true,
+                ),
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                resolvedInstanceUuid = instanceUuid,
+                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+                httpClientOverride = HttpClient(relayEngine),
+            )
+            relayClient.listRelayInstances()
+
+            val relayAutos = relayClient.listAutomations(includeAllOnlineLocalHosts = true)
+            assertEquals(1, desktopProxyListTriggers, "Cloud Relay must fall back to Desktop ListTriggers when Direct OnePlatform returns 0 triggers")
+            assertEquals(3, relayAutos.size)
+            assertTrue(relayAutos.any { it.id == "trig-remote-1" })
+            assertTrue(relayAutos.any { it.id == "trig-remote-paused" })
+
+            val relayOpts = relayClient.listCloudTriggerOptions()
+            assertEquals(1, desktopProxyListOptions, "Cloud Relay must fall back to Desktop ListTriggerOptions when Direct OnePlatform returns empty state")
+            assertTrue(relayOpts.isGlobalOAuthConsentRequired, "Global OAuth consent must be true when oauthConsentRequired=true with authorize URI")
+            assertTrue(relayOpts.needsOAuthConsent(relayAutos))
+        }
+    }
+
+    @Test
+    fun testDecodeTriggerProtoField30RecentRuns() {
+        val runProto = pbStr(1, "run-pb-1") +
+            pbInt(2, 2) + // TRIGGER_RUN_STATUS_DELIVERED
+            pbTimestamp(3, 1_750_000_000L) +
+            pbTimestamp(4, 1_750_000_060L) +
+            pbStr(5, "conv-pb-1")
+        val trigProto = pbStr(1, "trig-with-runs") +
+            pbInt(3, 1) +
+            pbStr(4, "Daily Digest") +
+            pbStr(5, "Summarize daily activity") +
+            pbStr(11, "cron") +
+            pbLen(30, runProto)
+        val page = DirectOnePlatformCodec.decodeListTriggersResponse(
+            data = pbLen(1, trigProto),
+            nowEpochMs = 1_750_003_600_000L,
+        )
+        assertEquals(1, page.automations.size)
+        val item = page.automations.first()
+        assertEquals(1, item.recentRuns.size)
+        assertEquals("run-pb-1", item.recentRuns.first().id)
+        assertEquals("conv-pb-1", item.recentRuns.first().cascadeId)
+        assertEquals(dev.antigravity.shared.model.AutomationRunStatus.SUCCEEDED, item.recentRuns.first().status)
     }
 }

@@ -778,6 +778,143 @@ final class AutomationSearchAndCloud403Tests: XCTestCase {
         XCTAssertNil(AutomationScheduleCodec.nextFireDate(from: "/ 21 * * *"))
         XCTAssertFalse(AutomationScheduleCodec.nextFireDescription(from: "/ 21 * * *").isEmpty)
     }
+
+    func testDesktopListTriggersFallbackAndSidecarSlugSanitization() async throws {
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var methods: [String] = []
+            func add(_ m: String) { lock.lock(); methods.append(m); lock.unlock() }
+            func snapshot() -> [String] { lock.lock(); defer { lock.unlock() }; return methods }
+            func clear() { lock.lock(); methods.removeAll(); lock.unlock() }
+        }
+        let recorder = Recorder()
+        let listTriggersJSON = """
+        {
+          "triggers": [
+            {
+              "triggerId": "trig-remote-1",
+              "state": "TRIGGER_STATE_ACTIVE",
+              "displayName": "Morning Summary",
+              "prompt": "Summarize yesterday's changes",
+              "optionId": "cron",
+              "fields": {
+                "expression": { "values": ["0 9 * * *"] },
+                "time_zone": { "values": ["UTC"] }
+              },
+              "summary": "Daily at 9:00 AM",
+              "recentRuns": [
+                {
+                  "runId": "run-101",
+                  "status": "TRIGGER_RUN_STATUS_DELIVERED",
+                  "startTime": "2026-12-15T09:00:00Z",
+                  "finishTime": "2026-12-15T09:01:00Z",
+                  "conversationId": "conv-run-101"
+                }
+              ]
+            },
+            {
+              "triggerId": "trig-remote-paused",
+              "state": "TRIGGER_STATE_PAUSED",
+              "displayName": "Evening Reminder",
+              "prompt": "Send reminder",
+              "optionId": "cron",
+              "fields": { "expression": { "values": ["0 21 * * *"] } }
+            }
+          ]
+        }
+        """
+        let getSidecarsJSON = """
+        {
+          "sidecars": [
+            {
+              "sidecarId": "demo-a7ade3",
+              "status": "SIDECAR_STATUS_RUNNING",
+              "config": {
+                "builtin": "schedule",
+                "displayName": "Local Check",
+                "args": ["CRON_TZ=UTC 0 19 * * *", "agentapi", "new-conversation", "--", "say hello"],
+                "agentPermissions": {
+                  "workspaceUris": ["file:///Users/dev/.gemini/config/sidecars/demo-a7ade3"]
+                }
+              },
+              "userConfig": { "enabled": true }
+            }
+          ]
+        }
+        """
+
+        let session = makeMockSession { req in
+            let method = (req.url?.path as NSString?)?.lastPathComponent ?? ""
+            recorder.add(method)
+            let payload: String
+            switch method {
+            case "ListTriggers": payload = listTriggersJSON
+            case "GetSidecars": payload = getSidecarsJSON
+            case "GetSidecarEvents": payload = "{\"events\":[]}"
+            case "ListProjects": payload = "{\"projects\":[]}"
+            case "ListTriggerOptions":
+                payload = "{\"options\":[],\"oauthConsentRequired\":true,\"oauthAuthorizeUri\":\"https://accounts.google.com/o/oauth2/v2/auth?state=lan\"}"
+            default: payload = "{}"
+            }
+            return (
+                HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                Data(payload.utf8)
+            )
+        }
+
+        let lanHost = RemoteHostInstance(
+            instanceId: "lan-01",
+            hostname: "demo-mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42424")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: lanHost,
+            csrfToken: "demo-csrf",
+            urlSession: session
+        )
+
+        let items = try await client.listAutomations()
+        XCTAssertEqual(items.count, 3, "Must merge Desktop ListTriggers (2) with local GetSidecars (1)")
+        let remote1 = try XCTUnwrap(items.first(where: { $0.id == "trig-remote-1" }))
+        XCTAssertEqual(remote1.section, .scheduled)
+        XCTAssertEqual(remote1.recentRuns.count, 1)
+        XCTAssertEqual(remote1.recentRuns.first?.cascadeId, "conv-run-101")
+        let remotePaused = try XCTUnwrap(items.first(where: { $0.id == "trig-remote-paused" }))
+        XCTAssertEqual(remotePaused.section, .paused)
+
+        // Local sidecar must not leak its own sidecarId (`demo-a7ade3`) as projectSlug
+        let localItem = try XCTUnwrap(items.first(where: { $0.id == "demo-a7ade3" }))
+        XCTAssertEqual(localItem.projectSlug, "This Computer")
+        XCTAssertFalse(localItem.scheduleSummary.contains("demo-a7ade3"))
+
+        // OAuth state with oauthConsentRequired=true and authorize URI must trigger banner even if options is empty
+        let opts = try await client.listCloudTriggerOptions()
+        XCTAssertTrue(opts.isGlobalOAuthConsentRequired)
+        XCTAssertTrue(opts.needsOAuthConsent(for: items))
+
+        // Cloud Trigger mutations over LAN must use Desktop UpdateTrigger / RunTrigger / DeleteTrigger (never ManageSidecar)
+        recorder.clear()
+        try await client.setAutomationPaused(
+            automationId: "trig-remote-1",
+            isPaused: true,
+            instanceUuidOverride: DirectOnePlatformCodec.cloudTriggerOriginUuid
+        )
+        try await client.triggerAutomationNow(
+            automationId: "trig-remote-1",
+            instanceUuidOverride: DirectOnePlatformCodec.cloudTriggerOriginUuid
+        )
+        try await client.deleteAutomation(
+            automationId: "trig-remote-paused",
+            instanceUuidOverride: DirectOnePlatformCodec.cloudTriggerOriginUuid
+        )
+        let mutatedMethods = recorder.snapshot()
+        XCTAssertTrue(mutatedMethods.contains("UpdateTrigger"))
+        XCTAssertTrue(mutatedMethods.contains("RunTrigger"))
+        XCTAssertTrue(mutatedMethods.contains("DeleteTrigger"))
+        XCTAssertFalse(mutatedMethods.contains("ManageSidecar"))
+    }
 }
 
 private final class Auto403MockURLProtocol: URLProtocol {

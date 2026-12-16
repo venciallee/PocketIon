@@ -1062,6 +1062,7 @@ public object DirectOnePlatformCodec {
         var lastErrorCode = 0
         var modelLabel: String? = null
         val fieldsMap = linkedMapOf<String, String>()
+        val rawRecentRuns = mutableListOf<DecodedTriggerRunSummary>()
 
         while (r.hasRemaining) {
             val (field, wire) = r.readTag() ?: break
@@ -1131,10 +1132,94 @@ public object DirectOnePlatformCodec {
                     val cid = r.readString()?.trim()
                     if (!cid.isNullOrEmpty()) lastErrorCid = cid
                 }
+                field == 30 && wire == 2 -> {
+                    val runBytes = r.readLengthDelimited() ?: break
+                    decodeRemoteTriggerRunSummaryProto(runBytes)?.let { rawRecentRuns.add(it) }
+                }
                 else -> r.skipField(wire)
             }
         }
 
+        return buildRemoteTriggerAutomationItem(
+            triggerId = triggerId,
+            state = state,
+            displayName = displayName,
+            prompt = prompt,
+            workspaceUri = workspaceUri,
+            optionId = optionId,
+            summary = summary,
+            projectId = projectId,
+            interactionId = interactionId,
+            lastErrorCid = lastErrorCid,
+            credentialExpirationMs = credentialExpirationMs,
+            lastFiredMs = lastFiredMs,
+            lastErrorCode = lastErrorCode,
+            modelLabel = modelLabel,
+            fieldsMap = fieldsMap,
+            rawRecentRuns = rawRecentRuns,
+            cloudProjectsById = cloudProjectsById,
+            projectNameById = projectNameById,
+            nowEpochMs = nowEpochMs,
+        )
+    }
+
+    internal data class DecodedTriggerRunSummary(
+        val runId: String,
+        val status: Int, // 1=PENDING, 2=DELIVERED, 3=IGNORED, 4=FAILED
+        val startTimeMs: Long?,
+        val finishTimeMs: Long?,
+        val conversationId: String?,
+    )
+
+    private fun decodeRemoteTriggerRunSummaryProto(data: ByteArray): DecodedTriggerRunSummary? {
+        val r = Reader(data)
+        var runId = ""
+        var status = 0
+        var startMs: Long? = null
+        var finishMs: Long? = null
+        var cid: String? = null
+        while (r.hasRemaining) {
+            val (f, w) = r.readTag() ?: break
+            when {
+                f == 1 && w == 2 -> runId = r.readString().orEmpty().trim()
+                f == 2 && w == 0 -> status = r.readVarint()?.toInt() ?: 0
+                f == 3 && w == 2 -> startMs = r.readLengthDelimited()?.let { decodeTimestampEpochMs(it) }
+                f == 4 && w == 2 -> finishMs = r.readLengthDelimited()?.let { decodeTimestampEpochMs(it) }
+                f == 5 && w == 2 -> cid = r.readString()?.trim()?.takeIf { it.isNotEmpty() }
+                else -> r.skipField(w)
+            }
+        }
+        if (runId.isEmpty() && cid == null && startMs == null && finishMs == null) return null
+        return DecodedTriggerRunSummary(
+            runId = runId,
+            status = status,
+            startTimeMs = startMs,
+            finishTimeMs = finishMs,
+            conversationId = cid,
+        )
+    }
+
+    internal fun buildRemoteTriggerAutomationItem(
+        triggerId: String,
+        state: Int,
+        displayName: String,
+        prompt: String,
+        workspaceUri: String,
+        optionId: String,
+        summary: String,
+        projectId: String?,
+        interactionId: String?,
+        lastErrorCid: String?,
+        credentialExpirationMs: Long?,
+        lastFiredMs: Long?,
+        lastErrorCode: Int,
+        modelLabel: String?,
+        fieldsMap: Map<String, String>,
+        rawRecentRuns: List<DecodedTriggerRunSummary> = emptyList(),
+        cloudProjectsById: Map<String, ProjectWorkspace> = emptyMap(),
+        projectNameById: Map<String, String> = emptyMap(),
+        nowEpochMs: Long = currentTimeMillis(),
+    ): AutomationItem? {
         if (triggerId.isEmpty()) return null
         val isActive = state == 1 || state == 5 || state == 0
         val isCron = optionId.equals("cron", ignoreCase = true) || optionId.isEmpty() || fieldsMap.containsKey("expression")
@@ -1174,10 +1259,13 @@ public object DirectOnePlatformCodec {
             "$projectSlug · $scheduleLabel · $resolvedModel"
         }
         val hasError = state == 5 || lastErrorCode != 0
+        val sortedRuns = rawRecentRuns.sortedByDescending { it.startTimeMs ?: it.finishTimeMs ?: 0L }
+        val effectiveLastFiredMs = lastFiredMs
+            ?: sortedRuns.firstNotNullOfOrNull { it.finishTimeMs ?: it.startTimeMs }
         val lastRunText = when {
             hasError -> "Needs review"
             !isActive -> if (state == 3) "Expired" else "Paused"
-            lastFiredMs != null -> "Ran · ${formatRelativeTimeLabel(lastFiredMs, nowEpochMs)}"
+            effectiveLastFiredMs != null -> "Ran · ${formatRelativeTimeLabel(effectiveLastFiredMs, nowEpochMs)}"
             else -> "Cloud · Ready"
         }
         val nextRunText = when {
@@ -1185,37 +1273,71 @@ public object DirectOnePlatformCodec {
             isCron -> if (cronExpr.isNotEmpty()) humanCronSummary(cronExpr) else "Active (Cloud)"
             else -> "Listening"
         }
-        val recentRuns = buildList {
-            if (hasError) {
-                val rel = if (lastFiredMs != null) {
-                    formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
-                } else {
-                    "recently"
+        val recentRuns = if (sortedRuns.isNotEmpty()) {
+            sortedRuns
+                .take(10)
+                .mapIndexed { idx, run ->
+                    val ts = run.finishTimeMs ?: run.startTimeMs
+                    val rel = if (ts != null && ts > 0L) formatRunRelativeTimeLabel(ts, nowEpochMs) else "recently"
+                    val runStatus = when (run.status) {
+                        1 -> AutomationRunStatus.RUNNING
+                        4 -> AutomationRunStatus.FAILED
+                        else -> AutomationRunStatus.SUCCEEDED
+                    }
+                    val statusPrefix = when (runStatus) {
+                        AutomationRunStatus.RUNNING -> "Running"
+                        AutomationRunStatus.FAILED -> "Failed"
+                        else -> "Succeeded"
+                    }
+                    AutomationRunRecord(
+                        id = run.runId.ifEmpty { "$triggerId-run-$idx" },
+                        status = runStatus,
+                        timestampLabel = "$statusPrefix · $rel",
+                        summary = when (runStatus) {
+                            AutomationRunStatus.FAILED -> "Cloud trigger run failed"
+                            AutomationRunStatus.RUNNING -> "Run in progress"
+                            else -> if (isCron) "Scheduled run completed" else "Event run completed"
+                        },
+                        canRetry = runStatus == AutomationRunStatus.FAILED,
+                        cascadeId = run.conversationId ?: interactionId,
+                    )
                 }
-                add(
-                    AutomationRunRecord(
-                        id = "$triggerId-last-error",
-                        status = AutomationRunStatus.FAILED,
-                        timestampLabel = "Failed · $rel",
-                        summary = "Cloud trigger error ($lastErrorCode)",
-                        canRetry = true,
-                        cascadeId = lastErrorCid ?: interactionId,
+        } else {
+            buildList {
+                if (hasError) {
+                    val rel = if (lastFiredMs != null) {
+                        formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
+                    } else {
+                        "recently"
+                    }
+                    add(
+                        AutomationRunRecord(
+                            id = "$triggerId-last-error",
+                            status = AutomationRunStatus.FAILED,
+                            timestampLabel = "Failed · $rel",
+                            summary = "Cloud trigger error ($lastErrorCode)",
+                            canRetry = true,
+                            cascadeId = lastErrorCid ?: interactionId,
+                        )
                     )
-                )
-            } else if (lastFiredMs != null) {
-                val rel = formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
-                add(
-                    AutomationRunRecord(
-                        id = "$triggerId-last-run",
-                        status = AutomationRunStatus.SUCCEEDED,
-                        timestampLabel = "Succeeded · $rel",
-                        summary = if (isCron) "Scheduled run completed" else "Event run completed",
-                        canRetry = false,
-                        cascadeId = interactionId,
+                } else if (lastFiredMs != null) {
+                    val rel = formatRunRelativeTimeLabel(lastFiredMs, nowEpochMs)
+                    add(
+                        AutomationRunRecord(
+                            id = "$triggerId-last-run",
+                            status = AutomationRunStatus.SUCCEEDED,
+                            timestampLabel = "Succeeded · $rel",
+                            summary = if (isCron) "Scheduled run completed" else "Event run completed",
+                            canRetry = false,
+                            cascadeId = interactionId,
+                        )
                     )
-                )
+                }
             }
         }
+        val latestRunCid = sortedRuns
+            .firstOrNull { !it.conversationId.isNullOrBlank() }
+            ?.conversationId
 
         return AutomationItem(
             id = triggerId,
@@ -1226,14 +1348,14 @@ public object DirectOnePlatformCodec {
             nextRunText = nextRunText,
             lastRunText = lastRunText,
             needsReview = hasError,
-            isRunningNow = false,
+            isRunningNow = sortedRuns.firstOrNull()?.status == 1,
             descriptionText = summary.ifEmpty { prompt },
             prompt = prompt.ifEmpty { resolvedTitle },
             cronExpression = cronExpr,
             projectId = projectId,
             allProjects = projectId == null && workspaceUri.isEmpty(),
             modelLabel = resolvedModel,
-            lastRunCascadeId = lastErrorCid ?: interactionId,
+            lastRunCascadeId = lastErrorCid ?: latestRunCid ?: interactionId,
             lastError = if (hasError) "Cloud trigger error ($lastErrorCode)" else null,
             isEnabled = isActive,
             isScheduleBuiltin = isCron,
@@ -2298,7 +2420,7 @@ public object DirectOnePlatformCodec {
 
     // MARK: - Helpers
 
-    private fun shortModelBadge(protoModel: String): String {
+    internal fun shortModelBadge(protoModel: String): String {
         val upper = protoModel.uppercase()
         return when {
             upper.contains("FLASH") -> "Flash"
