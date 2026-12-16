@@ -4019,23 +4019,38 @@ extension AntigravitySessionStore {
         let refreshAutomationsSilently = (selectedTab != .automations)
         let needsDeferredInitialSync = (hostOnline || (isCloudRelay && cloudOnline))
             && (!handshake.initialSyncCompleted || hasIncompleteSummarySync || (handshake.summaries.isEmpty && handshake.workspaces.isEmpty))
+        let postConnectGeneration = hostSwitchGeneration
         Task { [weak self] in
             guard let self else { return }
-            if !keysToPersist.isEmpty {
-                await self.persistHostProjections(refreshedHostKeys: keysToPersist)
-            }
             // When initial handshake deferred workspaces/summaries sync, finish that critical sync first
             // before saturating the single Cloud Relay Desktop WebChannel tunnel with non-critical
             // background metadata RPCs (profile, permissions, model catalog, automations).
             if needsDeferredInitialSync {
-                await self.refreshWorkspacesAndSummaries(
-                    forceFullSync: true,
-                    includeAutomations: false,
-                    skipRelayMetadataProbe: isCloudRelay,
-                    targetScope: hostOnline ? nil : .antigravityCloud
-                )
+                await withTaskGroup(of: Void.self) { initGroup in
+                    if !keysToPersist.isEmpty {
+                        initGroup.addTask { [weak self] in
+                            await self?.persistHostProjections(refreshedHostKeys: keysToPersist)
+                        }
+                    }
+                    initGroup.addTask { [weak self] in
+                        await self?.refreshWorkspacesAndSummaries(
+                            forceFullSync: true,
+                            includeAutomations: false,
+                            skipRelayMetadataProbe: isCloudRelay,
+                            targetScope: hostOnline ? nil : .antigravityCloud
+                        )
+                    }
+                }
+                guard !Task.isCancelled, self.hostSwitchGeneration == postConnectGeneration else { return }
             }
+            let shouldLaunchDeferredAutomations = shouldRefreshAutomations
+                && (!needsDeferredInitialSync || (self.lastAutomationsSyncAt == nil && !self.isLoadingAutomations))
             await withTaskGroup(of: Void.self) { group in
+                if !needsDeferredInitialSync && !keysToPersist.isEmpty {
+                    group.addTask { [weak self] in
+                        await self?.persistHostProjections(refreshedHostKeys: keysToPersist)
+                    }
+                }
                 if isCloudRelay {
                     group.addTask { [weak self] in
                         await self?.backfillNextCloudConversationsPageIfNeeded()
@@ -4051,7 +4066,7 @@ extension AntigravitySessionStore {
                     group.addTask { [weak self] in
                         await self?.refreshModelCatalog()
                     }
-                    if shouldRefreshAutomations {
+                    if shouldLaunchDeferredAutomations {
                         group.addTask { [weak self] in
                             await self?.refreshAutomations(silent: refreshAutomationsSilently)
                         }
@@ -4063,7 +4078,7 @@ extension AntigravitySessionStore {
                     group.addTask { [weak self] in
                         await self?.refreshModelCatalog()
                     }
-                    if shouldRefreshAutomations {
+                    if shouldLaunchDeferredAutomations {
                         group.addTask { [weak self] in
                             await self?.refreshAutomations(silent: refreshAutomationsSilently)
                         }
@@ -4071,7 +4086,7 @@ extension AntigravitySessionStore {
                     group.addTask { [weak self] in
                         await self?.replayPendingOutbox()
                     }
-                } else if isCloudRelay && shouldRefreshAutomations {
+                } else if isCloudRelay && shouldLaunchDeferredAutomations {
                     group.addTask { [weak self] in
                         await self?.refreshAutomations(silent: refreshAutomationsSilently)
                     }
