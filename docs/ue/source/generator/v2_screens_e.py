@@ -114,17 +114,16 @@ def steps_tools(plat):
     # running turn are opened here so every row kind shows once; the live line closes the turn.
     import v2_process as PR
     PR.PLAT = 'and' if plat == 'and' else 'ios'
-    G = 14 if plat == 'ios' else 16
     rows = PR.steps(th,
-        PR.row(th, fi('sparkle', G, SEC), 'Thought for 12s', '', '', PR.chev(th, 'd')),
-        PR.row(th, ic('search', G, SEC, 2.1), 'Explored', '6 files · 2 searches', '', PR.chev(th, 'd')),
-        PR.row(th, lang('go', 14, th), 'Edited', 'ratelimit.go', '', f'<span style="{MONO}; font-size: 11px"><span style="color: {EMt}">+96</span> <span style="color: {COt}">−4</span></span>' + PR.chev(th, 'r')),
-        PR.row(th, fi('terminal', G, SEC), '', 'go test -race ./internal/...', '', PR.exit_tag(th, 0) + PR.chev(th, 'd'), mono=True),
-        PR.row(th, fi('puzzle', G, SEC), 'metrics', 'query_metrics', 'p99 · last 1h', PR.chev(th, 'd')),
-        PR.row(th, fi('globe', G, SEC), 'Read', 'redis.io · Rate limiting', '', PR.chev(th, 'x')))
-    head_ = PR.summary(th, 'done', '6 earlier steps', '', open_=True).replace(ic('check', 13, SEC, 2.6), ic('history', 13, SEC, 2))
+        PR.row(th, 'Thought for 12s', PR.chev(th, 'r')),
+        PR.row(th, 'Explored 6 files · 2 searches', PR.chev(th, 'r')),
+        PR.row(th, 'Edited ratelimit.go', PR.diff(th, 96, 4) + PR.chev(th, 'r')),
+        PR.row(th, 'Ran the race tests for middleware and router', PR.chev(th, 'r')),
+        PR.row(th, 'Queried p99 latency for the last hour · metrics', PR.chev(th, 'r')),
+        PR.row(th, 'Read redis.io · Rate limiting with Redis', PR.chev(th, 'x')))
+    head_ = PR.summary(th, 'done', '6 earlier steps', '', open_=True)
     block = f'<div style="display: flex; flex-direction: column; gap: 2px">{head_}{rows}</div>'
-    live = PR.live(th, 'Load testing /transfers at 2000 rps…', 'run_command · vegeta attack -rate=2000/s -duration=30s')
+    live = PR.live(th, 'Load testing /transfers at 2000 rps…')
     items = [P('Tracking down where to hook the limiter.', plat), block, live]
     PR.PLAT = 'ios'
     return page_with(items, plat, 'running')
@@ -139,8 +138,10 @@ def steps_plan(plat):
              ('run', 'Load test at 2000 rps'), ('todo', 'Write PR description'), ('todo', 'Open PR')]
     mark_ = {'done': ic('check', 14, EM, 2.8), 'run': arc(th, 13), 'todo': f'<span style="width: 10px; height: 10px; border-radius: 5px; border: 1.5px solid {t["muted"]}"></span>'}
     # Progress lives only in the status strip; the plan card is the list itself (no second bar / count).
-    plan = C(plat, f'<div style="display: flex; justify-content: space-between; align-items: center"><span style="font-size: 14px; font-weight: 700">Plan</span><a href="v2-{"ios" if plat == "ios" else "and"}-artifacts.dc.html" style="font-size: 12.5px; font-weight: 600; color: {SEC}; text-decoration: none">Open</a></div>'
-             + ''.join(f'<div style="display: flex; align-items: center; gap: 10px; font-size: 13.5px; {"font-weight: 600;" if k == "run" else ""} color: {INK if k != "todo" else SEC}"><span style="width: 16px; display: flex; justify-content: center">{mark_[k]}</span>{s_}</div>' for k, s_ in steps))
+    import v2_process as PR
+    PR.PLAT = 'and' if plat == 'and' else 'ios'
+    plan = PR.plan(th, steps, href=f'v2-{"ios" if plat == "ios" else "and"}-artifacts.dc.html')
+    PR.PLAT = 'ios'
     wf = C(plat, row(lead(('badge', 'blue', 'sparkle'), plat), 'Dynamic Workflow · Verify', 'Python orchestrator · phase 3 of 4', f'<span style="font-size: 12px; color: {SEC}">Inspect</span>'), pad=RPAD[plat])
     sub = C(plat, row(lead(('badge', 'violet', 'people'), plat), 'Subagent · load-test', 'Running vegeta · 0:42', arc(th, 13)), pad=RPAD[plat])
     swarm = C(plat, row(lead(('badge', 'blue', 'people'), plat), 'Agent Swarm · rate limiter', '3 agents · 2 done · 1 running', arc(th, 13)), pad=RPAD[plat])

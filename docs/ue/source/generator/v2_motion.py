@@ -240,4 +240,4 @@ board('v2-motion-model', '08', 'Model switch',
       css='.m8-sel{top:108px;height:52px;animation: m8 3.6s cubic-bezier(.3,1,.4,1) infinite}@keyframes m8{0%,20%{top:46px;height:52px}45%,75%{top:108px;height:52px}90%,100%{top:46px;height:52px}}')
 
 print('motion', len(NAMES))
-open('/tmp/claude-0/s/428436126350/scratchpad/names_m.txt', 'w').write('\n'.join(NAMES))
+open(os.path.join(os.environ.get('NAMES_DIR', '.'), 'names_m.txt'), 'w').write('\n'.join(NAMES))

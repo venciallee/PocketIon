@@ -323,7 +323,7 @@ _LATTE = {'#7dc4e4': '#209fb5', '#ed8796': '#d20f39', '#f5a97f': '#fe640b', '#a6
 
 
 _ICONSETS = {}
-_ICON_ROOT = '/tmp/claude-0/s/428436126350/scratchpad/icons'
+_ICON_ROOT = os.environ.get('V2_ICON_ROOT', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icons'))
 _SETPATH = {'cat': 'iconify-json-catppuccin-1.2.17', 'mit': 'iconify-json-material-icon-theme-1.2.78',
             'vsc': 'iconify-json-vscode-icons-1.2.106', 'dev': 'iconify-json-devicon'}
 # PocketIon file-type key -> icon name per set
@@ -497,7 +497,7 @@ MODEL_NAME, MODEL_EFFORT = 'Gemini 4 Neon', 'High'
 
 def model_chip(theme, h=36, fs=14, href=None, pressed=False):
     t = T[theme]
-    st = (f'height: {h}px; max-width: 210px; padding: 0 {round(h*0.28)}px 0 {round(h*0.36)}px; border-radius: {h//2}px; display: flex; align-items: center; gap: 5px; '
+    st = (f'height: {h}px; padding: 0 {round(h*0.28)}px 0 {round(h*0.36)}px; border-radius: {h//2}px; display: flex; align-items: center; gap: 5px; '
           f'font-size: {fs}px; font-weight: 600; color: {t["ink"]}; text-decoration: none; box-sizing: border-box; flex: none; white-space: nowrap; '
           + (f'background: {rgba(t["ink"], 0.16)}; border: 1px solid {rgba(t["ink"], 0.2)};' if pressed else glass_in(theme)))
     inner = (f'<span style="overflow: hidden; text-overflow: ellipsis">{MODEL_NAME}</span><span style="color: {t["sec"]}; font-weight: 500">· {MODEL_EFFORT}</span>'

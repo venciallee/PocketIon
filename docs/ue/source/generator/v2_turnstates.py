@@ -54,10 +54,9 @@ def earlier(n):
 
 
 def plan_card():
+    import v2_process as PR
     rows = [('done', 'Read router and middleware'), ('done', 'Add token bucket'), ('done', 'Wire into /transfers'), ('done', 'Tests with -race'), ('run', 'Load test at 2000 rps'), ('todo', 'Open PR')]
-    mk = {'done': ic('check', 12, tone(th, 'emerald'), 2.8), 'run': arc(th, 11), 'todo': f'<span style="width: 9px; height: 9px; border-radius: 5px; border: 1.5px solid {MUT}"></span>'}
-    body = ''.join(f'<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; {"font-weight: 600;" if k == "run" else ""} color: {INK if k != "todo" else SEC}"><span style="width: 14px; display: flex; justify-content: center">{mk[k]}</span>{s}</div>' for k, s in rows)
-    return f'<div style="border-radius: 14px; background: {t["card"]}; border: 1px solid {t["hair"]}; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px"><div style="display: flex; justify-content: space-between; font-size: 12px"><b>Plan</b><span style="color: {SEC}">Open</span></div>{body}</div>'
+    return PR.plan(th, rows, k=0.86)
 
 
 def dock():
@@ -88,12 +87,12 @@ IMG = f'<div style="align-self: flex-end; width: 150px; height: 84px; border-rad
 user = [IMG, bubble('Workspace folder 504')]
 import v2_process as PR
 K = 0.86
-current = PR.live(th, 'Searching host folders', 'search_files · ~/workspace', k=K)
-current_e = PR.live(th, 'Searching host folders', 'search_files · ~/workspace', earlier=18, k=K)
-current_plan = PR.live(th, 'Load test at 2000 rps', 'run_command · vegeta attack -rate=2000/s', k=K)
-done_row = PR.summary(th, 'done', 'Worked for 11m 29s', '19 steps · 3 files', open_=False, k=K)
+current = PR.live(th, 'Searching the host folders for the 504', k=K)
+current_e = PR.live(th, 'Searching the host folders for the 504', earlier=18, k=K)
+current_plan = PR.live(th, 'Running the load test at 2000 rps', k=K)
+done_row = PR.summary(th, 'done', 'Worked for 11m 29s', open_=False, k=K)
 answer = f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: {t["body"]}">The 504 comes from SearchFiles timing out on large folders. I added a 10 s limit and a retry…</p>'
-stopped = PR.summary(th, 'stopped', 'Stopped after 2m 10s', '6 steps', open_=False, k=K)
+stopped = PR.summary(th, 'stopped', 'Stopped after 2m 10s', open_=False, k=K)
 
 bad_row = card_row(arc(th, 14), 'Working…', '19 steps', f'<span style="{MONO}; font-size: 11px; color: {SEC}">11m 29s</span>{ic("chev_r", 13, SEC, 2.4)}')
 bad_strip = (f'<div style="margin: 0 10px; border-radius: 18px; padding: 8px 12px; {glass(th)}"><div style="display: flex; align-items: center; gap: 8px; font-size: 12px">'
@@ -105,9 +104,9 @@ bad_phone = (f'<div style="width: 300px; flex: none; display: flex; flex-directi
 
 panels = [
     bad_phone,
-    phone('① Running, no plan', 'The strip is the only “Working…” + one clock from the turn start. The stream ends in one grey live line: what runs now + the tool call.',
+    phone('① Running, no plan', 'The strip is the only “Working…” + one clock from the turn start. The stream ends in one grey live line: what the agent is doing, in its own words.',
           'work', user + [current_e], '', True),
-    phone('② Running with a plan', 'Segments only in the strip. The plan card is the checklist, with no second bar or count.',
+    phone('② Running with a plan', 'Segments only in the strip. The plan sits right above the live line — no card, no second count — and follows the turn, not a step group.',
           'plan', [bubble('Add a rate limiter, then load test.'), plan_card(), current_plan], '', True),
     phone('③ Needs approval', 'Strip turns amber, the ask docks above the composer. Nothing else in the stream changes.',
           'ask', [bubble('Add a rate limiter, then load test.'), earlier(6)], dock(), True),
@@ -118,9 +117,10 @@ panels = [
 rules = [
     ('One live indicator', 'Only the top strip says “Working…” / “Running” / “Needs approval”. Stream rows and the inline working indicator never repeat it.'),
     ('One clock', 'Elapsed = now − turn start from the host (trailing group <code>startedAt</code>). Opening a running chat shows 11:29, never 0:01. No clock inside the stream.'),
-    ('Strip detail', 'Only state + clock while the live line is on screen. Scrolled away, the strip adds the current activity (<code>latestFocus</code>, e.g. “Searching host folders”), so the same text never shows twice.'),
-    ('Running stream', '“N earlier steps ›” (muted) + one live line: spinner, what it does now (13/500 sec, shimmer) and “tool · argument” in 11 mono muted. Process layer weight — no card (v2-ds-process-weight).'),
-    ('Done', 'One grey line: ✓ “Worked for 11m 29s” · “19 steps · 3 files” ›. No card, no magnifying glass. Opening it shows the step rows on a rail (v2-ds-turn-expanded).'),
+    ('Strip detail', 'State, progress and clock only. What the agent is doing lives in the stream’s live line, never in the strip as well.'),
+    ('Running stream', '“N earlier steps ›” (muted) + one live line: spinner + the agent’s own summary of what it does now (13/500 sec). No raw tool call. The spinner is the only motion. Process layer weight — no card (v2-ds-process-weight).'),
+    ('Done', 'One grey line: “Worked for 11m 29s” ›. No card, no glyph, no counts. Opening it shows one sentence per step (v2-ds-turn-expanded).'),
+    ('Plan (TODO)', 'Comes from the agent’s update_steps; no plan, nothing drawn. One per turn: always the latest snapshot, right above the live line, whichever step group it arrived in. Finished turns fold it into the summary line (“Worked for 5m 53s · Plan 7/7 ›”). No card; the count stays in the strip.'),
     ('Stopped / failed', '“Stopped after 2m 10s” (neutral). A failed run keeps its error card with Retry; the summary row says “Failed after …”.'),
     ('Before the first step', 'Strip only (“Working…” + clock). No empty card, no inline indicator.'),
     ('Motion', 'Strip in/out: sheet spring 0.35 / 0.86 (iOS), defaultSpatial 0.9 / 700 (Android). Live line → summary line: cross-fade 0.2 s, no height jump.'),

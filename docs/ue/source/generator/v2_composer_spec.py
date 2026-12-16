@@ -49,7 +49,7 @@ p4 = frame('④ Running', 'Collapsed: one row with Stop. Expanded: the chip stay
 
 rules = [
     ('Two states', 'Collapsed = empty and not focused: one row, + · placeholder · mic (Stop while a turn runs). Expanded = focused or holding a draft: text on top, + · model chip · mic/Send (· Stop while running) below.'),
-    ('Chip', 'Right after +. “Gemini 4 Neon · High”: the name truncates first, the level never. Tap → the Model sheet; the choice applies from the next message, for this conversation.'),
+    ('Chip', 'Right after +. “Gemini 4 Neon · High”, full name. The chip hugs its text and is laid out before the empty space (iOS .layoutPriority(1); Android no width cap) — no fixed max width. Only when the row really runs out of room does the name shorten, in the middle (“Gemini…4 Neon”), keeping the version; the level never shortens. Tap → the Model sheet; the choice applies from the next message, for this conversation.'),
     ('Draft kept', 'Keyboard down with text still in the field → stays expanded, so the draft and Send stay visible. Clearing it collapses on blur.'),
     ('+ sheet', 'Model leaves the + sheet (“This conversation” keeps Permission). /model opens the same sheet. One visible entry.'),
     ('Sizes', 'iOS: collapsed 50 capsule; expanded radius 29, text 16, toolbar 38 (+ 38 · chip 36 .glass · Send 38 .glassProminent). Android: collapsed 56; expanded radius 28 surfaceContainerHigh, + 48 icon button, assist chip 32 with arrow_drop_down, Send 48 rounded square outside.'),

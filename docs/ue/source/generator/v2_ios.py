@@ -42,7 +42,7 @@ def nav_chat(th, title='Add rate limiter', sub=None, dot_tone=None, pressed=Fals
 
 def status_strip(th, kind='waiting'):
     """Segments only when the agent reports a task boundary (completedCount / totalCount).
-    'noplan': no task boundary yet -> indeterminate ring + current activity + elapsed, no bar."""
+    'noplan': no task boundary yet -> indeterminate ring + elapsed, no bar. Never the step text (that is the live line)."""
     t = T[th]
     bar = True
     if kind == 'waiting':
@@ -51,11 +51,11 @@ def status_strip(th, kind='waiting'):
         cur = 'amber'
     elif kind == 'noplan':
         lead = arc(th, 13)
-        txt = f'<span style="font-weight: 600">Working…</span><span style="color: {t["sec"]}"> · running go test</span>'
+        txt = f'<span style="font-weight: 600">Working…</span>'
         cur, bar = 'blue', False
     else:
         lead = arc(th, 13)
-        txt = f'<span style="font-weight: 600">Running</span><span style="color: {t["sec"]}"> · 4 of 7 done · load test</span>'
+        txt = f'<span style="font-weight: 600">Running</span><span style="color: {t["sec"]}"> · 4 of 7 done</span>'
         cur = 'blue'
     segs = seg(th, 4, 7, cur, h=3) if bar else ''
     return f'''
@@ -175,9 +175,7 @@ def typing(th='dark'):
     body = mist(th, 150) + nav_chat(th) + status_strip(th, 'running') + f'''
   <div style="position: absolute; left: 16px; right: 16px; top: 172px; bottom: 300px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
     <p style="margin: 0; font-size: 15px; color: {t['body']}">Allowed. Running the load test against staging.</p>
-    <div style="display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 16px; background: {t['card']}; border: 1px solid {t['hair']}">
-      {arc(th, 15)}<span style="flex: 1; {MONO}; font-size: 12.5px; color: {t['body']}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">vegeta attack -rate=2000/s</span><span style="{MONO}; font-size: 12px; color: {t['sec']}">0:12</span>
-    </div>
+    <div style="display: flex; align-items: center; gap: 8px; min-height: 28px">{arc(th, 12, 1.8, t['sec'])}<span style="font-size: 13px; font-weight: 500; line-height: 1.4; color: {t['sec']}">Load testing staging at 2000 rps…</span></div>
   </div>
 
   <div role="menu" aria-label="Send while running" style="position: absolute; right: 12px; bottom: 218px; width: 252px; border-radius: 22px; padding: 6px; z-index: 4; box-sizing: border-box; {glass(th, strong=True)}">

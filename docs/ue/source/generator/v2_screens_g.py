@@ -1,8 +1,8 @@
 """Completeness pass G: Approve all from Home, one tap.
 
-Tap "Approve all" and it runs: the capsule shows progress, every approvable row gets a spinner, approved
-rows fold away, a toast says how many went through. A row that fails stays with its reason and Retry.
-No sheet, no checkboxes, no Face ID / fingerprint. Questions need a typed answer, so they are skipped
+Tap "Approve all" and it runs: the button dims, every approvable row gets a spinner, approved rows fold
+away into Running. A row that fails stays with its reason and Retry. Nothing else: no sheet, no checkboxes,
+no Face ID / fingerprint, no toast, no auto-retry (如无必要，勿增实体). Questions need a typed answer, so they are skipped
 and stay. Risk is shown on the Home row itself ("risky"), before the tap. Each Allow goes through the
 same path as a single Allow (store.resolveNotificationApprovalAction).
 
@@ -49,10 +49,6 @@ def headline(state):
     return {'idle': '5 things need you', 'approving': '5 things need you', 'done': '1 thing needs you', 'failed': '2 things need you'}[state]
 
 
-def toast_text(state):
-    return {'done': 'Approved 4', 'failed': 'Approved 3 · 1 failed'}.get(state)
-
-
 def running_after(state):
     running = [('Dark mode for settings page', 'Cloud · 2 of 5 done')]
     if state in ('done', 'failed'):
@@ -77,17 +73,9 @@ def ios_capsule(state):
         return (f'<a href="v2-ios-review-asks.dc.html" role="button" style="display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px; font-weight: 600; color: {INK}; text-decoration: none; {glass_btn(th)}">'
                 f'{ic("check", 13, INK, 2.6)}Approve all</a>')
     if state == 'approving':
-        return (f'<span role="button" aria-disabled="true" style="display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px; font-weight: 600; color: {SEC}; {glass_btn(th)}">'
-                f'{arc(th, 13)}Approving…</span>')
+        return (f'<span role="button" aria-disabled="true" style="display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px; font-weight: 600; color: {INK}; opacity: .4; {glass_btn(th)}">'
+                f'{ic("check", 13, INK, 2.6)}Approve all</span>')
     return ''
-
-
-def ios_toast(state):
-    tx = toast_text(state)
-    if not tx:
-        return ''
-    g = ic('check', 15, EM, 2.6) if state == 'done' else fi('warn', 15, CO)
-    return (f'<div role="status" style="position: absolute; left: 50%; transform: translateX(-50%); bottom: 132px; height: 40px; padding: 0 16px 0 14px; border-radius: 20px; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; white-space: nowrap; z-index: 5; {glass(th, True)}">{g}{tx}</div>')
 
 
 def ios_home(state):
@@ -99,7 +87,6 @@ def ios_home(state):
         trail = arc(th, 16) if state == 'approving' else f'<span style="font-size: 13px; color: {SEC}">See all</span>{ic("chev_r", 16, MUT, 2.2)}'
         more = div_ + (f'<a href="v2-ios-activity.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{dot(AM, 8)}</span>'
                        f'<span style="flex: 1; font-size: 15px; font-weight: 600">1 more waiting</span>{trail}</a>')
-    n = {'idle': 5, 'approving': 5, 'done': 1, 'failed': 2}[state]
     running = running_after(state)
     rrows = div_.join(f'<a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{arc(th, 16)}</span>'
                       f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{a}</span><span style="font-size: 12.5px; color: {SEC}">{b}</span></span>{ic("chev_r", 16, MUT, 2.2)}</a>'
@@ -115,12 +102,11 @@ def ios_home(state):
   <div style="position: absolute; left: 20px; right: 20px; top: 124px; display: flex; align-items: center; gap: 12px">
     {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em">{headline(state)}</span></span></div>
   <div style="position: absolute; left: 16px; right: 16px; top: 196px; display: flex; flex-direction: column; gap: 8px">
-    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 4px; font-size: 13px; font-weight: 600; color: {SEC}"><span>Needs you · {n} · oldest first</span>{ios_capsule(state)}</div>
+    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 4px; font-size: 13px; font-weight: 600; color: {SEC}"><span>Needs you</span>{ios_capsule(state)}</div>
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {HAIR}; overflow: hidden">{items}{more}</div>
     <div style="padding: 10px 4px 0; font-size: 13px; font-weight: 600; color: {SEC}">Running · {len(running)}</div>
     <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {HAIR}; overflow: hidden">{rrows}</div>
   </div>
-  {ios_toast(state)}
   <div style="position: absolute; left: 12px; right: 12px; bottom: 90px; display: flex; gap: 8px">
     {gpill(th, ic('folder', 15, SEC) + 'ledger-svc' + ic('chev_d', 13, SEC, 2.4), 'Project: ledger-svc', h=32, pad='0 10px', fs=13)}
     {gpill(th, ic('branch', 15, SEC) + 'main' + ic('chev_d', 13, SEC, 2.4), 'Branch: main', h=32, pad='0 10px', fs=13)}
@@ -145,18 +131,9 @@ def and_button(state):
         return (f'<a href="v2-and-review-asks.dc.html" role="button" style="height: 40px; padding: 0 16px 0 12px; border-radius: 20px; background: #2B2C2F; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: {INK}; text-decoration: none">'
                 f'{ic("check", 18, INK, 2.4)}Approve all</a>')
     if state == 'approving':
-        return (f'<span role="button" aria-disabled="true" style="height: 40px; padding: 0 16px 0 12px; border-radius: 20px; background: rgba(255,255,255,0.06); display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: {SEC}">'
-                f'{arc(th, 18, 2.4)}Approving…</span>')
+        return (f'<span role="button" aria-disabled="true" style="height: 40px; padding: 0 16px 0 12px; border-radius: 20px; background: #2B2C2F; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: {INK}; opacity: .38">'
+                f'{ic("check", 18, INK, 2.4)}Approve all</span>')
     return ''
-
-
-def and_snack(state):
-    tx = toast_text(state)
-    if not tx:
-        return ''
-    act = '<span style="font-size: 14px; font-weight: 500; color: #255CE6">Retry</span>' if state == 'failed' else ''
-    return (f'<div role="status" style="position: absolute; left: 12px; right: 12px; bottom: 96px; min-height: 48px; border-radius: 4px; background: #E3E3E6; color: #1B1C1E; display: flex; align-items: center; gap: 12px; padding: 0 16px; box-sizing: border-box; font-size: 14px; z-index: 5; box-shadow: 0 4px 12px rgba(0,0,0,0.4)">'
-            f'<span style="flex: 1">{tx}</span>{act}</div>')
 
 
 def and_home(state):
@@ -169,7 +146,6 @@ def and_home(state):
     if state in ('idle', 'approving'):
         trail = arc(th, 20, 2.4) if state == 'approving' else ic('chev_r', 20, SEC, 2)
         items += A.seg_item(A.lead_box(dot(AM, 8)), '1 more waiting', 'See all in Activity', trail, 'last', '#', 60)
-    n = {'idle': 5, 'approving': 5, 'done': 1, 'failed': 2}[state]
     running = running_after(state)
     shown = running[:3]
     ritems = ''.join(A.seg_item(A.lead_box(arc(th, 18)), a, b, ic('chev_r', 20, SEC, 2),
@@ -179,12 +155,11 @@ def and_home(state):
     {A.icon_btn(ic('menu', 24, sw=2), 'Open navigation drawer')}{A.m3chip(dot(EM, 8) + 'MacBook Pro' + ic('chev_d', 16, SEC, 2.2), label='Host')}{A.icon_btn(ic('search', 22), 'Search')}</div>
   <div style="position: absolute; left: 20px; right: 20px; top: 118px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {SEC}">Welcome back, Alex</span><span style="font-size: 22px">{headline(state)}</span></span></div>
   <div style="position: absolute; left: 12px; right: 12px; top: 186px; display: flex; flex-direction: column; gap: 2px">
-    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 8px 4px"><span style="font-size: 14px; font-weight: 600; color: {SEC}">Needs you · {n} · oldest first</span>{and_button(state)}</div>{items}
+    <div style="display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 4px 8px 4px"><span style="font-size: 14px; font-weight: 600; color: {SEC}">Needs you</span>{and_button(state)}</div>{items}
     <span style="padding: 18px 4px 8px; font-size: 14px; font-weight: 600; color: {SEC}">Running · {len(running)}</span>
     {ritems}
   </div>
-  {and_snack(state)}
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px; {"opacity: 0;" if toast_text(state) else ""}">
+  <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
     {A.m3chip(ic('folder', 18, SEC) + 'ledger-svc' + ic('chev_d', 16, SEC, 2.2), label='Project')}
     {A.m3chip(ic('branch', 18, SEC) + 'main' + ic('chev_d', 16, SEC, 2.2), label='Branch')}
   </div>''' + A.input_bar('Ask anything, @ files, / actions', running=False)
@@ -211,30 +186,31 @@ def mini(body, plat, label, sub):
 
 STEPS = [
     ('idle', '① Tap', 'Risk is on the row (“risky”, coral) before you tap. Questions can’t be batch-approved; they stay.'),
-    ('approving', '② Approving', 'Runs at once. The capsule becomes “Approving…”, every approvable row (and “1 more”) swaps its chevron for a spinner.'),
-    ('done', '③ Done', 'Approved rows fold away and move to Running. Toast “Approved 4” for 2 s, success haptic. Only the question is left.'),
-    ('failed', '④ One failed', 'The failed row stays with its reason and Retry; the rest went through. Toast “Approved 3 · 1 failed”, error haptic.'),
+    ('approving', '② Approving', 'Runs at once. The button dims (no new label); every approvable row, and “1 more”, swaps its chevron for a spinner.'),
+    ('done', '③ Done', 'Each row folds into Running as soon as its own Allow lands; the headline recounts. Success haptic. No toast — the list is the feedback.'),
+    ('failed', '④ One failed', 'The failed row stays with its reason and Retry; the rest went through. Error haptic. No toast, no second Retry.'),
 ]
 ios_panels = ''.join(mini(ios_home(s), 'ios', l, d) for s, l, d in STEPS)
-and_panels = ''.join(mini(and_home(s), 'and', l, d.replace('Toast', 'Snackbar').replace('capsule', 'tonal button')) for s, l, d in STEPS)
+and_panels = ''.join(mini(and_home(s), 'and', l, d) for s, l, d in STEPS)
 
 rules = [
-    ('One tap', 'No sheet, no checkboxes, no Face ID / fingerprint. Tapping Approve all is the decision, the same as tapping Allow on one ask — single Allow has no biometric gate either.'),
-    ('What it approves', 'Every waiting command, browser and file ask on this host, including the ones folded into “N more”. Questions are skipped (they need a typed answer). Shown only when ≥ 2 asks are approvable.'),
+    ('One tap', 'Tapping Approve all is the decision, the same as tapping Allow on one ask — single Allow has no biometric gate either.'),
+    ('Nothing extra', '如无必要，勿增实体: no sheet, no checkboxes, no Face ID / fingerprint, no “Approving…” label, no toast or Snackbar, no auto-retry, no second Retry. The rows already show every state.'),
+    ('What it approves', 'Every waiting command, browser and file ask on this host, including the ones folded into “N more”. Questions are skipped (they need a typed answer). Shown only when ≥ 2 asks are approvable and the host is online.'),
     ('Risk', 'The Home row carries the risk before the tap: coral sub-line “Merge PR #42 into main · risky” (same classifier as before). Approve all includes risky asks — the row is the review.'),
-    ('Progress', 'Capsule → spinner + “Approving…”, disabled. Rows: chevron → spinner. Asks resolve in parallel (max 4 at a time) through the same path as a single Allow; each row folds away as soon as its own Allow lands.'),
-    ('Done', 'Toast (iOS glass capsule) / Snackbar (Android) “Approved 4”, 2 s, success haptic. Headline recounts (“1 thing needs you”). Nothing to undo — the agent is already running.'),
-    ('Failure', 'One silent retry on a network error. Still failing: the row stays with a coral reason (“Failed · host didn’t answer”) and Retry; toast “Approved 3 · 1 failed”, error haptic. Android Snackbar adds a Retry action.'),
-    ('Offline host', 'Capsule hidden and the rows say “Host offline”; nothing is queued.'),
+    ('Progress', 'The button dims (disabled, same label). Rows: chevron → spinner. Asks resolve in parallel (max 4) through the same path as a single Allow; each row folds into Running as soon as its own Allow lands.'),
+    ('Done', 'The list is the feedback: rows gone, headline recounts (“1 thing needs you”), success haptic.'),
+    ('Failure', 'The row stays with a coral reason (“Failed · host didn’t answer”) and Retry, which retries only that ask. Error haptic.'),
+    ('Header', '“Needs you” only — the count is already in the headline, the order is visible.'),
     ('Watch', 'No Approve all on the watch; it keeps hold-to-allow per ask.'),
-    ('中文', '全部批准 ／ 正在批准… ／ 已批准 4 项 ／ 已批准 3 项 · 1 项失败 ／ 失败 · 主机未响应 ／ 重试 ／ 合并 PR #42 到 main · 有风险'),
+    ('中文', '全部批准 ／ 失败 · 主机未响应 ／ 重试 ／ 合并 PR #42 到 main · 有风险'),
 ]
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid {HAIR}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
 
 board = f'''
 <div style="position: absolute; inset: 0; padding: 44px 48px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px; color: {INK}">
   <div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em">PocketIon v2 · Approve all, one tap</h1>
-  <span style="font-size: 15px; color: {SEC}">Tap → it runs → done, or Retry on the row that failed. No sheet, no checkboxes, no Face ID.</span></div>
+  <span style="font-size: 15px; color: {SEC}">Tap → it runs → the rows are the result; Retry on the one that failed. No sheet, no checkboxes, no Face ID, no toast.</span></div>
   <div style="font-size: 13px; font-weight: 700; color: {SEC}">iOS</div>
   <div style="display: flex; gap: 28px">{ios_panels}</div>
   <div style="font-size: 13px; font-weight: 700; color: {SEC}">Android</div>

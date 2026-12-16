@@ -2326,15 +2326,15 @@
     "v2-ds-approve-all.dc.html": {
       "h": 2060,
       "page": "v2",
-      "title": "v2 · 全部批准：一键执行（无弹窗 / 无勾选 / 无 Face ID）",
+      "title": "v2 · 全部批准：一键执行（如无必要，勿增实体）",
       "w": 1440,
       "x": 15480,
       "y": 0
     },
     "v2-launch.dc.html": {
-      "h": 1560,
+      "h": 1240,
       "page": "v2",
-      "title": "v2 · 启动页（iOS / Android，深浅色，交接动效）",
+      "title": "v2 · 启动页（iOS / Android，深浅色）",
       "w": 1440,
       "x": 17000,
       "y": 0

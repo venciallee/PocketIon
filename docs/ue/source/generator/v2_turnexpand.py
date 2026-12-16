@@ -18,38 +18,27 @@ K = 0.86
 
 def summary_row(open_, failed=False):
     if failed:
-        return PR.summary(th, 'failed', 'Failed after 1m 58s', '7 steps', '1 failed', open_=open_, k=K)
-    return PR.summary(th, 'done', 'Worked for 1m 58s', '7 steps · 2 files', open_=open_, k=K)
+        return PR.summary(th, 'failed', 'Failed after 1m 58s', '', '1 failed', open_=open_, k=K)
+    return PR.summary(th, 'done', 'Worked for 1m 58s', open_=open_, k=K)
 
 
 def chev(kind):
     return PR.chev(th, kind, K)
 
 
-def exit_tag(code=0):
-    return PR.exit_tag(th, code, K)
-
-
-def diffn(a, d):
-    return f'<span style="{MONO}; font-size: {PR.px(11, K)}"><span style="color: {EMt}">+{a}</span> <span style="color: {COt}">−{d}</span></span>'
-
-
 def group(head, *rows):
-    """Summary line + opened steps on the rail. No card."""
+    """Summary line + opened steps, indented. No card."""
     return f'<div style="display: flex; flex-direction: column; flex: none">{head}{PR.steps(th, *rows, k=K) if rows else ""}</div>'
 
 
-G = round(13 * K)
-TERM = fi('terminal', G, SEC)
-GO = fileicon('go', round(14 * K))
 ROWS = {
-    'thought': PR.row(th, fi('sparkle', G, SEC), 'Thought for 12s', '', '', chev('d'), k=K),
-    'explored': PR.row(th, ic('search', G, SEC, 2.1), 'Explored', '6 files · 2 searches', '', chev('d'), k=K),
-    'edit1': PR.row(th, GO, 'Edited', 'ratelimit.go', '', diffn(96, 4) + chev('r'), k=K),
-    'test': PR.row(th, TERM, '', 'go test -race ./internal/...', '', exit_tag(0) + chev('d'), mono=True, k=K),
-    'edit2': PR.row(th, GO, 'Edited', 'router.go', '', diffn(12, 2) + chev('r'), k=K),
-    'load': PR.row(th, TERM, '', 'vegeta attack -rate=2000/s -duration=30s', '', exit_tag(0) + chev('d'), mono=True, k=K),
-    'web': PR.row(th, fi('globe', G, SEC), 'Read', 'redis.io · Rate limiting', '', chev('x'), k=K),
+    'thought': PR.row(th, 'Thought for 12s', chev('r'), k=K),
+    'explored': PR.row(th, 'Explored 6 files · 2 searches', chev('r'), k=K),
+    'edit1': PR.row(th, 'Edited ratelimit.go', PR.diff(th, 96, 4, K) + chev('r'), k=K),
+    'test': PR.row(th, 'Ran the race tests for middleware and router', chev('r'), k=K),
+    'edit2': PR.row(th, 'Edited router.go', PR.diff(th, 12, 2, K) + chev('r'), k=K),
+    'load': PR.row(th, 'Ran a 30-second load test at 2000 rps', chev('r'), k=K),
+    'web': PR.row(th, 'Read redis.io · Rate limiting with Redis', chev('x'), k=K),
 }
 
 OUT_LINES = ['=== RUN   TestRateLimit/burst', '--- PASS: TestRateLimit/burst (0.21s)', '=== RUN   TestTransfers/limited',
@@ -58,7 +47,7 @@ CMD_FULL = "go test -race -count=1 ./internal/middleware/... ./internal/router/.
 
 
 def cmd_open():
-    return PR.cmd_open(th, CMD_FULL, OUT_LINES, '207 lines above', '2.4s · 214 lines', 0, K)
+    return PR.cmd_open(th, 'Ran the race tests for middleware and router', CMD_FULL, OUT_LINES, '207 lines above', 0, K)
 
 
 answer = f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: {t["body"]}; flex: none">Added a token-bucket limiter on /transfers. Tests pass with -race and the load test holds 2000 rps…</p>'
@@ -72,13 +61,13 @@ def panel(label, sub, stream, bottom='', running=False, top=False):
             f'{TS.nav()}<div style="flex: 1; display: flex; flex-direction: column; justify-content: {'flex-start' if top else 'flex-end'}; gap: 10px; padding: {'4px' if top else '0'} 14px 0; overflow: hidden">{stream}</div>{bottom}{TS.composer(running)}</div></div>')
 
 
-p1 = panel('① Done', 'One grey line per finished turn — no card. The whole line is the button; › means it opens.<br><span style="color: #D4D6DA">中文：已执行 1m 58s · 7 个步骤 · 改了 2 个文件</span>',
+p1 = panel('① Done', 'One grey line per finished turn — no card, no counts. The whole line is the button; › means it opens.<br><span style="color: #D4D6DA">中文：已执行 1m 58s</span>',
            ask + group(summary_row(False)) + answer)
 
-p2 = panel('② Steps open', 'The summary line stays as the header (› turns ⌄); steps hang under it on a 1 px rail, oldest first, one grey line each.',
+p2 = panel('② Steps open', 'The summary line stays as the header (› turns ⌄); each step is one grey sentence in the agent’s words, oldest first — like Antigravity desktop.',
            ask + group(summary_row(True), ROWS['thought'], ROWS['explored'], ROWS['edit1'], ROWS['test'], ROWS['edit2'], ROWS['load'], ROWS['web']) + answer, top=True)
 
-p3 = panel('③ Command open (展开命令)', 'Tap a command line to open it in place: the command (≤ 3 lines), the last 7 lines of output in a code well, time · lines. Tap the line again to close.',
+p3 = panel('③ Command open (展开命令)', 'Tap a “Ran …” sentence to open it in place: the whole command, wrapped (never cut), the last 7 lines of output, Copy · Full screen. Tap again to close.',
            group(summary_row(True), cmd_open(), ROWS['edit2'], ROWS['load']) + answer, top=True)
 
 full_lines = ['ok   ledger/internal/config      0.104s', '=== RUN   TestRateLimit', '=== RUN   TestRateLimit/steady', '--- PASS: TestRateLimit/steady (0.18s)',
@@ -92,7 +81,7 @@ sheet = (f'<div aria-hidden="true" style="position: absolute; inset: 0; backgrou
          f'<span style="width: 30px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; {glass_in(th)}">{ic("close", 13, INK, 2.4)}</span></div>'
          f'<div style="border-radius: 12px; background: {t["code"]}; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px">'
          f'<span style="{MONO}; font-size: 10.5px; line-height: 1.5; color: {INK}; overflow-wrap: anywhere">$ {CMD_FULL}</span>'
-         f'<span style="font-size: 10.5px; color: {SEC}">ledger-svc · {exit_tag(0)} · 2.4s · 214 lines</span></div>'
+         f'<span style="font-size: 10.5px; color: {SEC}">ledger-svc · 2.4s · 214 lines</span></div>'
          f'<div style="flex: 1; min-height: 0; overflow: hidden; {MONO}; font-size: 9.5px; line-height: 1.6; color: {t["body"]}; display: flex; flex-direction: column; justify-content: flex-end">{nums}</div>'
          f'<div style="display: flex; gap: 8px"><span style="height: 36px; padding: 0 14px; border-radius: 18px; display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; {glass_btn(th)}">{ic("wrap", 14, INK, 2)}Wrap</span>'
          f'<span style="flex: 1"></span><span style="height: 36px; padding: 0 16px; border-radius: 18px; display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; {glass_btn(th)}">{ic("copy", 14, INK, 2)}Copy output</span></div></section>')
@@ -100,18 +89,18 @@ p4 = panel('④ Full screen', 'For long output. Whole command on top, every line
            group(summary_row(True), ROWS['edit1'], cmd_open()) + answer, sheet, top=True)
 
 rules = [
-    ('Weight', 'Everything here is the process layer (see v2-ds-process-weight): sec #8B8D93, 13/500 title, 13/400 rows, 12 meta, no ink, no card fill or border. The answer is always the brightest text.'),
-    ('Summary line', '✓ “Worked for 1m 58s” · “7 steps · 2 files” (files only when &gt; 0). 中文 “已执行 1m 58s · 7 个步骤 · 改了 2 个文件”. No magnifying glass, no card.'),
+    ('Weight', 'Process layer (v2-ds-process-weight): sec #8B8D93, 13/500 title, 13/400 rows, 12 meta, no ink, no card, no icons. The answer is always the brightest text.'),
+    ('Summary line', '“Worked for 1m 58s” (中文 “已执行 1m 58s”); failed: “Failed after 1m 58s · 1 failed”. No glyph, no step or file counts, no magnifying glass.'),
     ('Open / close', 'Tap anywhere on the line (44 pt hit area). › rotates to ⌄; tap again to close. Kept per turn while the chat is open; a reopened chat starts closed.'),
-    ('Step rows', 'Hang under the summary on a 1 px rail (hair) aligned with the summary glyph, oldest first, 28 pt each, one line: glyph · verb · object · meta … status. Same rows as the live stream, so nothing changes shape when the turn ends.'),
-    ('Chevrons', '⌄ opens in place (Thought, Explored, a command). › opens a screen (Edited → diff, Read → file). ↗ leaves the app (web page → in-app browser).'),
-    ('Command closed', 'Terminal glyph, the command in 12 mono sec (tail-truncated), exit code at the right: emerald “exit 0”, coral “exit 1”, spinner while it runs.'),
-    ('Command open', 'The line becomes “Ran a command” (中文 “运行了命令”) + exit code and is itself the toggle — no “Expand command / 展开命令” or “收起” buttons. Command ≤ 3 lines, last 7 lines of output in the code well (“··· N lines above”), then time · lines, Copy, Full screen.'),
-    ('Failed command', 'exit ≠ 0 opens by default and the summary adds “· 1 failed” in coral. The answer below explains what happened; no Retry here.'),
-    ('Full screen', 'Sheet (iOS large detent) / full-screen dialog (Android). Command + host + exit on top, all output with line numbers, scrolled to the end. Wrap, Copy output. Swipe down / Close.'),
+    ('Step rows', 'One grey sentence each, as in Antigravity desktop: the verb (Ran / Read / Edited / Searched / Explored / Thought) + the tool’s own summary (toolSummary). Wraps to two lines, never cut mid-word. Indented under the summary, no dividers, oldest first.'),
+    ('Trailing', '› opens (a command or thought in place, an edit → diff, a file → viewer). ↗ leaves the app (web page). Diff counts in emerald / coral. Nothing for success.'),
+    ('Command open', 'The same sentence (› → ⌄), then the whole command in 12 mono, wrapped — never truncated — the last 7 lines of output in the code well (“··· N lines above”), then Copy · Full screen. No “Ran a command” title, no Expand / 收起 buttons.'),
+    ('Failed command', '“· Exited with code 1” in coral after the sentence; it opens by default and the summary adds “· 1 failed”. The answer below explains what happened; no Retry here.'),
+    ('No summary', 'If the agent sent no toolSummary: “Ran ” + the command in mono, wrapping to two lines.'),
+    ('Full screen', 'Sheet (iOS large detent) / full-screen dialog (Android). Command + host on top, all output with line numbers, scrolled to the end. Wrap, Copy output. Swipe down / Close.'),
     ('Long turns', 'Over 30 steps: first 30, then “Show 42 more” (sec, 500) as the last row. Rows are virtualized.'),
     ('Motion', 'Open/close: expand spring 0.32 / 0.90 (iOS), fastSpatial 0.9 / 1400 (Android); chevron rotates with it; new rows fade in 150 ms. Sheet 0.35 / 0.86.'),
-    ('Android', 'Same structure, no card: onSurfaceVariant text 14/13/12 sp, rail = outlineVariant, icons expand_more / chevron_right / open_in_new, Full screen = full-screen dialog with Close and Copy.'),
+    ('Android', 'Same structure, no card, no icons: onSurfaceVariant text 14/14/12 sp, icons only for chevrons (chevron_right / expand_more / open_in_new), Full screen = full-screen dialog with Close and Copy.'),
 ]
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 7px 0; border-top: 1px solid {HAIR}; font-size: 13px; line-height: 1.45"><span style="width: 150px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
 

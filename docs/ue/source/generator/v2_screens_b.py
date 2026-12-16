@@ -27,10 +27,18 @@ def bub(txt, plat):
     return f'<div style="align-self: flex-end; max-width: 300px; border-radius: 20px 20px 4px 20px; background: {A_HI}; padding: 12px 16px; font-size: 16px; line-height: 1.4">{txt}</div>'
 
 
-def toolrow(lead_html, title, sub, plat, trail_html=''):
-    if plat == 'ios':
-        return f'<div style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px 0 16px; border-radius: 18px; background: {t["card"]}; border: 1px solid {t["hair"]}"><span style="width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none">{lead_html}</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 14.5px; font-weight: 600">{title}</span><span style="font-size: 12px; color: {t["sec"]}; {MONO}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{sub}</span></span>{trail_html}</div>'
-    return f'<div style="display: flex; align-items: center; gap: 16px; min-height: 68px; padding: 0 16px; border-radius: 20px; background: {A_CONT}"><span style="width: 40px; height: 40px; border-radius: 12px; background: {A_HI}; display: flex; align-items: center; justify-content: center; flex: none">{lead_html}</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 16px; font-weight: 500">{title}</span><span style="font-size: 13px; color: {t["sec"]}; {MONO}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{sub}</span></span>{trail_html}</div>'
+def toolrow(lead_html, title, sub, plat, trail_html='', mono=True):
+    """The live step in a running turn. Process layer (v2-ds-process-weight): a spinner and the agent's own
+    summary of what it does now; no raw tool call, no card, no second clock (the strip has the only one).
+    `sub` is shown only for a non-tool status line (mono=False), e.g. "last update 2 min ago" when offline."""
+    import v2_process as PR
+    z = PR.SZ['and' if plat == 'and' else 'ios']
+    if 'ion-arc' in lead_html:
+        lead_html = arc(th, 12, 1.8, t['sec'])
+    return (f'<div style="display: flex; flex-direction: column; flex: none"><div style="display: flex; align-items: center; gap: 8px; min-height: {z["rowh"]}px">'
+            f'<span style="width: 16px; display: flex; justify-content: center; flex: none">{lead_html}</span>'
+            f'<span style="flex: 1; min-width: 0; font-size: {z["title"]}px; font-weight: 500; line-height: 1.4; color: {t["sec"]}">{title}</span>{trail_html}</div>'
+            + ('' if mono else f'<div style="padding-left: 24px; font-size: {z["meta"]}px; color: {t["muted"]}">{sub}</div>') + '</div>')
 
 
 def stream(items, plat, top=None, bottom=300):
@@ -48,12 +56,12 @@ def head(plat, kind='running', dot_tone=None, pressed=False, menu_open=False):
       {A.icon_btn(ic('more_v', 22), 'More options', 'v2-and-chat-menu.dc.html', more_bg)}</div>'''
     if kind == 'running':
         strip = f'''<div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; flex-direction: column; gap: 6px">
-      <div style="display: flex; justify-content: space-between; font-size: 13px"><span><span style="font-weight: 600">Running</span><span style="color: {t['sec']}"> · 4 of 7 done · load test</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">3:02</span></div>{A.wavy(0.62, 380)}</div>'''
+      <div style="display: flex; justify-content: space-between; font-size: 13px"><span><span style="font-weight: 600">Running</span><span style="color: {t['sec']}"> · 4 of 7 done</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">3:02</span></div>{A.wavy(0.62, 380)}</div>'''
     elif kind == 'waiting':
         strip = f'''<div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; flex-direction: column; gap: 6px">
       <div style="display: flex; justify-content: space-between; font-size: 13px"><span><span style="color: {AMt}; font-weight: 600">Needs approval</span><span style="color: {t['sec']}"> · 4 of 7 done</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">2:41</span></div>{seg(th, 4, 7, 'amber', h=4, gap=4)}</div>'''
     elif kind == 'noplan':
-        strip = f'''<div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; align-items: center; gap: 8px; font-size: 13px">{arc(th, 13)}<span style="flex: 1"><span style="font-weight: 600">Working…</span><span style="color: {t['sec']}"> · running go test</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">2:41</span></div>'''
+        strip = f'''<div style="position: absolute; left: 16px; right: 16px; top: 110px; display: flex; align-items: center; gap: 8px; font-size: 13px">{arc(th, 13)}<span style="flex: 1"><span style="font-weight: 600">Working…</span></span><span style="{MONO}; font-size: 12px; color: {t['sec']}">2:41</span></div>'''
     else:
         strip = ''
     return hdr + strip
@@ -61,7 +69,7 @@ def head(plat, kind='running', dot_tone=None, pressed=False, menu_open=False):
 
 def run_stream(plat, bottom=300, extra=()):
     return stream([P('Allowed. Running the load test against staging.', plat),
-                   toolrow(arc(th, 15), 'Load test', 'vegeta attack -rate=2000/s · 0:12', plat)] + list(extra), plat, bottom=bottom)
+                   toolrow(arc(th, 15), 'Load testing staging at 2000 rps…', 'run_command · vegeta attack -rate=2000/s', plat)] + list(extra), plat, bottom=bottom)
 
 
 def ios_composer(text, chips_html='', bottom=28, focused=True, send='send'):
@@ -566,11 +574,11 @@ B({'id': 'plan-review', 'name': 'Plan review', 'custom': lambda p: artifact_view
 def chat_offline(plat):
     if plat == 'ios':
         banner = f'''<div role="status" style="position: absolute; left: 12px; right: 12px; top: 112px; border-radius: 20px; padding: 10px 12px 10px 14px; display: flex; align-items: center; gap: 10px; z-index: 3; {glass(th)}">{arc(th, 15)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 600">MacBook Pro is offline</span><span style="font-size: 12px; color: {t['sec']}">Reconnecting… the agent keeps running on the host</span></span>{btn('Retry', 'tonal', 'ios', h=34, fs=13)}</div>'''
-        items = [bub('Add a token-bucket limiter to POST /transfers.', 'ios'), P('Plan approved. Running the load test…', 'ios'), toolrow(dot(t['muted'], 9), 'Load test', 'last update 2 min ago', 'ios')]
+        items = [bub('Add a token-bucket limiter to POST /transfers.', 'ios'), P('Plan approved. Running the load test…', 'ios'), toolrow(dot(t['muted'], 9), 'Load test', 'last update 2 min ago', 'ios', mono=False)]
         comp = f'<div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; z-index: 3; {glass(th)}"><span style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center">{ic("plus", 22, sw=2)}</span><span style="flex: 1; font-size: 15.5px; color: {t["muted"]}">Queue for when it’s back</span><span style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: {t["sec"]}">{ic("mic", 21)}</span></div>'
         return mist(th, 150) + I.nav_chat(th, dot_tone='amber') + banner + stream(items, 'ios', bottom=110) + comp
     banner = f'<div role="status" style="position: absolute; left: 12px; right: 12px; top: 108px; border-radius: 16px; background: {A_HI}; padding: 12px 12px 12px 16px; display: flex; align-items: center; gap: 12px">{arc(th, 16)}<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">MacBook Pro is offline</span><span style="font-size: 13px; color: {t["sec"]}">Reconnecting… the agent keeps running</span></span>{btn("Retry", "text", "and", h=40, fs=14)}</div>'
-    items = [bub('Add a token-bucket limiter to POST /transfers.', 'and'), P('Plan approved. Running the load test…', 'and'), toolrow(dot(t['muted'], 9), 'Load test', 'last update 2 min ago', 'and')]
+    items = [bub('Add a token-bucket limiter to POST /transfers.', 'and'), P('Plan approved. Running the load test…', 'and'), toolrow(dot(t['muted'], 9), 'Load test', 'last update 2 min ago', 'and', mono=False)]
     return head('and', None, 'amber') + banner + stream(items, 'and', bottom=110) + A.input_bar('Queue for when it’s back', running=False)
 
 
@@ -579,7 +587,7 @@ B({'id': 'chat-offline', 'name': 'Host offline', 'custom': chat_offline})
 
 def chat_noplan(plat):
     items = [bub('Why is TestRetry flaky on CI?', plat), P('Looking at the retry loop and the fake clock…', plat),
-             toolrow(arc(th, 15), 'Running command', 'go test -run TestRetry -count=200 ./internal/...', plat)]
+             toolrow(arc(th, 15), 'Running the flaky test 200 times…', 'run_command · go test -run TestRetry -count=200 ./internal/...', plat)]
     if plat == 'ios':
         return mist(th, 150) + I.nav_chat(th, 'Flaky retry test') + I.status_strip(th, 'noplan') + stream(items, 'ios', bottom=110) + I.composer_running(th)
     return head('and', 'noplan') + stream(items, 'and', bottom=110) + A.input_bar('Reply to steer, or queue…')
@@ -623,4 +631,4 @@ B({'id': 'settings-permissions', 'name': 'Permission policy', 'header': {'title'
               ('note', 'Auto runs only on your own Mac/PC. Changing this here also changes Antigravity on MacBook Pro.')]})
 
 print('B', len(OUT_NAMES))
-open('/tmp/claude-0/s/428436126350/scratchpad/names_b.txt', 'w').write('\n'.join(OUT_NAMES))
+open(os.path.join(os.environ.get('NAMES_DIR', '.'), 'names_b.txt'), 'w').write('\n'.join(OUT_NAMES))

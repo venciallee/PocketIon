@@ -62,7 +62,7 @@ def input_bar(placeholder, running=True):
 def model_chip_m3(pressed=False, href='v2-and-model.dc.html'):
     """M3 assist chip with a dropdown arrow: current model + thinking level."""
     bg = f'background: {rgba(t["ink"], 0.12)}; border: 1px solid transparent;' if pressed else f'border: 1px solid {OUTL};'
-    return (f'<a href="{href}" aria-label="Model: {MODEL_NAME}, thinking {MODEL_EFFORT}. Change model" style="height: 32px; max-width: 220px; padding: 0 8px 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: {t["ink"]}; text-decoration: none; box-sizing: border-box; flex: none; white-space: nowrap; {bg}">'
+    return (f'<a href="{href}" aria-label="Model: {MODEL_NAME}, thinking {MODEL_EFFORT}. Change model" style="height: 32px; padding: 0 8px 0 12px; border-radius: 8px; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: {t["ink"]}; text-decoration: none; box-sizing: border-box; flex: none; white-space: nowrap; {bg}">'
             f'<span style="overflow: hidden; text-overflow: ellipsis">{MODEL_NAME}</span><span style="color: {t["sec"]}">· {MODEL_EFFORT}</span>{ic("chev_d", 18, t["sec"], 2.2)}</a>')
 
 
