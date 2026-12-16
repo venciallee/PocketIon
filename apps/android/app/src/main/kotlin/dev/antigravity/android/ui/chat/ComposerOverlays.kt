@@ -601,6 +601,7 @@ fun MentionAutocompletePopup(
     onDismiss: () -> Unit,
     isGoogleDriveEnabled: Boolean = false,
     onSelectGoogleDrive: (() -> Unit)? = null,
+    onRetryHostSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     maxHeight: Dp = 308.dp,
 ) {
@@ -760,7 +761,28 @@ fun MentionAutocompletePopup(
                         color = colors.inkReading,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (hostBannerTag == "mention-host-error-banner" &&
+                        onRetryHostSearch != null &&
+                        !isSearchingHostFiles
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.slotIonBlue.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onRetryHostSearch)
+                                .testTag("mention-host-retry-button"),
+                        ) {
+                            Text(
+                                text = tr("Retry", "重试"),
+                                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.slotIonBlueText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
 

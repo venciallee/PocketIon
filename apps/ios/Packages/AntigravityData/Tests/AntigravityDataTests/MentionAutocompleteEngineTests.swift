@@ -513,6 +513,93 @@ final class MentionAutocompleteEngineTests: XCTestCase {
         XCTAssertEqual(liveStore.composerDraftText, "")
         XCTAssertTrue(liveStore.composerAttachments.isEmpty)
     }
+
+    func testSearchWorkspaceFiles504FallsBackToReadDirAndAppliesCooldown() async {
+        final class StateBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var searchFilesCalls = 0
+            var readDirCalls = 0
+            var failReadDir = false
+            func recordSearchFiles() {
+                lock.lock()
+                searchFilesCalls += 1
+                lock.unlock()
+            }
+            func recordReadDir() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                readDirCalls += 1
+                return failReadDir
+            }
+            func setFailReadDir(_ v: Bool) {
+                lock.lock()
+                failReadDir = v
+                lock.unlock()
+            }
+            func snapshot() -> (searchFiles: Int, readDir: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (searchFilesCalls, readDirCalls)
+            }
+        }
+        let state = StateBox()
+        MentionMockURLProtocol.storage.setHandler { req in
+            let url = req.url ?? URL(string: "http://127.0.0.1:8787/")!
+            if url.path.hasSuffix("/SearchFiles") {
+                state.recordSearchFiles()
+                let resp = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+                return (resp, Data("{\"code\":\"deadline_exceeded\",\"message\":\"ProxyCommand/SearchFiles timed out\"}".utf8))
+            }
+            if url.path.hasSuffix("/ReadDir") {
+                if state.recordReadDir() {
+                    let resp = HTTPURLResponse(url: url, statusCode: 504, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+                    return (resp, Data("{\"code\":\"deadline_exceeded\",\"message\":\"ProxyCommand/ReadDir timed out\"}".utf8))
+                }
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+                let body = """
+                {"entries":[{"uri":"file:///Users/dev/app/README.md","fileType":"FILE_TYPE_FILE"},{"uri":"file:///Users/dev/app/Sources","fileType":"FILE_TYPE_DIRECTORY"}]}
+                """
+                return (resp, Data(body.utf8))
+            }
+            let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+            return (resp, Data("{}".utf8))
+        }
+        defer { MentionMockURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MentionMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: "host-swift-mention-504",
+            hostname: "Dev-Mac",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:8787")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(host: host, csrfToken: "csrf-test", urlSession: session)
+
+        let firstRes = await client.searchWorkspaceFiles(query: "", workspaceUri: "file:///Users/dev/app")
+        XCTAssertNil(firstRes.errorMessage)
+        XCTAssertFalse(firstRes.isHostUnsupported)
+        XCTAssertTrue(firstRes.files.contains(where: { $0.displayName == "README.md" }))
+        XCTAssertTrue(firstRes.files.contains(where: { $0.displayName == "Sources/" && $0.isDirectory }))
+        let afterFirst = state.snapshot()
+        XCTAssertEqual(afterFirst.searchFiles, 1)
+        let profile = await client.capabilityProfile()
+        XCTAssertFalse(profile.isMethodKnownUnsupported("SearchFiles"))
+
+        let filteredRes = await client.searchWorkspaceFiles(query: "read", workspaceUri: "file:///Users/dev/app")
+        XCTAssertNil(filteredRes.errorMessage)
+        XCTAssertEqual(filteredRes.files.map(\.displayName), ["README.md"])
+        let afterSecond = state.snapshot()
+        XCTAssertEqual(afterSecond.searchFiles, 1, "60s cooldown must skip redundant SearchFiles calls")
+        XCTAssertEqual(afterSecond.readDir, afterFirst.readDir, "60s ReadDir cache must serve filtered queries without extra RPCs")
+
+        state.setFailReadDir(true)
+        let bothTimedOut = await client.searchWorkspaceFiles(query: "app", workspaceUri: "file:///Users/dev/other-repo")
+        XCTAssertTrue(bothTimedOut.files.isEmpty)
+        XCTAssertEqual(bothTimedOut.errorMessage, "Workspace search timed out. Check your connection or tap Retry.")
+    }
 }
 
 private final class MentionMockHandlerBox: @unchecked Sendable {

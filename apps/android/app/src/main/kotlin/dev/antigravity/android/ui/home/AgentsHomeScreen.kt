@@ -544,6 +544,7 @@ fun AgentsHomeScreen(
     var mentionBrowseFilter by remember { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
     var mentionHostSearchResult by remember { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
     var isSearchingMentionHostFiles by remember { mutableStateOf(false) }
+    var mentionSearchRetryNonce by remember { mutableStateOf(0) }
     var homeComposerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
@@ -2325,7 +2326,16 @@ fun AgentsHomeScreen(
                     }
                     }
 
-                    LaunchedEffect(homeMentionContext?.query, selectedProject?.workspaceUri, isSelectedProjectCloud, selectedProject?.originInstanceUuid) {
+                    val effectiveHomeMentionOriginUuid = selectedProject?.originInstanceUuid?.takeIf { it.isNotBlank() }
+                        ?: (hostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
+
+                    LaunchedEffect(
+                        homeMentionContext?.query,
+                        selectedProject?.workspaceUri,
+                        isSelectedProjectCloud,
+                        effectiveHomeMentionOriginUuid,
+                        mentionSearchRetryNonce,
+                    ) {
                         val ctx = homeMentionContext
                         if (ctx == null || isSelectedProjectCloud) {
                             isSearchingMentionHostFiles = false
@@ -2344,7 +2354,7 @@ fun AgentsHomeScreen(
                                 query = ctx.query,
                                 workspaceUri = selectedProject?.workspaceUri,
                                 isCloudSession = isSelectedProjectCloud,
-                                instanceUuidOverride = selectedProject?.originInstanceUuid,
+                                instanceUuidOverride = effectiveHomeMentionOriginUuid,
                             )
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -2438,6 +2448,7 @@ fun AgentsHomeScreen(
                                 }
                             },
                             onDismiss = { isMentionPopupDismissed = true },
+                            onRetryHostSearch = { mentionSearchRetryNonce += 1 },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(

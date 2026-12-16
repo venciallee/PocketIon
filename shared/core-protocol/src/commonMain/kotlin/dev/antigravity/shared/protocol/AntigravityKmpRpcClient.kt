@@ -243,6 +243,9 @@ public class AntigravityKmpRpcClient(
             "GetCascadeModelConfigs",
             "GetAvailableModels",
             "GetAllCustomAgentConfigs",
+            "SearchFiles",
+            "SearchWorkspaceFiles",
+            "ReadDir",
         )
         // Only lightweight liveness/sync probe RPCs self-heal client-side timeouts via a 1-shot
         // unary pool reset + retry; heavy trajectory reads short-circuit timeouts and non-critical
@@ -274,6 +277,11 @@ public class AntigravityKmpRpcClient(
             "GetCascadeTrajectorySteps",
             "GetCascadeTrajectory",
             "LoadTrajectory",
+        )
+        private val BEST_EFFORT_SEARCH_RPC_METHODS: Set<String> = setOf(
+            "SearchFiles",
+            "SearchWorkspaceFiles",
+            "ReadDir",
         )
         internal val EXPLICIT_USER_INTERACTIVE_WRITE_METHODS: Set<String> = setOf(
             "HandleCascadeUserInteraction",
@@ -625,6 +633,7 @@ public class AntigravityKmpRpcClient(
         val fetchedAtMs: Long,
     )
     private val readDirWorkspaceFileCache = linkedMapOf<String, ReadDirWorkspaceFileCacheEntry>()
+    private val searchFilesTimeoutCooldownByWorkspaceKey = linkedMapOf<String, Long>()
     private val pinnedInstanceByCascadeId = linkedMapOf<String, String>()
     private val capabilityProfilesByHost = linkedMapOf<String, HostCapabilityProfile>()
     @kotlin.concurrent.Volatile
@@ -4314,10 +4323,11 @@ public class AntigravityKmpRpcClient(
             val isTransportTimeout = isTransportTimeoutError(e)
             val isTightBudgetTimeout = isTransportTimeout && perCallTimeoutMs != null && perCallTimeoutMs < 5_000L
             val isNonCriticalMetadataRpc = method in NON_CRITICAL_METADATA_RPC_METHODS
+            val isBestEffortSearchRpc = method in BEST_EFFORT_SEARCH_RPC_METHODS
             val isTransientRelayTransportError = isTransportTimeout ||
                 e !is AntigravityRpcError ||
                 (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504))
-            if (isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isTightBudgetTimeout) {
+            if (isTransientRelayTransportError && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout) {
                 recordCoreRelayTransportFailure()
             }
             if (isInstanceUnregistered && !ignoreCachedOfflineStatus) {
@@ -4326,12 +4336,14 @@ public class AntigravityKmpRpcClient(
                 !ignoreCachedOfflineStatus &&
                 !isHeavyInteractiveWrite &&
                 !isNonCriticalMetadataRpc &&
+                !isBestEffortSearchRpc &&
                 !isTightBudgetTimeout &&
                 method !in TRAJECTORY_READ_METHODS
             ) {
                 // Use 2-strike transient tracking instead of erasing `lastEndToEndVerifiedAtMsByUuid`
-                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads
-                // or sub-5s tight budget caps timing out over VPN poison overall Desktop host liveness.
+                // on a single cellular/edge 502/503/504 blip; never let oversized trajectory reads,
+                // best-effort workspace file searches, or sub-5s tight budget caps timing out over VPN
+                // poison overall Desktop host liveness.
                 markRelayInstanceDead(initialTargetUuid, reasonIsUnregistered = false)
             }
             if (!isNonCriticalMetadataRpc) {
@@ -4341,7 +4353,7 @@ public class AntigravityKmpRpcClient(
                     "ProxyCommand fail method=$method target=${initialTargetUuid.take(8)} err=$errTag t=${currentTimeMillis() - callStartMs}ms"
                 )
             }
-            if (isTransportTimeout && !isNonCriticalMetadataRpc && !isTightBudgetTimeout) {
+            if (isTransportTimeout && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout) {
                 resetTransportConnectionPool(
                     reason = "proxy_timeout_$method",
                     force = false,
@@ -17254,6 +17266,7 @@ public class AntigravityKmpRpcClient(
         }
         val clampedLimit = limit.coerceIn(1, 50)
         val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+        val workspaceCacheKey = workspaceFileSearchCacheKey(hostKey = hostKey, workspaceUri = cleanedWorkspace)
         val currentProfile = capabilityProfile(hostKey = hostKey)
         if (currentProfile.isMethodKnownUnsupported("SearchFiles") &&
             currentProfile.isMethodKnownUnsupported("SearchWorkspaceFiles")
@@ -17273,8 +17286,22 @@ public class AntigravityKmpRpcClient(
                 unsupportedMessage = currentProfile.userFacingUnsupportedMessage(HostCapability.WORKSPACE_FILE_SEARCH),
             )
         }
+        if (workspaceCacheKey != null && isSearchFilesTimeoutCooldownActive(workspaceCacheKey)) {
+            searchWorkspaceFilesViaReadDir(
+                query = query,
+                workspaceUri = cleanedWorkspace,
+                limit = clampedLimit,
+                hostKey = hostKey,
+                instanceUuidOverride = instanceUuidOverride,
+            )?.let { fallbackItems ->
+                return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = fallbackItems)
+            }
+            clearSearchFilesTimeoutCooldown(workspaceCacheKey)
+        }
+        val trimmedQuery = query.trim()
+        val searchTimeoutMs = if (trimmedQuery.isEmpty() && cleanedWorkspace.isNotEmpty()) 6_000L else 8_000L
         val searchFilesBody = buildJsonObject {
-            put("query", query.trim())
+            put("query", trimmedQuery)
             if (cleanedWorkspace.isNotEmpty()) {
                 put("workspaceUri", cleanedWorkspace)
             }
@@ -17282,7 +17309,7 @@ public class AntigravityKmpRpcClient(
             put("includeDirectories", true)
         }
         val legacyBody = buildJsonObject {
-            put("query", query.trim())
+            put("query", trimmedQuery)
             if (cleanedWorkspace.isNotEmpty()) {
                 put("workspaceUri", cleanedWorkspace)
             }
@@ -17294,7 +17321,7 @@ public class AntigravityKmpRpcClient(
                     method = "SearchWorkspaceFiles",
                     body = legacyBody,
                     instanceUuidOverride = instanceUuidOverride,
-                    perCallTimeoutMs = 4_000L,
+                    perCallTimeoutMs = searchTimeoutMs,
                 )
             } else {
                 try {
@@ -17302,7 +17329,7 @@ public class AntigravityKmpRpcClient(
                         method = "SearchFiles",
                         body = searchFilesBody,
                         instanceUuidOverride = instanceUuidOverride,
-                        perCallTimeoutMs = 4_000L,
+                        perCallTimeoutMs = searchTimeoutMs,
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -17316,7 +17343,7 @@ public class AntigravityKmpRpcClient(
                         method = "SearchWorkspaceFiles",
                         body = legacyBody,
                         instanceUuidOverride = instanceUuidOverride,
-                        perCallTimeoutMs = 4_000L,
+                        perCallTimeoutMs = searchTimeoutMs,
                     )
                 }
             }
@@ -17324,6 +17351,17 @@ public class AntigravityKmpRpcClient(
                 resp = res,
                 workspaceUri = cleanedWorkspace,
             )
+            if (items.isEmpty() && trimmedQuery.isEmpty() && cleanedWorkspace.isNotEmpty()) {
+                searchWorkspaceFilesViaReadDir(
+                    query = query,
+                    workspaceUri = cleanedWorkspace,
+                    limit = clampedLimit,
+                    hostKey = hostKey,
+                    instanceUuidOverride = instanceUuidOverride,
+                )?.takeIf { it.isNotEmpty() }?.let { fallbackItems ->
+                    return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = fallbackItems)
+                }
+            }
             dev.antigravity.shared.model.WorkspaceFileSearchResult(files = items)
         } catch (e: CancellationException) {
             throw e
@@ -17352,11 +17390,83 @@ public class AntigravityKmpRpcClient(
                     unsupportedMessage = updatedProfile.userFacingUnsupportedMessage(HostCapability.WORKSPACE_FILE_SEARCH),
                 )
             } else {
+                val isOfflineOrUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e) ||
+                    (e is AntigravityRpcError.HttpError &&
+                        e.statusCode == 503 &&
+                        e.body.contains("host is offline", ignoreCase = true))
+                val isTimeout = !isOfflineOrUnregistered &&
+                    (isTransportTimeoutError(e) ||
+                        (e is AntigravityRpcError.HttpError && e.statusCode == 408))
+                val isTransientRelayFailure = !isOfflineOrUnregistered &&
+                    (isTimeout ||
+                        (e is AntigravityRpcError.HttpError && e.statusCode in setOf(502, 503, 504)))
+                if (isTransientRelayFailure) {
+                    // Fall back to bounded ReadDir without permanently marking SearchFiles unsupported,
+                    // and cool down SearchFiles for 60s (matching ReadDir cache TTL) so subsequent
+                    // keystrokes filter cached workspace entries instantaneously instead of re-timing out.
+                    searchWorkspaceFilesViaReadDir(
+                        query = query,
+                        workspaceUri = cleanedWorkspace,
+                        limit = clampedLimit,
+                        hostKey = hostKey,
+                        instanceUuidOverride = instanceUuidOverride,
+                    )?.let { fallbackItems ->
+                        if (workspaceCacheKey != null) {
+                            recordSearchFilesTimeoutCooldown(workspaceCacheKey)
+                        }
+                        return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = fallbackItems)
+                    }
+                }
+                val userMessage = if (isTimeout) {
+                    "Workspace search timed out. Check your connection or tap Retry."
+                } else {
+                    ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+                }
                 dev.antigravity.shared.model.WorkspaceFileSearchResult(
                     files = emptyList(),
-                    errorMessage = ProtocolCompatibilityEngine.formatUserFacingRpcError(e),
+                    errorMessage = userMessage,
                 )
             }
+        }
+    }
+
+    private fun workspaceFileSearchCacheKey(hostKey: String, workspaceUri: String): String? {
+        if (workspaceUri.isEmpty() || workspaceUri.startsWith("cloud://")) return null
+        val workspacePath = RemoteFolderPathUtils.fileUriToPath(workspaceUri).trimEnd('/')
+        if (workspacePath.isEmpty()) return null
+        return "$hostKey|${workspacePath.lowercase()}"
+    }
+
+    private suspend fun isSearchFilesTimeoutCooldownActive(cacheKey: String): Boolean {
+        val nowMs = currentTimeMillis()
+        return stateMutex.withLock {
+            val recordedAt = searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] ?: return@withLock false
+            if (nowMs - recordedAt in 0L until 60_000L) {
+                true
+            } else {
+                searchFilesTimeoutCooldownByWorkspaceKey.remove(cacheKey)
+                false
+            }
+        }
+    }
+
+    private suspend fun recordSearchFilesTimeoutCooldown(cacheKey: String) {
+        val nowMs = currentTimeMillis()
+        stateMutex.withLock {
+            if (searchFilesTimeoutCooldownByWorkspaceKey.size >= 24 &&
+                !searchFilesTimeoutCooldownByWorkspaceKey.containsKey(cacheKey)
+            ) {
+                searchFilesTimeoutCooldownByWorkspaceKey.keys.firstOrNull()?.let {
+                    searchFilesTimeoutCooldownByWorkspaceKey.remove(it)
+                }
+            }
+            searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] = nowMs
+        }
+    }
+
+    private suspend fun clearSearchFilesTimeoutCooldown(cacheKey: String) {
+        stateMutex.withLock {
+            searchFilesTimeoutCooldownByWorkspaceKey.remove(cacheKey)
         }
     }
 
@@ -17468,7 +17578,7 @@ public class AntigravityKmpRpcClient(
                     put("userInitiated", true)
                 },
                 instanceUuidOverride = targetUuid,
-                perCallTimeoutMs = 4_000L,
+                perCallTimeoutMs = 8_000L,
             )
         } catch (e: CancellationException) {
             throw e

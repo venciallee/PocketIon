@@ -334,12 +334,21 @@ public struct AgentsHomeViewController: View {
                 }
             }
             .overlay(alignment: .bottom) {
+                let mentionInstanceUuidOverride: String? = {
+                    if let origin = selectedProject?.originInstanceUuid, !origin.isEmpty {
+                        return origin
+                    }
+                    if case let .localHost(id, _) = selectedHost, !id.isEmpty {
+                        return id
+                    }
+                    return nil
+                }()
                 HomeAutocompleteOverlay(
                     store: store,
                     draftState: draftState,
                     isSelectedProjectCloud: isCloud,
                     mentionWorkspaceUri: mentionWorkspaceUri,
-                    instanceUuidOverride: selectedProject?.originInstanceUuid,
+                    instanceUuidOverride: mentionInstanceUuidOverride,
                     language: lang,
                     onDismissKeyboard: dismissHomeKeyboard
                 )

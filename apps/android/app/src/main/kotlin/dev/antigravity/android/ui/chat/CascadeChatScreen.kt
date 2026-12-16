@@ -1060,6 +1060,7 @@ fun CascadeChatScreen(
     var mentionBrowseFilter by remember(activeCascadeId) { mutableStateOf<dev.antigravity.shared.model.MentionBrowseCategory?>(null) }
     var mentionHostSearchResult by remember(activeCascadeId) { mutableStateOf(dev.antigravity.shared.model.WorkspaceFileSearchResult.empty) }
     var isSearchingMentionHostFiles by remember(activeCascadeId) { mutableStateOf(false) }
+    var mentionSearchRetryNonce by remember(activeCascadeId) { mutableStateOf(0) }
     val isGoogleDriveEnabled = remember(settingsState.customizations.plugins) {
         dev.antigravity.shared.model.MentionContextEngine.hasGoogleDrivePluginEnabled(settingsState.customizations.plugins)
     }
@@ -4696,10 +4697,17 @@ fun CascadeChatScreen(
             val effectiveMentionWorkspaceUri = activeSummary?.workspaceUri?.takeIf { it.isNotBlank() }
                 ?: activePendingDraft?.workspaceUri?.takeIf { it.isNotBlank() }
                 ?: ""
-            val effectiveMentionOriginUuid = activeSummary?.originInstanceUuid
-                ?: activePendingDraft?.originInstanceUuid
+            val effectiveMentionOriginUuid = activeSummary?.originInstanceUuid?.takeIf { it.isNotBlank() }
+                ?: activePendingDraft?.originInstanceUuid?.takeIf { it.isNotBlank() }
+                ?: (connectionState.selectedHostScope as? AgentsHostFilterScope.LocalHost)?.id?.takeIf { it.isNotBlank() }
 
-            LaunchedEffect(chatMentionContext?.query, effectiveMentionWorkspaceUri, resolvedIsCloud, effectiveMentionOriginUuid) {
+            LaunchedEffect(
+                chatMentionContext?.query,
+                effectiveMentionWorkspaceUri,
+                resolvedIsCloud,
+                effectiveMentionOriginUuid,
+                mentionSearchRetryNonce,
+            ) {
                 val ctx = chatMentionContext
                 if (ctx == null || resolvedIsCloud) {
                     isSearchingMentionHostFiles = false
@@ -4796,6 +4804,7 @@ fun CascadeChatScreen(
                     isSearchingHostFiles = isSearchingMentionHostFiles,
                     hostSearchUnsupportedMessage = mentionHostSearchResult.unsupportedMessage,
                     hostSearchErrorMessage = mentionHostSearchResult.errorMessage,
+                    onRetryHostSearch = { mentionSearchRetryNonce += 1 },
                     activeBrowseFilter = mentionBrowseFilter,
                     onSelectBrowseFilter = { mentionBrowseFilter = it },
                     onSelectCandidate = { candidate ->

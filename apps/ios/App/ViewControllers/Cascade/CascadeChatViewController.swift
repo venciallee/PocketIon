@@ -1966,6 +1966,22 @@ public struct CascadeChatViewController: View {
         )
     }
 
+    private var activeChatMentionInstanceUuidOverride: String? {
+        if let draftUuid = activePendingDraft?.originInstanceUuid, !draftUuid.isEmpty {
+            return draftUuid
+        }
+        if let summaryUuid = store.activeSummary?.originInstanceUuid, !summaryUuid.isEmpty {
+            return summaryUuid
+        }
+        if let projectUuid = activeProjectWorkspace?.originInstanceUuid, !projectUuid.isEmpty {
+            return projectUuid
+        }
+        if case let .localHost(id, _) = store.selectedHostScope, !id.isEmpty {
+            return id
+        }
+        return nil
+    }
+
     private var chatAutocompleteOverlay: some View {
         CascadeAutocompleteOverlay(
             store: store,
@@ -1973,7 +1989,7 @@ public struct CascadeChatViewController: View {
             isActiveSessionCloud: isActiveSessionCloud,
             isNewConversation: activePendingDraft != nil,
             workspaceUri: activeChatMentionWorkspaceUri,
-            instanceUuidOverride: activePendingDraft?.originInstanceUuid ?? store.activeSummary?.originInstanceUuid,
+            instanceUuidOverride: activeChatMentionInstanceUuidOverride,
             lang: lang
         )
         .antigravityReadableContentWidth()
@@ -2786,7 +2802,7 @@ public struct CascadeChatViewController: View {
                         isActiveSessionCloud: isActiveSessionCloud,
                         isNewConversation: activePendingDraft != nil,
                         workspaceUri: activeChatMentionWorkspaceUri,
-                        instanceUuidOverride: activePendingDraft?.originInstanceUuid ?? store.activeSummary?.originInstanceUuid,
+                        instanceUuidOverride: activeChatMentionInstanceUuidOverride,
                         lang: lang
                     )
                     .antigravityReadableContentWidth()
