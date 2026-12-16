@@ -38,6 +38,7 @@ public struct AgentsHomeViewController: View {
         case contextMenu
         case googleSignIn
         case pendingApprovals
+        case approveAll
 
         var id: String { rawValue }
     }
@@ -506,6 +507,20 @@ public struct AgentsHomeViewController: View {
                     }
                 )
                 .pocketIonModalSheetPresentation(preset: .mediumLarge)
+
+            case .approveAll:
+                ApproveAllSheet(
+                    store: store,
+                    waitingConversations: waitingApprovalConversations,
+                    onOpenConversation: { cid in
+                        pendingOpenConversationId = cid
+                        activeHomeSheet = nil
+                    },
+                    onDismiss: {
+                        activeHomeSheet = nil
+                    }
+                )
+                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.85), .large]))
             }
         }
     }
@@ -513,60 +528,76 @@ public struct AgentsHomeViewController: View {
     // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 40pt Host Pill + 44×44 Search)
 
     private var topNavigationBar: some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityGlassIconButton(
-                    systemImage: "sidebar.left",
-                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: 18,
-                    iconWeight: .medium,
-                    iconTint: AntigravityTheme.inkReading,
-                    accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
-                    accessibilityIdentifier: "btn-sidebar"
-                ) {
-                    if let onOpenSidebar {
-                        onOpenSidebar()
-                    } else {
-                        withAnimation(AntigravityMotion.drawerOpen()) {
-                            store.isSidebarPresented = true
+        ZStack(alignment: .leading) {
+            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
+                HStack(spacing: PocketIonSpacing.s8) {
+                    AntigravityGlassIconButton(
+                        systemImage: "sidebar.left",
+                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                        iconSize: 18,
+                        iconWeight: .medium,
+                        iconTint: AntigravityTheme.inkReading,
+                        accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
+                        accessibilityIdentifier: "btn-sidebar"
+                    ) {
+                        if let onOpenSidebar {
+                            onOpenSidebar()
+                        } else {
+                            withAnimation(AntigravityMotion.drawerOpen()) {
+                                store.isSidebarPresented = true
+                            }
                         }
                     }
+                    .fixedSize()
+                    .layoutPriority(1)
+
+                    // Centered Host Switcher Capsule isolated in its own view so unrelated Home
+                    // updates (summaries, draft edits, composer height) never rebuild or diff `UIMenu`.
+                    HomeHostSwitcherMenuView(
+                        store: store,
+                        onOpenGoogleSignIn: {
+                            activeHomeSheet = .googleSignIn
+                        },
+                        onOpenSettings: onOpenSettings
+                    )
+
+                    AntigravityGlassIconButton(
+                        systemImage: "magnifyingglass",
+                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                        iconSize: 17,
+                        iconWeight: .medium,
+                        iconTint: AntigravityTheme.inkReading,
+                        accessibilityLabel: lang.t("Search conversations", "搜索对话"),
+                        accessibilityIdentifier: "btn-global-search"
+                    ) {
+                        activeHomeSheet = .globalSearch
+                    }
+                    .fixedSize()
+                    .layoutPriority(1)
                 }
-                .overlay(alignment: .topTrailing) {
-                    if hasVisibleFailedSendInActiveScope {
+            }
+
+            // Keep the failed-send indicator outside `AntigravityGlassEffectGroup` so iOS 26
+            // `GlassEffectContainer` does not composite the circular glass lens above the dot.
+            if hasVisibleFailedSendInActiveScope {
+                Color.clear
+                    .frame(
+                        width: PocketIonMetrics.GlassControl.iconButtonSize,
+                        height: PocketIonMetrics.GlassControl.iconButtonSize
+                    )
+                    .overlay(alignment: .topTrailing) {
                         Circle()
                             .fill(PocketIonAccentSlot.coral.swatchColor)
                             .frame(width: 8, height: 8)
-                            .offset(x: -3, y: 3)
+                            .padding(1.5)
+                            .background(AntigravityTheme.canvasObsidian, in: Circle())
+                            .padding(.top, 1)
+                            .padding(.trailing, 1)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(lang.t("Send failed", "发送失败"))
                             .accessibilityIdentifier("sidebar-trigger-failed-dot")
                     }
-                }
-                .fixedSize()
-                .layoutPriority(1)
-
-                // Centered Host Switcher Capsule isolated in its own view so unrelated Home
-                // updates (summaries, draft edits, composer height) never rebuild or diff `UIMenu`.
-                HomeHostSwitcherMenuView(
-                    store: store,
-                    onOpenGoogleSignIn: {
-                        activeHomeSheet = .googleSignIn
-                    },
-                    onOpenSettings: onOpenSettings
-                )
-
-                AntigravityGlassIconButton(
-                    systemImage: "magnifyingglass",
-                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: 17,
-                    iconWeight: .medium,
-                    iconTint: AntigravityTheme.inkReading,
-                    accessibilityLabel: lang.t("Search conversations", "搜索对话"),
-                    accessibilityIdentifier: "btn-global-search"
-                ) {
-                    activeHomeSheet = .globalSearch
-                }
-                .fixedSize()
-                .layoutPriority(1)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -655,23 +686,47 @@ public struct AgentsHomeViewController: View {
     private func homeNeedsYouSection(_ summaries: [CascadeSummary]) -> some View {
         let visibleItems = Array(summaries.prefix(3))
         let overflowCount = max(0, summaries.count - visibleItems.count)
+        let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) }.count
+        let showApproveAll = approvableCount >= 2
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            PocketIonSectionEyebrow(lang.t("Needs you", "待你处理")) {
-                if summaries.count > 1 {
-                    Text("\(summaries.count)")
-                        .pocketIonFont(.caption2Bold, maxPointSize: 14)
-                        .monospacedDigit()
-                        .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                        .padding(.horizontal, PocketIonSpacing.s8)
-                        .padding(.vertical, PocketIonSpacing.s2)
-                        .background(
-                            Capsule()
-                                .fill(PocketIonAccentSlot.amber.softCarrierFill)
-                        )
-                        .accessibilityIdentifier("banner-needs-approval-count")
+            HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
+                Text(
+                    summaries.count >= 2
+                        ? lang.t("Needs you · \(summaries.count) · oldest first", "待你处理 · \(summaries.count) · 最早优先")
+                        : lang.t("Needs you", "待你处理")
+                )
+                .pocketIonFont(.eyebrow, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("banner-needs-approval-count")
+
+                Spacer(minLength: PocketIonSpacing.s8)
+
+                if showApproveAll {
+                    Button {
+                        AntigravityHaptics.selection()
+                        dismissHomeKeyboard()
+                        activeHomeSheet = .approveAll
+                    } label: {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            Text(lang.t("Approve all", "全部批准"))
+                                .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(AntigravityTheme.inkMuted)
+                        }
+                        .padding(.leading, PocketIonSpacing.s12)
+                        .padding(.trailing, PocketIonSpacing.s8)
+                        .frame(height: 28)
+                        .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
+                    }
+                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                    .accessibilityIdentifier("btn-approve-all-home")
                 }
             }
+            .padding(.horizontal, PocketIonSpacing.s4)
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, summary in
@@ -708,11 +763,11 @@ public struct AgentsHomeViewController: View {
                 }
             }
 
-            if summaries.count >= 2 {
+            if showApproveAll {
                 Text(
                     lang.t(
-                        "Each one opens its conversation so you see what you’re approving. There’s no “Approve all”.",
-                        "每条都会打开对应对话，让你先看清内容再批准。没有“全部批准”。"
+                        "Approve all lists every command first. Risky ones stay off until you turn them on.",
+                        "“全部批准”会先列出每条命令。高风险命令默认关闭，需你手动勾选。"
                     )
                 )
                 .pocketIonFont(.footnote, maxPointSize: 15)
@@ -4988,7 +5043,7 @@ private struct DrawerFooterHostStatusView: View {
     }
 }
 
-// MARK: - Home Pending Approvals Sheet (Board 026: Safety-first inspect-before-approve list, no "Approve all")
+// MARK: - Home Pending Approvals Sheet
 
 private struct HomePendingApprovalsSheet: View {
     @Bindable var store: AntigravitySessionStore
@@ -5048,8 +5103,8 @@ private struct HomePendingApprovalsSheet: View {
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
                         Text(
                             lang.t(
-                                "Each one opens its conversation so you see what you’re approving. There’s no “Approve all”.",
-                                "每条都会打开对应对话，让你先看清内容再批准。没有“全部批准”。"
+                                "Approve all lists every command first. Risky ones stay off until you turn them on.",
+                                "“全部批准”会先列出每条命令。高风险命令默认关闭，需你手动勾选。"
                             )
                         )
                         .pocketIonFont(.footnote, maxPointSize: 15)

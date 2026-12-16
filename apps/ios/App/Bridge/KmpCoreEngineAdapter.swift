@@ -611,9 +611,17 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     }
 
     public func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AntigravityData.AutomationItem]? {
+        try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts, targetInstanceUuid: nil)
+    }
+
+    public func listAutomations(
+        includeAllOnlineLocalHosts: Bool,
+        targetInstanceUuid: String?
+    ) async throws -> [AntigravityData.AutomationItem]? {
         do {
             guard let kmpItems = try await coordinator.listAutomations(
-                includeAllOnlineLocalHosts: includeAllOnlineLocalHosts
+                includeAllOnlineLocalHosts: includeAllOnlineLocalHosts,
+                targetInstanceUuid: targetInstanceUuid
             ) else {
                 return nil
             }
@@ -1026,6 +1034,43 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> AntigravityData.WorkspaceFileSearchResult? {
+        do {
+            guard let result = try await coordinator.browseWorkspaceDirectoryForMention(
+                directoryPath: directoryPath,
+                workspaceRootUri: workspaceRootUri,
+                isCloudSession: isCloudSession,
+                instanceUuidOverride: instanceUuidOverride,
+                forceRefresh: forceRefresh
+            ) else {
+                return nil
+            }
+            let files = result.files.map { item in
+                AntigravityData.WorkspaceFileSearchItem(
+                    path: item.path,
+                    displayName: item.displayName,
+                    uri: item.uri,
+                    isDirectory: item.isDirectory,
+                    isRecent: item.isRecent
+                )
+            }
+            return AntigravityData.WorkspaceFileSearchResult(
+                files: files,
+                isHostUnsupported: result.isHostUnsupported,
+                unsupportedMessage: result.unsupportedMessage,
+                errorMessage: result.errorMessage
+            )
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func togglePlugin(
         pluginId: String,
         isEnabled: Bool,
@@ -1238,6 +1283,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public func hydratePersistedDeliveryState() async -> Bool { false }
     public func chatDeliveryStateUpdatesStream() -> AsyncStream<AntigravityData.KmpChatDeliveryStateSnapshot> { AsyncStream { $0.finish() } }
     public func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AntigravityData.AutomationItem]? { nil }
+    public func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AntigravityData.AutomationItem]? { nil }
     public func listCloudTriggerOptions() async throws -> AntigravityData.CloudTriggerAuthState? { nil }
     public func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> AntigravityData.CloudTriggerRenewCredentialsResult? { nil }
     public func switchToRelayInstance(_ instance: AntigravityData.RelayInstanceInfo) async {}

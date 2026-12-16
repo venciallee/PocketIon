@@ -2115,10 +2115,17 @@ public final class AntigravitySessionStore {
             lastRelayTopologyProbeAt = Date()
             let preferredActive: RelayInstanceInfo? = {
                 guard let activeId = snapshot.activeHostInstanceId, !activeId.isEmpty else { return nil }
+                guard let candidate = snapshot.availableRelayInstances.first(where: { $0.uuid == activeId }) else {
+                    return nil
+                }
+                let isRotatedSameMachine = activeId != activeHost.instanceId
+                    && candidate.status.isReachable
+                    && candidate.matchesRotatedFamily(as: activeHost.hostname)
                 let allowPromotion = (selectedHostScope == .allHosts || selectedHostScope == .antigravityCloud)
                     || activeId == activeHost.instanceId
+                    || isRotatedSameMachine
                 guard allowPromotion else { return nil }
-                return snapshot.availableRelayInstances.first(where: { $0.uuid == activeId })
+                return candidate
             }()
             if snapshot.availableRelayInstances != availableRelayInstances
                 || (preferredActive != nil && preferredActive?.uuid != activeHost.instanceId) {
@@ -2169,14 +2176,37 @@ public final class AntigravitySessionStore {
         isCloudOnline = nextCloudOnline
         let isActiveChatHostOnlineNow = isSummaryHostOnline(activeSummary)
         if snapshot.isConnected && snapshot.activeHostIsOnline {
+            let isRotatedSameMachine: Bool = {
+                guard snapshot.isCloudRelay,
+                      let activeId = snapshot.activeHostInstanceId, !activeId.isEmpty,
+                      activeId != activeHost.instanceId,
+                      let candidate = snapshot.availableRelayInstances.first(where: { $0.uuid == activeId && $0.status.isReachable }) else {
+                    return false
+                }
+                return candidate.matchesRotatedFamily(as: activeHost.hostname)
+            }()
             let activeMatchesOrAllowed = !snapshot.isCloudRelay
                 || snapshot.activeHostInstanceId == nil
                 || snapshot.activeHostInstanceId == activeHost.instanceId
+                || isRotatedSameMachine
                 || selectedHostScope == .allHosts
                 || selectedHostScope == .antigravityCloud
             if activeMatchesOrAllowed && wasOffline {
                 markBackendReconnected(forceReconnectedActions: true)
-            } else if !wasActiveChatHostOnline && isActiveChatHostOnlineNow {
+            } else if activeMatchesOrAllowed && activeHost.channel == .cloudRelay {
+                // Heal stale `.disconnected` entry when KMP confirms `activeHost` is online so the
+                // host picker never shows a red dot + "Desktop tunnel offline" alongside OnlineIdle.
+                let targetUuid = snapshot.activeHostInstanceId ?? activeHost.instanceId
+                if !targetUuid.isEmpty && availableRelayInstances.contains(where: { $0.uuid == targetUuid && !$0.status.isReachable }) {
+                    availableRelayInstances = availableRelayInstances.map { inst in
+                        inst.uuid == targetUuid ? inst.withStatus(.connected) : inst
+                    }
+                }
+                if let idx = hosts.firstIndex(where: { $0.instanceId == targetUuid && !$0.isOnline }) {
+                    hosts[idx].isOnline = true
+                }
+            }
+            if !wasActiveChatHostOnline && isSummaryHostOnline(activeSummary) {
                 if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty {
                     if lastFailedSendByCascadeId[cid] == nil {
                         stepLoadErrorText = nil

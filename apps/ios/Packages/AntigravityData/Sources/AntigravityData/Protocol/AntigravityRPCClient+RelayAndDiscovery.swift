@@ -321,6 +321,7 @@ extension AntigravityRPCClient {
             self.targetInstanceIdentifier = trimmedUuid
             self.deadInstanceUntilByUuid.removeValue(forKey: trimmedUuid)
             self.deadInstanceStrikesByUuid.removeValue(forKey: trimmedUuid)
+            self.lastDeadStrikeAtByUuid.removeValue(forKey: trimmedUuid)
             self.deadInstanceObservedUpdatedAtByUuid.removeValue(forKey: trimmedUuid)
             self.timedOutInstanceUntilByUuid.removeValue(forKey: trimmedUuid)
         } else if !trimmedName.isEmpty {

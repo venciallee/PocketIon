@@ -112,6 +112,7 @@ import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AutomationItem
 import dev.antigravity.shared.model.AutomationRunStatus
 import dev.antigravity.shared.model.AutomationSectionKind
@@ -221,21 +222,75 @@ fun AutomationsScreen(
 
     val activeHost = connectionState.activeHost
     val activeHostName = activeHost?.hostname?.takeIf { it.isNotBlank() }
-    val runningOnHostCaption = remember(activeHost, activeHostName, connectionState.availableRelayInstances, connectionState.knownHosts) {
-        if (activeHost != null && activeHostName != null) {
-            val activeOnline = connectionState.isLocalHostOnline(activeHost.instanceId, activeHostName)
-            val fallbackOnline = if (activeOnline) {
-                null
-            } else {
-                coordinator.pairedLocalHosts().firstOrNull { host ->
-                    connectionState.isLocalHostOnline(host.instanceId, host.hostname)
-                }
-            }
-            val effectiveHost = if (activeOnline) activeHostName else fallbackOnline?.hostname
-            effectiveHost ?: activeHostName
-        } else {
-            null
+    val pairedLocalHosts = remember(connectionState.availableRelayInstances, connectionState.knownHosts, activeHost) {
+        coordinator.pairedLocalHosts()
+    }
+    val showsHostScopeSwitcher = !coordinator.isVerificationMode && pairedLocalHosts.size > 1
+    var isHostScopeMenuExpanded by remember { mutableStateOf(false) }
+    val selectedHostScope = connectionState.selectedHostScope
+    val activeHostScopeChipLabel = when (selectedHostScope) {
+        AgentsHostFilterScope.AllHosts -> tr("All hosts", "全部主机")
+        AgentsHostFilterScope.AntigravityCloud -> tr("Cloud", "云端")
+        is AgentsHostFilterScope.LocalHost -> selectedHostScope.name.takeIf { it.isNotBlank() } ?: tr("Host", "主机")
+    }
+    val onlineLocalCount = remember(
+        pairedLocalHosts,
+        connectionState.availableRelayInstances,
+        connectionState.knownHosts,
+        activeHost,
+    ) {
+        pairedLocalHosts.count { host ->
+            connectionState.isLocalHostOnline(host.instanceId, host.hostname)
         }
+    }
+    val runningOnHostLabel: String? = when (selectedHostScope) {
+        is AgentsHostFilterScope.LocalHost -> {
+            val displayName = selectedHostScope.name.ifBlank { activeHostName ?: "Host" }
+            val isOnline = connectionState.isLocalHostOnline(selectedHostScope.id, displayName)
+            if (isOnline) tr("Running on $displayName", "运行主机：$displayName")
+            else tr("$displayName offline", "$displayName 已离线")
+        }
+        AgentsHostFilterScope.AllHosts -> {
+            if (pairedLocalHosts.size > 1) {
+                if (onlineLocalCount > 0) {
+                    tr("All hosts · $onlineLocalCount online", "全部主机 · $onlineLocalCount 台在线")
+                } else if (connectionState.isCloudOnline) {
+                    tr("Running on Cloud", "运行主机：云端")
+                } else {
+                    tr("All hosts offline", "全部主机已离线")
+                }
+            } else {
+                activeHostName?.let { tr("Running on $it", "运行主机：$it") }
+            }
+        }
+        AgentsHostFilterScope.AntigravityCloud -> {
+            if (pairedLocalHosts.size > 1 && onlineLocalCount > 0) {
+                tr("All hosts · $onlineLocalCount online", "全部主机 · $onlineLocalCount 台在线")
+            } else if (connectionState.isCloudOnline) {
+                tr("Running on Cloud", "运行主机：云端")
+            } else {
+                activeHostName?.let { tr("Running on $it", "运行主机：$it") }
+            }
+        }
+    }
+    val cloudHostLabel = tr("Cloud", "云端")
+    val hasMultiOriginAutomations = remember(automations, selectedHostScope, pairedLocalHosts) {
+        val distinctOrigins = automations.mapNotNull { it.originInstanceUuid?.trim()?.takeIf { id -> id.isNotEmpty() } }.toSet()
+        distinctOrigins.size > 1 || (selectedHostScope == AgentsHostFilterScope.AllHosts && pairedLocalHosts.size > 1)
+    }
+    fun hostDisplayNameFor(item: AutomationItem): String? {
+        val origin = item.originInstanceUuid?.trim().orEmpty()
+        if (origin.isEmpty()) return null
+        if (origin == "cloud:aicode") return cloudHostLabel
+        connectionState.availableRelayInstances.firstOrNull { it.uuid == origin && it.name.isNotBlank() }?.let { return it.name }
+        pairedLocalHosts.firstOrNull { it.instanceId == origin && it.hostname.isNotBlank() }?.let { return it.hostname }
+        if (activeHost?.instanceId == origin && !activeHostName.isNullOrBlank()) return activeHostName
+        return null
+    }
+    fun appendHostSuffixIfMultiOrigin(base: String, item: AutomationItem): String {
+        if (!hasMultiOriginAutomations) return base
+        val hostName = hostDisplayNameFor(item)?.takeIf { it.isNotBlank() } ?: return base
+        return if (base.contains(hostName, ignoreCase = true)) base else "$base · $hostName"
     }
 
     fun submitQuickCreate() {
@@ -379,6 +434,113 @@ fun AutomationsScreen(
                             onClick = { sectionFilter = AutomationSectionKind.PAUSED },
                             modifier = Modifier.testTag("filter-auto-paused"),
                         )
+                        if (showsHostScopeSwitcher) {
+                            Box {
+                                FilterChip(
+                                    selected = selectedHostScope !is AgentsHostFilterScope.AllHosts,
+                                    onClick = { isHostScopeMenuExpanded = true },
+                                    modifier = Modifier.testTag("automations-host-scope-picker"),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LaptopMac,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = activeHostScopeChipLabel,
+                                            style = style.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(radii.capsule),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = colors.surfaceElevated,
+                                        labelColor = colors.inkSecondary,
+                                        iconColor = colors.inkSecondary,
+                                        selectedContainerColor = colors.surfaceElevated,
+                                        selectedLabelColor = colors.inkReading,
+                                        selectedLeadingIconColor = colors.inkReading,
+                                        selectedTrailingIconColor = colors.inkReading,
+                                    ),
+                                    border = BorderStroke(1.dp, colors.cardBorder),
+                                )
+                                DropdownMenu(
+                                    expanded = isHostScopeMenuExpanded,
+                                    onDismissRequest = { isHostScopeMenuExpanded = false },
+                                    containerColor = colors.surfaceElevated,
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = tr("All hosts", "全部主机"),
+                                                style = style.typography.bodyMedium,
+                                                color = colors.inkReading,
+                                            )
+                                        },
+                                        trailingIcon = if (selectedHostScope is AgentsHostFilterScope.AllHosts) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = colors.slotIonBlue,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            isHostScopeMenuExpanded = false
+                                            coordinator.selectHostScope(AgentsHostFilterScope.AllHosts)
+                                        },
+                                    )
+                                    HorizontalDivider(color = colors.subtleDivider)
+                                    pairedLocalHosts.forEach { host ->
+                                        val isSelected = selectedHostScope is AgentsHostFilterScope.LocalHost &&
+                                            selectedHostScope.id == host.instanceId
+                                        val isOnline = connectionState.isLocalHostOnline(host.instanceId, host.hostname)
+                                        val suffix = if (isOnline) "" else tr(" (Offline)", "（离线）")
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "${host.hostname}$suffix",
+                                                    style = style.typography.bodyMedium,
+                                                    color = if (isOnline) colors.inkReading else colors.inkMuted,
+                                                )
+                                            },
+                                            trailingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = colors.slotIonBlue,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                isHostScopeMenuExpanded = false
+                                                coordinator.selectHostScope(
+                                                    AgentsHostFilterScope.LocalHost(host.instanceId, host.hostname)
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // 4. Create with Prompt M3 OutlinedTextField (Board 130).
@@ -440,8 +602,50 @@ fun AutomationsScreen(
                         }
                     }
 
-                    // 5. Cloud Trigger OAuth / credential expiry / auth notice banners (live mode)
+                    // 5. Load error + Cloud Trigger OAuth / credential expiry / auth notice banners (live mode)
                     if (!coordinator.isVerificationMode) {
+                        val loadErr = workspaceState.lastCapabilityError
+                        if (!loadErr.isNullOrBlank()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("automations-error-banner"),
+                                shape = RoundedCornerShape(radii.lg16),
+                                color = colors.slotCoral.copy(alpha = 0.12f),
+                                border = BorderStroke(style.metrics.dividerThickness, colors.slotCoral.copy(alpha = 0.30f)),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = spacing.s12, vertical = spacing.s10),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = colors.slotCoralText,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = loadErr,
+                                        style = style.typography.secondary,
+                                        color = colors.inkReading,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    PocketIonTextActionButton(
+                                        text = tr("Retry", "重试"),
+                                        onClick = {
+                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                coordinator.refreshAutomations(silent = false)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("btn-retry-automations"),
+                                    )
+                                }
+                            }
+                        }
+
                         val authNotice = workspaceState.cloudTriggerAuthNotice
                         if (!authNotice.isNullOrEmpty()) {
                             CloudTriggerAuthNoticeBanner(
@@ -615,7 +819,7 @@ fun AutomationsScreen(
                     ) {
                         AutomationSectionHeader(
                             title = tr("Scheduled · ${scheduledItems.size}", "定时运行 · ${scheduledItems.size}"),
-                            trailing = runningOnHostCaption?.let { tr("Running on $it", "运行主机：$it") },
+                            trailing = runningOnHostLabel,
                         )
                         if (scheduledItems.isNotEmpty()) {
                             PocketIonSegmentedGroup {
@@ -625,8 +829,8 @@ fun AutomationsScreen(
                                         item.isRunningNow && isStarting -> tr("Starting…", "正在启动…")
                                         item.isRunningNow -> tr("Running now…", "正在运行…")
                                         item.nextRunText.isNotBlank() && item.nextRunText != "Paused" ->
-                                            "${item.scheduleSummary} · ${item.nextRunText}"
-                                        else -> item.scheduleSummary
+                                            appendHostSuffixIfMultiOrigin("${item.scheduleSummary} · ${item.nextRunText}", item)
+                                        else -> appendHostSuffixIfMultiOrigin(item.scheduleSummary, item)
                                     }
                                     AutomationSegmentedRow(
                                         item = item,
@@ -682,7 +886,7 @@ fun AutomationsScreen(
                                 alwaysOnItems.forEachIndexed { idx, item ->
                                     AutomationSegmentedRow(
                                         item = item,
-                                        subtitle = "${item.scheduleSummary} · ${item.lastRunText}",
+                                        subtitle = appendHostSuffixIfMultiOrigin("${item.scheduleSummary} · ${item.lastRunText}", item),
                                         subtitleColor = if (item.needsReview) colors.slotAmberText else colors.inkSecondary,
                                         iconSlot = if (item.needsReview) PocketIonAccentSlot.AMBER else PocketIonAccentSlot.EMERALD,
                                         segmentPosition = PocketIonSegmentedPosition.forIndex(idx, alwaysOnItems.size),
@@ -729,7 +933,7 @@ fun AutomationsScreen(
                                 pausedItems.forEachIndexed { idx, item ->
                                     AutomationSegmentedRow(
                                         item = item,
-                                        subtitle = item.scheduleSummary,
+                                        subtitle = appendHostSuffixIfMultiOrigin(item.scheduleSummary, item),
                                         subtitleColor = colors.inkMuted,
                                         iconSlot = PocketIonAccentSlot.NEUTRAL,
                                         segmentPosition = PocketIonSegmentedPosition.forIndex(idx, pausedItems.size),

@@ -423,6 +423,8 @@ public protocol AntigravityKmpEnginePort: Sendable {
 
     func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AutomationItem]?
 
+    func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]?
+
     func listCloudTriggerOptions() async throws -> CloudTriggerAuthState?
 
     func renewCloudTriggerCredentials(triggerIds: [String]) async throws -> CloudTriggerRenewCredentialsResult?
@@ -597,6 +599,15 @@ public protocol AntigravityKmpEnginePort: Sendable {
         limit: Int
     ) async throws -> WorkspaceFileSearchResult
 
+    /// Browses immediate directories and files of a workspace directory (`ReadDir`).
+    func browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> WorkspaceFileSearchResult?
+
     /// Indicates whether the KMP engine natively synchronizes global and per-conversation permission settings.
     var supportsNativePermissionSync: Bool { get }
 
@@ -694,6 +705,15 @@ public extension AntigravityKmpEnginePort {
         limit: Int
     ) async throws -> WorkspaceFileSearchResult {
         .empty
+    }
+    func browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> WorkspaceFileSearchResult? {
+        nil
     }
     func setAutoPinOnMessage(_ enabled: Bool) {}
     func pinConversation(
@@ -1051,6 +1071,11 @@ public extension AntigravityKmpEnginePort {
 
     func listAutomations(includeAllOnlineLocalHosts: Bool) async throws -> [AutomationItem]? {
         nil
+    }
+
+    func listAutomations(includeAllOnlineLocalHosts: Bool, targetInstanceUuid: String?) async throws -> [AutomationItem]? {
+        _ = targetInstanceUuid
+        return try await listAutomations(includeAllOnlineLocalHosts: includeAllOnlineLocalHosts)
     }
 
     func resolveEmbedResource(uri: String, cascadeId: String?) async -> ResolvedEmbedResource? {

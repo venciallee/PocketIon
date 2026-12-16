@@ -85,6 +85,41 @@ public data class RelayInstanceInfo(
         val first = commonSegments.firstOrNull()
         return commonSegments.size == 1 && first != null && first.length >= 8 && first !in genericPrefixes
     }
+
+    /**
+     * True when this instance is a rotated Cloud Relay UUID for the same physical machine as
+     * [referenceName]: either the hostname suffix rotated (`mbp01a2b3c-dark-ray` ->
+     * `mbp01a2b3c-bright-sky`), or the exact same machine-unique Cloud Relay slug
+     * (`demo01a2b3c-dark-ray`) re-registered under a new UUID — while preserving strict per-UUID
+     * isolation for plain/generic duplicate display names such as `"MacBook Pro"` or `"DemoUser"`.
+     */
+    public fun matchesRotatedFamily(referenceName: String): Boolean {
+        val ref = referenceName.trim()
+        val candidate = name.trim()
+        if (ref.isEmpty() || candidate.isEmpty()) return false
+        val isSameName = candidate.equals(ref, ignoreCase = true)
+        if (isSameName && !hasRelayMachineSlug(ref)) return false
+        return sameHostFamily(ref)
+    }
+
+    public companion object {
+        private val GENERIC_MACHINE_PREFIXES = setOf("antigravity", "localhost", "macbook", "desktop", "workspace")
+
+        /**
+         * Returns true for machine-specific hyphenated Cloud Relay host slugs (e.g.
+         * `demo01a2b3c-dark-ray`, `devstation-mac-mini-local-swift-vapor`) that carry a unique
+         * machine prefix plus a 2-word relay suffix, and false for plain display names like
+         * `"DemoUser"`, `"MacBook Pro"`, or `"mac-mini"`.
+         */
+        public fun hasRelayMachineSlug(rawName: String): Boolean {
+            val trimmed = rawName.trim()
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
+            val parts = trimmed.lowercase().split('-').filter { it.isNotEmpty() }
+            if (parts.size < 3) return false
+            val leading = parts.dropLast(2).joinToString("-")
+            return leading.length >= 6 && leading !in GENERIC_MACHINE_PREFIXES
+        }
+    }
 }
 
 /**

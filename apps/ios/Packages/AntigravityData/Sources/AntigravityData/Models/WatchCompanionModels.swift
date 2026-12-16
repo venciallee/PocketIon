@@ -539,7 +539,8 @@ public enum WatchApprovalRiskClassifier {
         "dd ", "mkfs", "kill ", "pkill ", "drop table", "truncate ", "migrate",
         "deploy", "publish", "brew install", "pip install", "npm install", "npm i ",
         "yarn add", "pnpm add", "docker rm", "docker rmi", "kubectl delete",
-        "kubectl apply", "terraform apply", "terraform destroy", "eval ", "> /", ">> /"
+        "kubectl apply", "terraform apply", "terraform destroy", "eval ", "> /", ">> /",
+        "gh pr merge", "--delete-branch"
     ]
 
     private static let shellMetaTokens: [String] = [
@@ -565,6 +566,13 @@ public enum WatchApprovalRiskClassifier {
             return (.standard, "Requires wrist confirmation")
         }
 
+        if normalized.contains("gh pr merge") {
+            let reason = normalized.contains("--delete-branch")
+                ? "Merges into main · deletes the branch"
+                : "Merges a pull request"
+            return (.high, reason)
+        }
+
         if normalized == "rm" || highRiskTokens.contains(where: { normalized.contains($0) }) {
             return (.high, "Destructive, privileged, or external mutation")
         }
@@ -580,6 +588,79 @@ public enum WatchApprovalRiskClassifier {
 
         return (.standard, "Executes command in workspace")
     }
+}
+
+/// Snapshot of a single pending item presented in the Approve All sheet.
+public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
+    public let cascadeId: String
+    public let title: String
+    public let stepIndex: Int?
+    public let commandPreview: String
+    public let isCommandPreview: Bool
+    public let isQuestionOnly: Bool
+    public let riskLevel: WatchApprovalRiskLevel
+    public let riskReason: String?
+    public let isPreselected: Bool
+    public let updatedAt: Date
+
+    public var id: String { cascadeId }
+
+    public init(
+        cascadeId: String,
+        title: String,
+        stepIndex: Int?,
+        commandPreview: String,
+        isCommandPreview: Bool,
+        isQuestionOnly: Bool,
+        riskLevel: WatchApprovalRiskLevel,
+        riskReason: String?,
+        isPreselected: Bool,
+        updatedAt: Date
+    ) {
+        self.cascadeId = cascadeId
+        self.title = title
+        self.stepIndex = stepIndex
+        self.commandPreview = commandPreview
+        self.isCommandPreview = isCommandPreview
+        self.isQuestionOnly = isQuestionOnly
+        self.riskLevel = riskLevel
+        self.riskReason = riskReason
+        self.isPreselected = isPreselected
+        self.updatedAt = updatedAt
+    }
+
+    public func toTarget() -> BatchApprovalTarget {
+        BatchApprovalTarget(
+            cascadeId: cascadeId,
+            expectedStepIndex: stepIndex,
+            expectedCommandPreview: commandPreview
+        )
+    }
+}
+
+/// Immutable target snapshot verified before dispatching each batch allow RPC.
+public struct BatchApprovalTarget: Sendable, Equatable {
+    public let cascadeId: String
+    public let expectedStepIndex: Int?
+    public let expectedCommandPreview: String
+
+    public init(
+        cascadeId: String,
+        expectedStepIndex: Int?,
+        expectedCommandPreview: String
+    ) {
+        self.cascadeId = cascadeId
+        self.expectedStepIndex = expectedStepIndex
+        self.expectedCommandPreview = expectedCommandPreview
+    }
+}
+
+/// Per-item resolution outcome for a batch approval run.
+public enum BatchApprovalItemOutcome: Sendable, Equatable {
+    case approved
+    case changed
+    case skippedQuestion
+    case failed(String)
 }
 
 /// Pure-Swift bilingual parser for guarded Watch voice approval confirmation ("yes / 允许" vs "no / 拒绝").

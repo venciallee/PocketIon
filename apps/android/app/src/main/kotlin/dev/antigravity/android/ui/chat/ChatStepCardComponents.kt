@@ -1,8 +1,10 @@
 package dev.antigravity.android.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Merge
@@ -62,6 +65,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -1021,6 +1025,7 @@ internal fun EvidenceGroupHeaderRow(
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
     isVerificationMode: Boolean = false,
+    resolvedOutcome: CascadeDisplayItem.EvidenceGroupOutcome = item.outcome,
     onToggle: () -> Unit,
     onTogglePlan: () -> Unit = {},
     onOpenPlanReview: (() -> Unit)? = null,
@@ -1030,6 +1035,9 @@ internal fun EvidenceGroupHeaderRow(
     val isRunning = isTrailingItem && isSessionStreaming
     val canExpandActions = item.steps.isNotEmpty()
     val plan = item.stepPlan?.takeIf { it.steps.isNotEmpty() }
+    val currentStep = item.currentStep
+    val earlierStepCount = if (currentStep != null) (item.steps.size - 1).coerceAtLeast(0) else 0
+    val trimmedFocus = item.latestFocus?.trim()?.takeIf { it.isNotEmpty() }
     val baseDurationSeconds = remember(item.id, item.cachedWorkedDurationSeconds, item.steps.size) {
         item.resolveWorkedDurationSeconds()
     }
@@ -1039,141 +1047,325 @@ internal fun EvidenceGroupHeaderRow(
         label = "evidence-chevron-${item.id}",
     )
 
+    // Before the first step arrives: top strip only, zero empty card in the stream.
+    if (isRunning && item.steps.isEmpty() && plan == null) {
+        return
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (isRunning) {
-            if (plan != null) {
+        if (isRunning && plan != null) {
+            StepPlanCard(
+                plan = plan,
+                isLive = true,
+                isAnimated = !isVerificationMode,
+                groupId = item.id,
+                onOpenPlanReview = onOpenPlanReview,
+            )
+        }
+
+        if (isRunning && (earlierStepCount > 0 || (expanded && canExpandActions))) {
+            val countToShow = if (earlierStepCount > 0) earlierStepCount else item.steps.size
+            val earlierLabel = if (earlierStepCount > 0) {
+                if (countToShow == 1) tr("1 earlier step", "1 个先前步骤")
+                else tr("$countToShow earlier steps", "$countToShow 个先前步骤")
+            } else {
+                if (countToShow == 1) tr("1 step", "1 个步骤")
+                else tr("$countToShow steps", "$countToShow 个步骤")
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                    .testTag("row-worked-for-${item.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = colors.inkSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = earlierLabel,
+                    style = style.typography.secondary.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = colors.inkMuted,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .rotate(chevronRotation),
+                )
+            }
+        }
+
+        // Cross-fade 200ms between running current-step row and completed summary row with identical
+        // card height so settling never causes a layout jump.
+        val showPrimaryCard = (!isRunning && (canExpandActions || plan == null)) || (isRunning && !expanded && currentStep != null)
+        if (showPrimaryCard) {
+            Crossfade(
+                targetState = isRunning,
+                animationSpec = tween(durationMillis = if (style.reducedMotion || isVerificationMode) 0 else 200),
+                label = "evidence-turn-row-${item.id}",
+            ) { running ->
+                if (running) {
+                    val activeStep = currentStep
+                    if (activeStep != null) {
+                        val (stepTitle, stepSubtitle) = runningStepTitleAndSubtitle(
+                            step = activeStep,
+                            focus = trimmedFocus,
+                        )
+                        val rowTag = if (earlierStepCount == 0) {
+                            "row-worked-for-${item.id}"
+                        } else {
+                            "row-running-step-${item.id}"
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .then(
+                                    if (earlierStepCount == 0 && canExpandActions) {
+                                        Modifier.clickable(onClick = onToggle)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag(rowTag),
+                            shape = RoundedCornerShape(style.radii.card),
+                            color = colors.surfaceElevated,
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            shadowElevation = 0.dp,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(20.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PocketIonBrandRingSpinner(
+                                        size = 14.dp,
+                                        animated = !isVerificationMode,
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stepTitle,
+                                        style = style.typography.body.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = colors.inkReading,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!stepSubtitle.isNullOrBlank()) {
+                                        Text(
+                                            text = stepSubtitle,
+                                            style = style.typography.mono.copy(fontSize = 12.sp),
+                                            color = colors.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val durationLabel = remember(baseDurationSeconds) {
+                        CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(baseDurationSeconds)
+                    }
+                    val summaryTitle = when (resolvedOutcome) {
+                        CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED ->
+                            tr("Worked for $durationLabel", "已执行 $durationLabel")
+                        CascadeDisplayItem.EvidenceGroupOutcome.STOPPED ->
+                            tr("Stopped after $durationLabel", "已在 $durationLabel 后停止")
+                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED ->
+                            tr("Failed after $durationLabel", "已在 $durationLabel 后失败")
+                    }
+                    val stepCount = item.steps.size
+                    val filesChanged = item.filesChangedCount
+                    val summarySubtitle = buildList {
+                        if (stepCount > 0) {
+                            add(
+                                if (stepCount == 1) tr("1 step", "1 个步骤")
+                                else tr("$stepCount steps", "$stepCount 个步骤")
+                            )
+                        }
+                        if (filesChanged > 0) {
+                            add(
+                                if (filesChanged == 1) tr("1 file changed", "1 个文件已修改")
+                                else tr("$filesChanged files changed", "$filesChanged 个文件已修改")
+                            )
+                        }
+                    }.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
+                    val leadingIcon = when (resolvedOutcome) {
+                        CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED -> Icons.Rounded.Check
+                        CascadeDisplayItem.EvidenceGroupOutcome.STOPPED -> Icons.Rounded.Stop
+                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED -> Icons.Rounded.ErrorOutline
+                    }
+                    val leadingTint = when (resolvedOutcome) {
+                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED -> colors.statusError
+                        else -> colors.inkSecondary
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .then(if (canExpandActions) Modifier.clickable(onClick = onToggle) else Modifier)
+                            .testTag("row-worked-for-${item.id}"),
+                        shape = RoundedCornerShape(style.radii.card),
+                        color = colors.surfaceElevated,
+                        border = BorderStroke(1.dp, colors.cardBorder),
+                        shadowElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.size(20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = leadingIcon,
+                                    contentDescription = null,
+                                    tint = leadingTint,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = summaryTitle,
+                                    style = style.typography.body.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = colors.inkReading,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (summarySubtitle != null) {
+                                    Text(
+                                        text = summarySubtitle,
+                                        style = style.typography.bodySmall.copy(fontSize = 12.sp),
+                                        color = colors.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (canExpandActions) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = colors.inkSecondary,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .rotate(chevronRotation),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!isRunning && plan != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StepPlanChipButton(
+                    plan = plan,
+                    expanded = planExpanded,
+                    groupId = item.id,
+                    onToggle = onTogglePlan,
+                )
+            }
+
+            AnimatedVisibility(
+                visible = planExpanded,
+                enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
+                exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
+            ) {
                 StepPlanCard(
                     plan = plan,
-                    isLive = !isVerificationMode,
+                    isLive = false,
+                    isAnimated = false,
                     groupId = item.id,
                     onOpenPlanReview = onOpenPlanReview,
                 )
             }
-            val focusLabel = if (item.isRunningWork) {
-                item.latestFocus?.trim()?.takeIf { it.isNotEmpty() }
-            } else {
-                null
-            }
-            val showsActiveHeaderRow = canExpandActions || focusLabel != null
-            if (showsActiveHeaderRow) {
-                val stepCountLabel = if (item.steps.size == 1) {
-                    tr("1 step", "1 个步骤")
-                } else {
-                    tr("${item.steps.size} steps", "${item.steps.size} 个步骤")
-                }
-                val primaryLabel = focusLabel ?: stepCountLabel
-                val secondaryLabel = if (focusLabel != null && item.steps.isNotEmpty()) stepCountLabel else null
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .then(if (canExpandActions) Modifier.clickable(onClick = onToggle) else Modifier)
-                        .padding(vertical = 4.dp, horizontal = 2.dp)
-                        .testTag("row-worked-for-${item.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = colors.inkMuted,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = primaryLabel,
-                        style = style.typography.secondary.copy(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (secondaryLabel != null) {
-                        Text(
-                            text = "· $secondaryLabel",
-                            style = style.typography.secondary.copy(fontSize = 12.5.sp),
-                            color = colors.inkMuted,
-                            maxLines = 1,
-                        )
-                    }
-                    if (canExpandActions) {
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = colors.inkMuted,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .rotate(chevronRotation),
-                        )
-                    }
-                }
-            }
-        } else {
-            val durationLabel = remember(baseDurationSeconds) {
-                CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(baseDurationSeconds)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (canExpandActions || plan == null) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(if (canExpandActions) Modifier.clickable(onClick = onToggle) else Modifier)
-                            .padding(vertical = 4.dp, horizontal = 2.dp)
-                            .testTag("row-worked-for-${item.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Text(
-                            text = tr("Worked for $durationLabel", "耗时 $durationLabel"),
-                            style = style.typography.secondary.copy(fontSize = 13.5.sp),
-                            color = colors.inkMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (canExpandActions) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = colors.inkMuted,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .rotate(chevronRotation),
-                            )
-                        }
-                    }
-                }
-                if (plan != null) {
-                    StepPlanChipButton(
-                        plan = plan,
-                        expanded = planExpanded,
-                        groupId = item.id,
-                        onToggle = onTogglePlan,
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = plan != null && planExpanded,
-                enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
-                exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
-            ) {
-                if (plan != null) {
-                    StepPlanCard(
-                        plan = plan,
-                        isLive = false,
-                        groupId = item.id,
-                        onOpenPlanReview = onOpenPlanReview,
-                    )
-                }
-            }
         }
     }
+}
+
+@Composable
+private fun runningStepTitleAndSubtitle(
+    step: CascadeStep,
+    focus: String?,
+): Pair<String, String?> {
+    step.codeAction?.let { ca ->
+        val title = if (ca.hasResolvedFilePath) ca.fileName else tr("Editing file", "编辑文件")
+        val path = ca.targetFileUri.trim()
+        val subtitle = if (path.isEmpty()) "edit_file" else "edit_file · $path"
+        return title to subtitle
+    }
+    step.viewFile?.let { vf ->
+        val tool = if (step.type == CortexStepType.LIST_DIRECTORY) "list_dir" else "view_file"
+        val range = if (vf.endLine > 0) "L${vf.startLine}–${vf.endLine}" else vf.fileUri
+        val subtitle = if (range.isBlank()) tool else "$tool · $range"
+        return vf.fileName to subtitle
+    }
+    step.search?.let { sc ->
+        val query = sc.query.trim()
+        val title = focus ?: query.ifEmpty { tr("Searching", "搜索中") }
+        val subtitle = if (query.isEmpty()) "search_files" else "search_files · $query"
+        return title to subtitle
+    }
+    step.runCommand?.let { cmd ->
+        val command = cmd.commandLine.trim()
+        val title = focus ?: command.ifEmpty { tr("Command", "命令") }
+        val subtitle = if (command.isEmpty()) "run_command" else "run_command · $command"
+        return title to subtitle
+    }
+    val summary = step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }
+    if (summary != null) {
+        return if (focus != null && focus != summary) {
+            focus to summary
+        } else {
+            summary to null
+        }
+    }
+    return (focus ?: tr("Tool call", "工具调用")) to null
 }
 
 @Composable
@@ -1321,6 +1513,7 @@ internal fun EvidenceStepVirtualizedRow(
 
             ev.search != null -> {
                 val sc = requireNotNull(ev.search)
+                val isStepRunning = ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1328,12 +1521,16 @@ internal fun EvidenceStepVirtualizedRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(15.dp),
-                    )
+                    if (isStepRunning) {
+                        PocketIonBrandRingSpinner(size = 13.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                     Text(
                         text = sc.query,
                         style = style.typography.mono.copy(fontSize = 12.5.sp),
@@ -1348,14 +1545,13 @@ internal fun EvidenceStepVirtualizedRow(
                             style = style.typography.bodySmall,
                             color = colors.inkSecondary,
                         )
-                    } else if (ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING) {
-                        PocketIonBrandRingSpinner(size = 12.dp)
                     }
                 }
             }
 
             ev.runCommand != null -> {
                 val cmd = requireNotNull(ev.runCommand)
+                val isStepRunning = ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
                 var outputExpanded by remember(ev.id) { mutableStateOf(false) }
                 val commandTitle = tr("Command", "命令")
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1381,12 +1577,16 @@ internal fun EvidenceStepVirtualizedRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            tint = PocketIonAccentSlot.ION_BLUE.fillColor(colors),
-                            modifier = Modifier.size(15.dp),
-                        )
+                        if (isStepRunning) {
+                            PocketIonBrandRingSpinner(size = 13.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = null,
+                                tint = PocketIonAccentSlot.ION_BLUE.fillColor(colors),
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                         Text(
                             text = cmd.commandLine,
                             style = style.typography.mono.copy(fontSize = 12.5.sp),
@@ -1435,7 +1635,8 @@ internal fun EvidenceStepVirtualizedRow(
             }
 
             ev.isGenericToolStep || ev.isUnrecognizedForwardStep -> {
-                val summary = ev.displayToolSummary ?: tr("Running tool…", "正在执行工具…")
+                val summary = ev.displayToolSummary ?: tr("Tool call", "工具调用")
+                val isStepRunning = ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1443,12 +1644,16 @@ internal fun EvidenceStepVirtualizedRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Build,
-                        contentDescription = null,
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    if (isStepRunning) {
+                        PocketIonBrandRingSpinner(size = 13.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Build,
+                            contentDescription = null,
+                            tint = colors.inkSecondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     Text(
                         text = summary,
                         style = style.typography.secondary,
@@ -1457,9 +1662,6 @@ internal fun EvidenceStepVirtualizedRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (ev.status == CortexStepStatus.IN_PROGRESS || ev.status == CortexStepStatus.PENDING) {
-                        PocketIonBrandRingSpinner(size = 12.dp)
-                    }
                 }
             }
 
@@ -1526,6 +1728,7 @@ private fun StepPlanStatusIcon(
 private fun StepPlanCard(
     plan: StepPlanPayload,
     isLive: Boolean,
+    isAnimated: Boolean = isLive,
     groupId: String,
     onOpenPlanReview: (() -> Unit)? = null,
 ) {
@@ -1544,7 +1747,8 @@ private fun StepPlanCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            // Board 088: Plan header row with counter & optional Open pill
+            // v2-ds-turn-states: while live, Plan card displays checklist + optional Open only;
+            // progress bar and "N of M done" live exclusively in the top status strip.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1555,11 +1759,13 @@ private fun StepPlanCard(
                     style = style.typography.titleSmall,
                     color = colors.inkReading,
                 )
-                Text(
-                    text = "${plan.completedCount}/${plan.totalCount}",
-                    style = style.typography.mono.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                    color = colors.inkSecondary,
-                )
+                if (!isLive) {
+                    Text(
+                        text = "${plan.completedCount}/${plan.totalCount}",
+                        style = style.typography.mono.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                        color = colors.inkSecondary,
+                    )
+                }
                 Spacer(modifier = Modifier.weight(1f))
                 if (onOpenPlanReview != null) {
                     Surface(
@@ -1591,7 +1797,7 @@ private fun StepPlanCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    StepPlanStatusIcon(status = stepItem.status, isLive = isLive)
+                    StepPlanStatusIcon(status = stepItem.status, isLive = isAnimated)
                     Text(
                         text = stepItem.title,
                         style = style.typography.secondary.copy(

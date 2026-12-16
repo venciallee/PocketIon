@@ -417,9 +417,7 @@ public struct CascadeChatViewController: View {
                     return "\(groupId)-step-\(lastVisibleStep.id)"
                 }
                 let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
-                let hasActiveFocus = metadata.hasActiveWork
-                    && !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if store.isCascadeStreaming && steps.isEmpty && !hasPlan && !hasActiveFocus {
+                if store.isCascadeStreaming && steps.isEmpty && !hasPlan {
                     return store.displayItems.dropLast().last?.id ?? "chat-bottom-anchor"
                 }
             }
@@ -876,6 +874,8 @@ public struct CascadeChatViewController: View {
             let stepCount,
             let hasActiveStep,
             let metadata,
+            let currentStep,
+            let resolvedOutcome,
             let isExpanded,
             let isTrailingItem,
             let isFirstRow,
@@ -887,6 +887,8 @@ public struct CascadeChatViewController: View {
                 stepCount: stepCount,
                 hasActiveStep: hasActiveStep,
                 metadata: metadata,
+                currentStep: currentStep,
+                resolvedOutcome: resolvedOutcome,
                 isExpanded: isExpanded,
                 isPlanExpanded: isPlanExpanded,
                 isTrailingItem: isTrailingItem,
@@ -898,6 +900,9 @@ public struct CascadeChatViewController: View {
                 },
                 onTogglePlanExpanded: {
                     store.toggleStepPlanExpanded(groupId: groupId)
+                },
+                onOpenPlanReview: {
+                    store.currentRoute = .planReview
                 }
             )
             .equatable()
@@ -989,6 +994,20 @@ public struct CascadeChatViewController: View {
         }
     }
 
+    private func resolvedEvidenceOutcome(
+        metadata: CascadeEvidenceGroupMetadata,
+        isTrailingItem: Bool
+    ) -> CascadeEvidenceGroupOutcome {
+        if metadata.outcome != .completed {
+            return metadata.outcome
+        }
+        guard isTrailingItem else { return .completed }
+        if isTurnStopped {
+            return .stopped
+        }
+        return store.activeTurnTerminalOutcome
+    }
+
     private func buildTimelineEntries(
         renderedRows: [CascadeTimelineRow],
         firstRenderedRowId: String?,
@@ -1042,14 +1061,14 @@ public struct CascadeChatViewController: View {
                 let stepCount,
                 let hasActiveStep,
                 let metadata,
+                let currentStep,
                 let isExpanded,
                 let isTrailingItem
             ):
                 let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
                 let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
-                let hasActiveFocus = hasActiveStep
-                    && !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan && !hasActiveFocus {
+                // Before the first step arrives: top strip only, zero empty card in the stream.
+                if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan {
                     continue
                 }
                 entries.append(
@@ -1058,6 +1077,11 @@ public struct CascadeChatViewController: View {
                         stepCount: stepCount,
                         hasActiveStep: hasActiveStep,
                         metadata: metadata,
+                        currentStep: currentStep,
+                        resolvedOutcome: resolvedEvidenceOutcome(
+                            metadata: metadata,
+                            isTrailingItem: isTrailingItem
+                        ),
                         isExpanded: isExpanded,
                         isTrailingItem: isTrailingItem,
                         isFirstRow: isFirstRow,
@@ -1106,6 +1130,7 @@ public struct CascadeChatViewController: View {
         hasher.combine(activeEarlierHistoryFailure?.message)
         hasher.combine(renderedRowsCount)
         hasher.combine(store.isCascadeStreaming)
+        hasher.combine(isTurnStopped)
         hasher.combine(isCurrentTargetHostOnline)
         hasher.combine(isActiveSessionCloud)
         hasher.combine(activeWorkspaceHasUri)
@@ -2090,10 +2115,15 @@ public struct CascadeChatViewController: View {
                                             )
                                         )
                                     }
+                                    var renderedHasDockedWaitingStep = false
                                     for row in renderedRows {
                                         let isFirstRow = (row.id == firstRenderedRowId)
                                         switch row {
                                         case .singleStep(let step, let isTrailingItem):
+                                            if let approval = bottomDockedApproval,
+                                               step.waitingInteractionKey == approval.step.waitingInteractionKey {
+                                                renderedHasDockedWaitingStep = true
+                                            }
                                             entries.append(
                                                 .singleStep(
                                                     step: step,
@@ -2114,14 +2144,14 @@ public struct CascadeChatViewController: View {
                                             let stepCount,
                                             let hasActiveStep,
                                             let metadata,
+                                            let currentStep,
                                             let isExpanded,
                                             let isTrailingItem
                                         ):
                                             let isActivelyStreamingTrailing = isTrailingItem && store.isCascadeStreaming
                                             let hasPlan = metadata.stepPlan.map { !$0.steps.isEmpty } ?? false
-                                            let hasActiveFocus = hasActiveStep
-                                                && !(metadata.latestFocus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                                            if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan && !hasActiveFocus {
+                                            // Before the first step arrives: top strip only, zero empty card in the stream.
+                                            if isActivelyStreamingTrailing && stepCount == 0 && !hasPlan {
                                                 continue
                                             }
                                             entries.append(
@@ -2130,6 +2160,11 @@ public struct CascadeChatViewController: View {
                                                     stepCount: stepCount,
                                                     hasActiveStep: hasActiveStep,
                                                     metadata: metadata,
+                                                    currentStep: currentStep,
+                                                    resolvedOutcome: resolvedEvidenceOutcome(
+                                                        metadata: metadata,
+                                                        isTrailingItem: isTrailingItem
+                                                    ),
                                                     isExpanded: isExpanded,
                                                     isTrailingItem: isTrailingItem,
                                                     isFirstRow: isFirstRow,
@@ -2154,7 +2189,9 @@ public struct CascadeChatViewController: View {
                                             entries.append(.subagentWaiting(subStep))
                                         }
                                     }
-                                    if bottomDockedApproval != nil {
+                                    // Render the divider once: if the waiting step itself is already in `renderedRows`,
+                                    // `StepCellView` renders the single warm-amber waiting divider line.
+                                    if bottomDockedApproval != nil && !renderedHasDockedWaitingStep {
                                         entries.append(.waitingApprovalDivider)
                                     }
                                     return entries
@@ -2170,6 +2207,7 @@ public struct CascadeChatViewController: View {
                                     hasher.combine(activeEarlierHistoryFailure?.message)
                                     hasher.combine(renderedRows.count)
                                     hasher.combine(store.isCascadeStreaming)
+                                    hasher.combine(isTurnStopped)
                                     hasher.combine(isCurrentTargetHostOnline)
                                     hasher.combine(isActiveSessionCloud)
                                     hasher.combine(activeWorkspaceHasUri)
@@ -3273,6 +3311,7 @@ public struct CascadeChatViewController: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chat-pending-draft-card")
         } else if isShowingHistoryLoadPill {
+            // Top floating status strip owns the single run-level indicator; never render an inline Working… duplicate.
             EmptyView()
         } else if let failed = store.activeFailedSend {
             let trimmedReason = failed.errorMessage.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5290,6 +5329,8 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
         stepCount: Int,
         hasActiveStep: Bool,
         metadata: CascadeEvidenceGroupMetadata,
+        currentStep: CascadeStep?,
+        resolvedOutcome: CascadeEvidenceGroupOutcome,
         isExpanded: Bool,
         isTrailingItem: Bool,
         isFirstRow: Bool,
@@ -5314,7 +5355,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "btn-load-earlier-server-history"
         case .singleStep(let step, _, _, _, _, _, _, _, _, _, _):
             return "\(step.id)-\(step.type.rawValue)"
-        case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _):
+        case .evidenceGroupHeader(let groupId, _, _, _, _, _, _, _, _, _, _):
             return groupId
         case .evidenceStepRow(let groupId, let step, _, _):
             return "\(groupId)-step-\(step.id)"
@@ -6121,8 +6162,9 @@ private struct ChatScrollViewPullToRefreshBridge: View {
 #endif
 
 /// Isolated leaf floating status strip rendered directly below the Chat floating glass top bar
-/// (Boards 034, 035, 036, 049). Keeps 1Hz elapsed timers and `activeTaskBoundary` updates strictly
-/// isolated so `CascadeChatViewController.body` and `ChatTimelineCollectionView` never re-diff.
+/// (v2-ds-turn-states; Boards 034, 035, 036, 049). Owns the single run-level status indicator and
+/// single host-anchored elapsed clock (`now - store.activeTurnStartedAt`) so `CascadeChatViewController.body`
+/// and `ChatTimelineCollectionView` never re-diff on 1 Hz timer ticks.
 private struct ChatFloatingTopStatusStrip: View {
     @Bindable var store: AntigravitySessionStore
     let isStaticESDDFixtureView: Bool
@@ -6138,8 +6180,7 @@ private struct ChatFloatingTopStatusStrip: View {
     let lang: AppLanguage
     let onRetryOffline: () -> Void
     let onOpenActivity: () -> Void
-
-    @State private var runStartedAt: Date? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var cleanHostName: String {
         hostDisplayName
@@ -6150,36 +6191,55 @@ private struct ChatFloatingTopStatusStrip: View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var currentActiveStepBrief: String? {
-        let steps = store.activeSteps
-        let turnStartIndex = steps.lastIndex(where: { $0.type == .userInput && !$0.isQueuedInOutbox }) ?? -1
-        let firstIndex = turnStartIndex + 1
-        guard firstIndex < steps.count else { return nil }
-        for step in steps[firstIndex...].reversed() {
-            if let inProgressTitle = step.stepPlan?.steps.first(where: { $0.status == .inProgress })?
-                .title.trimmingCharacters(in: .whitespacesAndNewlines),
-               !inProgressTitle.isEmpty {
-                return inProgressTitle
-            }
-            if let focus = step.focusUpdate?.trimmingCharacters(in: .whitespacesAndNewlines), !focus.isEmpty {
-                return focus
-            }
-            if let tb = step.taskBoundary?.taskStatus.trimmingCharacters(in: .whitespacesAndNewlines), !tb.isEmpty {
-                return tb
-            }
-            if let summary = step.displayToolSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-                return summary
-            }
-        }
-        return nil
-    }
-
     private var hasActiveActivityCenterContent: Bool {
         !store.activeSubagentWaitingSteps.isEmpty || store.isCascadeStreaming || store.activeTaskBoundary != nil
     }
 
+    private enum StripModeKey: Equatable {
+        case hidden
+        case offline
+        case staticFixture
+        case needsApproval
+        case runningWithPlan
+        case workingNoPlan
+        case loadingPill(String)
+    }
+
     var body: some View {
-        Group {
+        let activePlan = store.activeTurnStepPlan
+        let activeTB = store.activeTaskBoundary
+        let planTotal = activePlan?.totalCount ?? activeTB?.totalCount ?? 0
+        let planCompleted = activePlan?.completedCount ?? activeTB?.completedCount ?? 0
+        let hasPlan = planTotal > 0
+        let activeFocus = store.activeTurnLatestFocus
+        let turnStartedAt = store.activeTurnStartedAt
+
+        let stripModeKey: StripModeKey = {
+            if isHeaderOffline && !isPendingDraft && !isStaticESDDFixtureView {
+                return .offline
+            }
+            if isStaticESDDFixtureView {
+                return .staticFixture
+            }
+            if !isPendingDraft, isPrioritizedLoadingPill, let floatingLoadingPill {
+                return .loadingPill(floatingLoadingPill.accessibilityId)
+            }
+            if !isPendingDraft && hasDockedApproval {
+                return .needsApproval
+            }
+            if !isPendingDraft && store.isCascadeStreaming && hasPlan {
+                return .runningWithPlan
+            }
+            if !isPendingDraft && store.isCascadeStreaming {
+                return .workingNoPlan
+            }
+            if let floatingLoadingPill {
+                return .loadingPill(floatingLoadingPill.accessibilityId)
+            }
+            return .hidden
+        }()
+
+        ZStack(alignment: .top) {
             if isHeaderOffline && !isPendingDraft && !isStaticESDDFixtureView {
                 // Board 049: Host Offline / Reconnecting floating Liquid Glass banner
                 let title = isNoInternet
@@ -6210,9 +6270,9 @@ private struct ChatFloatingTopStatusStrip: View {
             } else if isStaticESDDFixtureView {
                 // Boards 034 & 035: Canonical docked approval + 7-segment progress strip
                 PocketIonFloatingProgressStrip(
-                    statusTitle: lang.t("Needs approval", "需要审批"),
-                    statusDetail: lang.t("Step 5 of 7", "第 5 / 7 步"),
-                    elapsedText: "2m 41s",
+                    statusTitle: lang.t("Needs approval", "等待审批"),
+                    statusDetail: lang.t("4 of 7 done", "已完成 4/7"),
+                    elapsedText: "2:41",
                     statusSlot: .amber,
                     showsSpinner: false,
                     completedSteps: 4,
@@ -6220,6 +6280,7 @@ private struct ChatFloatingTopStatusStrip: View {
                     isPulsing: shouldAnimateLive,
                     onTap: onOpenActivity
                 )
+                .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier("chat-floating-progress-strip")
             } else if !isPendingDraft, isPrioritizedLoadingPill, let floatingLoadingPill {
                 AntigravityFloatingLoadingPill(
@@ -6229,39 +6290,55 @@ private struct ChatFloatingTopStatusStrip: View {
                 .allowsHitTesting(false)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier(floatingLoadingPill.accessibilityId)
-            } else if !isPendingDraft,
-                      let tb = store.activeTaskBoundary,
-                      (store.isCascadeStreaming || hasDockedApproval) {
-                // Boards 034 & 035: Active task plan floating progress strip with 3pt segmented bar
-                let total = max(1, tb.totalCount)
-                let currentStep = min(tb.completedCount + 1, total)
-                let title = hasDockedApproval
-                    ? lang.t("Needs approval", "需要审批")
-                    : lang.t("Running", "运行中")
-                let detail = lang.t("Step \(currentStep) of \(total)", "第 \(currentStep) / \(total) 步")
-                let slot: PocketIonAccentSlot = hasDockedApproval ? .amber : .ionBlue
+            } else if !isPendingDraft && hasDockedApproval {
+                // v2-ds-turn-states Panel 3: Needs approval (with optional plan segments)
+                let detail: String? = hasPlan
+                    ? lang.t("\(planCompleted) of \(planTotal) done", "已完成 \(planCompleted)/\(planTotal)")
+                    : nil
 
                 ChatFloatingElapsedProgressStrip(
-                    statusTitle: title,
+                    statusTitle: lang.t("Needs approval", "等待审批"),
                     statusDetail: detail,
-                    staticElapsedLabel: tb.elapsedLabel,
-                    startedAt: runStartedAt,
-                    statusSlot: slot,
-                    showsSpinner: !hasDockedApproval && shouldAnimateLive,
-                    completedSteps: tb.completedCount,
-                    totalSteps: total,
+                    staticElapsedLabel: activeTB?.elapsedLabel,
+                    startedAt: turnStartedAt,
+                    isClockTicking: false,
+                    statusSlot: .amber,
+                    showsSpinner: false,
+                    completedSteps: hasPlan ? planCompleted : nil,
+                    totalSteps: hasPlan ? planTotal : nil,
+                    isPulsing: shouldAnimateLive,
+                    onTap: hasActiveActivityCenterContent ? onOpenActivity : nil
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityIdentifier("chat-floating-progress-strip")
+            } else if !isPendingDraft && store.isCascadeStreaming && hasPlan {
+                // v2-ds-turn-states Panel 2: Running with a plan — segments live only in this strip
+                let baseDetail = lang.t("\(planCompleted) of \(planTotal) done", "已完成 \(planCompleted)/\(planTotal)")
+                let detail = activeFocus.map { "\(baseDetail) · \($0)" } ?? baseDetail
+
+                ChatFloatingElapsedProgressStrip(
+                    statusTitle: lang.t("Running", "运行中"),
+                    statusDetail: detail,
+                    staticElapsedLabel: activeTB?.elapsedLabel,
+                    startedAt: turnStartedAt,
+                    isClockTicking: shouldAnimateLive,
+                    statusSlot: .ionBlue,
+                    showsSpinner: shouldAnimateLive,
+                    completedSteps: planCompleted,
+                    totalSteps: planTotal,
                     isPulsing: shouldAnimateLive,
                     onTap: hasActiveActivityCenterContent ? onOpenActivity : nil
                 )
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier("chat-floating-progress-strip")
             } else if !isPendingDraft && store.isCascadeStreaming {
-                // Board 036: Running without task plan — single-row Working… strip, NO segmented bar
+                // v2-ds-turn-states Panel 1: Running without a plan — single Working… + optional latestFocus + clock
                 ChatFloatingElapsedProgressStrip(
                     statusTitle: lang.t("Working…", "处理中…"),
-                    statusDetail: currentActiveStepBrief,
+                    statusDetail: activeFocus,
                     staticElapsedLabel: nil,
-                    startedAt: runStartedAt,
+                    startedAt: turnStartedAt,
+                    isClockTicking: shouldAnimateLive,
                     statusSlot: .ionBlue,
                     showsSpinner: shouldAnimateLive,
                     completedSteps: nil,
@@ -6281,33 +6358,18 @@ private struct ChatFloatingTopStatusStrip: View {
                 .accessibilityIdentifier(floatingLoadingPill.accessibilityId)
             }
         }
-        .onAppear {
-            if store.isCascadeStreaming && runStartedAt == nil {
-                runStartedAt = Date()
-            }
-        }
-        .onChange(of: store.isCascadeStreaming) { _, streaming in
-            if streaming {
-                if runStartedAt == nil {
-                    runStartedAt = Date()
-                }
-            } else {
-                runStartedAt = nil
-            }
-        }
-        .onChange(of: store.activeCascadeId) { _, _ in
-            runStartedAt = store.isCascadeStreaming ? Date() : nil
-        }
+        .animation(AntigravityMotion.sheetPresent(reduceMotion: reduceMotion), value: stripModeKey)
     }
 }
 
-/// Leaf wrapper providing a 1Hz monospaced elapsed time (`18s` / `2m 41s`) for `PocketIonFloatingProgressStrip`
-/// whenever no server-supplied static `elapsedLabel` is present.
+/// Leaf wrapper providing a 1Hz monospaced `MM:SS` elapsed clock (`11:29` / `0:01`) for
+/// `PocketIonFloatingProgressStrip` anchored strictly to host-supplied `startedAt`.
 private struct ChatFloatingElapsedProgressStrip: View {
     let statusTitle: String
     let statusDetail: String?
     let staticElapsedLabel: String?
     let startedAt: Date?
+    let isClockTicking: Bool
     let statusSlot: PocketIonAccentSlot
     let showsSpinner: Bool
     let completedSteps: Int?
@@ -6315,19 +6377,39 @@ private struct ChatFloatingElapsedProgressStrip: View {
     let isPulsing: Bool
     let onTap: (() -> Void)?
 
-    private func formatElapsed(_ seconds: Int) -> String {
-        let clamped = max(0, seconds)
-        if clamped < 60 {
-            return "\(clamped)s"
-        }
-        let mins = clamped / 60
-        let secs = clamped % 60
-        return "\(mins)m \(secs)s"
-    }
-
     var body: some View {
         let trimmedStatic = staticElapsedLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmedStatic, !trimmedStatic.isEmpty {
+        if let startedAt {
+            if isClockTicking {
+                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    let elapsed = Int(context.date.timeIntervalSince(startedAt))
+                    PocketIonFloatingProgressStrip(
+                        statusTitle: statusTitle,
+                        statusDetail: statusDetail,
+                        elapsedText: CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(elapsed),
+                        statusSlot: statusSlot,
+                        showsSpinner: showsSpinner,
+                        completedSteps: completedSteps,
+                        totalSteps: totalSteps,
+                        isPulsing: isPulsing,
+                        onTap: onTap
+                    )
+                }
+            } else {
+                let elapsed = Int(Date().timeIntervalSince(startedAt))
+                PocketIonFloatingProgressStrip(
+                    statusTitle: statusTitle,
+                    statusDetail: statusDetail,
+                    elapsedText: CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(elapsed),
+                    statusSlot: statusSlot,
+                    showsSpinner: showsSpinner,
+                    completedSteps: completedSteps,
+                    totalSteps: totalSteps,
+                    isPulsing: isPulsing,
+                    onTap: onTap
+                )
+            }
+        } else if let trimmedStatic, !trimmedStatic.isEmpty {
             PocketIonFloatingProgressStrip(
                 statusTitle: statusTitle,
                 statusDetail: statusDetail,
@@ -6339,21 +6421,6 @@ private struct ChatFloatingElapsedProgressStrip: View {
                 isPulsing: isPulsing,
                 onTap: onTap
             )
-        } else if let startedAt {
-            TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                let elapsed = Int(context.date.timeIntervalSince(startedAt))
-                PocketIonFloatingProgressStrip(
-                    statusTitle: statusTitle,
-                    statusDetail: statusDetail,
-                    elapsedText: formatElapsed(elapsed),
-                    statusSlot: statusSlot,
-                    showsSpinner: showsSpinner,
-                    completedSteps: completedSteps,
-                    totalSteps: totalSteps,
-                    isPulsing: isPulsing,
-                    onTap: onTap
-                )
-            }
         } else {
             PocketIonFloatingProgressStrip(
                 statusTitle: statusTitle,

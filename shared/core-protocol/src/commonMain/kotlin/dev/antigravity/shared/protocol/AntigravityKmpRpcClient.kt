@@ -223,6 +223,7 @@ public class AntigravityKmpRpcClient(
         internal const val EXPLICIT_VERIFY_RETRY_DELAY_MS: Long = 1_000L
         internal val DEAD_INSTANCE_COOLDOWN_SCHEDULE_MS: LongArray = longArrayOf(4_000L, 10_000L, 25_000L)
         internal const val DEAD_INSTANCE_COOLDOWN_MS: Long = 4_000L
+        internal const val DEAD_STRIKE_COALESCE_WINDOW_MS: Long = 3_000L
         internal const val TIMED_OUT_INSTANCE_COOLDOWN_MS: Long = 10_000L
         internal const val CLOUD_STREAM_TIMEOUT_DIAGNOSTIC_PREFIX: String = "Cloud conversation stream timed out"
         internal val DIRECT_CLOUD_CONVERSATION_PREFIXES: List<String> = listOf(
@@ -619,10 +620,12 @@ public class AntigravityKmpRpcClient(
     private var earliestCookieExpiryAtMs: Long? = null
     internal var silentRenewalCooldownMs: Long = 60_000L
     private var cachedRelayInstances: List<RelayInstanceInfo> = emptyList()
+    private val locallyDowngradedRelayUuids = mutableSetOf<String>()
     private val lastEndToEndVerifiedAtMsByUuid = linkedMapOf<String, Long>()
     private val consecutiveTransientProbeFailuresByUuid = linkedMapOf<String, Int>()
     private val deadInstanceUntilMsByUuid = linkedMapOf<String, Long>()
     private val deadInstanceStrikesByUuid = linkedMapOf<String, Int>()
+    private val lastDeadStrikeAtMsByUuid = linkedMapOf<String, Long>()
     private val deadInstanceObservedUpdatedAtMsByUuid = linkedMapOf<String, Long>()
     private val timedOutInstanceUntilMsByUuid = linkedMapOf<String, Long>()
     private var preferredCloudInstanceUuid: String? = null
@@ -640,6 +643,7 @@ public class AntigravityKmpRpcClient(
         val fetchedAtMs: Long,
     )
     private val readDirWorkspaceFileCache = linkedMapOf<String, ReadDirWorkspaceFileCacheEntry>()
+    private val readDirDirectoryCache = linkedMapOf<String, ReadDirWorkspaceFileCacheEntry>()
     private val searchFilesTimeoutCooldownByWorkspaceKey = linkedMapOf<String, Long>()
     private val pinnedInstanceByCascadeId = linkedMapOf<String, String>()
     private val capabilityProfilesByHost = linkedMapOf<String, HostCapabilityProfile>()
@@ -2112,6 +2116,7 @@ public class AntigravityKmpRpcClient(
                 targetInstanceIdentifier = trimmedUuid
                 deadInstanceUntilMsByUuid.remove(trimmedUuid)
                 deadInstanceStrikesByUuid.remove(trimmedUuid)
+                lastDeadStrikeAtMsByUuid.remove(trimmedUuid)
                 deadInstanceObservedUpdatedAtMsByUuid.remove(trimmedUuid)
                 timedOutInstanceUntilMsByUuid.remove(trimmedUuid)
             } else if (trimmedName.isNotEmpty()) {
@@ -2692,6 +2697,11 @@ public class AntigravityKmpRpcClient(
                 this.targetHostName = resolvedName
             }
             this.cachedRelayInstances = instances
+            for (inst in instances) {
+                if (inst.status.isReachable) {
+                    locallyDowngradedRelayUuids.remove(inst.uuid)
+                }
+            }
             recordRelayInstanceVersionsLocked(instances)
         }
     }
@@ -2732,6 +2742,7 @@ public class AntigravityKmpRpcClient(
                 ) {
                     deadInstanceUntilMsByUuid.remove(inst.uuid)
                     deadInstanceStrikesByUuid.remove(inst.uuid)
+                    lastDeadStrikeAtMsByUuid.remove(inst.uuid)
                     deadInstanceObservedUpdatedAtMsByUuid.remove(inst.uuid)
                     inst
                 } else {
@@ -2751,9 +2762,16 @@ public class AntigravityKmpRpcClient(
             if (reasonIsUnregistered) {
                 lastEndToEndVerifiedAtMsByUuid.remove(clean)
                 consecutiveTransientProbeFailuresByUuid.remove(clean)
-                val nextStrike = (deadInstanceStrikesByUuid[clean] ?: 0) + 1
-                deadInstanceStrikesByUuid[clean] = nextStrike
-                deadInstanceUntilMsByUuid[clean] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                val prevStrikeAt = lastDeadStrikeAtMsByUuid[clean]
+                val withinBurstWindow = prevStrikeAt != null &&
+                    nowMs >= prevStrikeAt &&
+                    (nowMs - prevStrikeAt) < DEAD_STRIKE_COALESCE_WINDOW_MS
+                if (!withinBurstWindow || deadInstanceStrikesByUuid[clean] == null) {
+                    val nextStrike = (deadInstanceStrikesByUuid[clean] ?: 0) + 1
+                    deadInstanceStrikesByUuid[clean] = nextStrike
+                    lastDeadStrikeAtMsByUuid[clean] = nowMs
+                    deadInstanceUntilMsByUuid[clean] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                }
                 cachedRelayInstances.firstOrNull { it.uuid == clean }?.updatedAtEpochMs?.let { ts ->
                     deadInstanceObservedUpdatedAtMsByUuid[clean] = ts
                 }
@@ -2761,6 +2779,7 @@ public class AntigravityKmpRpcClient(
                 cachedRelayInstances = cachedRelayInstances.map { inst ->
                     if (inst.uuid == clean) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
                 }
+                locallyDowngradedRelayUuids.add(clean)
             } else {
                 val failures = (consecutiveTransientProbeFailuresByUuid[clean] ?: 0) + 1
                 consecutiveTransientProbeFailuresByUuid[clean] = failures
@@ -2784,9 +2803,16 @@ public class AntigravityKmpRpcClient(
             for (uuid in uuids) {
                 lastEndToEndVerifiedAtMsByUuid.remove(uuid)
                 consecutiveTransientProbeFailuresByUuid.remove(uuid)
-                val nextStrike = (deadInstanceStrikesByUuid[uuid] ?: 0) + 1
-                deadInstanceStrikesByUuid[uuid] = nextStrike
-                deadInstanceUntilMsByUuid[uuid] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                val prevStrikeAt = lastDeadStrikeAtMsByUuid[uuid]
+                val withinBurstWindow = prevStrikeAt != null &&
+                    nowMs >= prevStrikeAt &&
+                    (nowMs - prevStrikeAt) < DEAD_STRIKE_COALESCE_WINDOW_MS
+                if (!withinBurstWindow || deadInstanceStrikesByUuid[uuid] == null) {
+                    val nextStrike = (deadInstanceStrikesByUuid[uuid] ?: 0) + 1
+                    deadInstanceStrikesByUuid[uuid] = nextStrike
+                    lastDeadStrikeAtMsByUuid[uuid] = nowMs
+                    deadInstanceUntilMsByUuid[uuid] = nowMs + deadCooldownDurationMsLocked(nextStrike)
+                }
                 cachedRelayInstances.firstOrNull { it.uuid == uuid }?.updatedAtEpochMs?.let { ts ->
                     deadInstanceObservedUpdatedAtMsByUuid[uuid] = ts
                 }
@@ -2796,20 +2822,31 @@ public class AntigravityKmpRpcClient(
                 if (inst.uuid in uuids) inst.copy(status = RelayInstanceStatus.DISCONNECTED) else inst
             }
             cachedRelayInstances = updated
+            locallyDowngradedRelayUuids.addAll(uuids)
             updated
         }
     }
 
-    private suspend fun markRelayInstanceVerified(uuid: String, nowMs: Long = currentTimeMillis()) {
+    internal suspend fun deadInstanceStrikeCountForTesting(uuid: String): Int =
+        stateMutex.withLock { deadInstanceStrikesByUuid[uuid] ?: 0 }
+
+    internal suspend fun markRelayInstanceVerified(
+        uuid: String,
+        nowMs: Long = currentTimeMillis(),
+    ) {
         if (uuid.isBlank()) return
         stateMutex.withLock {
             lastEndToEndVerifiedAtMsByUuid[uuid] = nowMs
             consecutiveTransientProbeFailuresByUuid.remove(uuid)
             val hadLocalDeadCooldown = deadInstanceUntilMsByUuid.remove(uuid) != null
+            val wasLocallyDowngraded = locallyDowngradedRelayUuids.remove(uuid) || hadLocalDeadCooldown
             deadInstanceStrikesByUuid.remove(uuid)
+            lastDeadStrikeAtMsByUuid.remove(uuid)
             deadInstanceObservedUpdatedAtMsByUuid.remove(uuid)
             timedOutInstanceUntilMsByUuid.remove(uuid)
-            if (hadLocalDeadCooldown && cachedRelayInstances.any { it.uuid == uuid && !it.status.isReachable }) {
+            if (wasLocallyDowngraded &&
+                cachedRelayInstances.any { it.uuid == uuid && !it.status.isReachable }
+            ) {
                 cachedRelayInstances = cachedRelayInstances.map { inst ->
                     if (inst.uuid == uuid) inst.copy(status = RelayInstanceStatus.CONNECTED) else inst
                 }
@@ -3530,6 +3567,7 @@ public class AntigravityKmpRpcClient(
                     selectedInst = nextSelected
                     if (!preserveLiveCacheOnOffline) {
                         updateRelayCache(resolution.matchedAuthUser, selectedInst.uuid, updatedInstances)
+                        stateMutex.withLock { locallyDowngradedRelayUuids.addAll(failedUuids) }
                     }
                 }
             }
@@ -4428,6 +4466,9 @@ public class AntigravityKmpRpcClient(
                     val refreshed = stateMutex.withLock {
                         val filtered = applyHealthCooldownsLocked(refreshedRaw, respectDeadCooldown = true)
                         cachedRelayInstances = filtered
+                        for (inst in refreshedRaw) {
+                            if (!inst.status.isReachable) locallyDowngradedRelayUuids.remove(inst.uuid)
+                        }
                         recordRelayInstanceVersionsLocked(filtered)
                         filtered
                     }
@@ -4800,6 +4841,9 @@ public class AntigravityKmpRpcClient(
                             respectDeadCooldown = targetInstanceUuid == null,
                         )
                         cachedRelayInstances = filtered
+                        for (inst in refreshedRaw) {
+                            if (!inst.status.isReachable) locallyDowngradedRelayUuids.remove(inst.uuid)
+                        }
                         recordRelayInstanceVersionsLocked(filtered)
                         filtered
                     }
@@ -8949,6 +8993,9 @@ public class AntigravityKmpRpcClient(
                     val refreshed = stateMutex.withLock {
                         val filtered = applyHealthCooldownsLocked(refreshedRaw, respectDeadCooldown = true)
                         cachedRelayInstances = filtered
+                        for (inst in refreshedRaw) {
+                            if (!inst.status.isReachable) locallyDowngradedRelayUuids.remove(inst.uuid)
+                        }
                         recordRelayInstanceVersionsLocked(filtered)
                         filtered
                     }
@@ -16094,6 +16141,50 @@ public class AntigravityKmpRpcClient(
         projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("projectId", it) }
     }
 
+    private suspend fun resolveProjectNamesByIds(
+        projectIds: Set<String>,
+        targetUuid: String?,
+    ): Map<String, String> {
+        val toFetch = projectIds
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && AntigravityCloudDetector.nonSentinelCloudProjectId(it) != null }
+            .distinct()
+            .take(8)
+        if (toFetch.isEmpty()) return emptyMap()
+        val resolved = coroutineScope {
+            toFetch.map { pid ->
+                async {
+                    try {
+                        val readResp = callUnaryJson(
+                            method = "ReadProject",
+                            body = buildJsonObject { put("id", pid) },
+                            instanceUuidOverride = targetUuid,
+                            allowCrossHostFailover = false,
+                            perCallTimeoutMs = 3_500L,
+                        )
+                        val projObj = readResp["project"] as? JsonObject ?: return@async null
+                        val name = (projObj["name"] as? JsonPrimitive)?.contentOrNull?.trim()
+                            ?.takeIf { it.isNotEmpty() } ?: return@async null
+                        pid to name
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+        if (resolved.isNotEmpty()) {
+            stateMutex.withLock {
+                for ((pid, name) in resolved) {
+                    cachedLocalProjectNameById[pid] = name
+                    cachedLocalProjectIdByName[name.lowercase()] = pid
+                }
+            }
+        }
+        return resolved
+    }
+
     private fun decodeLocalSidecarItem(
         obj: JsonObject,
         projectNameById: Map<String, String>,
@@ -16109,10 +16200,11 @@ public class AntigravityKmpRpcClient(
         val hasWebUi = ((cfg["hasWebUi"] ?: cfg["has_web_ui"]) as? JsonPrimitive)?.booleanOrNull == true ||
             (uiViews != null && uiViews.isNotEmpty())
         val isBundled = ((obj["isBundled"] ?: obj["is_bundled"]) as? JsonPrimitive)?.booleanOrNull == true
+        val pluginPath = ((obj["pluginPath"] ?: obj["plugin_path"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         val builtin = ((cfg["builtin"] ?: obj["builtin"]) as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
         val args = (cfg["args"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
         val isSchedule = builtin == "schedule" || (args.size >= 3 && "agentapi" in args && "new-conversation" in args)
-        if (!isSchedule && (hasWebUi || isBundled)) return null
+        if (!isSchedule && (hasWebUi || isBundled || pluginPath.isNotEmpty())) return null
 
         val displayName = ((cfg["displayName"] ?: cfg["display_name"] ?: obj["name"]) as? JsonPrimitive)
             ?.contentOrNull?.takeIf { it.isNotBlank() } ?: sidecarId
@@ -16157,11 +16249,13 @@ public class AntigravityKmpRpcClient(
             ?.removePrefix("file://")
             ?.trimEnd('/')
             ?.substringAfterLast('/')
-            ?.takeIf { it.isNotBlank() }
-        val projectSlug = userProjectId?.let { projectNameById[it]?.takeIf { n -> n.isNotBlank() } }
+            ?.takeIf { it.isNotBlank() && !it.equals(sidecarId, ignoreCase = true) }
+        val projectSlug = userProjectId?.let { projectNameById[it]?.takeIf { n -> n.isNotBlank() && !n.equals(sidecarId, ignoreCase = true) } }
             ?: firstWorkspaceName
             ?: userProjectId?.takeIf { pid ->
-                !isRawUuidString(pid) && AntigravityCloudDetector.nonSentinelCloudProjectId(pid) != null
+                !pid.equals(sidecarId, ignoreCase = true) &&
+                    !isRawUuidString(pid) &&
+                    AntigravityCloudDetector.nonSentinelCloudProjectId(pid) != null
             }
             ?: if (allProjects) "All projects" else "This Computer"
         val hasRuntimeError = statusRaw.contains("ERROR") || statusRaw.contains("BACKOFF") || lastError != null
@@ -16293,7 +16387,10 @@ public class AntigravityKmpRpcClient(
     }
 
     @Throws(Throwable::class)
-    public suspend fun listAutomations(includeAllOnlineLocalHosts: Boolean = false): List<AutomationItem> {
+    public suspend fun listAutomations(
+        includeAllOnlineLocalHosts: Boolean = false,
+        targetInstanceUuid: String? = null,
+    ): List<AutomationItem> {
         val (cloudProjectsSnapshot, cachedLocalNames) = stateMutex.withLock {
             cachedCloudProjectsById.toMap() to cachedLocalProjectNameById.toMap()
         }
@@ -16301,12 +16398,34 @@ public class AntigravityKmpRpcClient(
         for ((pid, proj) in cloudProjectsSnapshot) {
             if (!projectNames.containsKey(pid)) projectNames[pid] = proj.name
         }
+        if (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+            includeAllOnlineLocalHosts &&
+            stateMutex.withLock { cachedRelayInstances.isEmpty() }
+        ) {
+            try {
+                val discovered = listRelayInstances(timeoutMs = 5_000L)
+                if (discovered.isNotEmpty()) {
+                    stateMutex.withLock {
+                        if (cachedRelayInstances.isEmpty()) {
+                            cachedRelayInstances = discovered
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AntigravityRpcError.Unauthorized) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort roster discovery on cold start; fall back to active origin below.
+            }
+        }
         val activeOrigin = currentResolvedInstanceUuid()
         val activeRelayInstance = currentActiveRelayInstance()
         val relayRosterSnapshot = stateMutex.withLock { cachedRelayInstances.toList() }
         val hasKnownRelayRoster = relayRosterSnapshot.isNotEmpty()
+        val explicitTargetUuid = targetInstanceUuid?.trim()?.takeIf { it.isNotEmpty() && it != "unpaired" && it != "auto" }
         val localTargetUuids: List<String?> = if (channel != RemoteConnectionChannel.CLOUD_RELAY) {
-            listOf(activeOrigin)
+            listOf(explicitTargetUuid ?: activeOrigin)
         } else if (includeAllOnlineLocalHosts && hasKnownRelayRoster) {
             val reachable = relayRosterSnapshot
                 .filter { it.status.isReachable && it.uuid.isNotBlank() }
@@ -16318,6 +16437,13 @@ public class AntigravityKmpRpcClient(
                 .take(6)
                 .map { it.uuid }
             reachable
+        } else if (explicitTargetUuid != null) {
+            val knownInst = relayRosterSnapshot.firstOrNull { it.uuid == explicitTargetUuid }
+            if (knownInst != null && !knownInst.status.isReachable) {
+                emptyList()
+            } else {
+                listOf(explicitTargetUuid)
+            }
         } else if (activeRelayInstance != null && activeRelayInstance.status.isReachable) {
             listOf(activeRelayInstance.uuid)
         } else if (activeOrigin != null && !hasKnownRelayRoster) {
@@ -16326,16 +16452,8 @@ public class AntigravityKmpRpcClient(
             emptyList()
         }
 
-        suspend fun querySingleLocalHost(targetUuid: String?): Result<List<AutomationItem>> {
-            return try {
-                ensureLocalProjectIndex(instanceUuidOverride = targetUuid)
-                val mergedNames = stateMutex.withLock {
-                    val m = LinkedHashMap<String, String>(cachedLocalProjectNameById)
-                    for ((pid, proj) in cachedCloudProjectsById) {
-                        if (!m.containsKey(pid)) m[pid] = proj.name
-                    }
-                    m
-                }
+        suspend fun querySingleLocalHost(targetUuid: String?, allowRetryOnTransientFailure: Boolean): Result<List<AutomationItem>> {
+            suspend fun runOnce(): Result<List<AutomationItem>> = try {
                 val res = callUnaryJson(
                     method = "GetSidecars",
                     instanceUuidOverride = targetUuid,
@@ -16344,9 +16462,47 @@ public class AntigravityKmpRpcClient(
                 )
                 val rawSidecars = res["sidecars"] as? JsonArray
                 if (rawSidecars != null) {
+                    val mergedNames = stateMutex.withLock {
+                        val m = LinkedHashMap<String, String>(cachedLocalProjectNameById)
+                        for ((pid, proj) in cachedCloudProjectsById) {
+                            if (!m.containsKey(pid)) m[pid] = proj.name
+                        }
+                        m
+                    }
                     val decoded = rawSidecars.mapNotNull { el ->
                         (el as? JsonObject)?.let { decodeLocalSidecarItem(it, mergedNames, targetUuid ?: activeOrigin) }
                     }.toMutableList()
+                    val missingProjectIds = decoded.mapNotNull { item ->
+                        item.projectId?.trim()?.takeIf { pid ->
+                            pid.isNotEmpty() &&
+                                !pid.equals(item.id, ignoreCase = true) &&
+                                !mergedNames.containsKey(pid)
+                        }
+                    }.toSet()
+                    if (missingProjectIds.isNotEmpty()) {
+                        val fetchedNames = resolveProjectNamesByIds(missingProjectIds, targetUuid)
+                        if (fetchedNames.isNotEmpty()) {
+                            for (i in decoded.indices) {
+                                val current = decoded[i]
+                                val resolvedName = current.projectId?.let { fetchedNames[it] }
+                                    ?.takeIf { it.isNotBlank() && !it.equals(current.id, ignoreCase = true) }
+                                    ?: continue
+                                val scheduleLabel = if (current.isScheduleBuiltin) {
+                                    if (current.cronExpression.isNotEmpty()) {
+                                        DirectOnePlatformCodec.humanCronSummary(current.cronExpression)
+                                    } else {
+                                        "Scheduled"
+                                    }
+                                } else {
+                                    "Always On"
+                                }
+                                decoded[i] = current.copy(
+                                    projectSlug = resolvedName,
+                                    scheduleSummary = "$resolvedName · $scheduleLabel · ${current.modelLabel ?: "Flash"}",
+                                )
+                            }
+                        }
+                    }
                     if (decoded.isNotEmpty()) {
                         val nowMs = currentTimeMillis()
                         val targetIds = decoded.take(20).map { it.id }
@@ -16427,12 +16583,29 @@ public class AntigravityKmpRpcClient(
                     Result.failure(e)
                 }
             }
+
+            val firstAttempt = runOnce()
+            if (firstAttempt.isSuccess || !allowRetryOnTransientFailure) {
+                return firstAttempt
+            }
+            val err = firstAttempt.exceptionOrNull()
+            val isNonRetryable = err is AntigravityRpcError.Unauthorized ||
+                (err != null && ProtocolCompatibilityEngine.isMethodUnimplementedError(err)) ||
+                (err is AntigravityRpcError.HttpError &&
+                    err.statusCode == 503 &&
+                    err.body.contains("Selected Antigravity Desktop host is offline", ignoreCase = true))
+            if (isNonRetryable) {
+                return firstAttempt
+            }
+            delay(350L)
+            return runOnce()
         }
 
+        val isMultiHostFanOut = localTargetUuids.size > 1
         val (cloudResult, localOutcomes) = coroutineScope {
             val cloudDeferred = async { fetchDirectCloudTriggers(projectNames, cloudProjectsSnapshot) }
             val localDeferreds = localTargetUuids.map { targetUuid ->
-                async { querySingleLocalHost(targetUuid) }
+                async { querySingleLocalHost(targetUuid, allowRetryOnTransientFailure = isMultiHostFanOut) }
             }
             cloudDeferred.await() to localDeferreds.map { it.await() }
         }
@@ -16522,7 +16695,7 @@ public class AntigravityKmpRpcClient(
         val sidecarId = V233RpcPayloadCodec.makeSidecarId(trimmedTitle)
         val (cronExpr, humanSchedule) = V233RpcPayloadCodec.inferCronAndScheduleLabel(prompt)
 
-        // Route Cloud-scoped automations (or when no local Mac mini is online) 1-hop direct to OnePlatform `CreateTrigger`,
+        // Route Cloud-scoped automations (or when no local Desktop host is online) 1-hop direct to OnePlatform `CreateTrigger`,
         // falling back to Desktop `LanguageServerService/CreateTrigger` (`BACKEND_TYPE_REMOTE_AICODE`) when Direct Cloud is unavailable.
         val matchedCloudProjId = resolveCloudProjectIdForAutomation(projectSlug)
         val hasReachableLocal = channel != RemoteConnectionChannel.CLOUD_RELAY ||
@@ -17973,9 +18146,105 @@ public class AntigravityKmpRpcClient(
     }
 
     /**
-     * Bounded `LanguageServerService/ReadDir` fallback (root + up to 6 non-ignored top-level
-     * subdirectories, cached 60s per host + workspace) so `@` Mention Context works on official
-     * Antigravity Desktop over Cloud Relay without Companion Bridge's `SearchWorkspaceFiles` polyfill.
+     * Browses immediate directories and files of [directoryPath] via `LanguageServerService/ReadDir`
+     * (cached 30s per host + directory + workspace root) so Workspace Files & Folders can navigate
+     * arbitrary subdirectory depths without truncating to top-level files.
+     *
+     * Returns `null` when `ReadDir` is unavailable or returns no `entries` array (e.g. older hosts),
+     * allowing callers to fall back to flat `SearchFiles` / `SearchWorkspaceFiles`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String? = null,
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult? {
+        val cleanedDir = directoryPath.trim()
+        if (cleanedDir.isEmpty() || cleanedDir.startsWith("cloud://")) return null
+        val cleanedRoot = workspaceRootUri?.trim().orEmpty()
+        if (cleanedRoot.startsWith("cloud://")) return null
+
+        val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
+        val profile = capabilityProfile(hostKey = hostKey)
+        if (profile.isMethodKnownUnsupported("ReadDir")) return null
+
+        val dirPath = RemoteFolderPathUtils.fileUriToPath(cleanedDir).trimEnd('/').ifEmpty { "/" }
+        val rootPath = if (cleanedRoot.isNotEmpty()) {
+            RemoteFolderPathUtils.fileUriToPath(cleanedRoot).trimEnd('/').ifEmpty { "/" }
+        } else {
+            dirPath
+        }
+        val cacheKey = "$hostKey|${dirPath.lowercase()}|${rootPath.lowercase()}"
+        val nowMs = currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = stateMutex.withLock {
+                readDirDirectoryCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < 30_000L }?.items
+            }
+            if (cached != null) {
+                return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = cached)
+            }
+        }
+
+        val targetUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        val requestUri = RemoteFolderPathUtils.pathToFileUri(dirPath)
+        val res = try {
+            callUnaryJson(
+                method = "ReadDir",
+                body = buildJsonObject {
+                    put("uri", requestUri)
+                    put("userInitiated", true)
+                },
+                instanceUuidOverride = targetUuid,
+                perCallTimeoutMs = 8_000L,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val isUnsupported = ProtocolCompatibilityEngine.isMethodUnimplementedError(e) ||
+                (channel == RemoteConnectionChannel.CLOUD_RELAY &&
+                    ProtocolCompatibilityEngine.isRelayUnknownMethodFallbackError(e))
+            if (isUnsupported) {
+                mutateCapabilityProfile(instanceUuidOverride) { it.recordMethodUnsupported("ReadDir") }
+                return null
+            }
+            val isOfflineOrUnregistered = ProtocolCompatibilityEngine.isInstanceNotRegisteredError(e) ||
+                (e is AntigravityRpcError.HttpError &&
+                    e.statusCode == 503 &&
+                    e.body.contains("host is offline", ignoreCase = true))
+            val isTimeout = !isOfflineOrUnregistered &&
+                (isTransportTimeoutError(e) ||
+                    (e is AntigravityRpcError.HttpError && e.statusCode in setOf(408, 504)))
+            val userMessage = if (isTimeout) {
+                "Directory listing timed out. Check your connection or tap Retry."
+            } else {
+                ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+            }
+            return dev.antigravity.shared.model.WorkspaceFileSearchResult(
+                files = emptyList(),
+                errorMessage = userMessage,
+            )
+        }
+        val entries = res["entries"] as? JsonArray ?: return null
+        val mapped = parseReadDirMentionEntries(
+            entries = entries,
+            dirPath = dirPath,
+            workspaceRootPath = rootPath,
+        )
+        stateMutex.withLock {
+            if (readDirDirectoryCache.size >= 64 && !readDirDirectoryCache.containsKey(cacheKey)) {
+                readDirDirectoryCache.keys.firstOrNull()?.let { readDirDirectoryCache.remove(it) }
+            }
+            readDirDirectoryCache[cacheKey] = ReadDirWorkspaceFileCacheEntry(mapped, currentTimeMillis())
+        }
+        return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = mapped)
+    }
+
+    /**
+     * Bounded `LanguageServerService/ReadDir` fallback (root + up to 12 non-ignored top-level
+     * subdirectories + any already-browsed cached subdirectories, cached 60s per host + workspace)
+     * so `@` Mention Context works on official Antigravity Desktop over Cloud Relay without
+     * Companion Bridge's `SearchWorkspaceFiles` polyfill.
      * Returns `null` when `ReadDir` is unavailable or does not return an `entries` array.
      */
     private suspend fun searchWorkspaceFilesViaReadDir(
@@ -17997,7 +18266,7 @@ public class AntigravityKmpRpcClient(
         val cachedItems = stateMutex.withLock {
             readDirWorkspaceFileCache[cacheKey]?.takeIf { nowMs - it.fetchedAtMs < 60_000L }?.items
         }
-        val allItems: List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = if (cachedItems != null) {
+        val baseItems: List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = if (cachedItems != null) {
             cachedItems
         } else {
             val rootEntries = fetchReadDirMentionEntries(
@@ -18014,8 +18283,8 @@ public class AntigravityKmpRpcClient(
                 item.isDirectory &&
                     !item.displayName.startsWith(".") &&
                     item.displayName.trimEnd('/').lowercase() !in READ_DIR_IGNORED_DIRS
-            }.take(6)
-            if (subdirs.isNotEmpty() && collected.size < 250) {
+            }.take(12)
+            if (subdirs.isNotEmpty() && collected.size < 400) {
                 val childBatches = coroutineScope {
                     subdirs.map { dir ->
                         async {
@@ -18031,7 +18300,7 @@ public class AntigravityKmpRpcClient(
                 }
                 for (batch in childBatches) {
                     for (item in batch) {
-                        if (collected.size >= 250) break
+                        if (collected.size >= 400) break
                         val key = item.path.lowercase()
                         if (!collected.containsKey(key)) collected[key] = item
                     }
@@ -18049,7 +18318,31 @@ public class AntigravityKmpRpcClient(
 
         val q = query.trim().lowercase()
         if (q.isEmpty()) {
-            return allItems.take(limit)
+            return baseItems.take(limit)
+        }
+        val extraBrowsedItems = stateMutex.withLock {
+            val rootSuffix = "|${workspacePath.lowercase()}"
+            val hostPrefix = "$hostKey|"
+            readDirDirectoryCache.entries.asSequence()
+                .filter { (key, entry) ->
+                    key.startsWith(hostPrefix) && key.endsWith(rootSuffix) && (nowMs - entry.fetchedAtMs < 60_000L)
+                }
+                .flatMap { it.value.items.asSequence() }
+                .toList()
+        }
+        val allItems = if (extraBrowsedItems.isEmpty()) {
+            baseItems
+        } else {
+            val merged = linkedMapOf<String, dev.antigravity.shared.model.WorkspaceFileSearchItem>()
+            for (item in baseItems) {
+                val key = item.path.lowercase()
+                if (!merged.containsKey(key)) merged[key] = item
+            }
+            for (item in extraBrowsedItems) {
+                val key = item.path.lowercase()
+                if (!merged.containsKey(key)) merged[key] = item
+            }
+            merged.values.toList()
         }
         return allItems.mapNotNull { item ->
             val rank = dev.antigravity.shared.model.MentionContextEngine.matchRank(
@@ -18088,7 +18381,19 @@ public class AntigravityKmpRpcClient(
             return null
         }
         val entries = res["entries"] as? JsonArray ?: return null
-        val rootPrefix = "$workspaceRootPath/"
+        return parseReadDirMentionEntries(
+            entries = entries,
+            dirPath = dirPath,
+            workspaceRootPath = workspaceRootPath,
+        )
+    }
+
+    private fun parseReadDirMentionEntries(
+        entries: JsonArray,
+        dirPath: String,
+        workspaceRootPath: String,
+    ): List<dev.antigravity.shared.model.WorkspaceFileSearchItem> {
+        val rootPrefix = if (workspaceRootPath == "/") "/" else "$workspaceRootPath/"
         return entries.mapNotNull { elem ->
             val obj = elem as? JsonObject ?: return@mapNotNull null
             val entryUri = (obj["uri"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()

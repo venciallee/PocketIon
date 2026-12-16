@@ -4338,6 +4338,92 @@ class CoreDomainStoreTest {
     }
 
     @Test
+    fun testSameSlugUuidRotationAndMarkBackendConnectedHealRelayStatus() = runTest {
+        val oldUuid = "uuid-old-demo01a2b3c"
+        val newUuid = "uuid-new-demo01a2b3c"
+        val stalePlainUuid = "uuid-stale-plain"
+        val livePlainUuid = "uuid-live-plain"
+
+        // 1. Machine-unique Cloud Relay slug keeps same hostname across UUID rotation -> Online
+        assertTrue(RelayInstanceInfo.hasRelayMachineSlug("demo01a2b3c-dark-ray"))
+        assertFalse(RelayInstanceInfo.hasRelayMachineSlug("DemoUser"))
+        assertFalse(RelayInstanceInfo.hasRelayMachineSlug("MacBook Pro"))
+        assertFalse(RelayInstanceInfo.hasRelayMachineSlug("mac-mini"))
+
+        val activeHost = RemoteHostInstance(
+            instanceId = newUuid,
+            hostname = "demo01a2b3c-dark-ray",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrl = "https://antigravity.google.com/r/$newUuid",
+            isOnline = true,
+        )
+        val rotatedState = ConnectionState(
+            hasPairedBackend = true,
+            isConnected = true,
+            activeHost = activeHost,
+            availableRelayInstances = listOf(
+                RelayInstanceInfo(uuid = oldUuid, name = "demo01a2b3c-dark-ray", status = RelayInstanceStatus.DISCONNECTED),
+                RelayInstanceInfo(uuid = newUuid, name = "demo01a2b3c-dark-ray", status = RelayInstanceStatus.CONNECTED),
+                RelayInstanceInfo(uuid = stalePlainUuid, name = "DemoUser", status = RelayInstanceStatus.DISCONNECTED),
+                RelayInstanceInfo(uuid = livePlainUuid, name = "DemoUser", status = RelayInstanceStatus.CONNECTED),
+            ),
+        )
+        assertTrue(
+            rotatedState.isLocalHostOnline(oldUuid, "demo01a2b3c-dark-ray"),
+            "Same-slug Cloud Relay UUID rotation must report Online",
+        )
+        assertFalse(
+            rotatedState.isLocalHostOnline(stalePlainUuid, "DemoUser"),
+            "Plain duplicate display names must retain strict per-UUID isolation",
+        )
+
+        // 2. markBackendConnected must also heal stale DISCONNECTED activeHost entry in availableRelayInstances
+        val store = ConnectionDomainStore(
+            secretStore = InMemorySecretStore(),
+            networkMonitor = dev.antigravity.shared.platform.NoopNetworkReachabilityMonitor(),
+            powerStateProvider = dev.antigravity.shared.platform.StaticPowerStateProvider(),
+            preferencesStore = InMemoryPreferencesStore(),
+            projectionStorage = InMemoryProjectionStorage(),
+        )
+        store.beginOptimisticConnectingSession(
+            hostName = "demo01a2b3c-dark-ray",
+            channel = RemoteConnectionChannel.CLOUD_RELAY,
+            endpointUrlString = "https://antigravity.google.com/r/$oldUuid",
+            instanceId = oldUuid,
+        )
+        store.syncRelayInstances(
+            instances = listOf(
+                RelayInstanceInfo(uuid = oldUuid, name = "demo01a2b3c-dark-ray", status = RelayInstanceStatus.DISCONNECTED),
+            ),
+            latencyMs = 120,
+        )
+        assertFalse(store.state.value.isLocalHostOnline(oldUuid, "demo01a2b3c-dark-ray"))
+        store.markBackendConnected(latencyMs = 180)
+        assertTrue(
+            store.state.value.isLocalHostOnline(oldUuid, "demo01a2b3c-dark-ray"),
+            "markBackendConnected must heal activeHost in availableRelayInstances to CONNECTED",
+        )
+        assertEquals(
+            RelayInstanceStatus.CONNECTED,
+            store.state.value.availableRelayInstances.first { it.uuid == oldUuid }.status,
+        )
+
+        // 3. syncRelayInstances promotes local scope from oldUuid -> newUuid when same slug rotates
+        store.selectHostScope(AgentsHostFilterScope.LocalHost(oldUuid, "demo01a2b3c-dark-ray"))
+        store.syncRelayInstances(
+            instances = listOf(
+                RelayInstanceInfo(uuid = oldUuid, name = "demo01a2b3c-dark-ray", status = RelayInstanceStatus.DISCONNECTED),
+                RelayInstanceInfo(uuid = newUuid, name = "demo01a2b3c-dark-ray", status = RelayInstanceStatus.CONNECTED),
+            ),
+            latencyMs = 210,
+            allowCrossHostPromotion = false,
+        )
+        assertEquals(newUuid, store.state.value.activeHost?.instanceId)
+        assertTrue(store.state.value.isConnected)
+        assertEquals(AgentsHostFilterScope.LocalHost(newUuid, "demo01a2b3c-dark-ray"), store.state.value.selectedHostScope)
+    }
+
+    @Test
     fun testOutsideOfProjectAndLegacyNoProjectSelfHealToRecents() = runTest {
         val storage = InMemoryProjectionStorage()
         storage.saveHostShards(

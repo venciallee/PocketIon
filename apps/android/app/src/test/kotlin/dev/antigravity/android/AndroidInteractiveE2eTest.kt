@@ -1148,6 +1148,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("版本 2.33.1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
+        // Open Notifications & Live Progress subpage — verify no duplicate Mid-turn messages section
+        composeRule.onNodeWithTag("row-settings-notifications").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings-subpage-notifications").assertIsDisplayed()
+        composeRule.onNodeWithTag("switch-notif-approval").assertIsDisplayed()
+        composeRule.onNodeWithTag("switch-notif-live-updates").performScrollTo().assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("运行中消息").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Mid-turn messages").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+
         // Open Mid-Turn Messages subpage
         composeRule.onNodeWithTag("row-settings-midturn").performScrollTo().performClick()
         composeRule.onNodeWithTag("settings-subpage-midturn").assertIsDisplayed()
@@ -1158,19 +1167,43 @@ class AndroidInteractiveE2eTest {
         )
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
-        // Open About PocketIon subpage (WeChat-inspired: Rate, Features, Check for Updates)
+        // Verify top-level Help & about entries (Feedback + Rate PocketIon + About PocketIon; Support & Privacy live in About)
+        composeRule.onNodeWithTag("row-settings-feedback").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-rate").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-support").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-settings-privacy").assertDoesNotExist()
+
+        // Tapping Rate PocketIon on Settings page 1 opens rate fallback sheet and dismisses cleanly
+        composeRule.onNodeWithTag("row-settings-rate").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn-about-rate-github").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-close-rate-sheet").performClick()
+        composeRule.onNodeWithTag("btn-about-rate-github").assertDoesNotExist()
+
+        // Open About PocketIon subpage (Help & support, Privacy policy, Features, Check for Updates)
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
         composeRule.onNodeWithText("PocketIon").assertIsDisplayed()
-        composeRule.onNodeWithTag("row-about-rate").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-privacy-policy").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-support").assertIsDisplayed()
         composeRule.onNodeWithTag("row-about-features").assertIsDisplayed()
         composeRule.onNodeWithTag("row-about-check-update").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-about-rate").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-about-feedback").assertDoesNotExist()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
 
         // Navigate into Features & What's New and back
         composeRule.onNodeWithTag("row-about-features").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-features").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-features-back").performClick()
+        composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
+
+        // Navigate into Open-Source Licenses, inspect detail sheet, and return
+        composeRule.onNodeWithTag("row-about-acknowledgements").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-about-licenses").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-license-mermaid").performScrollTo().performClick()
+        composeRule.onNodeWithTag("btn-license-homepage").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-close-license-detail").performClick()
+        composeRule.onNodeWithTag("btn-licenses-back").performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
 
         // Trigger Check for Updates in verification mode (zero network, deterministic up-to-date)
@@ -2372,12 +2405,22 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("权限").assertIsDisplayed()
         composeRule.onNodeWithTag("btn-settings-subpage-back").assertIsDisplayed().performClick()
 
-        // 3b. Navigate into About PocketIon -> Chinese rows + Google LLC trademark attribution preserved
+        // 3b. Verify top-level Chinese Help & about entries, then navigate into About PocketIon
+        composeRule.onNodeWithTag("row-settings-feedback").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-rate").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("问题反馈").assertIsDisplayed()
+        composeRule.onNodeWithText("去评分").assertIsDisplayed()
+        composeRule.onNodeWithTag("row-settings-support").assertDoesNotExist()
+        composeRule.onNodeWithTag("row-settings-privacy").assertDoesNotExist()
+
         composeRule.onNodeWithTag("row-settings-about").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-about-pocketion").assertIsDisplayed()
-        composeRule.onNodeWithText("去评分").assertIsDisplayed()
+        composeRule.onNodeWithText("隐私政策").assertIsDisplayed()
+        composeRule.onNodeWithText("帮助与支持").assertIsDisplayed()
         composeRule.onNodeWithText("功能介绍").assertIsDisplayed()
         composeRule.onNodeWithText("版本更新").assertIsDisplayed()
+        composeRule.onNodeWithText("去评分").assertDoesNotExist()
+        composeRule.onNodeWithText("问题反馈").assertDoesNotExist()
         composeRule.onNodeWithTag("card-about-copyright").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn-about-back").assertIsDisplayed().performClick()
 
@@ -2841,11 +2884,12 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Thought for", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Completed Turn 1: ONE Worked for 39s row + collapsed 2/2 steps chip (card hidden until tapped)
+        // Completed Turn 1: ONE Worked for 39s summary card ("2 steps", 0 files changed) + collapsed 2/2 steps chip
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$cid-group-1"))
         }
         composeRule.onNodeWithText("Worked for 39s", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 steps", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("card-step-plan-$cid-group-1", useUnmergedTree = true).fetchSemanticsNodes().size)
 
@@ -2862,13 +2906,22 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("./gradlew test", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Active Turn 2: TODO card expanded inline by default above the live focus row
+        // Active Turn 2: checklist-only Plan card (no duplicate N/M counter) + focus in the single top status strip
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("card-step-plan-$cid-group-8"))
         }
         composeRule.onNodeWithTag("card-step-plan-$cid-group-8", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Watch CI checks", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Watching CI checks on PR", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1/2", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Watching CI checks on PR", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Running", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -4531,10 +4584,13 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Single top-bar Working… status strip renders while streaming (never a duplicate inline Working footer)
-        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        // 1. Single top status strip owns Working… while streaming (zero inline Working… indicator in stream)
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
 
         // 2. Adaptive v2 3-part Chat composer keeps Stop & `+` Add Context reachable immediately
         composeRule.onNodeWithTag("composer-btn-stop").assertIsDisplayed()
@@ -4598,8 +4654,8 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertFalse(coordinator.isCascadeActivelyStreaming(cascadeId))
         composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
-        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+        composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("composer-btn-send").assertIsDisplayed()
     }
 
@@ -7114,13 +7170,13 @@ class AndroidInteractiveE2eTest {
         // Collapsed by default: individual summaries stay hidden until user taps the Working evidence row
         composeRule.onNodeWithText("Kotlin multiplatform coroutine cancellation guide", useUnmergedTree = true).assertDoesNotExist()
 
-        // Scroll to the trailing evidence group row and expand it (no redundant inline Working… label/spinner)
+        // Scroll to the trailing running evidence group ("2 earlier steps ›" + current step) and expand it
         val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasTestTag("row-worked-for-cas-rate-limiter-group-199"))
         }
-        composeRule.onNodeWithTag("row-worked-for-cas-rate-limiter-group-199", useUnmergedTree = true)
+        composeRule.onNodeWithText("2 earlier steps", substring = true, useUnmergedTree = true)
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
@@ -7219,14 +7275,17 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         // 1. Historical IN_PROGRESS group BEFORE completed replies renders "Worked for 27s",
-        //    while the active background run shows ONLY the single top-bar "Working…" strip (never a second inline loader).
+        //    while the active background run shows ONLY the single top "Working…" status strip (no inline footer).
         composeRule.onNodeWithText("Worked for 27s", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
-        // 1b. Pure thinking-only streaming planner step (0 tool steps, no plan, no focus) must NEVER
-        //     render a second inline "Working…" card or morphing boxed loader underneath the top strip.
+        // 1b. Pure thinking-only streaming planner step (0 tool steps, no plan) must NEVER
+        //     render a second inline "Working…" card or empty box underneath the top strip.
         val thinkingOnlyStep = CascadeStep(
             cascadeId = cid,
             stepIndex = 4,
@@ -7243,12 +7302,15 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
         composeRule.onNodeWithTag("row-worked-for-$cid-group-4", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         // 2. When a live tool step arrives at the tail, the top strip stays the SINGLE "Working…" loader
-        //    and the inline evidence row renders a clean collapsible "1 step" row (no second "Working…" or spinner).
+        //    and the stream shows the running current-step row ("Polling CI job status", no inline clock or "Working…").
         val activeTailStep = CascadeStep(
             cascadeId = cid,
             stepIndex = 5,
@@ -7263,21 +7325,26 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
         composeRule.onNodeWithTag("row-worked-for-$cid-group-4", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("1 step", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Polling CI job status", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         // 3. Inter-step gap: once the trailing tool finishes DONE while the session is still streaming,
-        //    the top strip stays the single "Working…" loader and the trailing group stays "1 step" (never splits).
+        //    the top strip stays the sole "Working…" and the trailing group does NOT split into "Worked for".
         val gapTailSteps = initialSteps + thinkingOnlyStep + activeTailStep.copy(status = CortexStepStatus.DONE)
         composeRule.runOnIdle {
             coordinator.chatStore.applyLiveSteps(cid, gapTailSteps)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-        composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("1 step", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
         composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
 
         // 4. Once the session completes, the top strip dismisses and the trailing group settles cleanly into "Worked for".
@@ -10150,23 +10217,28 @@ class AndroidInteractiveE2eTest {
     @Test
     fun homeNeedsApprovalFoldedPillOpensSheetSupportsPerItemAndApproveAll() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        var batchBiometricCount = 0
         composeRule.setContent {
             AntigravityAppRoot(
                 coordinator = coordinator,
                 initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+                onBatchBiometricPrompt = { _, onSuccess, _ ->
+                    batchBiometricCount += 1
+                    onSuccess()
+                },
             )
         }
         composeRule.waitForIdle()
 
-        // Board 033: 2 waiting approvals render oldest-first segmented stack inline with count header & NO blind "Approve all"
+        // v2 Home many-approvals: 2+ waiting approvals show "Approve all" tonal button aligned with header
         composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextContains("2", substring = true)
-        composeRule.onNodeWithTag("btn-approve-all-home").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
 
-        // When > 3 items are waiting, the overflow row opens the Home pending approvals sheet (still NO blind "Approve all")
+        // When > 3 items are waiting, the overflow row opens the Home pending approvals sheet
         composeRule.runOnIdle {
             val baseSummaries = coordinator.syncState.value.summaries
             val template = baseSummaries.first { it.cascadeId == "cas-rate-limiter" }
@@ -10189,18 +10261,28 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("home-needs-approval-overflow").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home-pending-approvals-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-approve-all-home").assertDoesNotExist()
         composeRule.onNodeWithTag("home-approval-item-cas-rate-limiter").assertIsDisplayed()
         composeRule.onNodeWithTag("home-approval-item-cas-flaky-settlement").assertIsDisplayed()
 
-        // Tapping an approval item opens its conversation so the user inspects before approving
-        composeRule.onNodeWithTag("home-approval-item-cas-rate-limiter").performClick()
+        // Close pending approvals sheet and open Approve All review sheet
+        composeRule.onNodeWithTag("btn-close-approvals-sheet").performClick()
         composeRule.waitForIdle()
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithTag("home-pending-approvals-sheet").fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithTag("btn-chat-back").assertIsDisplayed()
+        coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
+
+        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("approve-all-sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("approve-all-row-cas-flaky-settlement").assertIsDisplayed()
+        composeRule.onNodeWithTag("approve-all-row-cas-rate-limiter").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-approve-all-submit").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("approve-all-sheet").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitForIdle()
+
+        // Single biometric prompt for the whole batch and activeCascadeId remains untouched
+        assertEquals(1, batchBiometricCount)
+        assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 
@@ -10533,9 +10615,12 @@ class AndroidInteractiveE2eTest {
 
             composeRule.onNodeWithText("END-OF-TALL-PROMPT", substring = true, useUnmergedTree = true)
                 .assertIsDisplayed()
-            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
-            composeRule.onNodeWithText("Working…", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+            assertEquals(
+                1,
+                composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+            )
             assertEquals(
                 "Tall multi-line sent message must settle flush at bottom",
                 0,
@@ -11221,6 +11306,414 @@ class AndroidInteractiveE2eTest {
                 userInputs.lastOrNull(),
             )
         } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun atc101_singleTurnStatusIndicatorHostClockAndSummaryOutcomes() {
+        val coordinator = AntigravityCoreCoordinator(
+            preferencesStore = dev.antigravity.shared.platform.InMemoryPreferencesStore(),
+            projectionStorage = dev.antigravity.shared.domain.InMemoryProjectionStorage(),
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        coordinator.isVerificationMode = false
+        val cid = "cas-v2-turn-states"
+        val nowMs = System.currentTimeMillis()
+        val elevenMin29SecAgoMs = nowMs - 689_000L
+
+        val runningSteps = buildList {
+            add(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = elevenMin29SecAgoMs - 2_000L,
+                    userInput = "Workspace folder 504",
+                )
+            )
+            val files = listOf(
+                "file:///Users/dev/demo-repo/Router.kt",
+                "file:///Users/dev/demo-repo/Search.kt",
+                "file:///Users/dev/demo-repo/Router.kt",
+                "file:///Users/dev/demo-repo/SearchTest.kt",
+            )
+            files.forEachIndexed { idx, uri ->
+                add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = idx + 1,
+                        type = CortexStepType.CODE_ACTION,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = elevenMin29SecAgoMs + idx * 10_000L,
+                        codeAction = dev.antigravity.shared.model.CodeActionPayload(
+                            targetFileUri = uri,
+                            description = "Edit file",
+                            additions = 4,
+                            deletions = 1,
+                        ),
+                    )
+                )
+            }
+            for (idx in 5..18) {
+                add(
+                    CascadeStep(
+                        cascadeId = cid,
+                        stepIndex = idx,
+                        type = CortexStepType.VIEW_FILE,
+                        status = CortexStepStatus.DONE,
+                        createdAtEpochMs = elevenMin29SecAgoMs + idx * 20_000L,
+                        viewFile = dev.antigravity.shared.model.ViewFilePayload(
+                            fileUri = "file:///Users/dev/demo-repo/File$idx.kt",
+                            startLine = 1,
+                            endLine = 40,
+                        ),
+                    )
+                )
+            }
+            add(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 19,
+                    type = CortexStepType.EPHEMERAL_MESSAGE,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    createdAtEpochMs = nowMs - 5_000L,
+                    focusUpdate = "Searching host folders",
+                )
+            )
+            add(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 20,
+                    type = CortexStepType.SEARCH,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    createdAtEpochMs = nowMs,
+                    search = dev.antigravity.shared.model.SearchPayload(
+                        query = "~/workspace",
+                        scopeDirectory = "~/workspace",
+                        matchCount = 0,
+                    ),
+                )
+            )
+        }
+
+        coordinator.conversationSyncStore.upsertSummary(
+            dev.antigravity.shared.model.CascadeSummary(
+                cascadeId = cid,
+                title = "Workspace folder 504",
+                workspaceUri = "file:///Users/dev/demo-repo",
+                status = CortexStepStatus.IN_PROGRESS,
+                stepCount = runningSteps.size,
+            ),
+        )
+        coordinator.chatStore.seedFixtureSteps(
+            stepsByCascade = mapOf(cid to runningSteps),
+            questions = emptyList(),
+        )
+        coordinator.chatStore.setActiveCascade(cid)
+
+        try {
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.CascadeChatScreen(
+                        coordinator = coordinator,
+                        onBack = {},
+                        onOpenDiffReview = {},
+                        onOpenPlanReview = {},
+                        onOpenAddContext = {},
+                        onOpenModelAndMode = {},
+                        onOpenPermissionsPreset = {},
+                        onOpenOverview = {},
+                        onOpenSideQuestion = {},
+                        onOpenSwarmBoard = {},
+                        onOpenVoiceMode = {},
+                        onBiometricPrompt = { _, onSuccess -> onSuccess() },
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. Opening a session running for 11m 29s shows ~11:29 (never 0:01) in the single top strip
+            composeRule.onNodeWithTag("chat-top-status-strip").assertIsDisplayed()
+            composeRule.onNodeWithText("11:2", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("0:01", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("0:00", useUnmergedTree = true).assertDoesNotExist()
+
+            // 2. Exactly ONE live status label ("Working…" / "Running" / "Needs approval") on the whole screen
+            val liveStatusCount =
+                composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size +
+                    composeRule.onAllNodesWithText("Running", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size +
+                    composeRule.onAllNodesWithText("Needs approval", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size
+            assertEquals("Expected exactly one live status label on screen", 1, liveStatusCount)
+
+            // 3. Running stream shows "18 earlier steps" + current step row, with NO inline clock text
+            composeRule.onNodeWithTag("chat-inline-working-indicator").assertDoesNotExist()
+            composeRule.onNodeWithText("18 earlier steps", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("row-running-step-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("11m 29s", useUnmergedTree = true).assertDoesNotExist()
+
+            // 4. Settling into DONE replaces strip with summary card: "Worked for 11m 29s" + "19 steps · 3 files changed"
+            val doneSteps = runningSteps.map { it.copy(status = CortexStepStatus.DONE) }
+            composeRule.runOnIdle {
+                coordinator.conversationSyncStore.reconcileLiveRunStatus(
+                    cascadeId = cid,
+                    steps = doneSteps,
+                    runStatus = "CASCADE_RUN_STATUS_IDLE",
+                )
+                coordinator.chatStore.applyLiveSteps(cid, doneSteps)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Worked for 11m 29s", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("19 steps · 3 files changed", useUnmergedTree = true).assertIsDisplayed()
+
+            // 5. Stopped turn renders "Stopped after …"
+            val stoppedSteps = listOf(
+                runningSteps.first(),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.CANCELLED,
+                    createdAtEpochMs = nowMs - 130_000L,
+                    runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                        commandId = "cmd-stop",
+                        commandLine = "./gradlew test",
+                        cwd = "/Users/dev/demo-repo",
+                        durationMs = 130_000,
+                    ),
+                ),
+            )
+            composeRule.runOnIdle {
+                coordinator.conversationSyncStore.upsertSummary(
+                    dev.antigravity.shared.model.CascadeSummary(
+                        cascadeId = cid,
+                        title = "Workspace folder 504",
+                        workspaceUri = "file:///Users/dev/demo-repo",
+                        status = CortexStepStatus.CANCELLED,
+                        stepCount = stoppedSteps.size,
+                    ),
+                )
+                coordinator.chatStore.applyLiveSteps(cid, stoppedSteps)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Stopped after 2m 10s", useUnmergedTree = true).assertIsDisplayed()
+
+            // 6. Failed turn renders "Failed after …" AND preserves the error card + Retry
+            val failedSteps = listOf(
+                runningSteps.first(),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = nowMs - 130_000L,
+                    runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                        commandId = "cmd-fail",
+                        commandLine = "./gradlew test",
+                        cwd = "/Users/dev/demo-repo",
+                        durationMs = 130_000,
+                        exitCode = 1,
+                    ),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.ERROR_MESSAGE,
+                    status = CortexStepStatus.ERROR,
+                    createdAtEpochMs = nowMs - 1_000L,
+                    errorMessage = dev.antigravity.shared.model.ErrorMessagePayload(
+                        message = "Gateway returned 504",
+                    ),
+                ),
+            )
+            composeRule.runOnIdle {
+                coordinator.conversationSyncStore.upsertSummary(
+                    dev.antigravity.shared.model.CascadeSummary(
+                        cascadeId = cid,
+                        title = "Workspace folder 504",
+                        workspaceUri = "file:///Users/dev/demo-repo",
+                        status = CortexStepStatus.ERROR,
+                        stepCount = failedSteps.size,
+                    ),
+                )
+                coordinator.chatStore.applyLiveSteps(cid, failedSteps)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Failed after 2m 10s", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Gateway returned 504", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun liveAddContextWorkspaceFilesBrowsesNestedSubdirectoriesAndPreservesMultiSelect() {
+        val serverRunning = java.util.concurrent.atomic.AtomicBoolean(true)
+        val server = java.net.ServerSocket(0)
+        val acceptThread = Thread {
+            while (serverRunning.get()) {
+                val conn = try {
+                    server.accept()
+                } catch (_: Throwable) {
+                    break
+                }
+                Thread {
+                    conn.use { socket ->
+                        try {
+                            val input = java.io.BufferedInputStream(socket.getInputStream())
+                            val headerBuf = java.io.ByteArrayOutputStream()
+                            var prev4 = 0
+                            while (true) {
+                                val b = input.read()
+                                if (b == -1) break
+                                headerBuf.write(b)
+                                prev4 = ((prev4 shl 8) or (b and 0xFF))
+                                if (prev4 == 0x0D0A0D0A) break
+                            }
+                            val headerText = headerBuf.toString(Charsets.UTF_8.name())
+                            val firstLine = headerText.lineSequence().firstOrNull().orEmpty()
+                            val path = firstLine.split(" ").getOrNull(1).orEmpty()
+                            val contentLength = headerText.lineSequence()
+                                .firstOrNull { it.lowercase().startsWith("content-length:") }
+                                ?.substringAfter(":")
+                                ?.trim()
+                                ?.toIntOrNull()
+                                ?: 0
+                            val reqBytes = ByteArray(contentLength)
+                            var offset = 0
+                            while (offset < contentLength) {
+                                val n = input.read(reqBytes, offset, contentLength - offset)
+                                if (n <= 0) break
+                                offset += n
+                            }
+                            val reqBody = String(reqBytes, 0, offset, Charsets.UTF_8)
+                            val bodyText = when {
+                                path.endsWith("/GetWorkspaceInfos") -> """
+                                    {"workspaceInfos":[{"workspaceUri":"file:///Users/dev/sample-repo","gitRootUri":"file:///Users/dev/sample-repo"}]}
+                                """.trimIndent()
+                                path.endsWith("/GetAllCascadeTrajectories") -> """{"trajectorySummaries":{}}"""
+                                path.endsWith("/ListProjects") -> """{"projects":[]}"""
+                                path.endsWith("/ReadDir") -> {
+                                    when {
+                                        reqBody.contains("file:///Users/dev/sample-repo/apps/ios") -> """
+                                            {
+                                              "entries": [
+                                                {"uri": "file:///Users/dev/sample-repo/apps/ios/FeatureView.swift", "fileType": "FILE_TYPE_FILE"}
+                                              ]
+                                            }
+                                        """.trimIndent()
+                                        reqBody.contains("file:///Users/dev/sample-repo/apps") -> """
+                                            {
+                                              "entries": [
+                                                {"uri": "file:///Users/dev/sample-repo/apps/ios", "fileType": "FILE_TYPE_DIRECTORY"}
+                                              ]
+                                            }
+                                        """.trimIndent()
+                                        else -> """
+                                            {
+                                              "entries": [
+                                                {"uri": "file:///Users/dev/sample-repo/apps", "fileType": "FILE_TYPE_DIRECTORY"},
+                                                {"uri": "file:///Users/dev/sample-repo/README.md", "fileType": "FILE_TYPE_FILE"}
+                                              ]
+                                            }
+                                        """.trimIndent()
+                                    }
+                                }
+                                else -> """{}"""
+                            }
+                            val bodyBytes = bodyText.toByteArray(Charsets.UTF_8)
+                            val responseHeaders = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/json\r\n" +
+                                    "Content-Length: ${bodyBytes.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(Charsets.UTF_8)
+                            val out = socket.getOutputStream()
+                            out.write(responseHeaders)
+                            out.write(bodyBytes)
+                            out.flush()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        try {
+            coordinator.isVerificationMode = false
+            kotlinx.coroutines.runBlocking {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:${server.localPort}",
+                    csrfToken = "test-csrf",
+                    hostName = "Dev-Mac",
+                    startSummaryStream = false,
+                )
+            }
+            var dismissed = false
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.AddContextSheetScreen(
+                        coordinator = coordinator,
+                        onDismiss = { dismissed = true },
+                        showHomeBackdrop = false,
+                        isCloudSessionOverride = false,
+                        workspaceUriOverride = "file:///Users/dev/sample-repo",
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. Open Files -> root shows both subdirectory `apps` and top-level file `README.md`
+            composeRule.onNodeWithTag("ctx-menu-files").performClick()
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("ctx-dir-apps/").fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithTag("context-candidate-file:README.md").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // 2. Drill into `apps` -> `ios` -> select deep file `apps/ios/FeatureView.swift`
+            composeRule.onNodeWithTag("ctx-dir-apps/").performClick()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("ctx-dir-breadcrumbs").fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithTag("ctx-dir-apps/ios/").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("ctx-dir-apps/ios/").performClick()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("context-candidate-file:apps/ios/FeatureView.swift")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("context-candidate-file:apps/ios/FeatureView.swift").performClick()
+
+            // 3. Jump back to root via breadcrumb 0, also select `README.md`, and attach both
+            composeRule.onNodeWithTag("ctx-dir-breadcrumb-0").performClick()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("context-candidate-file:README.md").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("context-candidate-file:README.md").performClick()
+            composeRule.onNodeWithTag("btn-add-context-apply").performClick()
+            composeRule.waitForIdle()
+
+            assertTrue(dismissed)
+            val attached = coordinator.workspaceStore.state.value.attachedComposerChips
+            assertTrue(attached.any { it.targetUri?.endsWith("apps/ios/FeatureView.swift") == true })
+            assertTrue(attached.any { it.targetUri?.endsWith("README.md") == true })
+        } finally {
+            serverRunning.set(false)
+            runCatching { server.close() }
+            runCatching { acceptThread.join(1_000L) }
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
     }
