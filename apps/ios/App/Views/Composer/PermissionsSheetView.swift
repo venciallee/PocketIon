@@ -140,6 +140,7 @@ public struct PermissionsPresetListCard: View {
         VStack(spacing: 0) {
             ForEach(Array(presets.enumerated()), id: \.element.id) { idx, preset in
                 let isSelected = (selectedPreset == preset)
+                let nextIsSelected = (idx + 1 < presets.count) && (selectedPreset == presets[idx + 1])
                 let showsDefaultBadge = isGlobalSettings ? (preset == defaultPreset) : (preset == globalSettingsPreset)
                 PermissionsPresetRowView(
                     preset: preset,
@@ -153,7 +154,7 @@ public struct PermissionsPresetListCard: View {
                 .equatable()
 
                 if idx < presets.count - 1 {
-                    PocketIonInsetDivider()
+                    PocketIonInsetDivider(isHidden: isSelected || nextIsSelected)
                 }
             }
         }
@@ -301,12 +302,9 @@ private struct PermissionsPresetRowView: View, Equatable {
             .padding(.trailing, PocketIonSpacing.rowTrailingInset)
             .padding(.vertical, PocketIonSpacing.s14)
             .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .background(
-                isSelected
-                    ? (preset == .turbo
-                        ? AntigravityTheme.statusWaiting.opacity(0.08)
-                        : AntigravityTheme.surfaceBubble.opacity(0.60))
-                    : Color.clear
+            .pocketIonSelectableRowBackground(
+                isSelected: isSelected,
+                tintSlot: preset == .turbo ? .amber : nil
             )
             .contentShape(Rectangle())
         }

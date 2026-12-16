@@ -806,9 +806,11 @@ public struct RemotePairingViewController: View {
     // MARK: - Language Subpage
 
     private var languageSelectionSubpageContent: some View {
-        PocketIonGroupedCard {
-            ForEach(Array(AppLanguage.allCases.enumerated()), id: \.element.id) { index, option in
+        let languages = AppLanguage.allCases
+        return PocketIonGroupedCard {
+            ForEach(Array(languages.enumerated()), id: \.element.id) { index, option in
                 let isSelected = (lang == option)
+                let nextIsSelected = (index + 1 < languages.count) && (lang == languages[index + 1])
                 Button {
                     AntigravityHaptics.selection()
                     withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
@@ -822,14 +824,17 @@ public struct RemotePairingViewController: View {
                                 .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     }
-                    .background(isSelected ? AntigravityTheme.surfaceBubble.opacity(0.6) : Color.clear)
+                    .pocketIonSelectableRowBackground(isSelected: isSelected)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("btn-lang-\(option.rawValue)")
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
 
-                if index < AppLanguage.allCases.count - 1 {
-                    PocketIonInsetDivider(leadingInset: PocketIonSpacing.s16)
+                if index < languages.count - 1 {
+                    PocketIonInsetDivider(
+                        leadingInset: PocketIonSpacing.s16,
+                        isHidden: isSelected || nextIsSelected
+                    )
                 }
             }
         }
@@ -892,9 +897,14 @@ public struct RemotePairingViewController: View {
                     subtitle: lang.t("Open Antigravity → Remote Control to pair", "打开电脑端 Antigravity → 远程控制扫码配对")
                 )
             } else {
-                ForEach(Array(displayedHosts.enumerated()), id: \.element.id) { idx, inst in
-                    hostGroupedRow(inst: inst, isCloudSelected: isCloudSelected)
-                    PocketIonInsetDivider()
+                let hosts = displayedHosts
+                ForEach(Array(hosts.enumerated()), id: \.element.id) { idx, inst in
+                    let isSelected = isLocalHostSelected(inst, isCloudSelected: isCloudSelected)
+                    let nextIsSelected: Bool = (idx + 1 < hosts.count)
+                        ? isLocalHostSelected(hosts[idx + 1], isCloudSelected: isCloudSelected)
+                        : isCloudSelected
+                    hostGroupedRow(inst: inst, isSelected: isSelected)
+                    PocketIonInsetDivider(isHidden: isSelected || nextIsSelected)
                 }
 
                 // Antigravity Cloud Row (Board 124)
@@ -915,7 +925,7 @@ public struct RemotePairingViewController: View {
                                 .foregroundStyle(AntigravityTheme.inkReading)
                         }
                     }
-                    .background(isCloudSelected ? AntigravityTheme.surfaceBubble.opacity(0.6) : Color.clear)
+                    .pocketIonSelectableRowBackground(isSelected: isCloudSelected)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings-host-cloud")
@@ -1050,15 +1060,16 @@ public struct RemotePairingViewController: View {
         }
     }
 
+    private func isLocalHostSelected(_ inst: RelayInstanceInfo, isCloudSelected: Bool) -> Bool {
+        guard !isCloudSelected else { return false }
+        if case let .localHost(filterId, _) = store.selectedHostScope {
+            return filterId == inst.uuid
+        }
+        return store.activeHost.instanceId == inst.uuid
+    }
+
     @ViewBuilder
-    private func hostGroupedRow(inst: RelayInstanceInfo, isCloudSelected: Bool) -> some View {
-        let isSelected: Bool = {
-            guard !isCloudSelected else { return false }
-            if case let .localHost(filterId, _) = store.selectedHostScope {
-                return filterId == inst.uuid
-            }
-            return store.activeHost.instanceId == inst.uuid
-        }()
+    private func hostGroupedRow(inst: RelayInstanceInfo, isSelected: Bool) -> some View {
         let isInstOnline = (store.isVerificationMode || store.isDeviceNetworkReachable) && inst.status.isReachable
         let isRefreshingThisHost = store.isRefreshingHost(instanceId: inst.uuid, hostname: inst.name)
         let hostSymbol = inst.name.lowercased().contains("imac") ? "desktopcomputer" : "laptopcomputer"
@@ -1102,7 +1113,7 @@ public struct RemotePairingViewController: View {
                     PocketIonStatusChip(lang.t("Offline", "离线"), slot: .neutral)
                 }
             }
-            .background(isSelected ? AntigravityTheme.surfaceBubble.opacity(0.6) : Color.clear)
+            .pocketIonSelectableRowBackground(isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("settings-host-\(inst.uuid)")
@@ -1266,6 +1277,7 @@ public struct RemotePairingViewController: View {
         PocketIonGroupedCard {
             ForEach(Array(presets.enumerated()), id: \.element.id) { idx, preset in
                 let isSelected = (selectedPreset == preset)
+                let nextIsSelected = (idx + 1 < presets.count) && (selectedPreset == presets[idx + 1])
                 let isDefault = (preset == defaultPreset)
                 let slot = permissionAccentSlot(for: preset)
                 let idPrefix = isRemoteTab ? "settings-remote-permission" : "settings-permission"
@@ -1292,14 +1304,17 @@ public struct RemotePairingViewController: View {
                             }
                         }
                     }
-                    .background(isSelected ? AntigravityTheme.surfaceBubble.opacity(0.6) : Color.clear)
+                    .pocketIonSelectableRowBackground(
+                        isSelected: isSelected,
+                        tintSlot: preset == .turbo ? .amber : nil
+                    )
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("\(idPrefix)-\(preset.rawValue)")
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
 
                 if idx < presets.count - 1 {
-                    PocketIonInsetDivider()
+                    PocketIonInsetDivider(isHidden: isSelected || nextIsSelected)
                 }
             }
         }
@@ -1721,6 +1736,7 @@ public struct RemotePairingViewController: View {
                 ForEach(Array(options.enumerated()), id: \.element.0) { idx, entry in
                     let strategy = entry.0
                     let isSelected = (selected == strategy)
+                    let nextIsSelected = (idx + 1 < options.count) && (selected == options[idx + 1].0)
                     Button {
                         AntigravityHaptics.selection()
                         withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
@@ -1739,14 +1755,14 @@ public struct RemotePairingViewController: View {
                                     .foregroundStyle(AntigravityTheme.inkReading)
                             }
                         }
-                        .background(isSelected ? AntigravityTheme.surfaceBubble.opacity(0.6) : Color.clear)
+                        .pocketIonSelectableRowBackground(isSelected: isSelected)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("option-midturn-\(strategy == .nextInvocation ? "steer" : "queue")")
                     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
 
-                    if idx == 0 {
-                        PocketIonInsetDivider()
+                    if idx < options.count - 1 {
+                        PocketIonInsetDivider(isHidden: isSelected || nextIsSelected)
                     }
                 }
             }

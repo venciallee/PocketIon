@@ -153,8 +153,8 @@ public enum AntigravityTheme {
     )
     public static let cardBorder = glassHairline
     public static let subtleDivider = dynamicColor(
-        dark: PocketIonPalette.hairlineDark,
-        light: PocketIonPalette.hairlineLight
+        dark: RGB(white: 1.0, alpha: 0.08),
+        light: RGB(0x0C0D10, alpha: 0.08)
     )
     public static let glassControlBorder = dynamicColor(
         dark: PocketIonPalette.glassBorderDark,
@@ -262,6 +262,11 @@ public enum AntigravityTheme {
     // MARK: - Extended Adaptive Component Tokens
 
     public static let surfaceSelectionTint = surfaceBubble
+    /// Subtle neutral highlight for selected rows inside grouped cards & sheets (Boards 094/095).
+    public static let surfaceRowSelection = dynamicColor(
+        dark: RGB(white: 1.0, alpha: 0.065),
+        light: RGB(0x0C0D10, alpha: 0.042)
+    )
     public static let surfaceSheetSelectionWash = dynamicColor(
         dark: RGB(white: 1.0, alpha: 0.065),
         light: RGB(0x255CE6, alpha: 0.09)
