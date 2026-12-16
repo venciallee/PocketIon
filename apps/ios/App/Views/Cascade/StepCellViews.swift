@@ -538,13 +538,11 @@ public struct UserPromptContextBubbleView: View {
     }
 }
 
-/// Subtle left-aligned footer row beneath completed assistant replies (`⧉  ⑂  👍  👎  35m ago`),
-/// aligned 1:1 with Antigravity Browser's `CascadeSystemMessageToolbar`.
+/// Subtle left-aligned footer row beneath the latest completed assistant reply (`Copy · Fork · Good · Bad`, no timestamp),
+/// aligned with UE v3 Simple (`v2-ios-steps-messages`). Older replies rely on long-press context menu only.
 private struct AssistantMessageFooterRow: View {
     let proseText: String
-    let createdAt: Date?
     let stepIndex: Int
-    let isAnimatedRelativeTime: Bool
     let selectedFeedback: MessageFeedbackKind?
     let onSelectFeedback: (MessageFeedbackKind) -> Void
     var forkTargets: [ForkConversationTarget] = []
@@ -702,18 +700,9 @@ private struct AssistantMessageFooterRow: View {
                 .accessibilityAddTraits(selectedFeedback == .negative ? .isSelected : [])
                 .accessibilityIdentifier("btn-assistant-thumbs-down-\(stepIndex)")
 
-                if let createdAt, createdAt.timeIntervalSince1970 > 1_000_000_000 {
-                    RelativeTimeLabelView(
-                        date: createdAt,
-                        isAnimated: isAnimatedRelativeTime,
-                        fontSize: 12.5,
-                        lang: lang
-                    )
-                    .padding(.leading, PocketIonSpacing.s4)
-                }
-
                 Spacer(minLength: 0)
             }
+            .padding(.leading, -6)
 
             if showFeedbackToast {
                 Text(lang.t("Thanks for your feedback!", "感谢您的反馈！"))
@@ -1731,7 +1720,9 @@ private struct ExecutedCommandExpandableView: View {
     }
 }
 
-/// Full-screen `.large` detent command output viewer (`v2-ds-turn-expanded` Panel 4).
+/// Read-only full-screen command detail sheet (`v2-ios-command-detail`, UE v3 Simple).
+/// Opened from an expanded ran command's "Full screen" button: step sentence + duration subtitle,
+/// full wrapped command well, scrollable output, and a single full-width tonal `Copy` action.
 public struct CommandOutputFullScreenSheetView: View {
     public let commandLine: String
     public let output: String
@@ -1740,19 +1731,21 @@ public struct CommandOutputFullScreenSheetView: View {
     public let hostLabel: String?
     public let isRunning: Bool
     public let lang: AppLanguage
+    public let stepSentence: String?
     public let onDismiss: () -> Void
 
-    @State private var isWrapped: Bool = true
-    @State private var didCopyOutput: Bool = false
+    @State private var didCopy: Bool = false
+    @State private var copyResetTask: Task<Void, Never>? = nil
 
     public init(
         commandLine: String,
         output: String,
-        exitCode: Int?,
-        durationMs: Int?,
-        hostLabel: String?,
-        isRunning: Bool,
+        exitCode: Int? = nil,
+        durationMs: Int? = nil,
+        hostLabel: String? = nil,
+        isRunning: Bool = false,
         lang: AppLanguage,
+        stepSentence: String? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.commandLine = commandLine
@@ -1762,6 +1755,7 @@ public struct CommandOutputFullScreenSheetView: View {
         self.hostLabel = hostLabel
         self.isRunning = isRunning
         self.lang = lang
+        self.stepSentence = stepSentence
         self.onDismiss = onDismiss
     }
 
@@ -1769,221 +1763,158 @@ public struct CommandOutputFullScreenSheetView: View {
         RunCommandPayload.splitOutputLines(output)
     }
 
-    private var gutterWidth: CGFloat {
-        let digits = max(2, String(max(1, lines.count)).count)
-        return CGFloat(digits) * 7.5 + 6
+    private var resolvedTitle: String {
+        if let sentence = stepSentence?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !sentence.isEmpty {
+            return sentence
+        }
+        return isRunning
+            ? lang.t("Running command", "正在运行命令")
+            : lang.t("Ran a command", "运行了命令")
+    }
+
+    private var resolvedSubtitle: String? {
+        let durationLabel = RunCommandPayload.formatDuration(ms: durationMs)
+        if isRunning {
+            if let durationLabel {
+                return lang.t("Running · \(durationLabel)", "运行中 · \(durationLabel)")
+            }
+            return lang.t("Running…", "运行中…")
+        }
+        if let durationLabel {
+            if let code = exitCode, code != 0 {
+                return lang.t("Finished in \(durationLabel) · exit \(code)", "用时 \(durationLabel) · 退出码 \(code)")
+            }
+            return lang.t("Finished in \(durationLabel)", "用时 \(durationLabel)")
+        }
+        if let code = exitCode, code != 0 {
+            return lang.t("Exited with code \(code)", "退出码 \(code)")
+        }
+        return lang.t("Finished", "已完成")
     }
 
     public var body: some View {
         let allLines = lines
-        let durationLabel = RunCommandPayload.formatDuration(ms: durationMs)
-        let lineCountLabel = allLines.count == 1
-            ? lang.t("1 line", "1 行")
-            : lang.t("\(allLines.count) lines", "\(allLines.count) 行")
 
-        VStack(alignment: .leading, spacing: 12) {
-            // Sheet top bar: centered title + circular close button
-            HStack(spacing: 8) {
-                Color.clear
-                    .frame(width: 36, height: 36)
-                Text(lang.t("Command output", "命令输出"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .frame(maxWidth: .infinity)
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: 14) {
+            // Header: step sentence (`17pt semibold`), subtitle (`Finished in <dur>`), + close `✕` glass button
+            HStack(alignment: .top, spacing: PocketIonSpacing.s12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(resolvedTitle)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+
+                    if let subtitle = resolvedSubtitle {
+                        Text(subtitle)
+                            .font(.system(size: 13))
+                            .monospacedDigit()
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 PocketIonSheetNestedIconButton(
                     systemImage: "xmark",
                     diameter: 36,
-                    iconSize: 13.5,
+                    iconSize: 14,
+                    iconWeight: .bold,
                     accessibilityLabel: lang.t("Close", "关闭"),
                     accessibilityIdentifier: "btn-command-output-close",
                     action: onDismiss
                 )
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
+            .padding(.horizontal, 18)
             .padding(.top, PocketIonSpacing.s14)
 
-            // Top command and metadata box
-            VStack(alignment: .leading, spacing: 6) {
-                Text("$ \(commandLine)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+            // Scrollable command code well (wrapped, never truncated) + command output below
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    Text(commandLine)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(AntigravityTheme.inkReading)
+                        .lineSpacing(4)
+                        .lineLimit(nil)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AntigravityTheme.surfaceCodeBlock)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(.bottom, 14)
 
-                metadataSummaryLine(durationLabel: durationLabel, lineCountLabel: lineCountLabel)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AntigravityTheme.surfaceCodeBlock)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-            )
-            .padding(.horizontal, PocketIonSpacing.s16)
-
-            // Virtualized output body with line numbers, scrolled to end by default
-            Group {
-                if allLines.isEmpty {
-                    VStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        Text(lang.t("No command output", "无命令输出"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(AntigravityTheme.inkMuted)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollViewReader { scrollProxy in
-                        ScrollView(isWrapped ? .vertical : [.vertical, .horizontal]) {
-                            LazyVStack(alignment: .leading, spacing: 2) {
-                                ForEach(allLines.indices, id: \.self) { idx in
-                                    let line = allLines[idx]
-                                    HStack(alignment: .top, spacing: 10) {
-                                        Text("\(idx + 1)")
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .monospacedDigit()
-                                            .foregroundStyle(AntigravityTheme.inkMuted)
-                                            .frame(width: gutterWidth, alignment: .trailing)
-                                        Text(line.isEmpty ? " " : line)
-                                            .font(.system(size: 11.5, design: .monospaced))
-                                            .foregroundStyle(AntigravityTheme.inkReading)
-                                            .lineLimit(isWrapped ? nil : 1)
-                                            .fixedSize(horizontal: !isWrapped, vertical: true)
-                                            .frame(maxWidth: isWrapped ? .infinity : nil, alignment: .leading)
-                                    }
-                                    .id(idx)
-                                }
-                            }
-                            .padding(.horizontal, PocketIonSpacing.s16)
-                            .padding(.vertical, PocketIonSpacing.s8)
-                        }
-                        .onAppear {
-                            if let lastIdx = allLines.indices.last {
-                                scrollProxy.scrollTo(lastIdx, anchor: .bottom)
-                            }
+                    if !allLines.isEmpty {
+                        ForEach(allLines.indices, id: \.self) { idx in
+                            let line = allLines[idx]
+                            Text(line.isEmpty ? " " : line)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .lineSpacing(4)
+                                .lineLimit(nil)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 2)
+                                .padding(.vertical, 1)
+                                .id(idx)
                         }
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, PocketIonSpacing.s4)
             }
+            .antigravitySoftVerticalScrollEdges()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Bottom action bar: Wrap toggle + Copy output only
-            HStack(spacing: 10) {
-                Button {
-                    AntigravityHaptics.selection()
-                    isWrapped.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.turn.down.left")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(lang.t("Wrap", "自动换行"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                    }
-                    .foregroundStyle(
-                        isWrapped ? AntigravityTheme.inkReading : AntigravityTheme.inkSecondary
-                    )
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .background(
-                        Capsule()
-                            .fill(
-                                isWrapped
-                                    ? AntigravityTheme.surfaceRowSelection
-                                    : AntigravityTheme.surfaceSubtleBox
-                            )
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                    )
+            // Single full-width bottom tonal button: `Copy` (`复制`), 50pt height
+            Button {
+                AntigravityHaptics.selection()
+                let textToCopy = output.isEmpty ? commandLine : "\(commandLine)\n\n\(output)"
+                MarkdownClipboardHelper.copyText(textToCopy)
+                didCopy = true
+                copyResetTask?.cancel()
+                copyResetTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard !Task.isCancelled else { return }
+                    didCopy = false
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-command-output-wrap")
-
-                Spacer(minLength: 0)
-
-                Button {
-                    AntigravityHaptics.selection()
-                    MarkdownClipboardHelper.copyText(output.isEmpty ? commandLine : output)
-                    didCopyOutput = true
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        didCopyOutput = false
+            } label: {
+                HStack(spacing: PocketIonSpacing.s6) {
+                    if didCopy {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 14, weight: .semibold))
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: didCopyOutput ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(didCopyOutput ? lang.t("Copied", "已复制") : lang.t("Copy output", "复制输出"))
-                            .font(.system(size: 13.5, weight: .semibold))
-                    }
-                    .foregroundStyle(
-                        didCopyOutput
-                            ? PocketIonAccentSlot.emerald.textColor
-                            : AntigravityTheme.inkReading
-                    )
-                    .padding(.horizontal, 18)
-                    .frame(height: 40)
-                    .background(Capsule().fill(AntigravityTheme.surfaceSubtleBox))
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(AntigravityTheme.glassHairline, lineWidth: 1)
-                    )
+                    Text(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
+                        .font(.system(size: 15, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("btn-command-output-copy")
+                .foregroundStyle(
+                    didCopy
+                        ? PocketIonAccentSlot.emerald.textColor
+                        : AntigravityTheme.inkReading
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: PocketIonMetrics.Button.largeHeight)
+                .pocketIonGlassNestedSurface(.sheetNestedControl, in: Capsule())
+                .contentShape(Capsule())
             }
-            .padding(.horizontal, PocketIonSpacing.s16)
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.86))
+            .accessibilityLabel(didCopy ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"))
+            .accessibilityIdentifier("btn-command-output-copy")
+            .padding(.horizontal, 18)
             .padding(.bottom, PocketIonSpacing.s16)
         }
-        .accessibilityIdentifier("sheet-command-output-fullscreen")
-    }
-
-    @ViewBuilder
-    private func metadataSummaryLine(durationLabel: String?, lineCountLabel: String) -> some View {
-        let trimmedHost = hostLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasHost = trimmedHost?.isEmpty == false
-        HStack(spacing: 4) {
-            if let host = trimmedHost, hasHost {
-                Text(host)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                Text("·")
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-            if let code = exitCode {
-                Text(code == 0 ? "exit 0" : "exit \(code)")
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(
-                        code == 0
-                            ? PocketIonAccentSlot.emerald.textColor
-                            : PocketIonAccentSlot.coral.textColor
-                    )
-                Text("·")
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            } else if isRunning {
-                Text(lang.t("running", "运行中"))
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                Text("·")
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-            if let durationLabel {
-                Text(durationLabel)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                Text("·")
-                    .foregroundStyle(AntigravityTheme.inkMuted)
-            }
-            Text(lineCountLabel)
-                .foregroundStyle(AntigravityTheme.inkSecondary)
-            Spacer(minLength: 0)
+        .antigravityLiquidGlassSheetSurface(isNativeSheet: true)
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
         }
-        .font(.system(size: 11.5))
-        .monospacedDigit()
-        .lineLimit(1)
+        .accessibilityIdentifier("sheet-command-output-fullscreen")
     }
 }
 
@@ -3032,6 +2963,7 @@ public struct CascadeStepCellView: View {
     public let precomputedLatestConversationalStepIndex: Int?
     public let precomputedLastUserStepIndex: Int?
     public let showAssistantFooter: Bool
+    public let isLatestAssistantReply: Bool
     public let onRequestRevert: (() -> Void)?
     @Environment(\.antigravityInspectArtifact) private var parentInspectArtifact
     @State private var previewArtifactURI: String? = nil
@@ -3046,6 +2978,7 @@ public struct CascadeStepCellView: View {
         precomputedLatestConversationalStepIndex: Int? = nil,
         precomputedLastUserStepIndex: Int? = nil,
         showAssistantFooter: Bool = true,
+        isLatestAssistantReply: Bool = true,
         onRequestRevert: (() -> Void)? = nil
     ) {
         self.store = store
@@ -3057,6 +2990,7 @@ public struct CascadeStepCellView: View {
         self.precomputedLatestConversationalStepIndex = precomputedLatestConversationalStepIndex
         self.precomputedLastUserStepIndex = precomputedLastUserStepIndex
         self.showAssistantFooter = showAssistantFooter
+        self.isLatestAssistantReply = isLatestAssistantReply
         self.onRequestRevert = onRequestRevert
     }
 
@@ -3133,7 +3067,7 @@ public struct CascadeStepCellView: View {
                     isTargetHostOnline: isTargetHostOnline,
                     createdAt: step.createdAt,
                     stepIndex: step.stepIndex,
-                    showFooterActions: shouldAnimateLive,
+                    showFooterActions: false,
                     isAnimatedRelativeTime: shouldAnimateLive,
                     isRevertEligible: eligibleForRevert,
                     onRequestRevert: eligibleForRevert ? onRequestRevert : nil,
@@ -3165,7 +3099,7 @@ public struct CascadeStepCellView: View {
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier("step-prose-\(step.stepIndex)")
 
-                            if showAssistantFooter && !stepIsActive && shouldAnimateLive {
+                            if showAssistantFooter && isLatestAssistantReply && !stepIsActive && shouldAnimateLive {
                                 let canFork = store.canForkStep(
                                     step,
                                     isCloudConversation: isCloudConversation,
@@ -3193,9 +3127,7 @@ public struct CascadeStepCellView: View {
                                 }()
                                 AssistantMessageFooterRow(
                                     proseText: prose,
-                                    createdAt: step.createdAt,
                                     stepIndex: step.stepIndex,
-                                    isAnimatedRelativeTime: shouldAnimateLive,
                                     selectedFeedback: store.feedbackKind(for: step),
                                     onSelectFeedback: { kind in
                                         store.toggleStepFeedback(for: step, kind: kind)

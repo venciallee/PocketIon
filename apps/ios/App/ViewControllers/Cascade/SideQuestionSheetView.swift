@@ -1,18 +1,15 @@
 import SwiftUI
 import AntigravityData
 
-/// Multi-turn `/btw` Read-Only Side Question sheet (Board `047_iOS_btw_旁路提问`).
-/// Keeps main conversation context clean while letting the user insert answers on demand.
+/// Multi-turn Side Question sheet (`v2-ios-side-question`, UE v3 Simple).
+/// One focused surface: plain title + close, Q&A, single `Add to chat` action, and input capsule.
 public struct SideQuestionSheetView: View {
     @Bindable private var store: AntigravitySessionStore
     @State private var draftText: String = ""
-    @State private var didCopyLatest: Bool = false
     @State private var isContentOccludedBelowComposer: Bool = false
     @State private var isUserScrolling: Bool = false
     @State private var voiceManager = VoiceInputManager()
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(store: AntigravitySessionStore) {
         self.store = store
@@ -28,40 +25,38 @@ public struct SideQuestionSheetView: View {
     public var body: some View {
         VStack(spacing: 0) {
             sheetHeader
-                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.horizontal, 18)
                 .padding(.top, PocketIonSpacing.s14)
                 .padding(.bottom, PocketIonSpacing.s10)
-
-            if isLiveDesktopUnsupported {
-                PocketIonSheetNestedCard {
-                    HStack(alignment: .top, spacing: PocketIonSpacing.s10) {
-                        Image(systemName: "info.circle.fill")
-                            .font(.system(size: PocketIonMetrics.IconSize.badge, weight: .semibold))
-                            .foregroundStyle(PocketIonAccentSlot.amber.glyphColor)
-                            .padding(.top, 2)
-                        Text(
-                            lang.t(
-                                "/btw side questions are not supported by Antigravity Desktop yet.",
-                                "Antigravity 桌面端暂不支持 /btw 旁路提问。"
-                            )
-                        )
-                        .pocketIonFont(.footnote, maxPointSize: 16)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, PocketIonSpacing.s14)
-                    .padding(.vertical, PocketIonSpacing.s12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, PocketIonSpacing.s16)
-                .padding(.bottom, PocketIonSpacing.s8)
-            }
 
             ScrollViewReader { scrollProxy in
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
+                        if isLiveDesktopUnsupported {
+                            Text(
+                                lang.t(
+                                    "Side questions aren’t supported on this computer yet.",
+                                    "此电脑暂不支持旁路提问。"
+                                )
+                            )
+                            .font(.system(size: 13))
+                            .foregroundStyle(AntigravityTheme.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
                         if store.sideQuestionThread.messages.isEmpty {
-                            emptyStateCard
+                            if !isLiveDesktopUnsupported {
+                                Text(
+                                    lang.t(
+                                        "Answers stay here unless you add them to the chat.",
+                                        "回答只留在这里，除非你主动添加到对话。"
+                                    )
+                                )
+                                .font(.system(size: 14))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, PocketIonSpacing.s8)
+                            }
                         } else {
                             let messages = store.sideQuestionThread.messages
                             let lastAssistantId = messages.last(where: { !$0.isUser })?.id
@@ -93,9 +88,16 @@ public struct SideQuestionSheetView: View {
                                             variant: .assistant,
                                             store: store
                                         )
+                                        .contextMenu {
+                                            Button {
+                                                MarkdownClipboardHelper.copyText(msg.text)
+                                            } label: {
+                                                Label(lang.t("Copy", "复制"), systemImage: "doc.on.doc")
+                                            }
+                                        }
 
                                         if msg.id == lastAssistantId {
-                                            assistantActionRow(answerText: msg.text)
+                                            assistantActionRow
                                         }
                                     }
                                     .id(msg.id)
@@ -109,7 +111,7 @@ public struct SideQuestionSheetView: View {
                                     isLoading: true,
                                     size: 13
                                 )
-                                Text(lang.t("Thinking on side thread…", "正在旁路线程中思考…"))
+                                Text(lang.t("Thinking…", "正在思考…"))
                                     .pocketIonFont(.footnote, maxPointSize: 16)
                                     .foregroundStyle(AntigravityTheme.inkSecondary)
                             }
@@ -120,7 +122,7 @@ public struct SideQuestionSheetView: View {
                             .frame(height: 1)
                             .id("side-question-bottom-anchor")
                     }
-                    .padding(.horizontal, PocketIonSpacing.s16)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, PocketIonSpacing.s8)
                 }
                 .defaultScrollAnchor(
@@ -145,7 +147,7 @@ public struct SideQuestionSheetView: View {
             }
 
             bottomInputCapsule
-                .padding(.horizontal, PocketIonSpacing.s16)
+                .padding(.horizontal, 18)
                 .padding(.top, PocketIonSpacing.s10)
                 .padding(.bottom, PocketIonSpacing.s16)
         }
@@ -157,69 +159,16 @@ public struct SideQuestionSheetView: View {
         .accessibilityIdentifier("sheet_side_question")
     }
 
-    // MARK: - Board 047 Sheet Header (40×40 Cyan Glass Circle + Live Arc Subtitle + 36×36 Close)
+    // MARK: - Plain Header (`Side question` + Close `✕`)
 
     private var sheetHeader: some View {
-        let cyan = PocketIonAccentSlot.cyan
-        return HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                cyan.badgeTopFill(for: colorScheme),
-                                cyan.badgeBottomFill(for: colorScheme)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                Circle()
-                    .strokeBorder(cyan.badgeBorderColor(for: colorScheme), lineWidth: 1)
-                Image(systemName: "bubble.left.fill")
-                    .font(.system(size: 16.5, weight: .semibold))
-                    .foregroundStyle(cyan.glyphColor)
-            }
-            .frame(width: 40, height: 40)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(lang.t("Side question", "旁路提问"))
-                    .pocketIonFont(.headline, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-
-                HStack(spacing: PocketIonSpacing.s6) {
-                    if !isLiveDesktopUnsupported {
-                        PocketIonRingSpinner(
-                            isLoading: true,
-                            size: 11
-                        )
-                    }
-                    Text(
-                        isLiveDesktopUnsupported
-                            ? lang.t("Unavailable on Desktop host", "桌面端主机暂不支持")
-                            : lang.t("Read-only · main run continues", "只读 · 主任务继续运行")
-                    )
-                    .pocketIonFont(.footnote, maxPointSize: 15)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !store.sideQuestionThread.messages.isEmpty {
-                PocketIonSheetNestedIconButton(
-                    systemImage: "trash",
-                    diameter: 36,
-                    iconSize: 14,
-                    iconTint: AntigravityTheme.inkSecondary,
-                    accessibilityLabel: lang.t("Clear", "清空"),
-                    accessibilityIdentifier: "btn_clear_side_question"
-                ) {
-                    store.resetSideQuestionThread()
-                }
-            }
+        HStack(alignment: .center, spacing: PocketIonSpacing.s12) {
+            Text(lang.t("Side question", "旁路提问"))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(AntigravityTheme.inkReading)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
 
             PocketIonSheetNestedIconButton(
                 systemImage: "xmark",
@@ -235,12 +184,12 @@ public struct SideQuestionSheetView: View {
         }
     }
 
-    // MARK: - Board 047 Action Row (`↑ Insert into main conversation` + Circular Copy)
+    // MARK: - Single Action (`↑ Add to chat`)
 
-    private func assistantActionRow(answerText: String) -> some View {
-        HStack(spacing: PocketIonSpacing.s8) {
+    private var assistantActionRow: some View {
+        HStack(spacing: 0) {
             PocketIonSheetNestedPillButton(
-                lang.t("Insert into main conversation", "插入主对话"),
+                lang.t("Add to chat", "添加到对话"),
                 leadingSystemImage: "arrow.up",
                 foregroundColor: AntigravityTheme.inkReading,
                 height: PocketIonMetrics.Button.compactHeight,
@@ -250,66 +199,19 @@ public struct SideQuestionSheetView: View {
                 dismiss()
             }
 
-            PocketIonSheetNestedIconButton(
-                systemImage: didCopyLatest ? "checkmark" : "doc.on.doc",
-                diameter: PocketIonMetrics.Button.compactHeight,
-                iconSize: 14.5,
-                iconTint: didCopyLatest ? AntigravityTheme.statusDone : AntigravityTheme.inkSecondary,
-                accessibilityLabel: didCopyLatest ? lang.t("Copied", "已复制") : lang.t("Copy", "复制"),
-                accessibilityIdentifier: "btn_copy_btw_answer"
-            ) {
-                MarkdownClipboardHelper.copyText(answerText)
-                withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                    didCopyLatest = true
-                }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1.5))
-                    withAnimation(AntigravityMotion.stateTint(reduceMotion: reduceMotion)) {
-                        didCopyLatest = false
-                    }
-                }
-            }
-
             Spacer(minLength: 0)
         }
     }
 
-    // MARK: - Empty State
-
-    private var emptyStateCard: some View {
-        VStack(spacing: PocketIonSpacing.s8) {
-            Image(systemName: "bubble.left.and.text.bubble.right")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(AntigravityTheme.inkMuted)
-            Text(lang.t("Ask a quick `/btw` follow-up", "发起快捷 `/btw` 旁路提问"))
-                .pocketIonFont(.subheadSemibold, maxPointSize: 18)
-                .foregroundStyle(AntigravityTheme.inkReading)
-            Text(
-                lang.t(
-                    "Inspect code, verify edge cases, or clarify design choices without interrupting the main agent turn.",
-                    "在不打断主 Agent 任务的情况下，随时查看代码、验证边界情况或澄清设计方案。"
-                )
-            )
-            .pocketIonFont(.footnote, maxPointSize: 16)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, PocketIonSpacing.s32)
-        .padding(.horizontal, PocketIonSpacing.s16)
-    }
-
-    // MARK: - Board 047 Bottom 50pt Glass Input Capsule
+    // MARK: - Bottom 50pt Glass Input Capsule
 
     private var bottomInputCapsule: some View {
         let hasText = !trimmedDraft.isEmpty
-        return HStack(spacing: PocketIonSpacing.s6) {
+        return HStack(spacing: PocketIonSpacing.s4) {
             TextField(
                 isLiveDesktopUnsupported
-                    ? lang.t("Unavailable on Desktop host", "桌面端暂不支持")
-                    : (store.sideQuestionThread.messages.isEmpty
-                        ? lang.t("Ask a side question…", "输入旁路问题…")
-                        : lang.t("Ask another side question", "继续提一个旁路问题")),
+                    ? lang.t("Unavailable on this computer", "此电脑暂不支持")
+                    : lang.t("Ask without stopping the agent", "不打断 Agent 直接提问"),
                 text: $draftText,
                 axis: .vertical
             )
