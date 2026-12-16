@@ -10910,5 +10910,35 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         )
         XCTAssertEqual(revealedRows.count, 1 + 42)
     }
+
+    @MainActor
+    func testPerConversationModelSelectionIsolationAndMigration() {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        let defaultModelId = store.selectedModelConfig.modelId
+        let defaultEffort = store.selectedModelConfig.effort
+        let claudeModel = store.availableModels.first(where: { $0.canonicalDisplayName.contains("Opus") })
+            ?? CascadeModelConfig.liveDefaultCatalog.first(where: { $0.canonicalDisplayName.contains("Opus") })!
+
+        // Selecting model & effort for conversation A must not affect global default or conversation B.
+        store.selectModel(claudeModel, for: "cas-conv-a")
+        store.selectThinkingEffort(.medium, for: "cas-conv-a")
+
+        let cfgA = store.effectiveModelConfig(for: "cas-conv-a")
+        let cfgB = store.effectiveModelConfig(for: "cas-conv-b")
+        let cfgGlobal = store.effectiveModelConfig(for: nil)
+
+        XCTAssertTrue(claudeModel.containsModelId(cfgA.modelId))
+        XCTAssertEqual(cfgA.effort, .medium)
+        XCTAssertEqual(cfgB.modelId, defaultModelId)
+        XCTAssertEqual(cfgB.effort, defaultEffort)
+        XCTAssertEqual(cfgGlobal.modelId, defaultModelId)
+        XCTAssertEqual(cfgGlobal.effort, defaultEffort)
+
+        // Migrating an optimistic draft ID carries the per-conversation model override forward.
+        store.migrateCascadeSession(from: "cas-conv-a", to: "server-conv-a")
+        let migrated = store.effectiveModelConfig(for: "server-conv-a")
+        XCTAssertTrue(claudeModel.containsModelId(migrated.modelId))
+        XCTAssertEqual(migrated.effort, .medium)
+    }
 }
 

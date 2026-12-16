@@ -1911,6 +1911,7 @@ extension AntigravitySessionStore {
             userDisplayName = nil
             availableModels = CascadeModelConfig.liveDefaultCatalog
             selectedModelConfig = CascadeModelConfig.liveDefaultCatalog[0]
+            conversationModelConfigs.removeAll()
             availableAgents = ["Default"]
             hasLiveModelCatalog = false
             isRefreshingModels = false
@@ -3655,38 +3656,62 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Selects a model family first, resolving its initial effort within `option.supportedEfforts`
+    /// Resolves the active model configuration for a specific conversation (`cascadeId`),
+    /// falling back to the default `selectedModelConfig` when no per-conversation choice exists.
+    public func effectiveModelConfig(for cascadeId: String?) -> CascadeModelConfig {
+        let cid = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !cid.isEmpty, let override = conversationModelConfigs[cid] {
+            return override
+        }
+        return selectedModelConfig
+    }
+
+    /// Selects a model family, resolving its initial effort within `option.supportedEfforts`
     /// and updating `modelId` to the exact upstream effort variant when applicable.
-    public func selectModel(_ option: CascadeModelConfig) {
+    /// When `cascadeId` is non-empty, applies only to that conversation from its next message.
+    public func selectModel(_ option: CascadeModelConfig, for cascadeId: String? = nil) {
         guard !option.isDisabled else { return }
-        let isSameFamily = option.containsModelId(selectedModelConfig.modelId)
+        let cid = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let current = effectiveModelConfig(for: cid.isEmpty ? nil : cid)
+        let isSameFamily = option.containsModelId(current.modelId)
         let targetEffort: ThinkingEffortLevel = {
             if option.isOrchestrator || option.supportedEfforts.isEmpty {
                 return option.isOrchestrator ? .high : option.effort
             }
-            if isSameFamily, option.supportedEfforts.contains(selectedModelConfig.effort) {
-                return selectedModelConfig.effort
+            if isSameFamily, option.supportedEfforts.contains(current.effort) {
+                return current.effort
             }
             return option.clampedEffort(option.effort)
         }()
         var nextConfig = option.selectingEffort(targetEffort)
-        nextConfig.mode = option.isOrchestrator ? .planning : selectedModelConfig.mode
-        nextConfig.agentPersona = selectedModelConfig.agentPersona
-        selectedModelConfig = nextConfig
+        nextConfig.mode = option.isOrchestrator ? .planning : current.mode
+        nextConfig.agentPersona = current.agentPersona
+        if !cid.isEmpty {
+            conversationModelConfigs[cid] = nextConfig
+        } else {
+            selectedModelConfig = nextConfig
+        }
     }
 
     /// Selects a thinking effort for the currently selected model family, rejecting efforts
     /// unsupported by that model and updating `modelId` / `isModelAlias` to the matching variant.
-    public func selectThinkingEffort(_ effort: ThinkingEffortLevel) {
-        guard !selectedModelConfig.isOrchestrator else { return }
-        let family = availableModels.first(where: { $0.containsModelId(selectedModelConfig.modelId) }) ?? selectedModelConfig
+    /// When `cascadeId` is non-empty, applies only to that conversation from its next message.
+    public func selectThinkingEffort(_ effort: ThinkingEffortLevel, for cascadeId: String? = nil) {
+        let cid = cascadeId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let current = effectiveModelConfig(for: cid.isEmpty ? nil : cid)
+        guard !current.isOrchestrator else { return }
+        let family = availableModels.first(where: { $0.containsModelId(current.modelId) }) ?? current
         if !family.supportedEfforts.isEmpty && !family.supportedEfforts.contains(effort) {
             return
         }
         var nextConfig = family.selectingEffort(effort)
-        nextConfig.mode = selectedModelConfig.mode
-        nextConfig.agentPersona = selectedModelConfig.agentPersona
-        selectedModelConfig = nextConfig
+        nextConfig.mode = current.mode
+        nextConfig.agentPersona = current.agentPersona
+        if !cid.isEmpty {
+            conversationModelConfigs[cid] = nextConfig
+        } else {
+            selectedModelConfig = nextConfig
+        }
     }
 
     internal func applyRecordedConversationConfig(from step: CascadeStep) {

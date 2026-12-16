@@ -410,6 +410,7 @@ public final class AntigravitySessionStore {
         )
     }
     public var selectedModelConfig: CascadeModelConfig
+    public var conversationModelConfigs: [String: CascadeModelConfig] = [:]
     public var availableModels: [CascadeModelConfig]
     public var availableAgents: [String]
     public var isRefreshingModels: Bool = false

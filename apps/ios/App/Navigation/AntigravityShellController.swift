@@ -675,6 +675,7 @@ public struct AntigravityRootContainerView: View {
                         ModelAndModeSheetView(
                             store: store,
                             isPresentedAsNativeSheet: true,
+                            conversationCascadeId: store.activeRoute == .tabRoot ? nil : store.activeCascadeId,
                             onDismiss: { store.presentedSheet = nil }
                         )
                         .antigravityLiquidGlassSheet(detents: [.fraction(0.80), .large], dragIndicator: .visible)

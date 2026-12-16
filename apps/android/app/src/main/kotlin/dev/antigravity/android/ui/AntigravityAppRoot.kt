@@ -1339,6 +1339,7 @@ fun AntigravityAppRoot(
                                         coordinator = coordinator,
                                         onDismiss = { activeChatOverlay = ChatOverlaySheet.NONE },
                                         showHomeBackdrop = false,
+                                        conversationCascadeId = route.cascadeId,
                                     )
                                 }
 

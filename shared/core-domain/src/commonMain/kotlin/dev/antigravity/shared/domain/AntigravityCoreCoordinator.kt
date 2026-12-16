@@ -4509,6 +4509,7 @@ public class AntigravityCoreCoordinator(
                 if (newId.isNotBlank() && newId != oldId) {
                     conversationSyncStore.replaceCascadeId(oldId, newId)
                     orchestrationStore.migrateCascadeId(oldId, newId)
+                    settingsStore.migrateConversationModelSelection(oldId, newId)
                     optimisticSendActiveUntilMsByCascadeId.update { prev ->
                         val carried = prev[oldId] ?: (currentTimeMillis() + optimisticWindowMs)
                         (prev - oldId) + (newId to carried)
@@ -4578,8 +4579,8 @@ public class AntigravityCoreCoordinator(
         message: String,
         workspaceUri: String = "",
         attachments: List<ComposerAttachmentChip> = emptyList(),
-        modelId: String = settingsStore.state.value.selectedModelId,
-        effort: ThinkingEffortLevel = settingsStore.state.value.selectedEffort,
+        modelId: String = settingsStore.state.value.effectiveModelIdFor(cascadeId),
+        effort: ThinkingEffortLevel = settingsStore.state.value.effectiveEffortFor(cascadeId),
         mode: CascadeExecutionMode = settingsStore.state.value.selectedMode,
         agentPersona: String = settingsStore.state.value.selectedAgentPersona,
         isCloud: Boolean = false,
@@ -4616,8 +4617,8 @@ public class AntigravityCoreCoordinator(
         queuedId: String,
         cascadeId: String = chatStore.state.value.activeCascadeId,
         workspaceUri: String = "",
-        modelId: String = settingsStore.state.value.selectedModelId,
-        effort: ThinkingEffortLevel = settingsStore.state.value.selectedEffort,
+        modelId: String = settingsStore.state.value.effectiveModelIdFor(cascadeId),
+        effort: ThinkingEffortLevel = settingsStore.state.value.effectiveEffortFor(cascadeId),
         mode: CascadeExecutionMode = settingsStore.state.value.selectedMode,
         agentPersona: String = settingsStore.state.value.selectedAgentPersona,
         isCloud: Boolean? = null,
@@ -4679,8 +4680,8 @@ public class AntigravityCoreCoordinator(
     public suspend fun flushNextQueuedMessageIfIdle(
         cascadeId: String = chatStore.state.value.activeCascadeId,
         workspaceUri: String = "",
-        modelId: String = settingsStore.state.value.selectedModelId,
-        effort: ThinkingEffortLevel = settingsStore.state.value.selectedEffort,
+        modelId: String = settingsStore.state.value.effectiveModelIdFor(cascadeId),
+        effort: ThinkingEffortLevel = settingsStore.state.value.effectiveEffortFor(cascadeId),
         mode: CascadeExecutionMode = settingsStore.state.value.selectedMode,
         agentPersona: String = settingsStore.state.value.selectedAgentPersona,
         isCloud: Boolean? = null,
@@ -4815,8 +4816,8 @@ public class AntigravityCoreCoordinator(
         cascadeId: String,
         errorStepIndex: Int = -1,
         workspaceUri: String = "",
-        modelId: String = settingsStore.state.value.selectedModelId,
-        effort: ThinkingEffortLevel = settingsStore.state.value.selectedEffort,
+        modelId: String = settingsStore.state.value.effectiveModelIdFor(cascadeId),
+        effort: ThinkingEffortLevel = settingsStore.state.value.effectiveEffortFor(cascadeId),
         mode: CascadeExecutionMode = settingsStore.state.value.selectedMode,
         agentPersona: String = settingsStore.state.value.selectedAgentPersona,
         isCloud: Boolean = false,
@@ -4878,6 +4879,7 @@ public class AntigravityCoreCoordinator(
         if (outcome.resolvedCascadeId.isNotBlank() && outcome.resolvedCascadeId != originalCascadeId) {
             conversationSyncStore.replaceCascadeId(originalCascadeId, outcome.resolvedCascadeId)
             orchestrationStore.migrateCascadeId(originalCascadeId, outcome.resolvedCascadeId)
+            settingsStore.migrateConversationModelSelection(originalCascadeId, outcome.resolvedCascadeId)
             optimisticSendActiveUntilMsByCascadeId.update { prev ->
                 val carried = prev[originalCascadeId]
                 val next = prev - originalCascadeId
@@ -5951,6 +5953,7 @@ public class AntigravityCoreCoordinator(
                 }
                 conversationSyncStore.replaceCascadeId(oldId, newId)
                 orchestrationStore.migrateCascadeId(oldId, newId)
+                settingsStore.migrateConversationModelSelection(oldId, newId)
                 if (isCloud || oldId in knownCloudCascadeIds.value) {
                     knownCloudCascadeIds.update { (it - oldId) + newId }
                 }

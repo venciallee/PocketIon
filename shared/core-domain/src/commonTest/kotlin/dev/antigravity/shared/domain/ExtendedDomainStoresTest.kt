@@ -2626,6 +2626,28 @@ class ExtendedDomainStoresTest {
         )
     }
 
+    @Test
+    fun perConversationModelSelectionIsIsolatedAndMigratesCleanly() {
+        val store = SettingsAndCustomizationStore()
+        val initialGlobalModel = store.state.value.selectedModelId
+        val initialGlobalEffort = store.state.value.selectedEffort
+
+        store.selectModelForConversation("cas-conv-1", "MODEL_CLAUDE_5_5_OPUS_THINKING")
+        store.selectThinkingEffortForConversation("cas-conv-1", ThinkingEffortLevel.MEDIUM)
+
+        assertEquals("MODEL_CLAUDE_5_5_OPUS_THINKING", store.state.value.effectiveModelIdFor("cas-conv-1"))
+        assertEquals(ThinkingEffortLevel.MEDIUM, store.state.value.effectiveEffortFor("cas-conv-1"))
+        assertEquals(initialGlobalModel, store.state.value.effectiveModelIdFor("cas-conv-2"))
+        assertEquals(initialGlobalEffort, store.state.value.effectiveEffortFor("cas-conv-2"))
+        assertEquals(initialGlobalModel, store.state.value.selectedModelId)
+        assertEquals(initialGlobalEffort, store.state.value.selectedEffort)
+
+        store.migrateConversationModelSelection("cas-conv-1", "server-conv-1")
+        assertEquals("MODEL_CLAUDE_5_5_OPUS_THINKING", store.state.value.effectiveModelIdFor("server-conv-1"))
+        assertEquals(ThinkingEffortLevel.MEDIUM, store.state.value.effectiveEffortFor("server-conv-1"))
+        assertEquals(initialGlobalModel, store.state.value.effectiveModelIdFor("cas-conv-1"))
+    }
+
     private fun WorkspaceAndAutomationState.filterScopeLabelOrDefault(): String =
         displayOptions.filterScopeLabel
 }

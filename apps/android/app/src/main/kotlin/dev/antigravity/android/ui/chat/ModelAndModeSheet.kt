@@ -128,6 +128,7 @@ fun ModelAndModeSheetScreen(
     onDismiss: () -> Unit,
     showHomeBackdrop: Boolean = true,
     initialShowUsagePage: Boolean = false,
+    conversationCascadeId: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -150,8 +151,9 @@ fun ModelAndModeSheetScreen(
         showUsagePage = false
     }
 
-    val selectedModelId = settingsState.selectedModelId
-    val selectedEffort = settingsState.selectedEffort
+    val scopedCascadeId = conversationCascadeId?.trim()?.takeIf { it.isNotEmpty() }
+    val selectedModelId = settingsState.effectiveModelIdFor(scopedCascadeId)
+    val selectedEffort = settingsState.effectiveEffortFor(scopedCascadeId)
     val quota = settingsState.quota
     val isLivePairedMode = connectionState.hasPairedBackend || connectionState.isConnected
     val resolvedPlanName = settingsState.accountPlanDisplayName?.takeIf { it.isNotBlank() } ?: quota.planTierLabel
@@ -174,7 +176,7 @@ fun ModelAndModeSheetScreen(
     val disabledModels = remember(catalogModels) {
         CascadeModelConfig.disabledModels(catalogModels)
     }
-    val orchestratorSelected = settingsState.isEffortLockedForOrchestrator && activeOrchestrator != null
+    val orchestratorSelected = settingsState.isEffortLockedForOrchestrator(scopedCascadeId) && activeOrchestrator != null
     var lastIndividualModelId by remember {
         mutableStateOf(
             primaryModels.firstOrNull { it.containsModelId(selectedModelId) }?.modelId
@@ -509,18 +511,27 @@ fun ModelAndModeSheetScreen(
                                         onToggle = { enable ->
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             if (enable) {
-                                                coordinator.settingsStore.selectModel(activeOrchestrator.modelId)
+                                                coordinator.settingsStore.selectModelForConversation(
+                                                    cascadeId = scopedCascadeId,
+                                                    modelId = activeOrchestrator.modelId,
+                                                )
                                             } else {
                                                 val fallbackId = lastIndividualModelId.takeIf { it.isNotBlank() }
                                                     ?: primaryModels.firstOrNull()?.modelId
                                                 if (!fallbackId.isNullOrBlank()) {
-                                                    coordinator.settingsStore.selectModel(fallbackId)
+                                                    coordinator.settingsStore.selectModelForConversation(
+                                                        cascadeId = scopedCascadeId,
+                                                        modelId = fallbackId,
+                                                    )
                                                 }
                                             }
                                         },
                                         onSelectPreset = { presetId ->
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            coordinator.settingsStore.selectModel(presetId)
+                                            coordinator.settingsStore.selectModelForConversation(
+                                                cascadeId = scopedCascadeId,
+                                                modelId = presetId,
+                                            )
                                         },
                                     )
                                 }
@@ -533,7 +544,10 @@ fun ModelAndModeSheetScreen(
                                         selectedEffort = selectedEffort,
                                         onSelectEffort = { level ->
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            coordinator.settingsStore.selectThinkingEffort(level)
+                                            coordinator.settingsStore.selectThinkingEffortForConversation(
+                                                cascadeId = scopedCascadeId,
+                                                effort = level,
+                                            )
                                         },
                                     )
                                 }
@@ -551,7 +565,10 @@ fun ModelAndModeSheetScreen(
                                                 position = position,
                                                 onClick = {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    coordinator.settingsStore.selectModel(model.modelId)
+                                                    coordinator.settingsStore.selectModelForConversation(
+                                                        cascadeId = scopedCascadeId,
+                                                        modelId = model.modelId,
+                                                    )
                                                 },
                                             )
                                         }
@@ -585,7 +602,10 @@ fun ModelAndModeSheetScreen(
                                                         position = position,
                                                         onClick = {
                                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            coordinator.settingsStore.selectModel(extra.modelId)
+                                                            coordinator.settingsStore.selectModelForConversation(
+                                                                cascadeId = scopedCascadeId,
+                                                                modelId = extra.modelId,
+                                                            )
                                                         },
                                                     )
                                                 }

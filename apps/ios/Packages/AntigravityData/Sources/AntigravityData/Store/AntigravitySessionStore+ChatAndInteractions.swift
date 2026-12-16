@@ -336,6 +336,7 @@ extension AntigravitySessionStore {
         let optimisticMedia = composerAttachments.enumerated().compactMap { idx, chip in
             StepMediaAttachment.fromComposerChip(chip, index: idx)
         }
+        let sendModelConfig = effectiveModelConfig(for: activeCascadeId)
         let userStep = CascadeStep(
             cascadeId: activeCascadeId,
             stepIndex: nextIndex,
@@ -347,8 +348,8 @@ extension AntigravitySessionStore {
             attachedMedia: optimisticMedia,
             isQueuedInOutbox: false,
             deliveryStrategy: resolvedDeliveryStrategy,
-            recordedExecutionMode: selectedModelConfig.mode,
-            recordedModelId: selectedModelConfig.modelId
+            recordedExecutionMode: sendModelConfig.mode,
+            recordedModelId: sendModelConfig.modelId
         )
         if (hasPairedBackend || isLiveBackendConnected) && !activeCascadeId.isEmpty {
             let expiryInterval: TimeInterval = resolvedDeliveryStrategy.isSteer ? 300 : 90
@@ -377,7 +378,7 @@ extension AntigravitySessionStore {
                 status: .inProgress,
                 createdAt: Date(),
                 plannerResponse: PlannerResponsePayload(
-                    response: "Running in `\(selectedModelConfig.mode.rawValue)` mode with `\(selectedModelConfig.displayName)` (`\(selectedModelConfig.agentPersona)` agent)...",
+                    response: "Running in `\(sendModelConfig.mode.rawValue)` mode with `\(sendModelConfig.displayName)` (`\(sendModelConfig.agentPersona)` agent)...",
                     thinking: "Evaluating prompt with \(mentionLabels.count) context chips on branch \(activeSummary?.branchName ?? "main").",
                     thinkingDurationSeconds: 2.0,
                     referencedFiles: composerAttachments.map(\.targetUri)
@@ -453,7 +454,7 @@ extension AntigravitySessionStore {
         userScrollToBottomNonce &+= 1
 
         let cid = activeCascadeId
-        let cfg = selectedModelConfig
+        let cfg = effectiveModelConfig(for: cid)
         let effectivePreset = effectivePermissionPreset(for: cid, isRemoteOverride: summaryIsCloud)
         let pendingDraftPermissionOverride: AgentPermissionPreset? = {
             guard isOptimisticCid || cid.isEmpty else { return nil }
@@ -1387,6 +1388,9 @@ extension AntigravitySessionStore {
         migratePendingPinOverride(from: oldId, to: newId)
         if let migratedPreset = conversationPermissionPresets.removeValue(forKey: oldId) {
             conversationPermissionPresets[newId] = migratedPreset
+        }
+        if let migratedModel = conversationModelConfigs.removeValue(forKey: oldId) {
+            conversationModelConfigs[newId] = migratedModel
         }
         locallyCreatedEmptyCascadeIds.remove(oldId)
         locallyCreatedEmptyCascadeIds.remove(newId)
@@ -4166,7 +4170,7 @@ extension AntigravitySessionStore {
         let originUuid = summary?.originInstanceUuid
         let modelName = step.recordedModelId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? (step.recordedModelId ?? "")
-            : selectedModelConfig.modelId
+            : effectiveModelConfig(for: cid).modelId
         let shouldDispatchLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         let engineRef = kmpEngine
         let clientRef = rpcClient

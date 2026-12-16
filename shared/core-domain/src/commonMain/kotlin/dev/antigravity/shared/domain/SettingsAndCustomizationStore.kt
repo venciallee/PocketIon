@@ -29,11 +29,17 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.Throws
 
+public data class ConversationModelSelection(
+    public val modelId: String,
+    public val effort: ThinkingEffortLevel,
+)
+
 public data class SettingsState(
     public val models: List<CascadeModelConfig> = CascadeModelConfig.liveDefaultCatalog,
     public val selectedMode: CascadeExecutionMode = CascadeExecutionMode.PLANNING,
     public val selectedModelId: String = "MODEL_GOOGLE_GEMINI_4_NEON",
     public val selectedEffort: ThinkingEffortLevel = ThinkingEffortLevel.EXTRA,
+    public val conversationModelSelections: Map<String, ConversationModelSelection> = emptyMap(),
     public val selectedAgentPersona: String = "Default",
     public val availableAgentPersonas: List<String> = listOf("Default", "go-reviewer", "release-captain"),
     public val quota: ModelUsageQuota = ModelUsageQuota(
@@ -156,6 +162,44 @@ public data class SettingsState(
     public val isEffortLockedForOrchestrator: Boolean
         get() = selectedModel?.isOrchestrator == true ||
             selectedModelId.contains("ORCHESTRATOR", ignoreCase = true)
+
+    public fun effectiveModelIdFor(cascadeId: String?): String {
+        val cid = cascadeId?.trim().orEmpty()
+        if (cid.isNotEmpty()) {
+            conversationModelSelections[cid]?.let { return it.modelId }
+        }
+        return selectedModelId
+    }
+
+    public fun effectiveEffortFor(cascadeId: String?): ThinkingEffortLevel {
+        val cid = cascadeId?.trim().orEmpty()
+        if (cid.isNotEmpty()) {
+            conversationModelSelections[cid]?.let { return it.effort }
+        }
+        return selectedEffort
+    }
+
+    public fun effectiveModelFor(cascadeId: String?): CascadeModelConfig? {
+        val targetId = effectiveModelIdFor(cascadeId)
+        val selectable = models.filterNot { it.isDisabled }
+        val pool = selectable.ifEmpty { models }
+        return pool.firstOrNull { it.containsModelId(targetId) }
+            ?: if (targetId == "MODEL_GOOGLE_GEMINI_3_1_PRO") {
+                pool.firstOrNull {
+                    it.containsModelId("MODEL_PLACEHOLDER_M37") ||
+                        it.displayName.contains("Gemini 3.1 Pro", ignoreCase = true)
+                }
+            } else {
+                null
+            }
+            ?: pool.firstOrNull()
+    }
+
+    public fun isEffortLockedForOrchestrator(cascadeId: String?): Boolean {
+        val model = effectiveModelFor(cascadeId)
+        val targetId = effectiveModelIdFor(cascadeId)
+        return model?.isOrchestrator == true || targetId.contains("ORCHESTRATOR", ignoreCase = true)
+    }
 }
 
 /**
@@ -224,6 +268,7 @@ public class SettingsAndCustomizationStore(
                 models = CascadeModelConfig.liveDefaultCatalog,
                 selectedModelId = "MODEL_GOOGLE_GEMINI_4_NEON",
                 selectedEffort = ThinkingEffortLevel.EXTRA,
+                conversationModelSelections = emptyMap(),
                 availableAgentPersonas = listOf("Default"),
                 isRefreshingModels = false,
                 hasLiveModelCatalog = false,
@@ -252,47 +297,93 @@ public class SettingsAndCustomizationStore(
     }
 
     public fun selectModel(modelId: String) {
+        selectModelForConversation(cascadeId = null, modelId = modelId)
+    }
+
+    public fun selectModelForConversation(cascadeId: String?, modelId: String) {
+        val cid = cascadeId?.trim().orEmpty()
         _state.update { prev ->
             val target = prev.models.firstOrNull { it.containsModelId(modelId) }
             if (target != null && target.isDisabled) {
                 return@update prev
             }
-            if (target == null) {
-                prev.copy(selectedModelId = modelId)
+            val currentModel = prev.effectiveModelFor(cid.ifEmpty { null })
+            val currentEffort = prev.effectiveEffortFor(cid.ifEmpty { null })
+            val resolvedPair: Pair<String, ThinkingEffortLevel> = if (target == null) {
+                modelId to currentEffort
             } else {
-                val isSameFamily = prev.selectedModel?.modelId == target.modelId
+                val isSameFamily = currentModel?.modelId == target.modelId
                 val nextEffort = when {
                     target.isOrchestrator || target.supportedEfforts.isEmpty() -> target.thinkingEffort
                     else -> {
                         val explicitVariantEffort = target.effortForVariantModelId(modelId)
                         when {
                             explicitVariantEffort != null && (!isSameFamily || modelId != target.modelId) -> explicitVariantEffort
-                            isSameFamily && prev.selectedEffort in target.supportedEfforts -> prev.selectedEffort
+                            isSameFamily && currentEffort in target.supportedEfforts -> currentEffort
                             target.thinkingEffort in target.supportedEfforts -> target.thinkingEffort
                             else -> target.supportedEfforts.first()
                         }
                     }
                 }
-                val resolvedId = target.resolvedModelId(nextEffort)
+                target.resolvedModelId(nextEffort) to nextEffort
+            }
+            if (cid.isNotEmpty()) {
                 prev.copy(
-                    selectedModelId = resolvedId,
-                    selectedEffort = nextEffort,
+                    conversationModelSelections = prev.conversationModelSelections + (
+                        cid to ConversationModelSelection(
+                            modelId = resolvedPair.first,
+                            effort = resolvedPair.second,
+                        )
+                    ),
+                )
+            } else {
+                prev.copy(
+                    selectedModelId = resolvedPair.first,
+                    selectedEffort = resolvedPair.second,
                 )
             }
         }
     }
 
     public fun selectThinkingEffort(effort: ThinkingEffortLevel) {
+        selectThinkingEffortForConversation(cascadeId = null, effort = effort)
+    }
+
+    public fun selectThinkingEffortForConversation(cascadeId: String?, effort: ThinkingEffortLevel) {
+        val cid = cascadeId?.trim().orEmpty()
         _state.update { prev ->
-            if (prev.isEffortLockedForOrchestrator) return@update prev
-            val model = prev.selectedModel
+            if (prev.isEffortLockedForOrchestrator(cid.ifEmpty { null })) return@update prev
+            val model = prev.effectiveModelFor(cid.ifEmpty { null })
             if (model != null && model.supportedEfforts.isNotEmpty() && effort !in model.supportedEfforts) {
                 return@update prev
             }
-            val nextModelId = model?.resolvedModelId(effort) ?: prev.selectedModelId
+            val nextModelId = model?.resolvedModelId(effort) ?: prev.effectiveModelIdFor(cid.ifEmpty { null })
+            if (cid.isNotEmpty()) {
+                prev.copy(
+                    conversationModelSelections = prev.conversationModelSelections + (
+                        cid to ConversationModelSelection(
+                            modelId = nextModelId,
+                            effort = effort,
+                        )
+                    ),
+                )
+            } else {
+                prev.copy(
+                    selectedModelId = nextModelId,
+                    selectedEffort = effort,
+                )
+            }
+        }
+    }
+
+    public fun migrateConversationModelSelection(fromCascadeId: String, toCascadeId: String) {
+        val oldId = fromCascadeId.trim()
+        val newId = toCascadeId.trim()
+        if (oldId.isEmpty() || newId.isEmpty() || oldId == newId) return
+        _state.update { prev ->
+            val existing = prev.conversationModelSelections[oldId] ?: return@update prev
             prev.copy(
-                selectedModelId = nextModelId,
-                selectedEffort = effort,
+                conversationModelSelections = (prev.conversationModelSelections - oldId) + (newId to existing),
             )
         }
     }

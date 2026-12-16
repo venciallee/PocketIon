@@ -11,6 +11,7 @@ import AntigravityData
 public struct ModelAndModeSheetView: View {
     @Bindable public var store: AntigravitySessionStore
     public var isPresentedAsNativeSheet: Bool
+    public var conversationCascadeId: String?
     public var onSelectConfiguration: ((String, String, String) -> Void)?
     public var onDismiss: (() -> Void)?
 
@@ -28,14 +29,17 @@ public struct ModelAndModeSheetView: View {
         store: AntigravitySessionStore,
         isPresentedAsNativeSheet: Bool = false,
         initialShowUsagePage: Bool = false,
+        conversationCascadeId: String? = nil,
         onSelectConfiguration: ((String, String, String) -> Void)? = nil,
         onDismiss: (() -> Void)? = nil
     ) {
         self.store = store
         self.isPresentedAsNativeSheet = isPresentedAsNativeSheet
+        self.conversationCascadeId = conversationCascadeId
         let catalog = store.availableModels.isEmpty ? CascadeModelConfig.liveDefaultCatalog : store.availableModels
         let extras = CascadeModelConfig.partitionPrimaryAndExtraModels(catalog).extra
-        let initialShowMore = extras.contains(where: { $0.containsModelId(store.selectedModelConfig.modelId) })
+        let effectiveConfig = store.effectiveModelConfig(for: conversationCascadeId)
+        let initialShowMore = extras.contains(where: { $0.containsModelId(effectiveConfig.modelId) })
         self._showMoreModels = State(initialValue: initialShowMore)
         self._showUsagePage = State(initialValue: initialShowUsagePage)
         self.onSelectConfiguration = onSelectConfiguration
@@ -199,6 +203,7 @@ public struct ModelAndModeSheetView: View {
                         if !orchModels.isEmpty {
                             ModelPickerOrchestratorSection(
                                 store: store,
+                                conversationCascadeId: conversationCascadeId,
                                 orchestratorModels: orchModels,
                                 lang: lang,
                                 reduceMotion: reduceMotion,
@@ -207,6 +212,7 @@ public struct ModelAndModeSheetView: View {
                         }
                         ModelPickerListSection(
                             store: store,
+                            conversationCascadeId: conversationCascadeId,
                             primaries: partitioned.primary,
                             extras: partitioned.extra,
                             showMoreModels: $showMoreModels,
@@ -221,6 +227,7 @@ public struct ModelAndModeSheetView: View {
                         }
                         ModelPickerQuotaFooter(
                             store: store,
+                            conversationCascadeId: conversationCascadeId,
                             isLivePairedMode: isLivePairedMode,
                             lang: lang,
                             reduceMotion: reduceMotion,
@@ -546,43 +553,50 @@ public struct ModelAndModeSheetView: View {
 
     // MARK: - Actions
 
+    private var effectiveSelectedConfig: CascadeModelConfig {
+        store.effectiveModelConfig(for: conversationCascadeId)
+    }
+
     private func revealExtraModelsIfSelected() {
-        if extraModels.contains(where: { $0.containsModelId(store.selectedModelConfig.modelId) }) {
+        if extraModels.contains(where: { $0.containsModelId(effectiveSelectedConfig.modelId) }) {
             showMoreModels = true
         }
     }
 
     private func selectModelOption(_ option: CascadeModelConfig) {
-        let previousModelId = store.selectedModelConfig.modelId
-        store.selectModel(option)
-        if store.selectedModelConfig.modelId != previousModelId {
+        let previousModelId = effectiveSelectedConfig.modelId
+        store.selectModel(option, for: conversationCascadeId)
+        let updated = effectiveSelectedConfig
+        if updated.modelId != previousModelId {
             AntigravityHaptics.selection()
         }
         onSelectConfiguration?(
-            store.selectedModelConfig.mode.rawValue,
-            store.selectedModelConfig.displayName,
-            store.selectedModelConfig.agentPersona
+            updated.mode.rawValue,
+            updated.displayName,
+            updated.agentPersona
         )
     }
 
     private func selectEffortOption(_ effort: ThinkingEffortLevel) {
-        let previousEffort = store.selectedModelConfig.effort
-        store.selectThinkingEffort(effort)
-        if store.selectedModelConfig.effort != previousEffort {
+        let previousEffort = effectiveSelectedConfig.effort
+        store.selectThinkingEffort(effort, for: conversationCascadeId)
+        let updated = effectiveSelectedConfig
+        if updated.effort != previousEffort {
             AntigravityHaptics.selection()
         }
         onSelectConfiguration?(
-            store.selectedModelConfig.mode.rawValue,
-            store.selectedModelConfig.displayName,
-            store.selectedModelConfig.agentPersona
+            updated.mode.rawValue,
+            updated.displayName,
+            updated.agentPersona
         )
     }
 
     private func applyAndDismiss() {
+        let effective = effectiveSelectedConfig
         onSelectConfiguration?(
-            store.selectedModelConfig.mode.rawValue,
-            store.selectedModelConfig.displayName,
-            store.selectedModelConfig.agentPersona
+            effective.mode.rawValue,
+            effective.displayName,
+            effective.agentPersona
         )
         if let onDismiss {
             onDismiss()
@@ -599,6 +613,7 @@ public struct ModelAndModeSheetView: View {
 /// models never invalidates the parent `ModelAndModeSheetView` body.
 private struct ModelPickerOrchestratorSection: View {
     let store: AntigravitySessionStore
+    let conversationCascadeId: String?
     let orchestratorModels: [CascadeModelConfig]
     let lang: AppLanguage
     let reduceMotion: Bool
@@ -607,7 +622,7 @@ private struct ModelPickerOrchestratorSection: View {
     @Namespace private var orchestratorPillNamespace
 
     var body: some View {
-        let selectedConfig = store.selectedModelConfig
+        let selectedConfig = store.effectiveModelConfig(for: conversationCascadeId)
         if let orch = orchestratorModels.first(where: { $0.containsModelId(selectedConfig.modelId) }) ?? orchestratorModels.first {
             let isOrchSelected = selectedConfig.isOrchestrator
 
@@ -715,6 +730,7 @@ private struct ModelPickerOrchestratorSection: View {
 /// with `16pt` inset dividers and zero leading dots.
 private struct ModelPickerListSection: View {
     let store: AntigravitySessionStore
+    let conversationCascadeId: String?
     let primaries: [CascadeModelConfig]
     let extras: [CascadeModelConfig]
     @Binding var showMoreModels: Bool
@@ -739,7 +755,7 @@ private struct ModelPickerListSection: View {
     }
 
     var body: some View {
-        let selectedConfig = store.selectedModelConfig
+        let selectedConfig = store.effectiveModelConfig(for: conversationCascadeId)
         let visibleModels = showMoreModels ? (primaries + extras) : primaries
         let segments = buildSegments(
             visibleModels: visibleModels,
@@ -1198,13 +1214,14 @@ private struct ModelPickerSyncStatusBanner: View {
 /// progress bar animated with `AntigravityMotion.quotaBarFill`.
 private struct ModelPickerQuotaFooter: View {
     let store: AntigravitySessionStore
+    let conversationCascadeId: String?
     let isLivePairedMode: Bool
     let lang: AppLanguage
     let reduceMotion: Bool
     let onOpenUsage: () -> Void
 
     private var isPartnerPoolSelected: Bool {
-        let lower = store.selectedModelConfig.canonicalDisplayName.lowercased()
+        let lower = store.effectiveModelConfig(for: conversationCascadeId).canonicalDisplayName.lowercased()
         return lower.contains("claude") || lower.contains("gpt") || lower.contains("o1") || lower.contains("o3")
     }
 

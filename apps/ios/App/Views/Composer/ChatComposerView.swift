@@ -630,6 +630,7 @@ public struct ChatComposerView: View {
                             composerPlusButton(isExpanded: true)
                             ComposerModelChipView(
                                 store: store,
+                                conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
                                 lang: lang,
                                 reduceMotion: reduceMotion
                             ) {
@@ -913,6 +914,7 @@ public struct ChatComposerView: View {
                 ModelAndModeSheetView(
                     store: store,
                     isPresentedAsNativeSheet: true,
+                    conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
                     onDismiss: {
                         activeModalSheet = nil
                     }
@@ -1973,13 +1975,14 @@ private struct VoiceElapsedTimerLabel: View {
 /// - Keeps `store.selectedModelConfig` observation isolated so model changes never invalidate `ChatComposerView`.
 private struct ComposerModelChipView: View {
     let store: AntigravitySessionStore
+    let conversationCascadeId: String?
     let lang: AppLanguage
     let reduceMotion: Bool
     let onTap: () -> Void
 
     var body: some View {
         let parts = ComposerModelChipFormatting.formatParts(
-            for: store.selectedModelConfig,
+            for: store.effectiveModelConfig(for: conversationCascadeId),
             language: lang
         )
         let accessibilityText = ComposerModelChipFormatting.accessibilityLabel(

@@ -736,9 +736,12 @@ fun CascadeChatScreen(
 
     val displayItems = chatState.activeDisplayItems
     val lang = LocalAppLanguage.current
+    val scopedModelCascadeId = activeCascadeId.ifBlank { null }
+    val effectiveModelId = settingsState.effectiveModelIdFor(scopedModelCascadeId)
+    val effectiveEffort = settingsState.effectiveEffortFor(scopedModelCascadeId)
     val modelPillParts = formatComposerModelPillParts(
-        model = settingsState.selectedModel,
-        selectedEffort = settingsState.selectedEffort,
+        model = settingsState.effectiveModelFor(scopedModelCascadeId),
+        selectedEffort = effectiveEffort,
     )
     val activePermissionPreset = settingsState.effectivePermissionPresetFor(
         cascadeId = activeCascadeId,
@@ -919,8 +922,8 @@ fun CascadeChatScreen(
                             message = trimmedFeedback,
                             workspaceUri = activeSummary?.workspaceUri.orEmpty(),
                             attachments = emptyList(),
-                            modelId = settingsState.selectedModelId,
-                            effort = settingsState.selectedEffort,
+                            modelId = effectiveModelId,
+                            effort = effectiveEffort,
                             mode = settingsState.selectedMode,
                             agentPersona = settingsState.selectedAgentPersona,
                             isCloud = resolvedIsCloud,
@@ -991,8 +994,8 @@ fun CascadeChatScreen(
                     queuedId = queued.id,
                     cascadeId = activeCascadeId,
                     workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                    modelId = settingsState.selectedModelId,
-                    effort = settingsState.selectedEffort,
+                    modelId = effectiveModelId,
+                    effort = effectiveEffort,
                     mode = settingsState.selectedMode,
                     agentPersona = settingsState.selectedAgentPersona,
                     isCloud = resolvedIsCloud,
@@ -1039,8 +1042,8 @@ fun CascadeChatScreen(
                 coordinator.flushNextQueuedMessageIfIdle(
                     cascadeId = activeCascadeId,
                     workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                    modelId = settingsState.selectedModelId,
-                    effort = settingsState.selectedEffort,
+                    modelId = effectiveModelId,
+                    effort = effectiveEffort,
                     mode = settingsState.selectedMode,
                     agentPersona = settingsState.selectedAgentPersona,
                     isCloud = resolvedIsCloud,
@@ -1154,8 +1157,8 @@ fun CascadeChatScreen(
                         message = materialized.messageBody,
                         workspaceUri = materialized.workspaceUri,
                         attachments = attachments,
-                        modelId = settingsState.selectedModelId,
-                        effort = settingsState.selectedEffort,
+                        modelId = effectiveModelId,
+                        effort = effectiveEffort,
                         mode = settingsState.selectedMode,
                         agentPersona = settingsState.selectedAgentPersona,
                         isCloud = materialized.isCloud,
@@ -1207,8 +1210,8 @@ fun CascadeChatScreen(
                             message = text,
                             workspaceUri = activeSummary?.workspaceUri.orEmpty(),
                             attachments = attachments,
-                            modelId = settingsState.selectedModelId,
-                            effort = settingsState.selectedEffort,
+                            modelId = effectiveModelId,
+                            effort = effectiveEffort,
                             mode = settingsState.selectedMode,
                             agentPersona = settingsState.selectedAgentPersona,
                             isCloud = resolvedIsCloud,
@@ -1243,8 +1246,8 @@ fun CascadeChatScreen(
                     message = text,
                     workspaceUri = activeSummary?.workspaceUri.orEmpty(),
                     attachments = attachments,
-                    modelId = settingsState.selectedModelId,
-                    effort = settingsState.selectedEffort,
+                    modelId = effectiveModelId,
+                    effort = effectiveEffort,
                     mode = settingsState.selectedMode,
                     agentPersona = settingsState.selectedAgentPersona,
                     isCloud = resolvedIsCloud,
@@ -4345,8 +4348,8 @@ fun CascadeChatScreen(
                                                     cascadeId = activeCascadeId,
                                                     errorStepIndex = step.stepIndex,
                                                     workspaceUri = activeSummary?.workspaceUri.orEmpty(),
-                                                    modelId = settingsState.selectedModelId,
-                                                    effort = settingsState.selectedEffort,
+                                                    modelId = effectiveModelId,
+                                                    effort = effectiveEffort,
                                                     mode = settingsState.selectedMode,
                                                     agentPersona = settingsState.selectedAgentPersona,
                                                     isCloud = resolvedIsCloud,
@@ -4391,7 +4394,7 @@ fun CascadeChatScreen(
                                                     cascadeId = activeCascadeId,
                                                     stepIndex = step.stepIndex,
                                                     feedback = feedbackKind,
-                                                    modelName = step.recordedModelId ?: settingsState.selectedModelId,
+                                                    modelName = step.recordedModelId ?: effectiveModelId,
                                                     isCloudOverride = resolvedIsCloud,
                                                     instanceUuidOverride = activeSummary?.originInstanceUuid,
                                                 )
