@@ -3,12 +3,7 @@ package dev.antigravity.android.ui.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -69,7 +64,6 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.ForkLeft
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Merge
@@ -81,7 +75,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -101,6 +94,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1101,7 +1095,6 @@ private fun UserInputStepView(
 // v2-ds-process-weight & v2-ds-turn-expanded — Quiet Process Layer & Expandable Command Row
 // ---------------------------------------------------------------------------
 
-private val EvidenceSummaryGlyphWidth = 18.dp
 private val EvidenceRailCenterX = 9.dp
 private val EvidenceRailContentLeading = 22.dp
 private val EvidenceStepRowMinHeight = 32.dp
@@ -1118,83 +1111,142 @@ internal data class CommandOutputFullScreenPreview(
     val isRunning: Boolean,
 )
 
+/**
+ * Isolated leaf turn elapsed clock (`3:02`, `11:29`, `tnum`) anchored strictly to host-supplied
+ * [startedAtEpochMs] (never resets when opening a running chat). Only this text node recomposes
+ * while ticking, keeping the surrounding timeline and plan box static.
+ */
 @Composable
-private fun evidenceSummarySubtitle(
-    stepCount: Int,
-    changedFileCount: Int,
-    failedCommandCount: Int,
-): AnnotatedString {
-    val colors = LocalPocketIonStyle.current.colors
-    val outlineColor = MaterialTheme.colorScheme.outline
-    val stepsPart = if (stepCount == 1) tr("1 step", "1 个步骤") else tr("$stepCount steps", "$stepCount 个步骤")
-    val filesPart = when {
-        changedFileCount <= 0 -> ""
-        changedFileCount == 1 -> tr(" · 1 file", " · 改了 1 个文件")
-        else -> tr(" · $changedFileCount files", " · 改了 $changedFileCount 个文件")
-    }
-    val failedSep = if (failedCommandCount > 0) " · " else ""
-    val failedPart = if (failedCommandCount > 0) {
-        tr("$failedCommandCount failed", "$failedCommandCount 个失败")
-    } else {
-        ""
-    }
-    return buildAnnotatedString {
-        withStyle(SpanStyle(color = outlineColor)) {
-            append(stepsPart)
-            append(filesPart)
-            append(failedSep)
-        }
-        if (failedPart.isNotEmpty()) {
-            withStyle(SpanStyle(color = colors.statusError)) {
-                append(failedPart)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProcessLiveShimmerText(
-    text: String,
-    style: TextStyle,
-    baseColor: Color,
-    highlightColor: Color,
+private fun TurnElapsedClockText(
+    startedAtEpochMs: Long?,
     animated: Boolean,
-    overflow: TextOverflow = TextOverflow.Ellipsis,
+    staticFallback: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    if (!animated) {
-        Text(
-            text = text,
-            style = style,
-            color = baseColor,
-            maxLines = 1,
-            overflow = overflow,
-            modifier = modifier,
-        )
-        return
+    val colors = LocalPocketIonStyle.current.colors
+    val validStartEpochMs = startedAtEpochMs?.takeIf { it > 1_000_000_000_000L }
+    var elapsedSec by remember(validStartEpochMs) {
+        val initial = if (validStartEpochMs != null) {
+            ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
+        } else {
+            -1
+        }
+        mutableIntStateOf(initial)
     }
-    val transition = rememberInfiniteTransition(label = "process-live-shimmer")
-    val shimmerOffset by transition.animateFloat(
-        initialValue = -160f,
-        targetValue = 520f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_650, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "process-live-shimmer-x",
-    )
-    val shimmerBrush = Brush.linearGradient(
-        colors = listOf(baseColor, highlightColor, baseColor),
-        start = Offset(shimmerOffset, 0f),
-        end = Offset(shimmerOffset + 160f, 0f),
-    )
+
+    LaunchedEffect(validStartEpochMs, animated) {
+        if (!animated || validStartEpochMs == null) return@LaunchedEffect
+        while (true) {
+            val sec = ((System.currentTimeMillis() - validStartEpochMs).coerceAtLeast(0L) / 1000L).toInt()
+            if (sec != elapsedSec) {
+                elapsedSec = sec
+            }
+            delay(500L)
+        }
+    }
+
+    val label = when {
+        validStartEpochMs != null && elapsedSec > 0 ->
+            CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(elapsedSec)
+        !staticFallback.isNullOrBlank() -> staticFallback
+        else -> return
+    }
+
     Text(
-        text = text,
-        style = style.copy(brush = shimmerBrush),
+        text = label,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        color = colors.inkMuted,
         maxLines = 1,
-        overflow = overflow,
-        modifier = modifier,
+        modifier = modifier.testTag("chat-live-turn-clock"),
     )
+}
+
+/**
+ * UE v3 Simple single live running line at the bottom of an active turn (`v2-and-chat-running`,
+ * `v2-ds-turn-states`, `v2-and-chat-offline`):
+ * `[12dp spinner]  <Agent's summary sentence>  <muted host-anchored turn clock>`.
+ * No card, no border, no background fill, no "Working…" label, no raw tool subtitle, no shimmer.
+ */
+@Composable
+internal fun LiveTurnRunningLine(
+    title: String,
+    turnStartedAtEpochMs: Long? = null,
+    staticElapsedFallback: String? = null,
+    showClock: Boolean = true,
+    animated: Boolean = true,
+    titleIsPath: Boolean = false,
+    offlineStatusSubtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
+                .then(
+                    if (onClick != null) {
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PocketIonBrandRingSpinner(
+                size = 12.dp,
+                strokeWidth = 1.8.dp,
+                tint = colors.inkSecondary,
+                trackColor = colors.inkMuted.copy(alpha = 0.25f),
+                animated = animated,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 20.sp,
+                ),
+                color = colors.inkSecondary,
+                maxLines = 2,
+                overflow = if (titleIsPath) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (showClock) {
+                TurnElapsedClockText(
+                    startedAtEpochMs = turnStartedAtEpochMs,
+                    animated = animated,
+                    staticFallback = staticElapsedFallback,
+                )
+            }
+        }
+        if (!offlineStatusSubtitle.isNullOrBlank()) {
+            Text(
+                text = offlineStatusSubtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                ),
+                color = colors.inkMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 20.dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -1815,6 +1867,10 @@ internal fun EvidenceGroupHeaderRow(
     isVerificationMode: Boolean = false,
     resolvedOutcome: CascadeDisplayItem.EvidenceGroupOutcome = item.outcome,
     workspacePath: String? = null,
+    turnStartedAtEpochMs: Long? = null,
+    staticElapsedFallback: String? = null,
+    offlineReconnectingLabel: String? = null,
+    offlineStatusSubtitle: String? = null,
     onToggle: () -> Unit,
     onTogglePlan: () -> Unit = {},
     onOpenPlanReview: (() -> Unit)? = null,
@@ -1822,32 +1878,56 @@ internal fun EvidenceGroupHeaderRow(
     val style = LocalPocketIonStyle.current
     val colors = style.colors
     val isChinese = LocalAppLanguage.current.isChinese
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val outlineColor = MaterialTheme.colorScheme.outline
     val isRunning = isTrailingItem && isSessionStreaming
     val canExpandActions = item.steps.isNotEmpty()
     val plan = item.stepPlan?.takeIf { it.steps.isNotEmpty() }
+    val canExpandRow = canExpandActions || plan != null
     val currentStep = item.currentStep
     val earlierStepCount = if (currentStep != null) (item.steps.size - 1).coerceAtLeast(0) else 0
     val trimmedFocus = item.latestFocus?.trim()?.takeIf { it.isNotEmpty() }
+    val activePlanTitle = remember(plan) {
+        plan?.steps
+            ?.firstOrNull { it.status == StepPlanStatus.IN_PROGRESS }
+            ?.title
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+    val effectiveTurnStartedAtEpochMs = remember(turnStartedAtEpochMs, item.startedAtEpochMs, item.steps) {
+        when {
+            turnStartedAtEpochMs != null && turnStartedAtEpochMs > 1_000_000_000_000L -> turnStartedAtEpochMs
+            item.startedAtEpochMs > 1_000_000_000_000L -> item.startedAtEpochMs
+            else -> item.steps
+                .asSequence()
+                .map { it.createdAtEpochMs }
+                .filter { it > 1_000_000_000_000L }
+                .minOrNull()
+        }
+    }
     val baseDurationSeconds = remember(item.id, item.cachedWorkedDurationSeconds, item.steps.size) {
         item.resolveWorkedDurationSeconds()
     }
+    val isSummaryExpanded = if (canExpandActions) expanded else planExpanded
     val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 90f else 0f,
+        targetValue = if (isSummaryExpanded) 90f else 0f,
         animationSpec = AntigravityMotion.Springs.fastSpatial(reducedMotion = style.reducedMotion),
         label = "evidence-chevron-${item.id}",
     )
 
-    // Before the first step arrives: top strip only, zero empty card in the stream.
-    if (isRunning && item.steps.isEmpty() && plan == null) {
+    val hasLiveContent = currentStep != null ||
+        trimmedFocus != null ||
+        activePlanTitle != null ||
+        !offlineReconnectingLabel.isNullOrBlank() ||
+        item.hasActiveWork
+
+    // Before any step, focus, plan, or active work arrives: nothing empty in the stream.
+    if (isRunning && !hasLiveContent && plan == null) {
         return
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = if (expanded) 2.dp else 10.dp),
+            .padding(top = 6.dp, bottom = if (isSummaryExpanded) 2.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (isRunning && plan != null) {
@@ -1872,36 +1952,25 @@ internal fun EvidenceGroupHeaderRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
+                    .defaultMinSize(minHeight = 26.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onToggle)
-                    .padding(vertical = 4.dp)
+                    .clickable(role = Role.Button, onClick = onToggle)
+                    .padding(vertical = 3.dp)
                     .testTag("row-worked-for-${item.id}"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(
-                    modifier = Modifier.width(EvidenceSummaryGlyphWidth),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = null,
-                        tint = outlineColor,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
                 Text(
                     text = earlierLabel,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = outlineColor,
+                    color = colors.inkMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = outlineColor,
+                    tint = colors.inkMuted,
                     modifier = Modifier
                         .size(13.dp)
                         .rotate(chevronRotation),
@@ -1909,21 +1978,150 @@ internal fun EvidenceGroupHeaderRow(
             }
         }
 
-        if (!isRunning && plan != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StepPlanChipButton(
-                    plan = plan,
-                    expanded = planExpanded,
-                    groupId = item.id,
-                    onToggle = onTogglePlan,
-                )
-            }
+        val showPrimaryRow = !isRunning || (!expanded && hasLiveContent)
+        if (showPrimaryRow) {
+            Crossfade(
+                targetState = isRunning,
+                animationSpec = tween(durationMillis = if (style.reducedMotion || isVerificationMode) 0 else 200),
+                label = "evidence-turn-row-${item.id}",
+            ) { running ->
+                if (running) {
+                    val rowTag = if (earlierStepCount == 0) {
+                        "row-worked-for-${item.id}"
+                    } else {
+                        "row-running-step-${item.id}"
+                    }
+                    val offlineLabel = offlineReconnectingLabel?.trim()?.takeIf { it.isNotEmpty() }
+                    if (offlineLabel != null) {
+                        LiveTurnRunningLine(
+                            title = offlineLabel,
+                            showClock = false,
+                            animated = !isVerificationMode,
+                            offlineStatusSubtitle = offlineStatusSubtitle,
+                            onClick = if (earlierStepCount == 0 && canExpandActions) onToggle else null,
+                            modifier = Modifier.testTag(rowTag),
+                        )
+                    } else {
+                        val liveDisplay = runningStepTitle(
+                            step = currentStep,
+                            focus = trimmedFocus ?: activePlanTitle,
+                            workspacePath = workspacePath,
+                            isChinese = isChinese,
+                        )
+                        LiveTurnRunningLine(
+                            title = liveDisplay.title,
+                            turnStartedAtEpochMs = effectiveTurnStartedAtEpochMs,
+                            staticElapsedFallback = staticElapsedFallback,
+                            showClock = true,
+                            animated = !isVerificationMode,
+                            titleIsPath = liveDisplay.titleIsPath,
+                            onClick = if (earlierStepCount == 0 && canExpandActions) onToggle else null,
+                            modifier = Modifier.testTag(rowTag),
+                        )
+                    }
+                } else {
+                    val durationLabel = remember(baseDurationSeconds) {
+                        CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(baseDurationSeconds)
+                    }
+                    val summaryTitle = when (resolvedOutcome) {
+                        CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED ->
+                            tr("Worked for $durationLabel", "已执行 $durationLabel")
+                        CascadeDisplayItem.EvidenceGroupOutcome.STOPPED ->
+                            tr("Stopped after $durationLabel", "已停止 · 用时 $durationLabel")
+                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED ->
+                            tr("Failed after $durationLabel", "执行失败 · 用时 $durationLabel")
+                    }
+                    val planMeta = plan?.let {
+                        tr(
+                            "Plan ${it.completedCount}/${it.totalCount}",
+                            "计划 ${it.completedCount}/${it.totalCount}",
+                        )
+                    }
+                    val failedSuffix = if (item.failedCommandCount > 0) {
+                        tr("${item.failedCommandCount} failed", "${item.failedCommandCount} 个失败")
+                    } else {
+                        null
+                    }
+                    val coralText = PocketIonAccentSlot.CORAL.textColor(colors)
+                    val summaryAnnotated = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = colors.inkSecondary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        ) {
+                            append(summaryTitle)
+                        }
+                        if (planMeta != null) {
+                            withStyle(
+                                SpanStyle(
+                                    color = colors.inkMuted,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                            ) {
+                                append(" · ")
+                                append(planMeta)
+                            }
+                        }
+                        if (failedSuffix != null) {
+                            withStyle(
+                                SpanStyle(
+                                    color = coralText,
+                                    fontWeight = FontWeight.Normal,
+                                ),
+                            ) {
+                                append(" · ")
+                                append(failedSuffix)
+                            }
+                        }
+                    }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                when {
+                                    canExpandActions -> Modifier.clickable(role = Role.Button, onClick = onToggle)
+                                    plan != null -> Modifier.clickable(role = Role.Button, onClick = onTogglePlan)
+                                    else -> Modifier
+                                },
+                            )
+                            .padding(vertical = 6.dp)
+                            .testTag("row-worked-for-${item.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = summaryAnnotated,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 20.sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (canExpandRow) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.inkMuted,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .rotate(chevronRotation),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!isRunning && plan != null) {
             AnimatedVisibility(
-                visible = planExpanded,
+                visible = isSummaryExpanded || planExpanded,
                 enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
                 exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
             ) {
@@ -1934,184 +2132,6 @@ internal fun EvidenceGroupHeaderRow(
                     groupId = item.id,
                     onOpenPlanReview = onOpenPlanReview,
                 )
-            }
-        }
-
-        val showPrimaryRow = (!isRunning && (canExpandActions || plan == null)) || (isRunning && !expanded && currentStep != null)
-        if (showPrimaryRow) {
-            Crossfade(
-                targetState = isRunning,
-                animationSpec = tween(durationMillis = if (style.reducedMotion || isVerificationMode) 0 else 200),
-                label = "evidence-turn-row-${item.id}",
-            ) { running ->
-                if (running) {
-                    val activeStep = currentStep
-                    if (activeStep != null) {
-                        val liveDisplay = runningStepTitleAndSubtitle(
-                            step = activeStep,
-                            focus = trimmedFocus,
-                            workspacePath = workspacePath,
-                            isChinese = isChinese,
-                        )
-                        val rowTag = if (earlierStepCount == 0) {
-                            "row-worked-for-${item.id}"
-                        } else {
-                            "row-running-step-${item.id}"
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = EvidenceStepRowMinHeight)
-                                .then(
-                                    if (earlierStepCount == 0 && canExpandActions) {
-                                        Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = onToggle)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(vertical = 4.dp)
-                                .testTag(rowTag),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(EvidenceSummaryGlyphWidth)
-                                    .padding(top = 3.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                PocketIonBrandRingSpinner(
-                                    size = 12.dp,
-                                    animated = !isVerificationMode,
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                ProcessLiveShimmerText(
-                                    text = liveDisplay.title,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    baseColor = onSurfaceVariant,
-                                    highlightColor = colors.inkReading.copy(alpha = 0.85f),
-                                    animated = !isVerificationMode && !style.reducedMotion,
-                                    overflow = if (liveDisplay.titleIsPath) {
-                                        TextOverflow.MiddleEllipsis
-                                    } else {
-                                        TextOverflow.Ellipsis
-                                    },
-                                )
-                                if (!liveDisplay.subtitle.isNullOrBlank()) {
-                                    Text(
-                                        text = liveDisplay.subtitle,
-                                        style = style.typography.mono.copy(fontSize = 12.sp),
-                                        color = outlineColor,
-                                        maxLines = 1,
-                                        overflow = if (liveDisplay.subtitleIsPath) {
-                                            TextOverflow.MiddleEllipsis
-                                        } else {
-                                            TextOverflow.Ellipsis
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    val durationLabel = remember(baseDurationSeconds) {
-                        CascadeDisplayItem.EvidenceGroup.formatDurationSeconds(baseDurationSeconds)
-                    }
-                    val summaryTitle = when (resolvedOutcome) {
-                        CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED ->
-                            tr("Worked for $durationLabel", "已执行 $durationLabel")
-                        CascadeDisplayItem.EvidenceGroupOutcome.STOPPED ->
-                            tr("Stopped after $durationLabel", "已在 $durationLabel 后停止")
-                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED ->
-                            tr("Failed after $durationLabel", "已在 $durationLabel 后失败")
-                    }
-                    val stepCount = item.steps.size
-                    val subtitleAnnotated = if (stepCount > 0) {
-                        evidenceSummarySubtitle(
-                            stepCount = stepCount,
-                            changedFileCount = item.filesChangedCount,
-                            failedCommandCount = item.failedCommandCount,
-                        )
-                    } else {
-                        null
-                    }
-                    val leadingIcon = when (resolvedOutcome) {
-                        CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED -> Icons.Rounded.Check
-                        CascadeDisplayItem.EvidenceGroupOutcome.STOPPED -> Icons.Rounded.Stop
-                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED -> Icons.Rounded.ErrorOutline
-                    }
-                    val leadingTint = when (resolvedOutcome) {
-                        CascadeDisplayItem.EvidenceGroupOutcome.FAILED -> colors.statusError
-                        else -> onSurfaceVariant
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(if (canExpandActions) Modifier.clickable(onClick = onToggle) else Modifier)
-                            .padding(vertical = 6.dp)
-                            .testTag("row-worked-for-${item.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.width(EvidenceSummaryGlyphWidth),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = leadingIcon,
-                                contentDescription = null,
-                                tint = leadingTint,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Text(
-                            text = summaryTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            color = onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                        if (subtitleAnnotated != null) {
-                            Text(
-                                text = "·",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = outlineColor,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = subtitleAnnotated,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                        }
-                        if (canExpandActions) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = outlineColor,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .rotate(chevronRotation),
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -2163,24 +2183,29 @@ internal fun EvidenceShowMoreVirtualizedRow(
     }
 }
 
-private data class RunningStepDisplay(
+private data class RunningStepTitle(
     val title: String,
-    val subtitle: String?,
     val titleIsPath: Boolean = false,
-    val subtitleIsPath: Boolean = false,
 )
 
 @Composable
-private fun runningStepTitleAndSubtitle(
-    step: CascadeStep,
+private fun runningStepTitle(
+    step: CascadeStep?,
     focus: String?,
     workspacePath: String?,
     isChinese: Boolean,
-): RunningStepDisplay {
-    val cleanFocus = focus?.let {
+): RunningStepTitle {
+    val cleanFocus = focus?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        StepDisplayPathFormatter.sanitizeDisplayText(it, workspacePath = workspacePath, isChinese = isChinese)
+    }
+    if (step == null) {
+        return RunningStepTitle(title = cleanFocus ?: tr("Thinking…", "思考中…"))
+    }
+    val stepSummary = step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }?.let {
         StepDisplayPathFormatter.sanitizeDisplayText(it, workspacePath = workspacePath, isChinese = isChinese)
     }
     step.codeAction?.let { ca ->
+        if (cleanFocus != null) return RunningStepTitle(title = cleanFocus)
         val displayPath = if (ca.hasResolvedFilePath) {
             StepDisplayPathFormatter.cleanDisplayPath(
                 raw = ca.targetFileUri.ifBlank { ca.fileName },
@@ -2192,17 +2217,15 @@ private fun runningStepTitleAndSubtitle(
         val title = if (displayPath.isNotEmpty()) {
             tr("Editing $displayPath", "正在编辑 $displayPath")
         } else {
-            tr("Editing file", "编辑文件")
+            stepSummary ?: tr("Editing file", "正在编辑文件")
         }
-        val subtitle = if (displayPath.isEmpty()) "edit_file" else "edit_file · $displayPath"
-        return RunningStepDisplay(
+        return RunningStepTitle(
             title = title,
-            subtitle = subtitle,
             titleIsPath = displayPath.isNotEmpty(),
-            subtitleIsPath = displayPath.isNotEmpty(),
         )
     }
     step.viewFile?.let { vf ->
+        if (cleanFocus != null) return RunningStepTitle(title = cleanFocus)
         val parts = StepDisplayPathFormatter.formatReadStepParts(
             uri = vf.fileUri,
             fallbackFileName = vf.fileName,
@@ -2210,23 +2233,14 @@ private fun runningStepTitleAndSubtitle(
             workspacePath = workspacePath,
             isChinese = isChinese,
         )
-        val tool = if (step.type == CortexStepType.LIST_DIRECTORY) "list_dir" else "view_file"
         val title = if (parts.metaSuffix != null) {
             "${parts.verb} ${parts.objectText} · ${parts.metaSuffix}"
         } else {
             "${parts.verb} ${parts.objectText}"
         }
-        val arg = if (vf.endLine > 0 && !parts.isAgentStepFile) {
-            "${parts.objectText} L${vf.startLine}–${vf.endLine}"
-        } else {
-            parts.objectText
-        }
-        val subtitle = if (arg.isBlank()) tool else "$tool · $arg"
-        return RunningStepDisplay(
+        return RunningStepTitle(
             title = title,
-            subtitle = subtitle,
             titleIsPath = !parts.isAgentStepFile,
-            subtitleIsPath = !parts.isAgentStepFile,
         )
     }
     step.search?.let { sc ->
@@ -2235,31 +2249,20 @@ private fun runningStepTitleAndSubtitle(
             workspacePath = workspacePath,
             isChinese = isChinese,
         )
-        val title = cleanFocus ?: if (query.isEmpty()) tr("Searching", "搜索中") else tr("Searching $query", "搜索 $query")
-        val subtitle = if (query.isEmpty()) "search_files" else "search_files · $query"
-        return RunningStepDisplay(title = title, subtitle = subtitle)
+        val title = cleanFocus
+            ?: stepSummary
+            ?: if (query.isEmpty()) tr("Searching…", "搜索中…") else tr("Searching $query", "搜索 $query")
+        return RunningStepTitle(title = title)
     }
-    step.runCommand?.let { cmd ->
-        val command = StepDisplayPathFormatter.sanitizeDisplayText(
-            text = cmd.commandLine.trim(),
-            workspacePath = workspacePath,
-            isChinese = isChinese,
-        )
-        val title = cleanFocus ?: tr("Running command", "运行命令")
-        val subtitle = if (command.isEmpty()) "run_command" else "run_command · $command"
-        return RunningStepDisplay(title = title, subtitle = subtitle)
+    step.runCommand?.let {
+        val title = cleanFocus
+            ?: stepSummary
+            ?: tr("Running command…", "运行命令中…")
+        return RunningStepTitle(title = title)
     }
-    val summary = step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }?.let {
-        StepDisplayPathFormatter.sanitizeDisplayText(it, workspacePath = workspacePath, isChinese = isChinese)
-    }
-    if (summary != null) {
-        return if (cleanFocus != null && cleanFocus != summary) {
-            RunningStepDisplay(title = cleanFocus, subtitle = summary)
-        } else {
-            RunningStepDisplay(title = summary, subtitle = null)
-        }
-    }
-    return RunningStepDisplay(title = cleanFocus ?: tr("Tool call", "工具调用"), subtitle = null)
+    return RunningStepTitle(
+        title = cleanFocus ?: stepSummary ?: tr("Thinking…", "思考中…"),
+    )
 }
 
 @Composable
@@ -4640,85 +4643,129 @@ private fun ErrorMessageStepCard(
         return
     }
 
-    // Terminal Error Card (Board 090: Coral-rimmed r16 surfaceElevated card + Retry CTA)
-    val coralColor = PocketIonAccentSlot.CORAL.fillColor(colors)
-    Surface(
+    // Terminal Failed Turn Row (UE v3 Simple / v2-and-steps-messages:
+    // one coral line "Stopped · <error>" with inline bold "Retry" on the right — no heavy card)
+    val coralText = PocketIonAccentSlot.CORAL.textColor(colors)
+    val conciseErrorText = remember(displayHeadline, shortReason) {
+        val cleanHeadline = displayHeadline
+            .replace("\r\n", " ")
+            .replace("\n", " ")
+            .trim()
+        val cleanReason = shortReason
+            ?.replace("\r\n", " ")
+            ?.replace("\n", " ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !cleanHeadline.contains(it, ignoreCase = true) }
+        when {
+            cleanReason != null && cleanHeadline.equals("Agent execution terminated due to error.", ignoreCase = true) ->
+                cleanReason
+            cleanReason != null -> "$cleanHeadline · $cleanReason"
+            else -> cleanHeadline
+        }
+    }
+    val stoppedErrorLine = tr("Stopped · $conciseErrorText", "已停止 · $conciseErrorText")
+    val hasDiagnostics = detailText != null || !errorIdLabel.isNullOrBlank() || !rawErrorCode.isNullOrBlank()
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(vertical = 4.dp)
             .testTag("step-error-${step.stepIndex}"),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, coralColor.copy(alpha = 0.35f)),
-        shadowElevation = 0.dp,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .defaultMinSize(minHeight = EvidenceStepRowMinHeight),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.ErrorOutline,
-                    slot = PocketIonAccentSlot.CORAL,
+            Text(
+                text = stoppedErrorLine,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                ),
+                color = coralText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (hasDiagnostics) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button) { isDetailExpanded = !isDetailExpanded }
+                                .testTag("btn-step-error-toggle-${step.stepIndex}")
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            if (canRetry) {
+                Text(
+                    text = tr("Retry", "重试"),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = colors.inkReading,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button, onClick = onRetry)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("btn-step-error-retry-${step.stepIndex}"),
                 )
+            }
+        }
+
+        if (hasDiagnostics) {
+            AnimatedVisibility(
+                visible = isDetailExpanded,
+                enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
+                exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
+            ) {
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .testTag("panel-step-error-details-${step.stepIndex}"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = displayHeadline,
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                    )
-                    if (shortReason != null) {
-                        Text(
-                            text = shortReason,
-                            style = style.typography.secondary,
-                            color = colors.inkSecondary,
-                        )
-                    }
                     if (!rawErrorCode.isNullOrBlank()) {
                         Text(
                             text = rawErrorCode,
-                            style = style.typography.mono.copy(fontSize = 11.sp),
+                            style = style.typography.mono.copy(fontSize = 11.5.sp),
                             color = colors.inkMuted,
                         )
                     }
-                }
-            }
-
-            if (detailText != null || !errorIdLabel.isNullOrBlank()) {
-                ErrorDetailDisclosureSection(
-                    stepIndex = step.stepIndex,
-                    detailText = detailText,
-                    errorIdLabel = errorIdLabel,
-                    isExpanded = isDetailExpanded,
-                    onToggle = { isDetailExpanded = !isDetailExpanded },
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ErrorCopyDebugInfoPill(
-                    stepIndex = step.stepIndex,
-                    didCopy = didCopyDebugInfo,
-                    onClick = onCopyDebugInfo,
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                if (canRetry) {
-                    PocketIonPrimaryButton(
-                        text = tr("Retry", "重试"),
-                        onClick = onRetry,
-                        size = PocketIonButtonSize.SMALL_40,
-                        modifier = Modifier.testTag("btn-step-error-retry-${step.stepIndex}"),
+                    if (!errorIdLabel.isNullOrBlank()) {
+                        Text(
+                            text = tr("Error ID: $errorIdLabel", "错误 ID：$errorIdLabel"),
+                            style = style.typography.mono.copy(fontSize = 11.5.sp),
+                            color = colors.inkMuted,
+                        )
+                    }
+                    if (!detailText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = colors.surfaceCodeBlock,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = detailText,
+                                style = style.typography.mono.copy(fontSize = 11.5.sp),
+                                color = colors.inkSecondary,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                    ErrorCopyDebugInfoPill(
+                        stepIndex = step.stepIndex,
+                        didCopy = didCopyDebugInfo,
+                        onClick = onCopyDebugInfo,
                     )
                 }
             }
