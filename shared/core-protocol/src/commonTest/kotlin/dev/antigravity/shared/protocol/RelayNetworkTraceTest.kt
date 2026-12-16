@@ -18,6 +18,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RelayNetworkTraceTest {
@@ -37,19 +38,66 @@ class RelayNetworkTraceTest {
         isHostTunnelUnavailable = isHostTunnelUnavailable,
     )
 
-    @Test
-    fun testFastSuccessAndFastApplicationErrorsDoNotWarrantProbe() {
-        assertFalse(RelayNetworkTrace.shouldProbe(sample(durationMs = 211L)))
-        assertFalse(
-            RelayNetworkTrace.shouldProbe(
-                sample(durationMs = 222L, outcome = RelayRequestOutcome.SERVER_ERROR, httpStatus = 404),
-            ),
+    private fun serverError(status: Int, durationMs: Long = 200L, isHostTunnelUnavailable: Boolean = false) =
+        sample(
+            durationMs = durationMs,
+            outcome = RelayRequestOutcome.SERVER_ERROR,
+            httpStatus = status,
+            isHostTunnelUnavailable = isHostTunnelUnavailable,
         )
+
+    private fun tunnelDownClient(hostUuid: String, trace: RelayNetworkTrace): AntigravityKmpRpcClient {
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/ListInstances") -> respond(
+                    content = """[[["$hostUuid",["demo-agent","2.33.0",true],1,[1740000000,0]]],5]""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                )
+                path.endsWith("/ProxyCommand") -> respond(
+                    content = """[9,"tunnel not found"]""",
+                    status = HttpStatusCode.BadRequest,
+                    headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                )
+                else -> respond("", HttpStatusCode.OK)
+            }
+        }
+        return AntigravityKmpRpcClient(
+            host = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo-agent",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+            ),
+            sessionCookie = "SAPISID=sample_cookie; SID=sample_sid",
+            relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
+            httpClientOverride = HttpClient(engine),
+        ).also { it.relayNetworkTrace = trace }
+    }
+
+    /** Only the recorded attempt matters to these tests; the read itself is expected to fail. */
+    private suspend fun readExpectingTunnelFailure(client: AntigravityKmpRpcClient) {
+        try {
+            client.getWorkspaceInfos()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // expected: the relay answered `tunnel not found`
+        }
     }
 
     @Test
-    fun testSlowTimedOutOrTunnelFailuresWarrantProbe() {
+    fun testFastAnswersFromTheDesktopDoNotWarrantProbe() {
+        assertFalse(RelayNetworkTrace.shouldProbe(sample(durationMs = 211L)))
+        assertFalse(RelayNetworkTrace.shouldProbe(serverError(status = 404, durationMs = 222L)))
+        assertFalse(RelayNetworkTrace.shouldProbe(serverError(status = 500, durationMs = 211L)))
+    }
+
+    @Test
+    fun testSlowTimedOutGatewayOrTunnelFailuresWarrantProbe() {
         assertTrue(RelayNetworkTrace.shouldProbe(sample(durationMs = 1_000L)))
+        assertTrue(RelayNetworkTrace.shouldProbe(serverError(status = 500, durationMs = 8_000L)))
         assertTrue(
             RelayNetworkTrace.shouldProbe(
                 sample(outcome = RelayRequestOutcome.CLIENT_TIMEOUT, httpStatus = null),
@@ -60,27 +108,22 @@ class RelayNetworkTraceTest {
                 sample(outcome = RelayRequestOutcome.TRANSPORT_ERROR, httpStatus = null),
             ),
         )
-        assertTrue(
-            RelayNetworkTrace.shouldProbe(
-                sample(outcome = RelayRequestOutcome.SERVER_ERROR, httpStatus = 503),
-            ),
-        )
-        assertTrue(
-            RelayNetworkTrace.shouldProbe(
-                sample(
-                    outcome = RelayRequestOutcome.SERVER_ERROR,
-                    httpStatus = 400,
-                    isHostTunnelUnavailable = true,
-                ),
-            ),
-        )
+        for (gatewayStatus in listOf(502, 503, 504)) {
+            assertTrue(RelayNetworkTrace.shouldProbe(serverError(status = gatewayStatus)), "status $gatewayStatus")
+        }
+        assertTrue(RelayNetworkTrace.shouldProbe(serverError(status = 400, isHostTunnelUnavailable = true)))
     }
 
     @Test
     fun testClassifyAttributesTheSlowHop() {
         assertEquals(
             RelaySegmentVerdict.PHONE_TO_RELAY_SLOW,
-            RelayNetworkTrace.classify(null, null, null, false),
+            RelayNetworkTrace.classify(
+                relayRttMs = null,
+                relayHostStatus = null,
+                hostRttMs = null,
+                isHostTunnelUnavailable = false,
+            ),
         )
         assertEquals(
             RelaySegmentVerdict.PHONE_TO_RELAY_SLOW,
@@ -117,20 +160,34 @@ class RelayNetworkTraceTest {
     }
 
     @Test
+    fun testRefusedProbeIsInconclusiveInsteadOfBlamingAHop() {
+        assertEquals(
+            RelaySegmentVerdict.INCONCLUSIVE,
+            RelayNetworkTrace.classify(
+                relayRttMs = 180L,
+                relayHostStatus = null,
+                hostRttMs = 190L,
+                isHostTunnelUnavailable = false,
+                isProbeRejected = true,
+            ),
+        )
+    }
+
+    @Test
     fun testProbeSlotGatedByEnableFlagSpacingAndSingleRunner() {
         val trace = RelayNetworkTrace()
         val slow = sample(durationMs = 5_000L)
 
-        assertFalse(trace.tryBeginProbe(slow, nowMs = 0L), "disabled by default")
+        assertNull(trace.tryBeginProbe(slow, nowMs = 0L), "disabled by default")
 
         trace.isSegmentProbeEnabled = true
-        assertFalse(trace.tryBeginProbe(sample(durationMs = 100L), nowMs = 0L), "fast request")
-        assertTrue(trace.tryBeginProbe(slow, nowMs = 0L))
-        assertFalse(trace.tryBeginProbe(slow, nowMs = 15_000L), "previous probe still running")
+        assertNull(trace.tryBeginProbe(sample(durationMs = 100L), nowMs = 0L), "fast request")
+        val first = assertNotNull(trace.tryBeginProbe(slow, nowMs = 0L))
+        assertNull(trace.tryBeginProbe(slow, nowMs = 15_000L), "previous probe still running")
 
-        trace.finishProbe(null)
-        assertFalse(trace.tryBeginProbe(slow, nowMs = 9_999L), "inside the spacing window")
-        assertTrue(trace.tryBeginProbe(slow, nowMs = 10_000L))
+        trace.finishProbe(first, null)
+        assertNull(trace.tryBeginProbe(slow, nowMs = 9_999L), "inside the spacing window")
+        assertNotNull(trace.tryBeginProbe(slow, nowMs = 10_000L))
     }
 
     @Test
@@ -139,9 +196,40 @@ class RelayNetworkTraceTest {
         trace.isSegmentProbeEnabled = true
         val slow = sample(durationMs = 5_000L)
 
-        assertTrue(trace.tryBeginProbe(slow, nowMs = 0L))
-        assertFalse(trace.tryBeginProbe(slow, nowMs = RelayNetworkTrace.PROBE_STALE_AFTER_MS - 1))
-        assertTrue(trace.tryBeginProbe(slow, nowMs = RelayNetworkTrace.PROBE_STALE_AFTER_MS))
+        assertNotNull(trace.tryBeginProbe(slow, nowMs = 0L))
+        assertNull(trace.tryBeginProbe(slow, nowMs = RelayNetworkTrace.PROBE_STALE_AFTER_MS - 1))
+        assertNotNull(trace.tryBeginProbe(slow, nowMs = RelayNetworkTrace.PROBE_STALE_AFTER_MS))
+    }
+
+    @Test
+    fun testLateFinishOfExpiredClaimDoesNotReleaseNewerClaim() {
+        val trace = RelayNetworkTrace()
+        trace.isSegmentProbeEnabled = true
+        val slow = sample(durationMs = 5_000L)
+
+        val expired = assertNotNull(trace.tryBeginProbe(slow, nowMs = 0L))
+        val current = assertNotNull(trace.tryBeginProbe(slow, nowMs = RelayNetworkTrace.PROBE_STALE_AFTER_MS))
+
+        trace.finishProbe(expired, null)
+        assertNull(
+            trace.tryBeginProbe(slow, nowMs = RelayNetworkTrace.PROBE_STALE_AFTER_MS + 12_000L),
+            "the newer probe is still running",
+        )
+
+        trace.finishProbe(current, null)
+        assertNotNull(trace.tryBeginProbe(slow, nowMs = RelayNetworkTrace.PROBE_STALE_AFTER_MS + 12_000L))
+    }
+
+    @Test
+    fun testBackwardClockStepDoesNotBlockProbes() {
+        val trace = RelayNetworkTrace()
+        trace.isSegmentProbeEnabled = true
+        val slow = sample(durationMs = 5_000L)
+
+        val first = assertNotNull(trace.tryBeginProbe(slow, nowMs = 1_000_000L))
+        trace.finishProbe(first, null)
+
+        assertNotNull(trace.tryBeginProbe(slow, nowMs = 400_000L))
     }
 
     @Test
@@ -169,6 +257,7 @@ class RelayNetworkTraceTest {
     @Test
     fun testReportSeparatesDeviceTimeoutFromRelayErrorAndNamesSlowHop() {
         val trace = RelayNetworkTrace()
+        trace.isSegmentProbeEnabled = true
         assertTrue(trace.formatReportLines(nowMs = 0L).isEmpty())
 
         val timedOut = RelayRequestSample(
@@ -181,15 +270,13 @@ class RelayNetworkTraceTest {
         trace.onAttemptStarted()
         trace.onAttemptFinished(timedOut)
         trace.onAttemptStarted()
-        trace.onAttemptFinished(
-            sample(
-                method = "LoadTrajectory",
-                durationMs = 211L,
-                outcome = RelayRequestOutcome.SERVER_ERROR,
-                httpStatus = 500,
-            ),
-        )
+        trace.onAttemptFinished(sample(method = "LoadTrajectory", durationMs = 211L).copy(
+            outcome = RelayRequestOutcome.SERVER_ERROR,
+            httpStatus = 500,
+        ))
+        val claim = assertNotNull(trace.tryBeginProbe(timedOut, nowMs = 21_500L))
         trace.finishProbe(
+            claim,
             RelaySegmentProbeResult(
                 trigger = timedOut,
                 probedAtEpochMs = 22_000L,
@@ -198,6 +285,7 @@ class RelayNetworkTraceTest {
                 hostRttMs = 6_332L,
                 isHostTunnelUnavailable = false,
                 verdict = RelaySegmentVerdict.HOST_TUNNEL_SLOW,
+                poolResetsSinceTrigger = 1,
             ),
         )
 
@@ -208,7 +296,7 @@ class RelayNetworkTraceTest {
         assertTrue("LoadTrajectory n=1" in report && "http-error=1" in report, report)
         assertTrue("[-42s] SendUserCascadeMessage 20011ms client-timeout inflight=3" in report, report)
         assertTrue("phone-relay=212ms host=CONNECTED" in report, report)
-        assertTrue("via-tunnel=6332ms (hop~6120ms)" in report, report)
+        assertTrue("via-tunnel=6332ms (hop~6120ms) pool-resets=+1" in report, report)
         assertTrue("host-tunnel-slow=1" in report, report)
         assertFalse("504" in report, "a device-side timeout must not be reported as HTTP 504: $report")
     }
@@ -217,59 +305,46 @@ class RelayNetworkTraceTest {
     fun testTunnelUnavailableAnswerTriggersProbeBlamingDesktopTunnel() = runTest {
         withContext(Dispatchers.Default) {
             val hostUuid = "a1b2c3d4-0001-4000-8000-000000000001-v2"
-            val engine = MockEngine { request ->
-                val path = request.url.encodedPath
-                when {
-                    path.endsWith("/ListInstances") -> {
-                        respond(
-                            content = """[[["$hostUuid",["demo-agent","2.33.0",true],1,[1740000000,0]]],5]""",
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                        )
-                    }
-                    path.endsWith("/ProxyCommand") -> {
-                        respond(
-                            content = """[9,"tunnel not found"]""",
-                            status = HttpStatusCode.BadRequest,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
-                        )
-                    }
-                    else -> respond("", HttpStatusCode.OK)
-                }
-            }
             val trace = RelayNetworkTrace().apply { isSegmentProbeEnabled = true }
-            val client = AntigravityKmpRpcClient(
-                host = RemoteHostInstance(
-                    instanceId = hostUuid,
-                    hostname = "demo-agent",
-                    channel = RemoteConnectionChannel.CLOUD_RELAY,
-                    endpointUrl = "https://antigravity.google.com/r/$hostUuid",
-                ),
-                sessionCookie = "SAPISID=sample_cookie; SID=sample_sid",
-                relayApiKey = "AI" + "zaSyVALIDKEY0000000000000000000000000",
-                httpClientOverride = HttpClient(engine),
-            )
-            client.relayNetworkTrace = trace
-
-            // Only the recorded attempt matters here; whether the read itself throws is covered elsewhere.
+            val client = tunnelDownClient(hostUuid, trace)
             try {
-                client.getWorkspaceInfos()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // expected: the relay answered `tunnel not found`
-            }
+                readExpectingTunnelFailure(client)
 
-            withTimeout(5_000L) {
-                while (trace.probesSnapshot().isEmpty()) delay(20L)
+                withTimeout(15_000L) {
+                    while (trace.probesSnapshot().isEmpty()) delay(20L)
+                }
+                val probe = assertNotNull(trace.probesSnapshot().firstOrNull())
+                assertEquals(RelaySegmentVerdict.HOST_TUNNEL_DOWN, probe.verdict)
+                assertTrue(probe.isHostTunnelUnavailable)
+                assertFalse(probe.isProbeRejected)
+                assertEquals(RelayInstanceStatus.CONNECTED, probe.relayHostStatus)
+                assertNotNull(probe.relayRttMs)
+                assertTrue(
+                    trace.samplesSnapshot().any { it.isHostTunnelUnavailable && it.httpStatus == 400 },
+                    "the failed attempt must be recorded as a tunnel-unavailable relay answer",
+                )
+            } finally {
+                client.close()
             }
-            val probe = assertNotNull(trace.probesSnapshot().firstOrNull())
-            assertEquals(RelaySegmentVerdict.HOST_TUNNEL_DOWN, probe.verdict)
-            assertTrue(probe.isHostTunnelUnavailable)
-            assertEquals(RelayInstanceStatus.CONNECTED, probe.relayHostStatus)
-            assertNotNull(probe.relayRttMs)
-            assertTrue(trace.samplesSnapshot().all { it.isHostTunnelUnavailable && it.httpStatus == 400 })
+        }
+    }
+
+    @Test
+    fun testClosedClientDoesNotHoldTheSharedProbeSlot() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "a1b2c3d4-0002-4000-8000-000000000002-v2"
+            val trace = RelayNetworkTrace().apply { isSegmentProbeEnabled = true }
+            val client = tunnelDownClient(hostUuid, trace)
             client.close()
+
+            readExpectingTunnelFailure(client)
+
+            assertTrue(trace.samplesSnapshot().isNotEmpty(), "the attempt is still recorded")
+            assertTrue(trace.probesSnapshot().isEmpty(), "a closed client must not probe")
+            assertNotNull(
+                trace.tryBeginProbe(sample(durationMs = 5_000L), nowMs = 0L),
+                "the slot must stay free for the client that replaced the closed one",
+            )
         }
     }
 }

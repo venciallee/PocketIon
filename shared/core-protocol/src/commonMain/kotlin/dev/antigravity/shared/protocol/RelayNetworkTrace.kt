@@ -48,6 +48,10 @@ public enum class RelaySegmentVerdict(public val label: String, public val expla
         "request-heavy-or-queued",
         "both hops are fast; the request itself was heavy or queued",
     ),
+    INCONCLUSIVE(
+        "inconclusive",
+        "the relay refused the probe (sign-in, API key or relay error), so no hop can be blamed",
+    ),
 }
 
 /**
@@ -64,6 +68,8 @@ public data class RelaySegmentProbeResult(
     public val hostRttMs: Long?,
     public val isHostTunnelUnavailable: Boolean,
     public val verdict: RelaySegmentVerdict,
+    public val isProbeRejected: Boolean = false,
+    public val poolResetsSinceTrigger: Int = 0,
 )
 
 /**
@@ -83,7 +89,8 @@ public class RelayNetworkTrace(
         val probes: List<RelaySegmentProbeResult> = emptyList(),
         val inFlight: Int = 0,
         val lastProbeStartedAtMs: Long = NEVER_PROBED,
-        val isProbeRunning: Boolean = false,
+        val activeProbeClaim: Long? = null,
+        val nextProbeClaim: Long = 1L,
         val isSegmentProbeEnabled: Boolean = false,
     )
 
@@ -121,26 +128,34 @@ public class RelayNetworkTrace(
     }
 
     /**
-     * Claims the single probe slot when [sample] warrants a probe. A claim that was never released
-     * (for example because its owner was torn down) expires after [PROBE_STALE_AFTER_MS].
+     * Claims the single probe slot when [sample] warrants a probe and returns the claim to hand
+     * back to [finishProbe], or `null` when no probe should run now. A claim that is never
+     * released expires after [PROBE_STALE_AFTER_MS].
      */
-    public fun tryBeginProbe(sample: RelayRequestSample, nowMs: Long): Boolean {
-        if (!shouldProbe(sample)) return false
+    public fun tryBeginProbe(sample: RelayRequestSample, nowMs: Long): Long? {
+        if (!shouldProbe(sample)) return null
         val previous = state.getAndUpdate { prev ->
             if (canClaimProbe(prev, nowMs)) {
-                prev.copy(isProbeRunning = true, lastProbeStartedAtMs = nowMs)
+                prev.copy(
+                    activeProbeClaim = prev.nextProbeClaim,
+                    nextProbeClaim = prev.nextProbeClaim + 1L,
+                    lastProbeStartedAtMs = nowMs,
+                )
             } else {
                 prev
             }
         }
-        return canClaimProbe(previous, nowMs)
+        return if (canClaimProbe(previous, nowMs)) previous.nextProbeClaim else null
     }
 
-    /** Releases the probe slot, recording [result] when the probe completed. */
-    public fun finishProbe(result: RelaySegmentProbeResult?) {
+    /**
+     * Records [result] when the probe completed and releases the slot only if [claim] still owns
+     * it, so a probe that finishes after its claim expired cannot free a newer probe's slot.
+     */
+    public fun finishProbe(claim: Long, result: RelaySegmentProbeResult?) {
         state.update { prev ->
             prev.copy(
-                isProbeRunning = false,
+                activeProbeClaim = if (prev.activeProbeClaim == claim) null else prev.activeProbeClaim,
                 probes = if (result == null) prev.probes else (prev.probes + result).takeLast(maxProbes),
             )
         }
@@ -171,7 +186,9 @@ public class RelayNetworkTrace(
         if (!snapshot.isSegmentProbeEnabled) return false
         if (snapshot.lastProbeStartedAtMs == NEVER_PROBED) return true
         val sinceLastMs = nowMs - snapshot.lastProbeStartedAtMs
-        if (snapshot.isProbeRunning && sinceLastMs < PROBE_STALE_AFTER_MS) return false
+        // The wall clock stepped backwards: the spacing can no longer be measured, so allow a probe.
+        if (sinceLastMs < 0L) return true
+        if (snapshot.activeProbeClaim != null && sinceLastMs < PROBE_STALE_AFTER_MS) return false
         return sinceLastMs >= MIN_PROBE_SPACING_MS
     }
 
@@ -187,6 +204,7 @@ public class RelayNetworkTrace(
         val trigger = probe.trigger
         val triggerStatus = trigger.httpStatus?.let { "http-$it" } ?: trigger.outcome.label
         val relayLeg = probe.relayRttMs?.let { "${it}ms" } ?: "no-answer"
+        val resets = if (probe.poolResetsSinceTrigger > 0) " pool-resets=+${probe.poolResetsSinceTrigger}" else ""
         val hostStatus = probe.relayHostStatus?.name ?: "UNLISTED"
         val hostLeg = when {
             probe.isHostTunnelUnavailable -> "tunnel-unavailable"
@@ -196,7 +214,7 @@ public class RelayNetworkTrace(
         }
         return "[-${ageSec}s] ${trigger.method} ${trigger.durationMs}ms $triggerStatus " +
             "inflight=${trigger.inFlightAtStart} | phone-relay=$relayLeg host=$hostStatus | " +
-            "via-tunnel=$hostLeg => ${probe.verdict.label}: ${probe.verdict.explanation}"
+            "via-tunnel=$hostLeg$resets => ${probe.verdict.label}: ${probe.verdict.explanation}"
     }
 
     private fun formatVerdictTally(probes: List<RelaySegmentProbeResult>): String =
@@ -261,19 +279,19 @@ public class RelayNetworkTrace(
         public const val DEFAULT_MAX_SAMPLES: Int = 120
         public const val DEFAULT_MAX_PROBES: Int = 12
         private const val MAX_REPORTED_METHODS: Int = 8
-        private const val FIRST_SERVER_FAULT_STATUS: Int = 500
+        private val GATEWAY_FAULT_STATUSES: IntRange = 502..504
         private const val BYTES_PER_KB: Long = 1_024L
         private const val NEVER_PROBED: Long = Long.MIN_VALUE
 
         /**
          * A probe is worthwhile when the request was slow or failed in a way that could be a hop
-         * problem. A fast, definite application answer (for example a `404`) is not.
+         * problem. A fast, definite answer from the desktop (for example a `404` or `500`) is not.
          */
         public fun shouldProbe(sample: RelayRequestSample): Boolean = when (sample.outcome) {
             RelayRequestOutcome.CLIENT_TIMEOUT, RelayRequestOutcome.TRANSPORT_ERROR -> true
             RelayRequestOutcome.SERVER_ERROR ->
                 sample.isHostTunnelUnavailable ||
-                    (sample.httpStatus ?: 0) >= FIRST_SERVER_FAULT_STATUS ||
+                    sample.httpStatus in GATEWAY_FAULT_STATUSES ||
                     sample.durationMs >= SLOW_REQUEST_THRESHOLD_MS
             RelayRequestOutcome.OK -> sample.durationMs >= SLOW_REQUEST_THRESHOLD_MS
         }
@@ -287,7 +305,9 @@ public class RelayNetworkTrace(
             relayHostStatus: RelayInstanceStatus?,
             hostRttMs: Long?,
             isHostTunnelUnavailable: Boolean,
+            isProbeRejected: Boolean = false,
         ): RelaySegmentVerdict = when {
+            isProbeRejected -> RelaySegmentVerdict.INCONCLUSIVE
             relayRttMs == null || relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS ->
                 RelaySegmentVerdict.PHONE_TO_RELAY_SLOW
             isHostTunnelUnavailable ||

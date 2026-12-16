@@ -308,7 +308,9 @@ public class AntigravityKmpRpcClient(
         private const val RELAY_SEGMENT_PROBE_RELAY_TIMEOUT_MS: Long = 4_000L
         private const val RELAY_SEGMENT_PROBE_HOST_TIMEOUT_MS: Long = 6_000L
         private const val RELAY_SEGMENT_PROBE_HOST_METHOD: String = "GetWorkspaceInfos"
+        private const val RELAY_SEGMENT_PROBE_SETTLE_MS: Long = 300L
         private const val FIRST_HTTP_ERROR_STATUS: Int = 400
+        private val RELAY_SEGMENT_PROBE_REJECTED_STATUSES: Set<Int> = setOf(401, 403)
 
         /**
          * Builds the 4 sequential single-field `JetboxWriteState` payloads matching Antigravity Web's
@@ -1187,6 +1189,7 @@ public class AntigravityKmpRpcClient(
      * Per-attempt Cloud Relay timings. Defaults to the process-wide trace so a client rebuild on
      * reconnect or host switch never wipes the evidence of what was slow just before it.
      */
+    @kotlin.concurrent.Volatile
     public var relayNetworkTrace: RelayNetworkTrace = RelayNetworkTrace.shared
     private val relaySegmentProbeScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
@@ -9078,13 +9081,32 @@ public class AntigravityKmpRpcClient(
 
     // MARK: - Relay Request Trace & Segment Probe
 
-    private data class RelayControlPlaneProbe(val rttMs: Long?, val hostStatus: RelayInstanceStatus?)
+    private data class RelayAttemptContext(
+        val method: String,
+        val targetUuid: String,
+        val authUser: String,
+        val apiKey: String?,
+        val requestBytes: Int,
+    )
 
-    private data class RelayHostTunnelProbe(val rttMs: Long?, val isTunnelUnavailable: Boolean)
+    private data class RelayControlPlaneProbe(
+        val rttMs: Long?,
+        val hostStatus: RelayInstanceStatus?,
+        val isRejected: Boolean,
+    )
+
+    private data class RelayHostTunnelProbe(
+        val rttMs: Long?,
+        val isTunnelUnavailable: Boolean,
+        val isRejected: Boolean,
+    )
 
     /**
      * Times one unary `ProxyCommand` HTTP attempt and records how it ended, keeping a deadline
      * enforced on this device distinct from an error status the relay actually returned.
+     *
+     * All bookkeeping happens outside the attempt and cannot throw, so tracing never changes what
+     * the request returns or throws.
      */
     private suspend fun measureRelayAttempt(
         method: String,
@@ -9095,98 +9117,103 @@ public class AntigravityKmpRpcClient(
         attempt: suspend () -> Pair<HttpResponse, ByteArray>?,
     ): Pair<HttpResponse, ByteArray>? {
         val trace = relayNetworkTrace
+        val context = RelayAttemptContext(method, targetUuid, authUser, apiKey, requestBytes)
         val startedAtMs = currentTimeMillis()
         val inFlightAtStart = trace.onAttemptStarted()
-        var sample: RelayRequestSample? = null
-        try {
-            val result = attempt()
-            val durationMs = currentTimeMillis() - startedAtMs
-            sample = if (result == null) {
-                RelayRequestSample(
-                    method = method,
-                    startedAtEpochMs = startedAtMs,
-                    durationMs = durationMs,
-                    outcome = RelayRequestOutcome.CLIENT_TIMEOUT,
-                    requestBytes = requestBytes,
-                    inFlightAtStart = inFlightAtStart,
-                )
-            } else {
-                val status = result.first.status.value
-                val isError = status >= FIRST_HTTP_ERROR_STATUS
-                RelayRequestSample(
-                    method = method,
-                    startedAtEpochMs = startedAtMs,
-                    durationMs = durationMs,
-                    outcome = if (isError) RelayRequestOutcome.SERVER_ERROR else RelayRequestOutcome.OK,
-                    httpStatus = status,
-                    requestBytes = requestBytes,
-                    responseBytes = result.second.size,
-                    inFlightAtStart = inFlightAtStart,
-                    isHostTunnelUnavailable = isError &&
-                        ProtocolCompatibilityEngine.isInstanceNotRegisteredResponse(
-                            status,
-                            result.second.decodeToString(),
-                        ),
-                )
-            }
-            return result
+        val answer = try {
+            attempt()
         } catch (e: CancellationException) {
+            trace.onAttemptAbandoned()
             throw e
         } catch (e: Throwable) {
-            sample = RelayRequestSample(
-                method = method,
-                startedAtEpochMs = startedAtMs,
-                durationMs = currentTimeMillis() - startedAtMs,
-                outcome = RelayRequestOutcome.TRANSPORT_ERROR,
-                requestBytes = requestBytes,
-                inFlightAtStart = inFlightAtStart,
-            )
+            recordRelayAttempt(trace, context, startedAtMs, inFlightAtStart, didThrow = true, answer = null)
             throw e
-        } finally {
-            val finished = sample
-            if (finished == null) {
-                trace.onAttemptAbandoned()
-            } else {
-                trace.onAttemptFinished(finished)
-                launchRelaySegmentProbeIfNeeded(finished, targetUuid, authUser, apiKey)
-            }
         }
+        recordRelayAttempt(trace, context, startedAtMs, inFlightAtStart, didThrow = false, answer = answer)
+        return answer
     }
 
-    private fun launchRelaySegmentProbeIfNeeded(
-        trigger: RelayRequestSample,
-        targetUuid: String,
-        authUser: String,
-        apiKey: String?,
+    private fun recordRelayAttempt(
+        trace: RelayNetworkTrace,
+        context: RelayAttemptContext,
+        startedAtMs: Long,
+        inFlightAtStart: Int,
+        didThrow: Boolean,
+        answer: Pair<HttpResponse, ByteArray>?,
     ) {
-        val trace = relayNetworkTrace
-        if (!trace.tryBeginProbe(trigger, currentTimeMillis())) return
-        (relaySegmentProbeScopeOverride ?: relaySegmentProbeScope).launch {
-            var result: RelaySegmentProbeResult? = null
-            try {
-                result = runRelaySegmentProbe(trigger, targetUuid, authUser, apiKey)
-            } finally {
-                trace.finishProbe(result)
+        val status = answer?.first?.status?.value
+        val isError = status != null && status >= FIRST_HTTP_ERROR_STATUS
+        val sample = RelayRequestSample(
+            method = context.method,
+            startedAtEpochMs = startedAtMs,
+            durationMs = currentTimeMillis() - startedAtMs,
+            outcome = when {
+                didThrow -> RelayRequestOutcome.TRANSPORT_ERROR
+                answer == null -> RelayRequestOutcome.CLIENT_TIMEOUT
+                isError -> RelayRequestOutcome.SERVER_ERROR
+                else -> RelayRequestOutcome.OK
+            },
+            httpStatus = status,
+            requestBytes = context.requestBytes,
+            responseBytes = answer?.second?.size ?: 0,
+            inFlightAtStart = inFlightAtStart,
+            isHostTunnelUnavailable = answer != null && status != null && isError &&
+                isTunnelUnavailableAnswer(status, answer.second),
+        )
+        trace.onAttemptFinished(sample)
+        runCatching { launchRelaySegmentProbeIfNeeded(trace, sample, context) }
+            .onFailure { error ->
+                logProtocolDiagnostic(
+                    "Relay segment probe could not start: ${error.message ?: error::class.simpleName}",
+                )
             }
+    }
+
+    /** An unreadable error body is simply "not a tunnel error"; classification must never throw. */
+    private fun isTunnelUnavailableAnswer(status: Int, body: ByteArray): Boolean =
+        runCatching {
+            ProtocolCompatibilityEngine.isInstanceNotRegisteredResponse(status, body.decodeToString())
+        }.getOrDefault(false)
+
+    private fun launchRelaySegmentProbeIfNeeded(
+        trace: RelayNetworkTrace,
+        trigger: RelayRequestSample,
+        context: RelayAttemptContext,
+    ) {
+        val scope = relaySegmentProbeScopeOverride ?: relaySegmentProbeScope
+        // A closed client must not take the shared probe slot away from the client that replaced it.
+        if (!scope.isActive) return
+        val claim = trace.tryBeginProbe(trigger, currentTimeMillis()) ?: return
+        val poolResetsAtTrigger = transportPoolResetCount
+        val job = scope.launch {
+            // Let the caller's own retry, and any pool reset it performs, go first so the probe
+            // measures the path as it is now rather than a connection that is being replaced.
+            delay(RELAY_SEGMENT_PROBE_SETTLE_MS)
+            trace.finishProbe(claim, runRelaySegmentProbe(trigger, context, poolResetsAtTrigger))
+        }
+        // A probe that fails, is cancelled or never starts must still hand the slot back.
+        job.invokeOnCompletion { cause ->
+            if (cause != null) trace.finishProbe(claim, null)
         }
     }
 
     /**
      * Probes both hops at the same moment: a control-plane `ListInstances` that never leaves
-     * Google, and the smallest round trip through the desktop tunnel. Neither goes through the
-     * retry, pool-reset or offline-marking paths, so probing cannot change connection state.
+     * Google, and the smallest round trip through the desktop tunnel. Probes are read-only: they
+     * skip the retry, pool-reset, offline-marking and cookie-update paths, so probing cannot change
+     * connection or session state.
      */
     private suspend fun runRelaySegmentProbe(
         trigger: RelayRequestSample,
-        targetUuid: String,
-        authUser: String,
-        apiKey: String?,
+        context: RelayAttemptContext,
+        poolResetsAtTrigger: Int,
     ): RelaySegmentProbeResult = coroutineScope {
         val probedAtMs = currentTimeMillis()
-        val relayLeg = async { probeRelayControlPlane(targetUuid, authUser, apiKey) }
-        val hostLeg = async { probeRelayHostTunnel(targetUuid, authUser, apiKey) }
+        val relayLeg = async { probeRelayControlPlane(context) }
+        val hostLeg = async { probeRelayHostTunnel(context) }
         val relay = relayLeg.await()
         val host = hostLeg.await()
+        val isRejected = relay.isRejected || host.isRejected
         RelaySegmentProbeResult(
             trigger = trigger,
             probedAtEpochMs = probedAtMs,
@@ -9199,7 +9226,10 @@ public class AntigravityKmpRpcClient(
                 relayHostStatus = relay.hostStatus,
                 hostRttMs = host.rttMs,
                 isHostTunnelUnavailable = host.isTunnelUnavailable,
+                isProbeRejected = isRejected,
             ),
+            isProbeRejected = isRejected,
+            poolResetsSinceTrigger = (transportPoolResetCount - poolResetsAtTrigger).coerceAtLeast(0),
         )
     }
 
@@ -9217,9 +9247,7 @@ public class AntigravityKmpRpcClient(
                 }
                 setBody(ByteArrayContent(body, ContentType.parse("application/json+protobuf")))
             }
-            val bytes = response.bodyAsBytes()
-            recordResponseSetCookies(relayOrigin, response)
-            response to bytes
+            response to response.bodyAsBytes()
         }
     } catch (e: CancellationException) {
         throw e
@@ -9228,70 +9256,62 @@ public class AntigravityKmpRpcClient(
         null
     }
 
-    private suspend fun probeRelayControlPlane(
-        targetUuid: String,
-        authUser: String,
-        apiKey: String?,
-    ): RelayControlPlaneProbe {
+    private suspend fun probeRelayControlPlane(context: RelayAttemptContext): RelayControlPlaneProbe {
         val headers = SapisidHashGenerator.buildApiServiceHeaders(
             cookieHeader = currentSessionCookieHeader().orEmpty(),
             origin = relayOrigin,
-            authUser = authUser,
-            apiKey = apiKey,
+            authUser = context.authUser,
+            apiKey = context.apiKey,
             timestampSeconds = currentTimeMillis() / 1000L,
         )
         val startedAtMs = currentTimeMillis()
-        val answer = postRelayProbe(
+        val (response, bytes) = postRelayProbe(
             url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ListInstances",
             headers = headers,
             body = CloudRelayJspbCodec.encodeListInstancesRequest(),
             timeoutMs = RELAY_SEGMENT_PROBE_RELAY_TIMEOUT_MS,
-        ) ?: return RelayControlPlaneProbe(rttMs = null, hostStatus = null)
+        ) ?: return RelayControlPlaneProbe(rttMs = null, hostStatus = null, isRejected = false)
         val rttMs = currentTimeMillis() - startedAtMs
-        val (response, bytes) = answer
         if (response.status.value >= FIRST_HTTP_ERROR_STATUS) {
-            return RelayControlPlaneProbe(rttMs = rttMs, hostStatus = null)
+            return RelayControlPlaneProbe(rttMs = rttMs, hostStatus = null, isRejected = true)
         }
         val hostStatus = runCatching {
             CloudRelayJspbCodec.decodeListInstancesResponse(bytes, response.flattenHeaders())
-        }.getOrNull()?.firstOrNull { it.uuid == targetUuid }?.status
-        return RelayControlPlaneProbe(rttMs = rttMs, hostStatus = hostStatus)
+        }.getOrNull()?.firstOrNull { it.uuid == context.targetUuid }?.status
+        return RelayControlPlaneProbe(rttMs = rttMs, hostStatus = hostStatus, isRejected = false)
     }
 
-    private suspend fun probeRelayHostTunnel(
-        targetUuid: String,
-        authUser: String,
-        apiKey: String?,
-    ): RelayHostTunnelProbe {
+    private suspend fun probeRelayHostTunnel(context: RelayAttemptContext): RelayHostTunnelProbe {
         val headers = SapisidHashGenerator.buildApiServiceHeaders(
             cookieHeader = currentSessionCookieHeader().orEmpty(),
             origin = relayOrigin,
-            authUser = authUser,
-            apiKey = apiKey,
+            authUser = context.authUser,
+            apiKey = context.apiKey,
             isStreaming = false,
             timestampSeconds = currentTimeMillis() / 1000L,
         )
         val body = CloudRelayJspbCodec.encodeProxyCommandRequest(
-            targetInstanceUuid = targetUuid,
+            targetInstanceUuid = context.targetUuid,
             rpcPath = "$SERVICE_PREFIX/$RELAY_SEGMENT_PROBE_HOST_METHOD",
             payload = "{}".encodeToByteArray(),
             contentType = "application/json",
             isStreaming = false,
         )
         val startedAtMs = currentTimeMillis()
-        val answer = postRelayProbe(
+        val (response, bytes) = postRelayProbe(
             url = "$relayOrigin${SapisidHashGenerator.API_SERVICE_PREFIX}/ProxyCommand" +
                 "?\$unique=$RELAY_SEGMENT_PROBE_HOST_METHOD",
             headers = headers,
             body = body,
             timeoutMs = RELAY_SEGMENT_PROBE_HOST_TIMEOUT_MS,
-        ) ?: return RelayHostTunnelProbe(rttMs = null, isTunnelUnavailable = false)
+        ) ?: return RelayHostTunnelProbe(rttMs = null, isTunnelUnavailable = false, isRejected = false)
         val rttMs = currentTimeMillis() - startedAtMs
-        val (response, bytes) = answer
         val status = response.status.value
-        val isTunnelUnavailable = status >= FIRST_HTTP_ERROR_STATUS &&
-            ProtocolCompatibilityEngine.isInstanceNotRegisteredResponse(status, bytes.decodeToString())
-        return RelayHostTunnelProbe(rttMs = rttMs, isTunnelUnavailable = isTunnelUnavailable)
+        return RelayHostTunnelProbe(
+            rttMs = rttMs,
+            isTunnelUnavailable = status >= FIRST_HTTP_ERROR_STATUS && isTunnelUnavailableAnswer(status, bytes),
+            isRejected = status in RELAY_SEGMENT_PROBE_REJECTED_STATUSES,
+        )
     }
 
     private val recentProtocolDiagnosticsFlow = MutableStateFlow<List<Pair<Long, String>>>(emptyList())
