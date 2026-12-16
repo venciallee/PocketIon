@@ -1,10 +1,17 @@
 package dev.antigravity.android.ui.chat
 
 import android.content.res.Configuration
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -28,10 +36,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Gavel
@@ -40,21 +53,31 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -69,8 +92,10 @@ import dev.antigravity.android.core.ui.components.AntigravityFileIcon
 import dev.antigravity.android.core.ui.components.AntigravityFileIconContainer
 import dev.antigravity.android.core.ui.components.AntigravityMaterialElevatedPopupSurface
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
+import dev.antigravity.android.core.ui.components.PocketIonFloatingMenuRow
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.icons.toMaterialIcon
+import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalAppLanguage
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
@@ -1118,6 +1143,331 @@ private fun MentionGoogleDriveRow(
                 text = tr("Set up", "去配置"),
                 style = style.typography.secondary.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.slotIonBlueText,
+            )
+        }
+    }
+}
+
+// =========================================================================
+// PocketIon UE v3 Simple — Context-Aware Composer Placeholders, Send Button
+// (Tap = Queue, Long-Press = Send Now) & Queued Edit Controls
+// =========================================================================
+
+/**
+ * Pure, unit-testable context-aware composer placeholder resolver for PocketIon UE v3 Simple
+ * (`v2-and-chat`, `v2-and-ask-question`, `v2-and-typing`, `v2-and-chat-offline`, `v2-and-queued-edit`).
+ *
+ * Resolution precedence:
+ * 1. [isEditingQueuedMessage] -> `"Leave empty to unsend…"` / `"留空以撤回…"`
+ * 2. [isHostOffline] -> `"Queue for when it’s back"` / `"离线排队，恢复后自动发送"`
+ * 3. [isWaitingForQuestion] -> `"Or type your own answer…"` / `"或输入你的回答…"`
+ * 4. [isWaitingForApproval] -> `"Or tell the agent what to do instead…"` / `"或直接告诉代理该怎么做…"`
+ * 5. [isRunning] -> `"Queue for after this turn…"` / `"本轮结束后发送…"`
+ * 6. [isExistingChat] -> `"Reply…"` / `"回复…"`
+ * 7. New empty chat -> `"Ask anything…"` / `"输入任何问题…"`
+ */
+fun resolveComposerPlaceholderText(
+    isRunning: Boolean,
+    isWaitingForApproval: Boolean = false,
+    isWaitingForQuestion: Boolean = false,
+    isExistingChat: Boolean = true,
+    isHostOffline: Boolean = false,
+    isEditingQueuedMessage: Boolean = false,
+    language: AppLanguage = AppLanguage.ENGLISH,
+): String {
+    val zh = language.isChinese
+    return when {
+        isEditingQueuedMessage -> if (zh) "留空以撤回…" else "Leave empty to unsend…"
+        isHostOffline -> if (zh) "离线排队，恢复后自动发送" else "Queue for when it’s back"
+        isWaitingForQuestion -> if (zh) "或输入你的回答…" else "Or type your own answer…"
+        isWaitingForApproval -> if (zh) "或直接告诉代理该怎么做…" else "Or tell the agent what to do instead…"
+        isRunning -> if (zh) "本轮结束后发送…" else "Queue for after this turn…"
+        isExistingChat -> if (zh) "回复…" else "Reply…"
+        else -> if (zh) "输入任何问题…" else "Ask anything…"
+    }
+}
+
+/**
+ * Composable context-aware composer placeholder resolver reading [LocalAppLanguage].
+ *
+ * Delegates to [resolveComposerPlaceholderText] so every state maps cleanly to UE v3 Simple copy:
+ * - Idle (existing chat): `"Reply…"` / `"回复…"`
+ * - Idle (new empty chat): `"Ask anything…"` / `"输入任何问题…"`
+ * - Running: `"Queue for after this turn…"` / `"本轮结束后发送…"`
+ * - Waiting for approval: `"Or tell the agent what to do instead…"` / `"或直接告诉代理该怎么做…"`
+ * - Waiting for agent question: `"Or type your own answer…"` / `"或输入你的回答…"`
+ */
+@Composable
+@ReadOnlyComposable
+fun resolveComposerPlaceholder(
+    isRunning: Boolean,
+    isWaitingForApproval: Boolean = false,
+    isWaitingForQuestion: Boolean = false,
+    isExistingChat: Boolean = true,
+    isHostOffline: Boolean = false,
+    isEditingQueuedMessage: Boolean = false,
+): String = resolveComposerPlaceholderText(
+    isRunning = isRunning,
+    isWaitingForApproval = isWaitingForApproval,
+    isWaitingForQuestion = isWaitingForQuestion,
+    isExistingChat = isExistingChat,
+    isHostOffline = isHostOffline,
+    isEditingQueuedMessage = isEditingQueuedMessage,
+    language = LocalAppLanguage.current,
+)
+
+/**
+ * PocketIon UE v3 Simple external `48×48dp` composer action button (`v2-and-typing`, `v2-and-queued-edit`):
+ * - **Editing queued message (`isEditingQueuedMessage == true`)**: renders `✓` ([Icons.Rounded.Check])
+ *   confirm CTA instead of the Send arrow; stays enabled even when the draft is empty so empty + `✓`
+ *   unsends the queued bubble in place.
+ * - **Running + empty draft**: renders the Stop square (`surfacePopover` + `14dp r4` Coral square).
+ * - **Running + non-empty draft** (online, not waiting on approval/question):
+ *   - **Tap** queues the message for after this turn ([onQueueSend]).
+ *   - **Long-press** opens a clean single-action `"Send now"` (`立即发送`) popover invoking [onSendNow],
+ *     replacing the legacy three-item `"Send while running"` menu.
+ * - **Idle / waiting for approval or question / offline + non-empty draft**:
+ *   - **Tap** invokes [onSend] directly (no long-press menu).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun V3ComposerSendButton(
+    hasContent: Boolean,
+    isRunning: Boolean,
+    isSendBlocked: Boolean = false,
+    isWaitingForInput: Boolean = false,
+    isHostOffline: Boolean = false,
+    isEditingQueuedMessage: Boolean = false,
+    onSend: () -> Unit,
+    onQueueSend: () -> Unit,
+    onSendNow: () -> Unit,
+    onConfirmQueuedEdit: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val canSendNow = hasContent && !isSendBlocked
+    val showStopAction = !isEditingQueuedMessage && !hasContent && isRunning && !isSendBlocked
+    val showExternalActionButton = isEditingQueuedMessage || hasContent || showStopAction
+    if (!showExternalActionButton) return
+
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val view = LocalView.current
+
+    val queuesOnTap = !isEditingQueuedMessage && canSendNow && isRunning && !isWaitingForInput && !isHostOffline
+    val canOfferSendNow = queuesOnTap
+    var sendNowMenuExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canOfferSendNow) {
+        if (!canOfferSendNow && sendNowMenuExpanded) {
+            sendNowMenuExpanded = false
+        }
+    }
+
+    val actionInteraction = remember { MutableInteractionSource() }
+    val actionPressed by actionInteraction.collectIsPressedAsState()
+    val actionCornerRadius by animateDpAsState(
+        targetValue = if (actionPressed) {
+            AntigravityMotion.Composer.AndroidActionPressedRadius
+        } else {
+            AntigravityMotion.Composer.AndroidActionIdleRadius
+        },
+        animationSpec = AntigravityMotion.Composer.shapeMorphSpec(style.reducedMotion),
+        label = "v3-composer-action-radius",
+    )
+
+    val actionShape = RoundedCornerShape(actionCornerRadius)
+    val actionEnabled = isEditingQueuedMessage || showStopAction || canSendNow
+    val actionBg = when {
+        showStopAction -> colors.surfacePopover
+        isEditingQueuedMessage || canSendNow -> colors.monochromeCtaBackground
+        else -> colors.tonalButtonBackground
+    }
+    val actionFg = if (isEditingQueuedMessage || canSendNow) {
+        colors.monochromeCtaForeground
+    } else {
+        colors.inkMuted
+    }
+
+    val sendNowLabel = tr("Send now", "立即发送")
+    val actionContentDescription = when {
+        isEditingQueuedMessage && hasContent -> tr("Save edited message", "保存修改")
+        isEditingQueuedMessage -> tr("Unsend queued message", "撤回排队消息")
+        showStopAction -> tr("Stop agent", "停止代理")
+        canOfferSendNow -> tr(
+            "Send (queues while the agent runs). Long-press to send now",
+            "发送（代理运行时将排队），长按立即发送",
+        )
+        else -> tr("Send message", "发送消息")
+    }
+    val actionTestTag = when {
+        isEditingQueuedMessage -> "composer-btn-confirm-queued-edit"
+        showStopAction -> "composer-btn-stop"
+        else -> "composer-btn-send"
+    }
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .size(style.metrics.minTouchTarget)
+                .clip(actionShape)
+                .background(actionBg)
+                .let { base ->
+                    if (showStopAction) {
+                        base.border(BorderStroke(1.dp, colors.cardBorder), actionShape)
+                    } else {
+                        base
+                    }
+                }
+                .combinedClickable(
+                    enabled = actionEnabled,
+                    interactionSource = actionInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = actionContentDescription,
+                    onLongClickLabel = if (canOfferSendNow) sendNowLabel else null,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        when {
+                            isEditingQueuedMessage -> onConfirmQueuedEdit()
+                            showStopAction -> onStop()
+                            queuesOnTap -> onQueueSend()
+                            canSendNow -> onSend()
+                        }
+                    },
+                    onLongClick = if (canOfferSendNow) {
+                        {
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            sendNowMenuExpanded = true
+                        }
+                    } else {
+                        null
+                    },
+                )
+                .semantics {
+                    contentDescription = actionContentDescription
+                    if (canOfferSendNow) {
+                        customActions = listOf(
+                            CustomAccessibilityAction(label = sendNowLabel) {
+                                sendNowMenuExpanded = false
+                                onSendNow()
+                                true
+                            },
+                        )
+                    }
+                }
+                .testTag(actionTestTag),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                showStopAction -> {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(RoundedCornerShape(style.radii.xs4))
+                            .background(colors.slotCoral),
+                    )
+                }
+
+                isEditingQueuedMessage -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = actionFg,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                else -> {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = null,
+                        tint = actionFg,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        // UE v3 Simple: single-option long-press "Send now" menu while agent is running
+        DropdownMenu(
+            expanded = sendNowMenuExpanded && canOfferSendNow,
+            onDismissRequest = { sendNowMenuExpanded = false },
+            shape = RoundedCornerShape(style.radii.lg16),
+            containerColor = colors.surfacePopover,
+            border = BorderStroke(1.dp, colors.cardBorder),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .widthIn(min = 168.dp)
+                .testTag("composer-send-now-menu"),
+        ) {
+            PocketIonFloatingMenuRow(
+                title = sendNowLabel,
+                leadingIcon = Icons.Rounded.Bolt,
+                onClick = {
+                    sendNowMenuExpanded = false
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    onSendNow()
+                },
+                modifier = Modifier.testTag("composer-send-now-action"),
+            )
+        }
+    }
+}
+
+/**
+ * PocketIon UE v3 Simple inline header bar rendered at the top of the composer while editing
+ * a queued message in place (`v2-and-queued-edit`): pencil icon + `"Editing queued message"` + `✕` cancel.
+ */
+@Composable
+fun V3EditingQueuedMessageBar(
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val style = LocalPocketIonStyle.current
+    val colors = style.colors
+    val cancelLabel = tr("Cancel editing", "取消编辑")
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 40.dp)
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp)
+            .testTag("composer-editing-queued-bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Edit,
+            contentDescription = null,
+            tint = colors.inkSecondary,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = tr("Editing queued message", "正在编辑排队消息"),
+            style = style.typography.secondary.copy(fontSize = 14.sp),
+            color = colors.inkSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = cancelLabel,
+                    onClick = onCancel,
+                )
+                .semantics { contentDescription = cancelLabel }
+                .testTag("composer-editing-queued-cancel"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = null,
+                tint = colors.inkSecondary,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
