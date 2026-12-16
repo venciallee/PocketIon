@@ -1672,27 +1672,26 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
     }
 
-    /// Domain: Sidebar Drawer (`UE01B`) — Collapsing projects surfaces right-aligned status counts (waiting/running/done),
-    /// and tapping the status summary bar filters & temporarily expands matching projects in place.
-    func testSidebarCollapsedProjectShowsStatusSignalsAndSummaryBarFiltersInPlace() throws {
+    /// Domain: Sidebar Drawer (`UE01B`) — Collapsing projects surfaces right-aligned static status counts (waiting/running/done),
+    /// while the drawer omits the global status summary bar and inline header syncing badge.
+    func testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-verify", "UE01B_SIDEBAR_DRAWER"]
         app.launchEnvironment["ANTIGRAVITY_UITEST_SKIP_TCC_PROMPT"] = "1"
         app.launch()
 
-        // Global status summary bar must surface running, waiting, and unread completed counts.
-        let runningFilter = app.buttons["sidebar-status-filter-running"]
-        let waitingFilter = app.buttons["sidebar-status-filter-waiting"]
-        let doneFilter = app.buttons["sidebar-status-filter-done"]
-        XCTAssertTrue(runningFilter.waitForExistence(timeout: 8), "Status summary bar must show Running filter chip")
-        XCTAssertTrue(waitingFilter.waitForExistence(timeout: 4), "Status summary bar must show Needs you filter chip")
-        XCTAssertTrue(doneFilter.waitForExistence(timeout: 4), "Status summary bar must show Done filter chip")
-
         // `web-console` has 1 running task (`cas-dark-mode-settings`, `.inProgress`) and 1 done task.
         let webToggle = app.buttons["btn-toggle-project-web-console"]
         let webCollapsedCount = app.descendants(matching: .any)["project-collapsed-count-web-console"].firstMatch
         let webRunningSignal = app.descendants(matching: .any)["project-collapsed-running-web-console"].firstMatch
-        XCTAssertTrue(webToggle.waitForExistence(timeout: 4), "web-console toggle button must exist in sidebar")
+        XCTAssertTrue(webToggle.waitForExistence(timeout: 8), "web-console toggle button must exist in sidebar")
+
+        // Global status summary bar and inline header syncing badge must not be rendered.
+        XCTAssertFalse(app.descendants(matching: .any)["sidebar-status-summary-bar"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["sidebar-status-filter-running"].exists)
+        XCTAssertFalse(app.buttons["sidebar-status-filter-waiting"].exists)
+        XCTAssertFalse(app.buttons["sidebar-status-filter-done"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["sidebar-syncing-indicator"].firstMatch.exists)
         XCTAssertFalse(webRunningSignal.exists, "Collapsed running signal must be hidden while project is expanded")
 
         webToggle.tap()
@@ -1702,7 +1701,7 @@ final class AntigravityInteractiveUITests: XCTestCase {
         )
         XCTAssertTrue(
             webRunningSignal.waitForExistence(timeout: 4),
-            "Collapsed web-console header must display right-aligned running task indicator"
+            "Collapsed web-console header must display right-aligned static running task indicator"
         )
 
         // `ledger-svc` has 1 waiting (`cas-rate-limiter`) + 1 unread done (`cas-flaky-settlement`) and 0 running.
@@ -1723,36 +1722,6 @@ final class AntigravityInteractiveUITests: XCTestCase {
         XCTAssertFalse(
             ledgerRunningSignal.exists,
             "Collapsed project with zero running tasks must not show a running indicator"
-        )
-
-        // Tapping Running filter temporarily auto-expands collapsed `web-console` and shows only running tasks
-        // under Projects, while keeping the Pinned section above Projects visible and unaffected.
-        runningFilter.tap()
-        let runningRow = app.buttons["drawer-conv-cas-dark-mode-settings"]
-        let doneRow = app.buttons["drawer-conv-cas-audit-bundle-size"]
-        let pinnedHeader = app.buttons["sidebar-section-pinned"]
-        let pinnedConvRow = app.buttons["drawer-conv-cas-release-checklist"]
-        XCTAssertTrue(
-            runningRow.waitForExistence(timeout: 4),
-            "Tapping Running filter must temporarily expand matching collapsed project and show its running task"
-        )
-        XCTAssertFalse(doneRow.exists, "Non-running project conversations must be hidden while Running filter is active")
-        XCTAssertTrue(
-            pinnedHeader.exists && pinnedConvRow.exists,
-            "Pinned section and non-running pinned conversations must remain visible when Projects status filter is active"
-        )
-
-        // Clearing filter restores original collapsed state & right-aligned signals.
-        let clearFilter = app.buttons["sidebar-status-filter-clear"]
-        XCTAssertTrue(clearFilter.waitForExistence(timeout: 4))
-        clearFilter.tap()
-        XCTAssertTrue(
-            waitForNonExistence(runningRow, timeout: 4),
-            "Clearing status filter must restore web-console back to collapsed state"
-        )
-        XCTAssertTrue(
-            webRunningSignal.waitForExistence(timeout: 4),
-            "Collapsed running signal must reappear after clearing status filter"
         )
     }
 

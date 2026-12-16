@@ -29,7 +29,7 @@ ALL_XCUITESTS: list[str] = [
     "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
     "testSidebarProjectCollapseAndConversationNavigationBack",
     "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
-    "testSidebarCollapsedProjectShowsStatusSignalsAndSummaryBarFiltersInPlace",
+    "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
     "testOfflineHostRecoveryAndSettingsAttribution",
     "testAutomationsCreateWithPromptDraftFlow",
     "testComposeFABStartCascadeAndStreamedReply",
@@ -528,7 +528,7 @@ def classify_file(path: str) -> dict[str, Any]:
             "testHomeCloudLocalBadgesAndChatRealtimeSyncAndApprovalGate",
             "testSidebarProjectCollapseAndConversationNavigationBack",
             "testSidebarPinnedSectionDefaultsExpandedAndSupportsCollapse",
-            "testSidebarCollapsedProjectShowsStatusSignalsAndSummaryBarFiltersInPlace",
+            "testSidebarCollapsedProjectShowsStatusSignalsWithoutSummaryBar",
         ]
         res["simulator_screens"] = ["UE01_AGENTS_HOME"]
         res["esdd_stages"] = [1, 3, 4]
