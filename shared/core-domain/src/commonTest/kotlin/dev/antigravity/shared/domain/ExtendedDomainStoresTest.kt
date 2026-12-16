@@ -9,6 +9,7 @@ import dev.antigravity.shared.model.CascadeExecutionMode
 import dev.antigravity.shared.model.CascadeStep
 import dev.antigravity.shared.model.CascadeSummary
 import dev.antigravity.shared.model.CodeActionPayload
+import dev.antigravity.shared.model.ConversationOverviewSnapshot
 import dev.antigravity.shared.model.ConversationSortField
 import dev.antigravity.shared.model.CortexStepStatus
 import dev.antigravity.shared.model.CortexStepType
@@ -21,6 +22,7 @@ import dev.antigravity.shared.model.PermissionInteractionSpec
 import dev.antigravity.shared.model.PrimaryTab
 import dev.antigravity.shared.model.ProjectRuntimeTarget
 import dev.antigravity.shared.model.ProjectSourceKind
+import dev.antigravity.shared.model.QueuedMessageItem
 import dev.antigravity.shared.model.RemoteConnectionChannel
 import dev.antigravity.shared.model.RemoteHostInstance
 import dev.antigravity.shared.model.RequestedInteraction
@@ -178,6 +180,57 @@ class ExtendedDomainStoresTest {
         for (scene in EsddVerifySceneCase.entries) {
             EsddVerificationFixtures.configureCoordinatorForVerifyScene(coordinator, scene)
         }
+    }
+
+    @Test
+    fun moveQueuedMessageReordersWithinCascadeAndPreservesOtherConversations() = runTest {
+        val orch = OrchestrationAndSideChannelStore()
+        val a1 = QueuedMessageItem(id = "a1", text = "Alpha 1", cascadeId = "cid-alpha")
+        val b1 = QueuedMessageItem(id = "b1", text = "Beta 1", cascadeId = "cid-beta")
+        val a2 = QueuedMessageItem(id = "a2", text = "Alpha 2", cascadeId = "cid-alpha")
+        val b2 = QueuedMessageItem(id = "b2", text = "Beta 2", cascadeId = "cid-beta")
+        val a3 = QueuedMessageItem(id = "a3", text = "Alpha 3", cascadeId = "cid-alpha")
+        orch.seedFixture(
+            overview = ConversationOverviewSnapshot(),
+            queuedMessages = listOf(a1, b1, a2, b2, a3),
+        )
+
+        // 1. Move first -> last within cid-alpha; cid-beta stays untouched in exact slots [1, 3]
+        orch.moveQueuedMessage(cascadeId = "cid-alpha", from = 0, to = 2)
+        assertEquals(listOf("a2", "a3", "a1"), orch.queuedMessagesFor("cid-alpha").map { it.id })
+        assertEquals(listOf("b1", "b2"), orch.queuedMessagesFor("cid-beta").map { it.id })
+        assertEquals("b1", orch.state.value.queuedMessages[1].id)
+        assertEquals("b2", orch.state.value.queuedMessages[3].id)
+
+        // 2. Move last -> first within cid-alpha (restores a1 to index 0)
+        orch.moveQueuedMessage(cascadeId = "cid-alpha", from = 2, to = 0)
+        assertEquals(listOf("a1", "a2", "a3"), orch.queuedMessagesFor("cid-alpha").map { it.id })
+
+        // 3. Move second item to first position (index 1 -> 0)
+        orch.moveQueuedMessage(cascadeId = "cid-alpha", from = 1, to = 0)
+        assertEquals(listOf("a2", "a1", "a3"), orch.queuedMessagesFor("cid-alpha").map { it.id })
+
+        // 4. Out-of-bounds / same-index / blank cascadeId are safe no-ops
+        orch.moveQueuedMessage(cascadeId = "cid-alpha", from = -1, to = 0)
+        orch.moveQueuedMessage(cascadeId = "cid-alpha", from = 0, to = 10)
+        orch.moveQueuedMessage(cascadeId = "cid-alpha", from = 1, to = 1)
+        orch.moveQueuedMessage(cascadeId = "", from = 0, to = 1)
+        assertEquals(listOf("a2", "a1", "a3"), orch.queuedMessagesFor("cid-alpha").map { it.id })
+        assertEquals(listOf("b1", "b2"), orch.queuedMessagesFor("cid-beta").map { it.id })
+
+        // 5. Remove and reinsert (Undo) restores item at its exact prior index
+        orch.removeQueuedMessage("a1")
+        assertEquals(listOf("a2", "a3"), orch.queuedMessagesFor("cid-alpha").map { it.id })
+        orch.reinsertQueuedMessage(item = a1, cascadeId = "cid-alpha", index = 1)
+        assertEquals(listOf("a2", "a1", "a3"), orch.queuedMessagesFor("cid-alpha").map { it.id })
+        assertEquals(listOf("b1", "b2"), orch.queuedMessagesFor("cid-beta").map { it.id })
+
+        // 6. Dequeue dispatches strictly in the new reordered order
+        assertEquals("a2", orch.dequeueNextFollowUp("cid-alpha")?.id)
+        assertEquals("a1", orch.dequeueNextFollowUp("cid-alpha")?.id)
+        assertEquals("a3", orch.dequeueNextFollowUp("cid-alpha")?.id)
+        assertNull(orch.dequeueNextFollowUp("cid-alpha"))
+        assertEquals(listOf("b1", "b2"), orch.queuedMessagesFor("cid-beta").map { it.id })
     }
 
     @Test

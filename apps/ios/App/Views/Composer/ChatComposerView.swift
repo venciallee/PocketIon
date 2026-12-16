@@ -870,7 +870,6 @@ public struct ChatComposerView: View {
                         activeModalSheet = nil
                     }
                 )
-                .pocketIonModalSheetPresentation(preset: .mediumLarge)
             }
         }
     }

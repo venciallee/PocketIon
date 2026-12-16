@@ -596,6 +596,132 @@ final class AntigravityV233Tests: XCTestCase {
         XCTAssertTrue(store.activeSteps.allSatisfy { $0.stepIndex <= 2 })
     }
 
+    @MainActor
+    func testMoveQueuedMessageReordersWithinCascadeAndPreservesOtherConversations() async throws {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        store.queuedMessages = [
+            QueuedMessageItem(id: "a1", cascadeId: "cid-alpha", text: "Alpha 1"),
+            QueuedMessageItem(id: "b1", cascadeId: "cid-beta", text: "Beta 1"),
+            QueuedMessageItem(id: "a2", cascadeId: "cid-alpha", text: "Alpha 2"),
+            QueuedMessageItem(id: "b2", cascadeId: "cid-beta", text: "Beta 2"),
+            QueuedMessageItem(id: "a3", cascadeId: "cid-alpha", text: "Alpha 3"),
+        ]
+
+        // 1. Move first -> last within cid-alpha; cid-beta remains untouched at exact slots [1, 3]
+        store.moveQueuedMessage(cascadeId: "cid-alpha", from: 0, to: 2)
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-alpha" }.map(\.id),
+            ["a2", "a3", "a1"]
+        )
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-beta" }.map(\.id),
+            ["b1", "b2"]
+        )
+        XCTAssertEqual(store.queuedMessages[1].id, "b1")
+        XCTAssertEqual(store.queuedMessages[3].id, "b2")
+
+        // 2. Move last -> first within cid-alpha (restores a1 to head)
+        store.moveQueuedMessage(cascadeId: "cid-alpha", from: 2, to: 0)
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-alpha" }.map(\.id),
+            ["a1", "a2", "a3"]
+        )
+
+        // 3. SwiftUI .onMove adapter: move 2nd item (index 1) to index 0
+        store.moveQueuedMessages(cascadeId: "cid-alpha", fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-alpha" }.map(\.id),
+            ["a2", "a1", "a3"]
+        )
+
+        // 4. Out-of-bounds / same-index / empty cascadeId are safe no-ops
+        store.moveQueuedMessage(cascadeId: "cid-alpha", from: -1, to: 0)
+        store.moveQueuedMessage(cascadeId: "cid-alpha", from: 0, to: 99)
+        store.moveQueuedMessage(cascadeId: "cid-alpha", from: 1, to: 1)
+        store.moveQueuedMessage(cascadeId: "", from: 0, to: 1)
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-alpha" }.map(\.id),
+            ["a2", "a1", "a3"]
+        )
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-beta" }.map(\.id),
+            ["b1", "b2"]
+        )
+
+        // 5. Verify flushNextQueuedMessageIfIdle dispatches strictly in the new order (a2 -> a1 -> a3)
+        store.summaries = [
+            CascadeSummary(
+                cascadeId: "cid-alpha",
+                title: "Alpha Queue",
+                workspaceUri: "file:///Users/dev/sample",
+                status: .done,
+                stepCount: 1
+            )
+        ]
+        store.activeCascadeId = "cid-alpha"
+        store.stepsByCascadeId["cid-alpha"] = [
+            CascadeStep(cascadeId: "cid-alpha", stepIndex: 0, type: .userInput, status: .done, userInput: "Initial")
+        ]
+
+        store.flushNextQueuedMessageIfIdle()
+        await store.inFlightSendTailByChainKey["cid-alpha"]?.task.value
+        XCTAssertEqual(
+            store.stepsByCascadeId["cid-alpha"]?.last(where: { $0.type == .userInput })?.userInput,
+            "Alpha 2",
+            "Reordered head item must be flushed first"
+        )
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-alpha" }.map(\.id),
+            ["a1", "a3"]
+        )
+
+        // Mark idle again (turn finished) and flush the next two in order: a1 -> a3
+        if var summary = store.summaries.first {
+            summary.status = .done
+            store.summaries = [summary]
+        }
+        store.optimisticActiveUntilByCascadeId.removeValue(forKey: "cid-alpha")
+        store.stepsStreamingDigestCacheByCascadeId.removeAll()
+        store.stepsByCascadeId["cid-alpha"] = (store.stepsByCascadeId["cid-alpha"] ?? []).map { step in
+            var copy = step
+            copy.status = .done
+            return copy
+        }
+        store.flushNextQueuedMessageIfIdle()
+        await store.inFlightSendTailByChainKey["cid-alpha"]?.task.value
+        XCTAssertEqual(
+            store.stepsByCascadeId["cid-alpha"]?.last(where: { $0.type == .userInput })?.userInput,
+            "Alpha 1"
+        )
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-alpha" }.map(\.id),
+            ["a3"]
+        )
+
+        if var summary = store.summaries.first {
+            summary.status = .done
+            store.summaries = [summary]
+        }
+        store.optimisticActiveUntilByCascadeId.removeValue(forKey: "cid-alpha")
+        store.stepsStreamingDigestCacheByCascadeId.removeAll()
+        store.stepsByCascadeId["cid-alpha"] = (store.stepsByCascadeId["cid-alpha"] ?? []).map { step in
+            var copy = step
+            copy.status = .done
+            return copy
+        }
+        store.flushNextQueuedMessageIfIdle()
+        await store.inFlightSendTailByChainKey["cid-alpha"]?.task.value
+        XCTAssertEqual(
+            store.stepsByCascadeId["cid-alpha"]?.last(where: { $0.type == .userInput })?.userInput,
+            "Alpha 3"
+        )
+        XCTAssertTrue(store.queuedMessages.filter { $0.cascadeId == "cid-alpha" }.isEmpty)
+        XCTAssertEqual(
+            store.queuedMessages.filter { $0.cascadeId == "cid-beta" }.map(\.id),
+            ["b1", "b2"]
+        )
+    }
+
     // MARK: - TC-22: Markdown Frontmatter, Diagrams, Images, GitHub PR Pills & Jupyter Parser
 
     func testTC22_MarkdownFrontmatterImagesPRLinksAndJupyterParser() throws {
