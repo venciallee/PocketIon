@@ -353,47 +353,6 @@ def permissions(th='dark'):
     page('v2-ios-permissions', 'PocketIon v2 · Permission presets', body, W, H, th)
 
 
-def home_many(th='dark'):
-    """5 things need you: show the 3 oldest, then '2 more' → Activity (Needs you). Never an 'Approve all'."""
-    t = T[th]
-    def r(g, tn, ttl, sub, href='v2-ios-chat.dc.html'):
-        return (f'<a href="{href}" style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 0 14px 0 16px; text-decoration: none">{badge(th, tn, g)}'
-                f'<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{ttl}</span><span style="font-size: 12.5px; color: {tone(th, "amber", True)}">{sub}</span></span>{ic("chev_r", 16, t["muted"], 2.2)}</a>')
-    div_ = f'<div style="height: 1px; background: {t["hair"]}; margin-left: 60px"></div>'
-    body = mist(th) + f'''
-  <div style="position: absolute; left: 12px; right: 12px; top: 56px; height: 44px; display: flex; align-items: center; justify-content: space-between; z-index: 3">
-    {gbtn(th, ic('sidebar', 21), 'Open sidebar', 'v2-ios-drawer.dc.html')}
-    {gpill(th, dot(tone(th,'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), 'Host', h=40, pad='0 12px 0 14px', fs=14)}
-    {gbtn(th, ic('search', 20), 'Search conversations')}
-  </div>
-  <div style="position: absolute; left: 20px; right: 20px; top: 124px; display: flex; align-items: center; gap: 12px">
-    {app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {t['sec']}">Welcome back, Alex</span><span style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em">5 things need you</span></span></div>
-  <div style="position: absolute; left: 16px; right: 16px; top: 196px; display: flex; flex-direction: column; gap: 8px">
-    <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 4px; font-size: 13px; font-weight: 600; color: {t['sec']}"><span>Needs you · 5 · oldest first</span><a href="v2-ios-review-asks.dc.html" style="display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px 0 12px; border-radius: 14px; font-size: 13px; font-weight: 600; color: {t['ink']}; text-decoration: none; {glass_btn(th)}">Approve all{ic('chev_r', 12, t['sec'], 2.4)}</a></div>
-    <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
-      {r('terminal', 'amber', 'Add rate limiter to /transfers', 'Approve a command · 12m')}{div_}
-      {r('globe', 'amber', 'Checkout flow e2e', 'Allow browser action · 8m')}{div_}
-      {r('chat', 'amber', 'Migrate to Vite 7', 'Answer a question · 3m')}{div_}
-      <a href="v2-ios-activity.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{dot(tone(th, 'amber'), 8)}</span><span style="flex: 1; font-size: 15px; font-weight: 600">2 more waiting</span><span style="font-size: 13px; color: {t['sec']}">See all</span>{ic('chev_r', 16, t['muted'], 2.2)}</a>
-    </div>
-    <span style="padding: 0 4px; font-size: 12.5px; color: {t['sec']}; line-height: 1.45">Approve all lists every command first. Risky ones stay off until you turn them on.</span>
-    <div style="padding: 10px 4px 0; font-size: 13px; font-weight: 600; color: {t['sec']}">Running · 2</div>
-    <div style="border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; overflow: hidden">
-      <a href="#" style="display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 0 14px 0 16px; text-decoration: none"><span style="width: 34px; display: flex; justify-content: center; flex: none">{arc(th, 16)}</span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">Dark mode for settings page</span><span style="font-size: 12.5px; color: {t['sec']}">Cloud · 2 of 5 done</span></span>{ic('chev_r', 16, t['muted'], 2.2)}</a>
-    </div>
-  </div>
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 90px; display: flex; gap: 8px">
-    {gpill(th, ic('folder', 15, t['sec']) + 'ledger-svc' + ic('chev_d', 13, t['sec'], 2.4), 'Project: ledger-svc', h=32, pad='0 10px', fs=13)}
-    {gpill(th, ic('branch', 15, t['sec']) + 'main' + ic('chev_d', 13, t['sec'], 2.4), 'Branch: main', h=32, pad='0 10px', fs=13)}
-  </div>
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 28px; height: 50px; border-radius: 25px; display: flex; align-items: center; gap: 2px; padding: 0 5px 0 4px; box-sizing: border-box; {glass(th)}">
-    <a href="v2-ios-sheet-context.dc.html" aria-label="Add" style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 22, sw=2)}</a>
-    <span style="flex: 1; font-size: 15.5px; color: {t['muted']}">Ask anything, @ files, / actions</span>
-    <span style="width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; color: {t['sec']}">{ic('mic', 21)}</span></div>'''
-    page('v2-ios-home-many', 'PocketIon v2 · Home · many approvals', body, W, H, th)
-
-
-home_many()
 for th in ('dark', 'light'):
     home(th)
     chat(th)

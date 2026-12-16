@@ -1,0 +1,25 @@
+{
+  "project": "pocketion",
+  "baseBranch": "main",
+  "remote": "origin",
+  "downloads": "~/Downloads",
+  "identity": {
+    "allowSuffixes": ["@users.noreply.github.com"],
+    "allowHistoryAuthors": true
+  },
+  "steps": {
+    "brand-icons": {
+      "run": "python3 scripts/render-brand-icons.py && python3 scripts/render-brand-icons.py --check",
+      "when": ["assets/brand/"],
+      "required": false
+    },
+    "web-build": {
+      "run": "npm install --no-audit --no-fund --silent && npm run build --silent",
+      "cwd": "apps/web",
+      "when": ["apps/web/"],
+      "requires": "npm",
+      "required": true,
+      "cleanup": ["apps/web/package-lock.json"]
+    }
+  }
+}

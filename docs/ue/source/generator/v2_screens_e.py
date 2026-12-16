@@ -110,16 +110,23 @@ B({'id': 'rich-embeds', 'name': 'PDF · video · audio · file preview', 'custom
 
 # ================================================================== 4 · tool steps (what the agent did)
 def steps_tools(plat):
-    thought = C(plat, row(ic('sparkle', 15, SEC) if 'sparkle' in S else fi('sparkle', 15, SEC), 'Thought for 12s', '', chev('d')), pad=RPAD[plat])
-    evidence = C(plat, row(fi('search', 15, SEC) if 'search' in F else ic('search', 15, SEC), 'Explored 6 files · 2 searches', 'router/ · middleware/ · config/', chev('d')), pad=RPAD[plat])
-    edited = C(plat, row(lang('go', 16, th), 'Edited ratelimit.go', 'internal/middleware/', f'<span style="{MONO}; font-size: 12px"><span style="color: {EMt}">+96</span> <span style="color: {COt}">−4</span></span>'), pad=RPAD[plat])
-    term = C(plat, f'''<div style="display: flex; align-items: center; gap: 8px">{fi('terminal', 15, SEC)}<span style="flex: 1; {MONO}; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">go test -race ./internal/...</span><span style="font-size: 12px; color: {EMt}; font-weight: 600">exit 0</span></div>
-      <pre style="margin: 0; {MONO}; font-size: 11.5px; line-height: 1.5; color: {SEC}; background: {t['code']}; border-radius: 10px; padding: 8px 10px">ok   ledger/internal/middleware  1.284s
-ok   ledger/internal/router      0.912s
-PASS  42 tests</pre><div style="display: flex; gap: 14px; font-size: 12px; font-weight: 600; color: {SEC}"><span>Expand command</span><span>Full screen</span><span>Copy</span></div>''')
-    mcp = C(plat, row(lead(('badge', 'cyan', 'puzzle'), plat), 'metrics · query_metrics', 'p99 latency · last 1h', f'<span style="font-size: 12px; color: {EMt}; font-weight: 600">Done</span>'), pad=RPAD[plat])
-    browser = C(plat, row(lead(('badge', 'emerald', 'globe'), plat), 'Read web page', 'redis.io/docs/latest/develop/use/patterns', chev('r')), pad=RPAD[plat])
-    items = [P('Tracking down where to hook the limiter.', plat), thought, evidence, edited, term, mcp, browser]
+    # Process layer (v2-ds-process-weight): grey lines on the canvas, no cards. The earlier steps of the
+    # running turn are opened here so every row kind shows once; the live line closes the turn.
+    import v2_process as PR
+    PR.PLAT = 'and' if plat == 'and' else 'ios'
+    G = 14 if plat == 'ios' else 16
+    rows = PR.steps(th,
+        PR.row(th, fi('sparkle', G, SEC), 'Thought for 12s', '', '', PR.chev(th, 'd')),
+        PR.row(th, ic('search', G, SEC, 2.1), 'Explored', '6 files · 2 searches', '', PR.chev(th, 'd')),
+        PR.row(th, lang('go', 14, th), 'Edited', 'ratelimit.go', '', f'<span style="{MONO}; font-size: 11px"><span style="color: {EMt}">+96</span> <span style="color: {COt}">−4</span></span>' + PR.chev(th, 'r')),
+        PR.row(th, fi('terminal', G, SEC), '', 'go test -race ./internal/...', '', PR.exit_tag(th, 0) + PR.chev(th, 'd'), mono=True),
+        PR.row(th, fi('puzzle', G, SEC), 'metrics', 'query_metrics', 'p99 · last 1h', PR.chev(th, 'd')),
+        PR.row(th, fi('globe', G, SEC), 'Read', 'redis.io · Rate limiting', '', PR.chev(th, 'x')))
+    head_ = PR.summary(th, 'done', '6 earlier steps', '', open_=True).replace(ic('check', 13, SEC, 2.6), ic('history', 13, SEC, 2))
+    block = f'<div style="display: flex; flex-direction: column; gap: 2px">{head_}{rows}</div>'
+    live = PR.live(th, 'Load testing /transfers at 2000 rps…', 'run_command · vegeta attack -rate=2000/s -duration=30s')
+    items = [P('Tracking down where to hook the limiter.', plat), block, live]
+    PR.PLAT = 'ios'
     return page_with(items, plat, 'running')
 
 

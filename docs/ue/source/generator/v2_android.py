@@ -183,29 +183,7 @@ def artifacts():
     page('v2-and-artifacts', 'PocketIon v2 · Android artifacts', body, W, H, th, family=ROBOTO, font_size=16)
 
 
-def home_many():
-    rows = [('terminal', 'Add rate limiter to /transfers', 'Approve a command · 12m', 'first'), ('globe', 'Checkout flow e2e', 'Allow browser action · 8m', 'mid'), ('chat', 'Migrate to Vite 7', 'Answer a question · 3m', 'mid')]
-    items = ''.join(seg_item(lead_box(fi(g, 20, tone(th, 'amber')), rgba(tone(th, 'amber'), 0.14)), ttl, f'<span style="color: {tone(th, "amber", True)}">{sub}</span>', ic('chev_r', 20, t['sec'], 2), pos, 'v2-and-chat.dc.html') for g, ttl, sub, pos in rows)
-    items += seg_item(lead_box(dot(tone(th, 'amber'), 8)), '2 more waiting', 'See all in Activity', ic('chev_r', 20, t['sec'], 2), 'last', '#', 60)
-    body = f'''
-  <div style="position: absolute; left: 4px; right: 4px; top: 40px; height: 64px; display: flex; align-items: center; justify-content: space-between">
-    {icon_btn(ic('menu', 24, sw=2), 'Open navigation drawer')}{m3chip(dot(tone(th,'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 16, t['sec'], 2.2), label='Host')}{icon_btn(ic('search', 22), 'Search')}</div>
-  <div style="position: absolute; left: 20px; right: 20px; top: 118px; display: flex; align-items: center; gap: 14px">{app_icon(th, 40)}<span style="display: flex; flex-direction: column"><span style="font-size: 14px; color: {t['sec']}">Welcome back, Alex</span><span style="font-size: 22px">5 things need you</span></span></div>
-  <div style="position: absolute; left: 12px; right: 12px; top: 190px; display: flex; flex-direction: column; gap: 2px">
-    <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px 4px"><span style="font-size: 14px; font-weight: 600; color: {t['sec']}">Needs you · 5 · oldest first</span><a href="v2-and-review-asks.dc.html" style="height: 32px; padding: 0 14px; border-radius: 16px; background: #2B2C2F; display: flex; align-items: center; font-size: 14px; font-weight: 500; color: {t['ink']}; text-decoration: none">Approve all</a></div>{items}
-    <span style="padding: 10px 4px 0; font-size: 13px; color: {t['sec']}; line-height: 1.45">Approve all lists every command first. Risky ones stay off until you turn them on.</span>
-    <span style="padding: 14px 4px 8px; font-size: 14px; font-weight: 600; color: {t['sec']}">Running · 2</span>
-    {seg_item(lead_box(arc(th, 18)), 'Dark mode for settings page', 'Cloud · 2 of 5 done', ic('chev_r', 20, t['sec'], 2), 'only')}
-  </div>
-  <div style="position: absolute; left: 12px; right: 12px; bottom: 92px; display: flex; gap: 8px">
-    {m3chip(ic('folder', 18, t['sec']) + 'ledger-svc' + ic('chev_d', 16, t['sec'], 2.2), label='Project')}
-    {m3chip(ic('branch', 18, t['sec']) + 'main' + ic('chev_d', 16, t['sec'], 2.2), label='Branch')}
-  </div>''' + input_bar('Ask anything, @ files, / actions', running=False)
-    page('v2-and-home-many', 'PocketIon v2 · Android home · many approvals', body, W, H, th, family=ROBOTO, font_size=16)
-
-
 chat()
 home()
-home_many()
 artifacts()
 print('android ok')

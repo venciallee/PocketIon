@@ -18,16 +18,16 @@ def strip(kind):
     if kind == 'none':
         return ''
     if kind == 'work':
-        lead, title, detail, bar = spinner(), '<b style="font-weight: 600">Working…</b>', 'Searching host folders', ''
+        lead, title, detail, bar = spinner(), '<b style="font-weight: 600">Working…</b>', '', ''
     elif kind == 'plan':
-        lead, title, detail = spinner(), '<b style="font-weight: 600">Running</b>', '4 of 7 done · load test'
+        lead, title, detail = spinner(), '<b style="font-weight: 600">Running</b>', '4 of 7 done'
         bar = f'<div style="margin-top: 6px">{seg(th, 4, 7, "blue", h=3, gap=3)}</div>'
     else:
         lead, title, detail = dot(AM, 8), f'<b style="font-weight: 600; color: {AMt}">Needs approval</b>', '4 of 7 done'
         bar = f'<div style="margin-top: 6px">{seg(th, 4, 7, "amber", h=3, gap=3)}</div>'
     return (f'<div style="margin: 0 10px; border-radius: 18px; padding: 8px 12px; {glass(th)}">'
             f'<div style="display: flex; align-items: center; gap: 8px; font-size: 12px"><span style="width: 16px; display: flex; justify-content: center">{lead}</span>'
-            f'<span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}<span style="color: {SEC}"> · {detail}</span></span>'
+            f'<span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}' + (f'<span style="color: {SEC}"> · {detail}</span>' if detail else '') + '</span>'
             f'<span style="{MONO}; font-size: 11px; color: {SEC}">11:29</span></div>{bar}</div>')
 
 
@@ -50,7 +50,7 @@ def card_row(lead, title, sub, trail='', mono=False):
 
 
 def earlier(n):
-    return f'<div style="display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 12px; font-weight: 600; color: {SEC}">{ic("history", 13, SEC)}{n} earlier steps{ic("chev_r", 12, SEC, 2.4)}</div>'
+    return f'<div style="display: flex; align-items: center; gap: 7px; font-size: 11px; color: {MUT}"><span style="width: 14px; display: flex; justify-content: center">{ic("history", 11, MUT)}</span>{n} earlier steps{ic("chev_r", 10, MUT, 2.4)}</div>'
 
 
 def plan_card():
@@ -86,10 +86,14 @@ def phone(label, sub, strip_kind, stream_items, bottom, running=True, bad=False)
 
 IMG = f'<div style="align-self: flex-end; width: 150px; height: 84px; border-radius: 12px; background: #2A2C30; border: 1px solid {t["hair"]}; display: flex; align-items: center; justify-content: center; font-size: 10px; color: {SEC}">screenshot</div>'
 user = [IMG, bubble('Workspace folder 504')]
-current = card_row(arc(th, 14), 'Searching host folders', 'search_files · ~/workspace', '', True)
-done_row = card_row(ic('check', 15, SEC, 2.6), 'Worked for 11m 29s', '19 steps · 3 files changed', ic('chev_r', 13, SEC, 2.4))
-answer = f'<p style="margin: 0; font-size: 13px; line-height: 1.45; color: {t["body"]}">The 504 comes from SearchFiles timing out on large folders. I added a 10 s limit and a retry…</p>'
-stopped = card_row(f'<span style="width: 10px; height: 10px; border-radius: 2px; background: {SEC}"></span>', 'Stopped after 2m 10s', '6 steps · stopped by you', ic('chev_r', 13, SEC, 2.4))
+import v2_process as PR
+K = 0.86
+current = PR.live(th, 'Searching host folders', 'search_files · ~/workspace', k=K)
+current_e = PR.live(th, 'Searching host folders', 'search_files · ~/workspace', earlier=18, k=K)
+current_plan = PR.live(th, 'Load test at 2000 rps', 'run_command · vegeta attack -rate=2000/s', k=K)
+done_row = PR.summary(th, 'done', 'Worked for 11m 29s', '19 steps · 3 files', open_=False, k=K)
+answer = f'<p style="margin: 0; font-size: 13px; line-height: 1.5; color: {t["body"]}">The 504 comes from SearchFiles timing out on large folders. I added a 10 s limit and a retry…</p>'
+stopped = PR.summary(th, 'stopped', 'Stopped after 2m 10s', '6 steps', open_=False, k=K)
 
 bad_row = card_row(arc(th, 14), 'Working…', '19 steps', f'<span style="{MONO}; font-size: 11px; color: {SEC}">11m 29s</span>{ic("chev_r", 13, SEC, 2.4)}')
 bad_strip = (f'<div style="margin: 0 10px; border-radius: 18px; padding: 8px 12px; {glass(th)}"><div style="display: flex; align-items: center; gap: 8px; font-size: 12px">'
@@ -101,25 +105,25 @@ bad_phone = (f'<div style="width: 300px; flex: none; display: flex; flex-directi
 
 panels = [
     bad_phone,
-    phone('① Running, no plan', 'The strip is the only “Working…”: current activity + one clock from the turn start. The stream shows the step that is running now.',
-          'work', user + [earlier(18), current], '', True),
+    phone('① Running, no plan', 'The strip is the only “Working…” + one clock from the turn start. The stream ends in one grey live line: what runs now + the tool call.',
+          'work', user + [current_e], '', True),
     phone('② Running with a plan', 'Segments only in the strip. The plan card is the checklist, with no second bar or count.',
-          'plan', [bubble('Add a rate limiter, then load test.'), plan_card(), current.replace('Searching host folders', 'Load test at 2000 rps').replace('search_files · ~/workspace', 'run_command · vegeta attack')], '', True),
+          'plan', [bubble('Add a rate limiter, then load test.'), plan_card(), current_plan], '', True),
     phone('③ Needs approval', 'Strip turns amber, the ask docks above the composer. Nothing else in the stream changes.',
           'ask', [bubble('Add a rate limiter, then load test.'), earlier(6)], dock(), True),
-    phone('④ Done', 'Strip slides away. The turn collapses into one summary row; the answer follows.',
+    phone('④ Done', 'Strip slides away. The turn folds into one grey summary line; the answer follows.',
           'none', user + [done_row, answer], '', False),
 ]
 
 rules = [
     ('One live indicator', 'Only the top strip says “Working…” / “Running” / “Needs approval”. Stream rows and the inline working indicator never repeat it.'),
     ('One clock', 'Elapsed = now − turn start from the host (trailing group <code>startedAt</code>). Opening a running chat shows 11:29, never 0:01. No clock inside the stream.'),
-    ('Strip detail', 'Current activity from the host (<code>latestFocus</code>, e.g. “Searching host folders”). If the host gives none, show only the title and clock.'),
-    ('Running stream', '“N earlier steps ›” (tap = expand every step) + the step that is running now, as a normal step row with a spinner. Same row style as finished steps.'),
-    ('Done', 'One row: ✓ “Worked for 11m 29s” · “19 steps · 3 files changed” ›. No magnifying glass. Expanding shows the step rows (Thought, Explored, Edited, Terminal…).'),
+    ('Strip detail', 'Only state + clock while the live line is on screen. Scrolled away, the strip adds the current activity (<code>latestFocus</code>, e.g. “Searching host folders”), so the same text never shows twice.'),
+    ('Running stream', '“N earlier steps ›” (muted) + one live line: spinner, what it does now (13/500 sec, shimmer) and “tool · argument” in 11 mono muted. Process layer weight — no card (v2-ds-process-weight).'),
+    ('Done', 'One grey line: ✓ “Worked for 11m 29s” · “19 steps · 3 files” ›. No card, no magnifying glass. Opening it shows the step rows on a rail (v2-ds-turn-expanded).'),
     ('Stopped / failed', '“Stopped after 2m 10s” (neutral). A failed run keeps its error card with Retry; the summary row says “Failed after …”.'),
     ('Before the first step', 'Strip only (“Working…” + clock). No empty card, no inline indicator.'),
-    ('Motion', 'Strip in/out: sheet spring 0.35 / 0.86 (iOS), defaultSpatial 0.9 / 700 (Android). Running row → summary row: cross-fade 0.2 s, no height jump.'),
+    ('Motion', 'Strip in/out: sheet spring 0.35 / 0.86 (iOS), defaultSpatial 0.9 / 700 (Android). Live line → summary line: cross-fade 0.2 s, no height jump.'),
 ]
 rule_html = ''.join(f'<div style="display: flex; gap: 14px; padding: 7px 0; border-top: 1px solid {t["hair"]}; font-size: 13px; line-height: 1.45"><span style="width: 170px; flex: none; font-weight: 600">{a}</span><span style="color: {t["body"]}">{b}</span></div>' for a, b in rules)
 
