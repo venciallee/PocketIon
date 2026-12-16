@@ -237,6 +237,23 @@ def inspect_esdd_spec_and_swift_contracts(repo_root: Path, run_compat_guardrails
     else:
         checks.append("Single-source-of-truth brand icon assets (`assets/brand/`) verified in sync across iOS, Watch, Extensions & Android")
 
+    brand_mark_path = repo_root / "apps" / "ios" / "SharedUI" / "Brand" / "AntigravityBrandMark.swift"
+    if brand_mark_path.is_file():
+        brand_mark_swift = brand_mark_path.read_text(encoding="utf-8", errors="ignore")
+        badge_match = re.search(
+            r"public struct AntigravityBrandVectorBadge: View\s*\{(.*?)\n\}",
+            brand_mark_swift,
+            flags=re.DOTALL,
+        )
+        if badge_match:
+            badge_body = badge_match.group(1)
+            top_overlay_pos = badge_body.find(".overlay(alignment: .top)")
+            clip_pos = badge_body.find(".clipShape(shape)")
+            if top_overlay_pos != -1 and (clip_pos == -1 or top_overlay_pos > clip_pos):
+                errors.append(
+                    "AntigravityBrandVectorBadge must place .overlay(alignment: .top) before .clipShape(shape) so the top rim cannot extend past rounded corners"
+                )
+
     project_yml = (repo_root / "project.yml").read_text(encoding="utf-8", errors="ignore")
     notice_file = repo_root / "NOTICE"
     if "ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon" not in project_yml:

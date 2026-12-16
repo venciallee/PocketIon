@@ -176,13 +176,6 @@ public struct AntigravityBrandVectorBadge: View {
             )
         }
         .frame(width: size, height: size)
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(
-                isDark ? Color.white.opacity(0.12) : Self.lightBorder.opacity(0.06),
-                lineWidth: max(0.75, size * 0.0104)
-            )
-        )
         .overlay(alignment: .top) {
             if isDark {
                 LinearGradient(
@@ -191,9 +184,15 @@ public struct AntigravityBrandVectorBadge: View {
                     endPoint: .bottom
                 )
                 .frame(height: max(1.0, size * 0.015))
-                .clipShape(shape)
             }
         }
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                isDark ? Color.white.opacity(0.12) : Self.lightBorder.opacity(0.06),
+                lineWidth: max(0.75, size * 0.0104)
+            )
+        )
     }
 }
 
