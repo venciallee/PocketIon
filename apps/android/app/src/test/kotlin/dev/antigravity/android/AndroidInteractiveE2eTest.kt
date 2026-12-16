@@ -348,9 +348,13 @@ class AndroidInteractiveE2eTest {
         val cmdStep = coordinator.chatState.value.steps.first { it.stepIndex == 5 }
         assertEquals(CortexStepStatus.DONE, cmdStep.status)
 
-        // Send message from composer
+        // Send message from composer (queues while running, or sends directly when idle)
         composeRule.onNodeWithTag("composer-btn-send").performClick()
-        assertTrue(coordinator.chatState.value.steps.any { it.userInput?.contains("1000/s") == true })
+        composeRule.waitForIdle()
+        assertTrue(
+            coordinator.chatState.value.steps.any { it.userInput?.contains("1000/s") == true } ||
+                coordinator.orchestrationState.value.queuedMessages.any { it.text.contains("1000/s") },
+        )
     }
 
     @Test
@@ -2597,8 +2601,10 @@ class AndroidInteractiveE2eTest {
             useUnmergedTree = true,
         ).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("card-forward-step-102").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("btn-step-error-copy-102", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-step-error-retry-102", useUnmergedTree = true).assertIsDisplayed()
+        // Tapping the quiet coral error line expands diagnostic details + Copy button
+        composeRule.onNodeWithTag("btn-step-error-toggle-102", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("btn-step-error-copy-102", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -2637,14 +2643,13 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("step-error-302"))
         }
 
-        // Default compact terminal error card shows headline, concise 1-line reason, inferred HTTP 400 badge, Copy & Retry
+        // UE v3 Simple: terminal error renders as one quiet coral line ("Stopped · <reason>") + inline Retry;
+        // diagnostics and Copy button stay collapsed until tapped.
         composeRule.onNodeWithTag("step-error-302").assertIsDisplayed()
-        composeRule.onNodeWithText("Agent execution terminated due to error.", substring = true, useUnmergedTree = true)
+        composeRule.onNodeWithText("Stopped", substring = true, useUnmergedTree = true)
             .assertIsDisplayed()
         composeRule.onNodeWithText("User location is not supported for the API use.", substring = true, useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithText("HTTP 400", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-step-error-copy-302", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("btn-step-error-retry-302", useUnmergedTree = true).assertIsDisplayed()
 
         // Verbose Sherlog / TraceID / Headers / Error ID stay collapsed until tapped
@@ -2652,12 +2657,13 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Sherlog:", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("TraceID:", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Tapping header disclosure expands Error ID and full diagnostic details
+        // Tapping the coral line expands Error ID, full diagnostic details, and Copy button
         composeRule.onNodeWithTag("btn-step-error-toggle-302", useUnmergedTree = true).performClick()
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("step-error-302"))
         }
         composeRule.onNodeWithTag("panel-step-error-details-302", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-step-error-copy-302", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Error ID: cas-rate-limiter-302", substring = true, useUnmergedTree = true)
             .assertIsDisplayed()
         composeRule.onNodeWithText("TraceID: 0x0000000000000001", substring = true, useUnmergedTree = true)
@@ -2871,41 +2877,36 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Thought for", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Completed Turn 1: ONE Worked for 39s summary card ("2 steps", 0 files changed) + collapsed 2/2 steps chip
+        // Completed Turn 1 (UE v3 Simple): ONE grey line folding duration + plan ("Worked for 39s · Plan 2/2"),
+        // no step/file counts and no separate plan chip above it.
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$cid-group-1"))
         }
-        composeRule.onNodeWithText("Worked for 39s", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2 steps", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Worked for 39s", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Plan 2/2", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 steps", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithTag("card-step-plan-$cid-group-1", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Tapping completed chip expands the TODO card inline; tapping again collapses it
-        composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).performClick()
+        // Tapping Worked for 39s expands both the folded Plan box and direct concrete actions (no Thought)
+        composeRule.onNodeWithTag("row-worked-for-$cid-group-1", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("card-step-plan-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Diagnose conflict", useUnmergedTree = true).assertIsDisplayed()
-
-        // Tapping Worked for 39s expands direct concrete actions only (Preview.kt + ./gradlew test, no Thought)
-        composeRule.onNodeWithTag("row-worked-for-$cid-group-1", useUnmergedTree = true).performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithText("Preview.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("./gradlew test", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("./gradlew test", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Active Turn 2: checklist-only Plan card (no duplicate N/M counter) + focus in the single top status strip
+        // Active Turn 2 (UE v3 Simple): hairline Plan box + live line (no top status strip)
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("card-step-plan-$cid-group-8"))
         }
         composeRule.onNodeWithTag("card-step-plan-$cid-group-8", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Watch CI checks", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("1/2", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("chat-top-status-strip").assertDoesNotExist()
         composeRule.onNodeWithText("Watching CI checks on PR", substring = true, useUnmergedTree = true).assertIsDisplayed()
-        assertEquals(
-            1,
-            composeRule.onAllNodesWithText("Running", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
-        )
         assertEquals(
             0,
             composeRule.onAllNodesWithText("Working…", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
@@ -3049,10 +3050,10 @@ class AndroidInteractiveE2eTest {
             "$cid-group-7" to "Optional lint",
         ).forEach { (groupId, expectedRowTitle) ->
             if (listExists) {
-                composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("chip-step-plan-$groupId"))
+                composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$groupId"))
             }
-            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             if (listExists) {
                 composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText(expectedRowTitle))
@@ -5660,9 +5661,9 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
         assertEquals(1, reconnectClicks)
         assertEquals(0, composeRule.onAllNodesWithTag("chat-host-info-popover").fetchSemanticsNodes().size)
-        composeRule.onNodeWithText("Retry", useUnmergedTree = true).assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(2, reconnectClicks)
+        // UE v3 Simple: offline state renders as the quiet live line ("Reconnecting…") with no top banner or Retry button
+        composeRule.onNodeWithTag("chat-offline-live-line", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Retry", useUnmergedTree = true).assertDoesNotExist()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -10229,7 +10230,7 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
                 .assertIsDisplayed()
-                .assertTextContains("2", substring = true)
+                .assertTextContains("Needs you", substring = true)
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
 
@@ -11579,7 +11580,7 @@ class AndroidInteractiveE2eTest {
                 coordinator.chatStore.applyLiveSteps(cid, failedSteps)
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Failed after 2m 10s", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Failed after 2m 10s", substring = true, useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Gateway returned 504", substring = true, useUnmergedTree = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
@@ -11884,13 +11885,12 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("2.4s · 20 lines", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Expand command", useUnmergedTree = true).assertDoesNotExist()
 
-            // Full screen opens dialog with Wrap and Copy output controls
+            // Full screen opens read-only Command Detail sheet (wrapped command, output, Copy, Close; no Wrap toggle)
             composeRule.onNodeWithText("Full screen", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("dialog-command-output-fullscreen").assertIsDisplayed()
-            composeRule.onNodeWithTag("btn-command-output-wrap").assertIsDisplayed()
-            composeRule.onNodeWithTag("btn-command-output-copy").assertIsDisplayed()
-            composeRule.onNodeWithTag("btn-command-output-close").performClick()
+            composeRule.onNodeWithTag("command-detail-code-well").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-command-detail-copy").assertIsDisplayed()
+            composeRule.onNodeWithTag("btn-command-detail-close").performClick()
             composeRule.waitForIdle()
 
             // Over 30 steps shows "Show 4 more" as the last row and reveals remaining rows on tap

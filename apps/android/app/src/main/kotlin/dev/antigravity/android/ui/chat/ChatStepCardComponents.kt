@@ -350,10 +350,12 @@ internal fun CascadeStepItemView(
                     )
                 }
             } else if (!isActiveWaiting) {
-                ResolvedAskHistoryRow(
-                    step = step,
-                    requested = step.requestedInteraction,
-                )
+                if (!isSupersededWaiting) {
+                    ResolvedAskHistoryRow(
+                        step = step,
+                        requested = step.requestedInteraction,
+                    )
+                }
             } else {
                 CommandApprovalCard(
                     step = step,
@@ -379,7 +381,7 @@ internal fun CascadeStepItemView(
                     textColor = colors.inkMuted,
                     modifier = Modifier.testTag("card-generic-gate-${step.stepIndex}"),
                 )
-            } else {
+            } else if (!isDockedLiveApproval) {
                 GenericFallbackInteractionCard(
                     step = step,
                     requested = effectiveInteraction,
@@ -392,8 +394,8 @@ internal fun CascadeStepItemView(
         }
 
         // 2b. Resolved Ask History -> plain muted/secondary grey process-layer line (UE v3 Simple)
-        !isActiveWaiting && step.requestedInteraction != null &&
-            (step.status == CortexStepStatus.DONE || step.status == CortexStepStatus.CANCELLED || isSupersededWaiting) -> {
+        !isActiveWaiting && !isSupersededWaiting && step.requestedInteraction != null &&
+            (step.status == CortexStepStatus.DONE || step.status == CortexStepStatus.CANCELLED) -> {
             ResolvedAskHistoryRow(
                 step = step,
                 requested = step.requestedInteraction,
@@ -1338,18 +1340,14 @@ private fun ExpandableCommandRowContent(
             RunCommandPayload.tailOutputPreview(raw, maxTailLines = 7)
         }
     }
-    val durationLabel = remember(command.durationMs) {
-        RunCommandPayload.formatDuration(command.durationMs)
-    }
     val totalLines = tailPreview?.totalLines ?: 0
     val lineCountLabel = when {
         totalLines <= 0 -> null
         totalLines == 1 -> tr("1 line", "1 行")
         else -> tr("$totalLines lines", "$totalLines 行")
     }
-    val metadataText = remember(durationLabel, lineCountLabel) {
-        listOfNotNull(durationLabel, lineCountLabel).joinToString(" · ").takeIf { it.isNotEmpty() }
-    }
+    // UE v3 Simple: per-step clocks removed from command step rows; keep line count only.
+    val metadataText = lineCountLabel
     val expandSizeSpec = remember(style.reducedMotion) {
         AntigravityMotion.Springs.fastSpatial<IntSize>(reducedMotion = style.reducedMotion)
     }

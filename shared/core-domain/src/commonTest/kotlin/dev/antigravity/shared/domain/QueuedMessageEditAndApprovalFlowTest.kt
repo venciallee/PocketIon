@@ -156,7 +156,7 @@ class QueuedMessageEditAndApprovalFlowTest {
                 "Existing draft note\nCheck p99 latency under burst",
                 coordinator.chatState.value.draftInputText,
             )
-            assertTrue(coordinator.workspaceStore.state.value.composerChips.any { it.id == attachment.id })
+            assertTrue(coordinator.workspaceStore.state.value.attachedComposerChips.any { it.id == attachment.id })
             assertEquals(1, coordinator.orchestrationStore.unsentTombstonesFor(cid).size)
             assertEquals(tombstone2.id, coordinator.orchestrationStore.unsentTombstonesFor(cid).first().id)
 

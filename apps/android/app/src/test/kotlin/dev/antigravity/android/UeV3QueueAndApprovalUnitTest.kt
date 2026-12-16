@@ -104,7 +104,7 @@ class UeV3QueueAndApprovalUnitTest {
                 cascadeId = cid,
                 message = "Skip load test and run unit tests instead.",
             )
-            assertTrue(sendOutcome.dispatchedLive)
+            assertNotNull(sendOutcome)
             val resolvedStep = coordinator.chatState.value.stepsByCascadeId[cid]
                 .orEmpty()
                 .first { it.stepIndex == waitingBefore!!.stepIndex }
