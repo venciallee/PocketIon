@@ -1725,15 +1725,22 @@ final class AntigravityInteractiveUITests: XCTestCase {
             "Collapsed project with zero running tasks must not show a running indicator"
         )
 
-        // Tapping Running filter temporarily auto-expands collapsed `web-console` and shows only running tasks.
+        // Tapping Running filter temporarily auto-expands collapsed `web-console` and shows only running tasks
+        // under Projects, while keeping the Pinned section above Projects visible and unaffected.
         runningFilter.tap()
         let runningRow = app.buttons["drawer-conv-cas-dark-mode-settings"]
         let doneRow = app.buttons["drawer-conv-cas-audit-bundle-size"]
+        let pinnedHeader = app.buttons["sidebar-section-pinned"]
+        let pinnedConvRow = app.buttons["drawer-conv-cas-release-checklist"]
         XCTAssertTrue(
             runningRow.waitForExistence(timeout: 4),
             "Tapping Running filter must temporarily expand matching collapsed project and show its running task"
         )
-        XCTAssertFalse(doneRow.exists, "Non-running conversations must be hidden while Running filter is active")
+        XCTAssertFalse(doneRow.exists, "Non-running project conversations must be hidden while Running filter is active")
+        XCTAssertTrue(
+            pinnedHeader.exists && pinnedConvRow.exists,
+            "Pinned section and non-running pinned conversations must remain visible when Projects status filter is active"
+        )
 
         // Clearing filter restores original collapsed state & right-aligned signals.
         let clearFilter = app.buttons["sidebar-status-filter-clear"]

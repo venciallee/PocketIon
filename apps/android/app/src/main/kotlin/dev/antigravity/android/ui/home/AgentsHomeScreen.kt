@@ -3457,24 +3457,43 @@ fun AgentsSidebarDrawerContent(
         } else {
             recentsGroupId
         }
-        val globalStatusCounts = remember(
-            visibleSummaries,
+        // Quick status filter sits under `Projects` and scopes strictly to `Projects` + `Recents`
+        // (or unpinned flat `Conversations` when ungrouped) so `Pinned` stays fixed and visible above it.
+        val projectsStatusCounts = remember(
+            groupBy,
+            sections.flatItems,
+            rawUnpinnedGroups,
+            rawRecentsItems,
             failedCascadeIds,
             retryingCascadeIds,
             displayOptions.archivedOnly,
         ) {
             if (displayOptions.archivedOnly) {
                 SidebarTaskStatusCounts.EMPTY
-            } else {
+            } else if (groupBy == DisplayGroupBy.NONE) {
                 SidebarTaskStatusHelper.countStatuses(
-                    summaries = visibleSummaries,
+                    summaries = sections.flatItems,
                     failedCascadeIds = failedCascadeIds,
                     retryingCascadeIds = retryingCascadeIds,
                 )
+            } else {
+                var total = SidebarTaskStatusHelper.countStatuses(
+                    summaries = rawRecentsItems,
+                    failedCascadeIds = failedCascadeIds,
+                    retryingCascadeIds = retryingCascadeIds,
+                )
+                for ((_, items) in rawUnpinnedGroups) {
+                    total += SidebarTaskStatusHelper.countStatuses(
+                        summaries = items,
+                        failedCascadeIds = failedCascadeIds,
+                        retryingCascadeIds = retryingCascadeIds,
+                    )
+                }
+                total
             }
         }
         val effectiveStatusFilter = activeStatusFilter?.takeIf {
-            !displayOptions.archivedOnly && globalStatusCounts.count(it) > 0
+            !displayOptions.archivedOnly && projectsStatusCounts.count(it) > 0
         }
         LaunchedEffect(effectiveStatusFilter) {
             if (effectiveStatusFilter == null && activeStatusFilter != null) {
@@ -3492,19 +3511,7 @@ fun AgentsSidebarDrawerContent(
                 isRetryingSend = summary.cascadeId in retryingCascadeIds,
             ) == filter
         }
-        val filteredPinnedItems = remember(pinnedItems, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
-            if (effectiveStatusFilter == null) pinnedItems else pinnedItems.filter(::matchesStatusFilter)
-        }
-        val pinnedProjectGroups = remember(rawPinnedProjectGroups, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
-            if (effectiveStatusFilter == null) {
-                rawPinnedProjectGroups
-            } else {
-                rawPinnedProjectGroups.mapNotNull { (proj, items) ->
-                    val matching = items.filter(::matchesStatusFilter)
-                    if (matching.isEmpty()) null else proj to matching
-                }
-            }
-        }
+        val pinnedProjectGroups = rawPinnedProjectGroups
         val unpinnedGroups = remember(rawUnpinnedGroups, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
             if (effectiveStatusFilter == null) {
                 rawUnpinnedGroups
@@ -3545,13 +3552,12 @@ fun AgentsSidebarDrawerContent(
             (pinnedProjectGroups + unpinnedGroups).associate { (proj, items) -> proj.id to (proj to items) }
         }
 
-        val hasPinnedSection = filteredPinnedItems.isNotEmpty() || pinnedProjectGroups.isNotEmpty()
-        val isPinnedCollapsed = !isStatusFiltered &&
-            WorkspaceAndAutomationStore.PINNED_SECTION_COLLAPSE_ID in workspaceState.collapsedProjectIds
-        val pinnedEntryCount = filteredPinnedItems.size + pinnedProjectGroups.size
-        val pinnedStatusCounts = remember(filteredPinnedItems, pinnedProjectGroups, failedCascadeIds, retryingCascadeIds) {
+        val hasPinnedSection = pinnedItems.isNotEmpty() || pinnedProjectGroups.isNotEmpty()
+        val isPinnedCollapsed = WorkspaceAndAutomationStore.PINNED_SECTION_COLLAPSE_ID in workspaceState.collapsedProjectIds
+        val pinnedEntryCount = pinnedItems.size + pinnedProjectGroups.size
+        val pinnedStatusCounts = remember(pinnedItems, pinnedProjectGroups, failedCascadeIds, retryingCascadeIds) {
             var total = SidebarTaskStatusHelper.countStatuses(
-                summaries = filteredPinnedItems,
+                summaries = pinnedItems,
                 failedCascadeIds = failedCascadeIds,
                 retryingCascadeIds = retryingCascadeIds,
             )
@@ -3576,7 +3582,7 @@ fun AgentsSidebarDrawerContent(
         // rebuild the full entry list or invalidate LazyColumn/sticky overlay keys.
         val (drawerListEntries, stickyIndexMap) = remember(
             sections,
-            filteredPinnedItems,
+            pinnedItems,
             pinnedProjectGroups,
             unpinnedGroups,
             filteredRuntimeProjectSections,
@@ -3592,7 +3598,7 @@ fun AgentsSidebarDrawerContent(
             pinnedStatusCounts,
             recentsStatusCounts,
             isRecentsCollapsed,
-            globalStatusCounts,
+            projectsStatusCounts,
             effectiveStatusFilter,
             displayOptions.archivedOnly,
             failedCascadeIds,
@@ -3609,7 +3615,7 @@ fun AgentsSidebarDrawerContent(
                 isLastProjectInSection: Boolean,
                 isPinnedGroup: Boolean,
             ) {
-                val isCollapsed = !isStatusFiltered && project.id in workspaceState.collapsedProjectIds
+                val isCollapsed = (isPinnedGroup || !isStatusFiltered) && project.id in workspaceState.collapsedProjectIds
                 val headerIndex = entries.size
                 val showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
                     project.name.trim().lowercase() in sections.duplicateLocalProjectNames
@@ -3657,7 +3663,7 @@ fun AgentsSidebarDrawerContent(
                     statusCounts = pinnedStatusCounts,
                 )
                 if (!isPinnedCollapsed) {
-                    filteredPinnedItems.forEach { summary ->
+                    pinnedItems.forEach { summary ->
                         entries += DrawerListEntry.PinnedConversation(summary)
                     }
                     pinnedProjectGroups.forEach { (project, projectItems) ->
@@ -3682,9 +3688,9 @@ fun AgentsSidebarDrawerContent(
 
             val projectsHeaderIndex = entries.size
             entries += DrawerListEntry.ProjectsSectionHeader(groupBy = groupBy)
-            if (!displayOptions.archivedOnly && globalStatusCounts.hasAny) {
+            if (!displayOptions.archivedOnly && projectsStatusCounts.hasAny) {
                 entries += DrawerListEntry.StatusSummaryBar(
-                    counts = globalStatusCounts,
+                    counts = projectsStatusCounts,
                     activeFilter = effectiveStatusFilter,
                 )
             }
@@ -3799,7 +3805,7 @@ fun AgentsSidebarDrawerContent(
             }
         }
 
-        val hasAnyVisibleDrawerContent = filteredPinnedItems.isNotEmpty() ||
+        val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
             pinnedProjectGroups.isNotEmpty() ||
             if (groupBy == DisplayGroupBy.NONE) {
                 filteredFlatItems.isNotEmpty()
@@ -3829,14 +3835,22 @@ fun AgentsSidebarDrawerContent(
                 .fillMaxWidth()
                 .testTag("sidebar-pull-refresh"),
         ) {
+            val projectsHeaderIndex = remember(drawerListEntries) {
+                drawerListEntries.indexOfFirst { it is DrawerListEntry.ProjectsSectionHeader }
+                    .coerceAtLeast(0)
+            }
             LaunchedEffect(
                 displayOptions.archivedOnly,
                 displayOptions.filterScopeLabel,
                 displayOptions.groupBy,
                 hostScope,
-                effectiveStatusFilter,
             ) {
                 listState.scrollToItem(0)
+            }
+            LaunchedEffect(effectiveStatusFilter) {
+                if (listState.firstVisibleItemIndex > 0) {
+                    listState.scrollToItem(projectsHeaderIndex)
+                }
             }
             LazyColumn(
                 state = listState,
@@ -3856,8 +3870,6 @@ fun AgentsSidebarDrawerContent(
                                 isCollapsed = entry.isCollapsed,
                                 entryCount = entry.entryCount,
                                 statusCounts = entry.statusCounts,
-                                isStatusFiltered = isStatusFiltered,
-                                onClearStatusFilter = { activeStatusFilter = null },
                                 isSticky = false,
                                 coordinator = coordinator,
                                 modifier = Modifier.onSizeChanged { size ->
@@ -3976,7 +3988,7 @@ fun AgentsSidebarDrawerContent(
                                 projectItems = entry.projectItems,
                                 statusCounts = entry.statusCounts,
                                 isCollapsed = entry.isCollapsed,
-                                isStatusFiltered = isStatusFiltered,
+                                isStatusFiltered = isStatusFiltered && !entry.isPinnedGroup,
                                 onClearStatusFilter = { activeStatusFilter = null },
                                 nestedUnderRuntime = entry.nestedUnderRuntime,
                                 isLastProjectInSection = entry.isLastProjectInSection,
@@ -4706,8 +4718,6 @@ private fun DrawerPinnedSectionHeader(
     isCollapsed: Boolean,
     entryCount: Int,
     statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
-    isStatusFiltered: Boolean = false,
-    onClearStatusFilter: () -> Unit = {},
     isSticky: Boolean,
     coordinator: AntigravityCoreCoordinator,
     onCollapseFromSticky: (() -> Unit)? = null,
@@ -4718,16 +4728,12 @@ private fun DrawerPinnedSectionHeader(
     val pinnedLabel = tr("Pinned", "已置顶")
     val togglePinned = {
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        if (isStatusFiltered) {
-            onClearStatusFilter()
-        } else {
-            val collapsing = !isCollapsed
-            coordinator.workspaceStore.togglePinnedSectionCollapsed(
-                persist = !coordinator.isVerificationMode,
-            )
-            if (collapsing && isSticky) {
-                onCollapseFromSticky?.invoke()
-            }
+        val collapsing = !isCollapsed
+        coordinator.workspaceStore.togglePinnedSectionCollapsed(
+            persist = !coordinator.isVerificationMode,
+        )
+        if (collapsing && isSticky) {
+            onCollapseFromSticky?.invoke()
         }
     }
     Row(
@@ -5109,7 +5115,9 @@ private fun DrawerStickyHeaderOverlay(
     val activeProjectRange = stickyHeaderIdentity.second
     val tier1HeightPx = stickyHeaderIdentity.third
     val activeProjectPair = activeProjectRange?.let { projectsById[it.projectId] }
-    val showTier2 = activeProjectRange != null && activeProjectPair != null && activeProjectRange.projectId !in collapsedProjectIds
+    val showTier2 = activeProjectRange != null &&
+        activeProjectPair != null &&
+        (activeProjectRange.projectId !in collapsedProjectIds || (isStatusFiltered && !activeProjectRange.isPinnedGroup))
 
     Box(
         modifier = modifier
@@ -5136,7 +5144,7 @@ private fun DrawerStickyHeaderOverlay(
                     project = project,
                     projectItems = projectItems,
                     isCollapsed = false,
-                    isStatusFiltered = isStatusFiltered,
+                    isStatusFiltered = isStatusFiltered && !activeProjectRange.isPinnedGroup,
                     onClearStatusFilter = onClearStatusFilter,
                     nestedUnderRuntime = activeProjectRange.nestedUnderRuntime,
                     isLastProjectInSection = false,
@@ -5179,8 +5187,6 @@ private fun DrawerStickyHeaderOverlay(
                         isCollapsed = isPinnedCollapsed,
                         entryCount = pinnedEntryCount,
                         statusCounts = pinnedStatusCounts,
-                        isStatusFiltered = isStatusFiltered,
-                        onClearStatusFilter = onClearStatusFilter,
                         isSticky = true,
                         coordinator = coordinator,
                         onCollapseFromSticky = {

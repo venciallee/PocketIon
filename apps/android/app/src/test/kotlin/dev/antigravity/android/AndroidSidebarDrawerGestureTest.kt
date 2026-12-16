@@ -1108,16 +1108,25 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        // Shrinking from 27 rows down to 1 running row must scroll cleanly back to top with no blank viewport.
+        // Shrinking Projects from 13 rows down to 1 running row keeps Projects and the running task in view
+        // with no blank viewport, while preserving Pinned untouched above Projects.
         composeRule.onNodeWithTag("sidebar-section-projects").assertIsDisplayed()
         composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation-row-cas-running-1").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("sticky-drawer-overlay").fetchSemanticsNodes().size)
 
-        // Clearing the filter resets cleanly back to the top showing Pinned again.
-        composeRule.onNodeWithTag("sidebar-status-filter-clear").assertIsDisplayed().performClick()
+        // Scrolling back to top while Running filter is still active confirms non-running Pinned items stayed visible.
+        composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(0)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-pin-done-1").assertIsDisplayed()
+
+        // Clearing the filter from Projects restores all unpinned rows cleanly.
+        composeRule.onNodeWithTag("sidebar-drawer-list").performScrollToIndex(16)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-status-filter-clear").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sidebar-section-projects").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation-row-cas-done-1").assertIsDisplayed()
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 }
