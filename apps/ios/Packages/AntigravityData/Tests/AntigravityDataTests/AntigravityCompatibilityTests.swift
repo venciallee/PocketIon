@@ -8100,6 +8100,92 @@ final class AntigravityCompatibilityTests: XCTestCase {
         } else {
             XCTFail("Expected failed evidenceGroup before error card")
         }
+
+        // 7. Intermediate failed step followed by recovery/waiting approval stays `.completed` (NOT `.failed`)
+        let recoveredSteps = [
+            steps[0],
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .runCommand,
+                status: .error,
+                createdAt: hostStart,
+                runCommand: RunCommandPayload(commandId: "cmd-mid-fail", commandLine: "swift test", cwd: "/Users/dev/demo-repo", exitCode: 1)
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 2,
+                type: .viewFile,
+                status: .done,
+                createdAt: hostStart.addingTimeInterval(2),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo-repo/App.swift", startLine: 1, endLine: 20)
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 3,
+                type: .runCommand,
+                status: .waiting,
+                createdAt: hostStart.addingTimeInterval(4),
+                runCommand: RunCommandPayload(commandId: "cmd-wait", commandLine: "git status", proposedCommandLine: "git status", cwd: "/Users/dev/demo-repo")
+            )
+        ]
+        let recoveredItems = CascadeDisplayItem.buildDisplayItems(from: recoveredSteps)
+        if case .evidenceGroup(_, _, let recoveredMeta) = recoveredItems[1] {
+            XCTAssertEqual(recoveredMeta.outcome, .completed)
+            XCTAssertEqual(recoveredMeta.failedCommandCount, 1)
+        } else {
+            XCTFail("Expected completed evidenceGroup before waiting approval")
+        }
+
+        // 8. Turn-scoped stepPlan carries forward across split evidence groups in the same turn
+        let splitPlan = StepPlanPayload(steps: [
+            StepPlanItem(title: "Analyze issue", status: .done),
+            StepPlanItem(title: "Apply fix", status: .inProgress)
+        ])
+        let splitPlanSteps = [
+            steps[0],
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .ephemeralMessage,
+                status: .done,
+                createdAt: hostStart,
+                stepPlan: splitPlan
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 2,
+                type: .viewFile,
+                status: .done,
+                createdAt: hostStart.addingTimeInterval(1),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo-repo/A.swift", startLine: 1, endLine: 10)
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 3,
+                type: .plannerResponse,
+                status: .done,
+                createdAt: hostStart.addingTimeInterval(2),
+                plannerResponse: PlannerResponsePayload(response: "Found root cause, patching now.")
+            ),
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 4,
+                type: .viewFile,
+                status: .inProgress,
+                createdAt: hostStart.addingTimeInterval(3),
+                viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo-repo/B.swift", startLine: 1, endLine: 10)
+            )
+        ]
+        let splitItems = CascadeDisplayItem.buildDisplayItems(from: splitPlanSteps)
+        let splitGroups = splitItems.compactMap { item -> CascadeEvidenceGroupMetadata? in
+            if case .evidenceGroup(_, _, let meta) = item { return meta }
+            return nil
+        }
+        XCTAssertEqual(splitGroups.count, 2)
+        XCTAssertNil(splitGroups[0].stepPlan)
+        XCTAssertEqual(splitGroups[1].stepPlan, splitPlan)
+        XCTAssertEqual(CascadeDisplayItem.activeTurnStepPlan(in: splitItems), splitPlan)
     }
 
     func testSwiftInteractiveWriteMetadataGuardsAndPlain504Formatting() {

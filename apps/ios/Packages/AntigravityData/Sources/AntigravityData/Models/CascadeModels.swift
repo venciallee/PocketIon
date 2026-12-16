@@ -2516,7 +2516,8 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
             }
             let firstIdx = bufferFirstIdx ?? bufferSteps.first?.stepIndex ?? 0
             let cid = bufferCascadeId ?? bufferSteps.first?.cascadeId ?? "cas"
-            if plan != nil {
+            var effectivePlan = plan
+            if effectivePlan != nil {
                 if let prevIdx = latestPlanGroupResultIdxInTurn,
                    prevIdx < result.count,
                    case .evidenceGroup(let prevId, let prevSteps, var prevMeta) = result[prevIdx],
@@ -2524,6 +2525,14 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                     prevMeta.stepPlan = nil
                     result[prevIdx] = .evidenceGroup(id: prevId, steps: prevSteps, metadata: prevMeta)
                 }
+                latestPlanGroupResultIdxInTurn = result.count
+            } else if let prevIdx = latestPlanGroupResultIdxInTurn,
+                      prevIdx < result.count,
+                      case .evidenceGroup(let prevId, let prevSteps, var prevMeta) = result[prevIdx],
+                      let carriedPlan = prevMeta.stepPlan {
+                prevMeta.stepPlan = nil
+                result[prevIdx] = .evidenceGroup(id: prevId, steps: prevSteps, metadata: prevMeta)
+                effectivePlan = carriedPlan
                 latestPlanGroupResultIdxInTurn = result.count
             }
             let groupOutcome: CascadeEvidenceGroupOutcome = {
@@ -2534,11 +2543,15 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                     if next.status == .cancelled {
                         return .stopped
                     }
+                    return .completed
                 }
-                if bufferSteps.contains(where: { $0.status == .error }) {
+                if bufferHasActiveWork {
+                    return .completed
+                }
+                if bufferSteps.last?.status == .error {
                     return .failed
                 }
-                if bufferSteps.contains(where: { $0.status == .cancelled }) {
+                if bufferSteps.last?.status == .cancelled {
                     return .stopped
                 }
                 return .completed
@@ -2550,7 +2563,7 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
                 startedAt: bufferStart,
                 endedAt: bufferEnd,
                 latestFocus: bufferFocus,
-                stepPlan: plan,
+                stepPlan: effectivePlan,
                 hasActiveWork: bufferHasActiveWork,
                 filesChangedCount: filesChangedCount,
                 failedCommandCount: failedCommandCount,
@@ -2673,9 +2686,21 @@ public enum CascadeDisplayItem: Identifiable, Sendable, Equatable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    /// Active step plan (`update_steps`) for the trailing turn's evidence group, if any.
+    /// Active step plan (`update_steps`) for the trailing turn (scanning all groups after the last user input).
     public static func activeTurnStepPlan(in items: [CascadeDisplayItem]) -> StepPlanPayload? {
-        activeTurnTrailingEvidenceGroup(in: items)?.metadata.stepPlan.flatMap { $0.steps.isEmpty ? nil : $0 }
+        for item in items.reversed() {
+            switch item {
+            case .evidenceGroup(_, _, let metadata):
+                if let plan = metadata.stepPlan, !plan.steps.isEmpty {
+                    return plan
+                }
+            case .single(let step):
+                if step.type == .userInput && !step.isQueuedInOutbox {
+                    return nil
+                }
+            }
+        }
+        return nil
     }
 
     /// Returns the set of assistant step IDs (`CascadeStep.id`) eligible to render the

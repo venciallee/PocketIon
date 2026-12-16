@@ -2106,8 +2106,8 @@ public sealed interface CascadeDisplayItem {
                 }
                 val firstIdx = bufferFirstIdx ?: bufferSteps.firstOrNull()?.stepIndex ?: 0
                 val cid = bufferCascadeId ?: bufferSteps.firstOrNull()?.cascadeId ?: "cas"
-                val plan = bufferStepPlan?.takeIf { it.steps.isNotEmpty() }
-                if (plan != null) {
+                var effectivePlan = bufferStepPlan?.takeIf { it.steps.isNotEmpty() }
+                if (effectivePlan != null) {
                     latestPlanGroupResultIdxInTurn?.let { prevIdx ->
                         val prev = result.getOrNull(prevIdx) as? EvidenceGroup
                         if (prev != null && prev.stepPlan != null) {
@@ -2115,6 +2115,16 @@ public sealed interface CascadeDisplayItem {
                         }
                     }
                     latestPlanGroupResultIdxInTurn = result.size
+                } else {
+                    latestPlanGroupResultIdxInTurn?.let { prevIdx ->
+                        val prev = result.getOrNull(prevIdx) as? EvidenceGroup
+                        val carriedPlan = prev?.stepPlan?.takeIf { it.steps.isNotEmpty() }
+                        if (prev != null && carriedPlan != null) {
+                            result[prevIdx] = prev.copy(stepPlan = null)
+                            effectivePlan = carriedPlan
+                            latestPlanGroupResultIdxInTurn = result.size
+                        }
+                    }
                 }
                 val snapshotSteps = bufferSteps.toList()
                 val groupOutcome = when {
@@ -2123,9 +2133,13 @@ public sealed interface CascadeDisplayItem {
                         EvidenceGroupOutcome.FAILED
                     followingStandaloneStep?.status == CortexStepStatus.CANCELLED ->
                         EvidenceGroupOutcome.STOPPED
-                    snapshotSteps.any { it.status == CortexStepStatus.ERROR } ->
+                    followingStandaloneStep != null ->
+                        EvidenceGroupOutcome.COMPLETED
+                    bufferHasActiveWork ->
+                        EvidenceGroupOutcome.COMPLETED
+                    snapshotSteps.lastOrNull()?.status == CortexStepStatus.ERROR ->
                         EvidenceGroupOutcome.FAILED
-                    snapshotSteps.any { it.status == CortexStepStatus.CANCELLED } ->
+                    snapshotSteps.lastOrNull()?.status == CortexStepStatus.CANCELLED ->
                         EvidenceGroupOutcome.STOPPED
                     else -> EvidenceGroupOutcome.COMPLETED
                 }
@@ -2143,7 +2157,7 @@ public sealed interface CascadeDisplayItem {
                         startedAtEpochMs = bufferStartMs,
                         endedAtEpochMs = bufferEndMs,
                         latestFocus = bufferFocus,
-                        stepPlan = plan,
+                        stepPlan = effectivePlan,
                         hasActiveWork = bufferHasActiveWork,
                         cachedWorkedDurationSeconds = cachedDurationSec,
                         filesChangedCount = EvidenceGroup.countDistinctChangedFiles(snapshotSteps),
@@ -2270,10 +2284,24 @@ public sealed interface CascadeDisplayItem {
                 ?.takeIf { it.isNotEmpty() }
 
         /**
-         * Active step plan (`update_steps`) from the trailing turn's evidence group, if any.
+         * Active step plan (`update_steps`) for the trailing turn (scanning all groups after the last confirmed `USER_INPUT`).
          */
-        public fun activeTurnStepPlan(items: List<CascadeDisplayItem>): StepPlanPayload? =
-            activeTurnTrailingEvidenceGroup(items)?.stepPlan?.takeIf { it.steps.isNotEmpty() }
+        public fun activeTurnStepPlan(items: List<CascadeDisplayItem>): StepPlanPayload? {
+            for (i in items.lastIndex downTo 0) {
+                when (val item = items[i]) {
+                    is EvidenceGroup -> {
+                        val plan = item.stepPlan?.takeIf { it.steps.isNotEmpty() }
+                        if (plan != null) return plan
+                    }
+                    is Single -> {
+                        if (item.step.type == CortexStepType.USER_INPUT && !item.step.isQueuedInOutbox) {
+                            return null
+                        }
+                    }
+                }
+            }
+            return null
+        }
 
         /**
          * Returns the set of assistant step IDs (`CascadeStep.id`) eligible to render the

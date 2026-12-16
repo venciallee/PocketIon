@@ -753,7 +753,6 @@ fun CascadeChatScreen(
     val permissionLabel = activePermissionPreset.localizedTitle(lang)
     val voiceController = rememberVoiceDictationController()
     var isAutoScrollPinnedToBottom by remember(activeCascadeId) { mutableStateOf(true) }
-    var isLiveLineVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var userSendScrollNonce by remember(activeCascadeId) { mutableIntStateOf(0) }
     var pendingRevertStepIndex by remember(activeCascadeId) { mutableStateOf<Int?>(null) }
     var revertConversationOnlyPref by remember { mutableStateOf(false) }
@@ -2136,9 +2135,6 @@ fun CascadeChatScreen(
                     val latestTaskBoundary = remember(chatState.activeSteps) {
                         chatState.activeSteps.lastOrNull { it.taskBoundary != null }?.taskBoundary
                     }
-                    val activeTurnFocus = remember(displayItems) {
-                        CascadeDisplayItem.activeTurnLatestFocus(displayItems)
-                    }
                     val activeTurnStartedAtEpochMs = remember(displayItems) {
                         CascadeDisplayItem.activeTurnStartedAtEpochMs(displayItems)
                     }
@@ -2168,17 +2164,6 @@ fun CascadeChatScreen(
                             isRunning = isStripRunning,
                             completedCount = planCompleted,
                             totalCount = planTotal,
-                            currentStepLabel = if (isLiveLineVisible) {
-                                null
-                            } else {
-                                activeTurnFocus?.let {
-                                    StepDisplayPathFormatter.sanitizeDisplayText(
-                                        text = it,
-                                        workspacePath = activeSummary?.workspaceUri,
-                                        isChinese = lang.isChinese,
-                                    )
-                                }
-                            },
                             startedAtEpochMs = activeTurnStartedAtEpochMs,
                             staticElapsedFallback = staticElapsed,
                             animated = !coordinator.isVerificationMode,
@@ -3578,28 +3563,6 @@ fun CascadeChatScreen(
                     }
                 }
                 val firstRenderedRowId = renderedRows.firstOrNull()?.id
-                val activeLiveLineRowKey = remember(renderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
-                    renderedRows.lastOrNull { row ->
-                        row is CascadeTimelineRow.EvidenceGroupHeader &&
-                            row.isTrailingItem &&
-                            !row.isExpanded &&
-                            row.group.currentStep != null &&
-                            (isCascadeStreaming || (coordinator.isVerificationMode && row.group.isRunningWork))
-                    }?.id
-                }
-                LaunchedEffect(listState, activeLiveLineRowKey) {
-                    if (activeLiveLineRowKey == null) {
-                        isLiveLineVisible = false
-                    } else {
-                        snapshotFlow {
-                            listState.layoutInfo.visibleItemsInfo.any { it.key == activeLiveLineRowKey }
-                        }
-                            .distinctUntilChanged()
-                            .collect { visible ->
-                                isLiveLineVisible = visible
-                            }
-                    }
-                }
                 val trailingTurnTerminalOutcome = remember(chatState.activeSteps, activeSummary?.status) {
                     val terminal = CascadeStep.latestTurnTerminalStatus(chatState.activeSteps)
                     when {
@@ -6086,7 +6049,6 @@ private fun ChatTopStatusStrip(
     isRunning: Boolean,
     completedCount: Int,
     totalCount: Int,
-    currentStepLabel: String?,
     startedAtEpochMs: Long?,
     staticElapsedFallback: String?,
     animated: Boolean,
@@ -6206,15 +6168,8 @@ private fun ChatTopStatusStrip(
                         color = colors.inkReading,
                         maxLines = 1,
                     )
-                    val detailText = buildString {
-                        append(tr("· $completedCount of $totalCount done", "· 已完成 $completedCount/$totalCount"))
-                        if (!currentStepLabel.isNullOrBlank()) {
-                            append(" · ")
-                            append(currentStepLabel.trim())
-                        }
-                    }
                     Text(
-                        text = detailText,
+                        text = tr("· $completedCount of $totalCount done", "· 已完成 $completedCount/$totalCount"),
                         style = style.typography.secondary.copy(fontSize = 13.sp),
                         color = colors.inkSecondary,
                         maxLines = 1,
@@ -6235,7 +6190,7 @@ private fun ChatTopStatusStrip(
         }
 
         isRunning -> {
-            // v2-ds-turn-states Panel 1: Running WITHOUT a task plan -> single row spinner + Working… + optional latestFocus + clock
+            // v2-ds-turn-states Panel 1: Running WITHOUT a task plan -> state and clock only (never step text)
             Row(
                 modifier = modifier
                     .fillMaxWidth()
@@ -6257,18 +6212,7 @@ private fun ChatTopStatusStrip(
                     color = colors.inkReading,
                     maxLines = 1,
                 )
-                if (!currentStepLabel.isNullOrBlank()) {
-                    Text(
-                        text = "· ${currentStepLabel.trim()}",
-                        style = style.typography.secondary.copy(fontSize = 13.sp),
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
+                Spacer(modifier = Modifier.weight(1f))
                 ChatRunElapsedTimerText(
                     startedAtEpochMs = startedAtEpochMs,
                     isRunning = animated,

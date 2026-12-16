@@ -2902,30 +2902,25 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("Thought for", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Completed Turn 1: ONE Worked for 39s summary card ("2 steps", 0 files changed) + collapsed 2/2 steps chip
+        // Completed Turn 1: ONE quiet summary row ("Worked for 39s · Plan 2/2", no step/file counts or separate chip)
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$cid-group-1"))
         }
-        composeRule.onNodeWithText("Worked for 39s", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2 steps", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Worked for 39s · Plan 2/2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 steps", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(0, composeRule.onAllNodesWithTag("card-step-plan-$cid-group-1", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Tapping completed chip expands the TODO card inline; tapping again collapses it
-        composeRule.onNodeWithTag("chip-step-plan-$cid-group-1", useUnmergedTree = true).performClick()
+        // Tapping Worked for 39s expands the borderless Plan and direct concrete actions (no Thought)
+        composeRule.onNodeWithTag("row-worked-for-$cid-group-1", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("card-step-plan-$cid-group-1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Diagnose conflict", useUnmergedTree = true).assertIsDisplayed()
-
-        // Tapping Worked for 39s expands direct concrete actions only (Preview.kt + ./gradlew test, no Thought)
-        composeRule.onNodeWithTag("row-worked-for-$cid-group-1", useUnmergedTree = true).performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithText("Preview.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("./gradlew test", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("./gradlew test", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Internal reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-        // Active Turn 2: checklist-only Plan card (no duplicate N/M counter) + focus in the single top status strip
+        // Active Turn 2: borderless Plan right above live line (no duplicate N/M counter, focus on live line only)
         if (listExists) {
             composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("card-step-plan-$cid-group-8"))
         }
@@ -3080,10 +3075,10 @@ class AndroidInteractiveE2eTest {
             "$cid-group-7" to "Optional lint",
         ).forEach { (groupId, expectedRowTitle) ->
             if (listExists) {
-                composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("chip-step-plan-$groupId"))
+                composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$groupId"))
             }
-            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("chip-step-plan-$groupId", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             if (listExists) {
                 composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText(expectedRowTitle))
@@ -10323,11 +10318,11 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // v2 Home many-approvals: 2+ approvable asks show "Approve all" button in header
+            // v2-ds-approve-all: header is "Needs you" only (count lives in the headline) + "Approve all" button
             composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
                 .assertIsDisplayed()
-                .assertTextContains("2", substring = true)
+                .assertTextEquals("Needs you")
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
 
@@ -10382,20 +10377,34 @@ class AndroidInteractiveE2eTest {
                 }
             }
 
-            // One tap runs immediately (no sheet, no biometric prompt)
+            // One tap runs immediately: button dims with same label, rows and overflow swap chevron for spinner
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
             }
+            composeRule.onNodeWithTag("btn-approve-all-home").assertIsNotEnabled()
+            composeRule.onNodeWithTag("btn-approve-all-home", useUnmergedTree = true)
+                .assertTextContains("Approve all", substring = true)
+            assertTrue(
+                "v2-ds-approve-all removes the 'Approving…' label swap",
+                composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().isEmpty(),
+            )
             composeRule.onNodeWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-overflow-spinner", useUnmergedTree = true).assertIsDisplayed()
 
-            // Release gate -> approved rows fold out of Needs you and move into Running; Snackbar displays
+            // Release gate -> approved rows fold out of Needs you and move into Running (no toast / snackbar)
             releaseGate.complete(Unit)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approved 4", substring = true).fetchSemanticsNodes().isNotEmpty()
+                coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status ==
+                    CortexStepStatus.IN_PROGRESS
             }
             composeRule.waitForIdle()
+            assertTrue(
+                "v2-ds-approve-all removes batch toast/snackbar",
+                composeRule.onAllNodesWithTag("home-batch-approval-snackbar").fetchSemanticsNodes().isEmpty(),
+            )
 
             // Active conversation must never switch during one-tap Approve all
             assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
@@ -10449,11 +10458,10 @@ class AndroidInteractiveE2eTest {
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Approved 1 · 1 failed", substring = true)
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
-            }
+            assertTrue(
+                "v2-ds-approve-all removes batch snackbar and second Retry",
+                composeRule.onAllNodesWithTag("home-batch-approval-snackbar").fetchSemanticsNodes().isEmpty(),
+            )
 
             // Retry only the failed ask -> succeeds and removes Retry button
             failRateLimiter = false
@@ -12010,23 +12018,28 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // Summary row displays steps, changed files, and coral failed count
+            // Summary row displays "Worked for ... · 1 failed" with NO step/file counts (v2-ds-process-weight 1216d)
             val groupId = "$cid-group-1"
             composeRule.onNodeWithTag("chat-steps-list")
                 .performScrollToNode(hasTestTag("row-worked-for-$groupId"))
-            composeRule.onNodeWithText("34 steps · 1 file · 1 failed", useUnmergedTree = true)
+            composeRule.onNodeWithText("1 failed", substring = true, useUnmergedTree = true)
                 .assertIsDisplayed()
+            composeRule.onNodeWithText("34 steps", substring = true, useUnmergedTree = true)
+                .assertDoesNotExist()
+            composeRule.onNodeWithText("1 file", substring = true, useUnmergedTree = true)
+                .assertDoesNotExist()
 
-            // Expanding reveals failed command open by default with last 7 lines and no legacy buttons
+            // Expanding reveals failed command open by default with inline sentence, last 7 lines, and quiet footer
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Ran a command", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Exited with code 1", substring = true, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Ran a command", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("file://", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("/Users/dev/", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("··· 13 lines above", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("test-line-20", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("test-line-1", useUnmergedTree = true).assertDoesNotExist()
-            composeRule.onNodeWithText("2.4s · 20 lines", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("2.4s · 20 lines", useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Expand command", useUnmergedTree = true).assertDoesNotExist()
 
             // Full screen opens dialog with Wrap and Copy output controls

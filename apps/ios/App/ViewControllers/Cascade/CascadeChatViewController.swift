@@ -1003,23 +1003,6 @@ public struct CascadeChatViewController: View {
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("row-subagent-waiting-status-\(subStep.stepIndex)")
             }
-        case .waitingApprovalDivider:
-            HStack(spacing: PocketIonSpacing.s10) {
-                Rectangle()
-                    .fill(PocketIonAccentSlot.amber.swatchColor.opacity(0.22))
-                    .frame(height: 1)
-                Text(lang.t("Waiting for your approval below", "等待你在下方审批"))
-                    .pocketIonFont(.caption1, maxPointSize: 13)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                    .fixedSize()
-                Rectangle()
-                    .fill(PocketIonAccentSlot.amber.swatchColor.opacity(0.22))
-                    .frame(height: 1)
-            }
-            .padding(.top, PocketIonSpacing.s12)
-            .padding(.bottom, PocketIonSpacing.s4)
-            .accessibilityIdentifier("chat-waiting-approval-divider")
         }
     }
 
@@ -2249,11 +2232,6 @@ public struct CascadeChatViewController: View {
                                         for subStep in inlineSubagentWaitings {
                                             entries.append(.subagentWaiting(subStep))
                                         }
-                                    }
-                                    // Render the divider once: if the waiting step itself is already in `renderedRows`,
-                                    // `StepCellView` renders the single warm-amber waiting divider line.
-                                    if bottomDockedApproval != nil && !renderedHasDockedWaitingStep {
-                                        entries.append(.waitingApprovalDivider)
                                     }
                                     return entries
                                 }()
@@ -5431,7 +5409,6 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
     )
     case subagentBlockedHeader(count: Int)
     case subagentWaiting(CascadeStep)
-    case waitingApprovalDivider
 
     var id: String {
         switch self {
@@ -5451,8 +5428,6 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
             return "chat-subagent-blocked-header"
         case .subagentWaiting(let step):
             return "subagent-waiting-\(step.waitingInteractionKey)"
-        case .waitingApprovalDivider:
-            return "chat-waiting-approval-divider"
         }
     }
 
@@ -5476,7 +5451,7 @@ private enum ChatTimelineEntry: Identifiable, Equatable {
 
     var reuseKind: CellReuseKind {
         switch self {
-        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader, .waitingApprovalDivider:
+        case .loadEarlier, .loadEarlierServerHistory, .subagentBlockedHeader:
             return .chrome
         case .evidenceGroupHeader:
             return .evidenceGroupHeader
@@ -6337,7 +6312,6 @@ private struct ChatFloatingTopStatusStrip: View {
         let planTotal = activePlan?.totalCount ?? activeTB?.totalCount ?? 0
         let planCompleted = activePlan?.completedCount ?? activeTB?.completedCount ?? 0
         let hasPlan = planTotal > 0
-        let activeFocus = scrollOverlayState.isLiveLineVisible ? nil : store.activeTurnLatestFocus
         let turnStartedAt = store.activeTurnStartedAt
 
         let stripModeKey: StripModeKey = {
@@ -6438,9 +6412,8 @@ private struct ChatFloatingTopStatusStrip: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier("chat-floating-progress-strip")
             } else if !isPendingDraft && store.isCascadeStreaming && hasPlan {
-                // v2-ds-turn-states Panel 2: Running with a plan — segments live only in this strip
-                let baseDetail = lang.t("\(planCompleted) of \(planTotal) done", "已完成 \(planCompleted)/\(planTotal)")
-                let detail = activeFocus.map { "\(baseDetail) · \($0)" } ?? baseDetail
+                // v2-ds-turn-states Panel 2: Running with a plan — state, progress and clock only
+                let detail = lang.t("\(planCompleted) of \(planTotal) done", "已完成 \(planCompleted)/\(planTotal)")
 
                 ChatFloatingElapsedProgressStrip(
                     statusTitle: lang.t("Running", "运行中"),
@@ -6458,10 +6431,10 @@ private struct ChatFloatingTopStatusStrip: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .accessibilityIdentifier("chat-floating-progress-strip")
             } else if !isPendingDraft && store.isCascadeStreaming {
-                // v2-ds-turn-states Panel 1: Running without a plan — single Working… + optional latestFocus + clock
+                // v2-ds-turn-states Panel 1: Running without a plan — state and clock only (never step text)
                 ChatFloatingElapsedProgressStrip(
                     statusTitle: lang.t("Working…", "处理中…"),
-                    statusDetail: activeFocus,
+                    statusDetail: nil,
                     staticElapsedLabel: nil,
                     startedAt: turnStartedAt,
                     isClockTicking: shouldAnimateLive,

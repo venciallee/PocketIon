@@ -1458,5 +1458,89 @@ class CoreModelParityTest {
             CascadeDisplayItem.EvidenceGroupOutcome.FAILED,
             (failedItems[1] as CascadeDisplayItem.EvidenceGroup).outcome,
         )
+
+        // Intermediate failed step followed by recovery/waiting approval stays COMPLETED (NOT FAILED)
+        val recoveredItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                steps[0],
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.ERROR,
+                    createdAtEpochMs = hostStartMs,
+                    runCommand = RunCommandPayload(commandId = "cmd-mid-fail", commandLine = "./gradlew test", cwd = "/Users/dev/demo-repo", exitCode = 1),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.VIEW_FILE,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = hostStartMs + 2_000L,
+                    viewFile = ViewFilePayload(fileUri = "file:///Users/dev/demo-repo/App.kt", startLine = 1, endLine = 20),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 3,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.WAITING,
+                    createdAtEpochMs = hostStartMs + 4_000L,
+                    runCommand = RunCommandPayload(commandId = "cmd-wait", commandLine = "git status", cwd = "/Users/dev/demo-repo", proposedCommandLine = "git status"),
+                ),
+            ),
+        )
+        val recoveredGroup = recoveredItems[1] as CascadeDisplayItem.EvidenceGroup
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, recoveredGroup.outcome)
+        assertEquals(1, recoveredGroup.failedCommandCount)
+
+        // Turn-scoped stepPlan carries forward across split evidence groups in the same turn
+        val splitPlan = StepPlanPayload(
+            steps = listOf(
+                StepPlanItem("Analyze issue", StepPlanStatus.DONE),
+                StepPlanItem("Apply fix", StepPlanStatus.IN_PROGRESS),
+            ),
+        )
+        val splitItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                steps[0],
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.EPHEMERAL_MESSAGE,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = hostStartMs,
+                    stepPlan = splitPlan,
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.VIEW_FILE,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = hostStartMs + 1_000L,
+                    viewFile = ViewFilePayload(fileUri = "file:///Users/dev/demo-repo/A.kt", startLine = 1, endLine = 10),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 3,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = hostStartMs + 2_000L,
+                    plannerResponse = PlannerResponsePayload(response = "Found root cause, patching now."),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 4,
+                    type = CortexStepType.VIEW_FILE,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    createdAtEpochMs = hostStartMs + 3_000L,
+                    viewFile = ViewFilePayload(fileUri = "file:///Users/dev/demo-repo/B.kt", startLine = 1, endLine = 10),
+                ),
+            ),
+        )
+        val splitGroups = splitItems.filterIsInstance<CascadeDisplayItem.EvidenceGroup>()
+        assertEquals(2, splitGroups.size)
+        assertNull(splitGroups[0].stepPlan)
+        assertEquals(splitPlan, splitGroups[1].stepPlan)
+        assertEquals(splitPlan, CascadeDisplayItem.activeTurnStepPlan(splitItems))
     }
 }

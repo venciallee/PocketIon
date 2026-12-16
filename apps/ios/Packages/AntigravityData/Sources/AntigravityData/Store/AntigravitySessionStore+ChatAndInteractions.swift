@@ -3070,19 +3070,11 @@ extension AntigravitySessionStore {
 
     /// Verifies that the target conversation's pending step index and command preview have not
     /// changed since snapshot, then approves it through the same single-Allow path without mutating
-    /// `activeCascadeId`. Silently retries once on a transport error.
+    /// `activeCascadeId` (`v2-ds-approve-all`: no silent auto-retry; failed rows stay with Retry).
     public func resolveBatchApprovalItem(
         _ target: BatchApprovalTarget
     ) async -> BatchApprovalItemOutcome {
-        let firstAttempt = await resolveBatchApprovalItemOnce(target)
-        if case .failed(let reason) = firstAttempt,
-           Self.isRetryableBatchApprovalTransportError(reason) {
-            if !isVerificationMode {
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-            return await resolveBatchApprovalItemOnce(target)
-        }
-        return firstAttempt
+        await resolveBatchApprovalItemOnce(target)
     }
 
     /// Approves each `BatchApprovalTarget` in parallel (up to `maxConcurrency`, default 4)

@@ -86,7 +86,6 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,10 +95,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -332,7 +327,6 @@ fun AgentsHomeScreen(
     var isBatchApproving by remember { mutableStateOf(false) }
     var approvingCascadeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val failedApprovalReasons = remember { mutableStateMapOf<String, String>() }
-    val batchApprovalSnackbarHostState = remember { SnackbarHostState() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -1443,7 +1437,6 @@ fun AgentsHomeScreen(
                                 scope.launch {
                                     var approvedCount = 0
                                     var failedCount = 0
-                                    val failedIds = mutableListOf<String>()
                                     coordinator.resolveBatchApprovals(
                                         targets = targets,
                                         maxConcurrency = 4,
@@ -1456,7 +1449,6 @@ fun AgentsHomeScreen(
                                                 }
                                                 is BatchApprovalItemOutcome.Failed -> {
                                                     failedCount += 1
-                                                    failedIds.add(cid)
                                                     failedApprovalReasons[cid] = ApprovalRiskClassifier.conciseFailureReason(
                                                         rawReason = outcome.message,
                                                         isChinese = isZh,
@@ -1464,7 +1456,6 @@ fun AgentsHomeScreen(
                                                 }
                                                 BatchApprovalItemOutcome.Changed -> {
                                                     failedCount += 1
-                                                    failedIds.add(cid)
                                                     failedApprovalReasons[cid] = if (isZh) "内容已变化" else "action changed"
                                                 }
                                                 BatchApprovalItemOutcome.SkippedQuestion -> Unit
@@ -1476,52 +1467,10 @@ fun AgentsHomeScreen(
                                     }
                                     approvingCascadeIds = approvingCascadeIds - targetIds
 
-                                    batchApprovalSnackbarHostState.currentSnackbarData?.dismiss()
                                     if (failedCount > 0) {
                                         performBatchHaptic(isSuccess = false)
-                                        val msg = if (isZh) {
-                                            "已批准 $approvedCount 项 · $failedCount 项失败"
-                                        } else {
-                                            "Approved $approvedCount · $failedCount failed"
-                                        }
-                                        val retryLabel = if (isZh) "重试" else "Retry"
-                                        val result = batchApprovalSnackbarHostState.showSnackbar(
-                                            message = msg,
-                                            actionLabel = retryLabel,
-                                            duration = SnackbarDuration.Short,
-                                        )
-                                        if (result == SnackbarResult.ActionPerformed) {
-                                            val retryTargets = waitingApprovalSummaries.filter { it.cascadeId in failedIds }
-                                            if (retryTargets.isNotEmpty()) {
-                                                launchBatchApprovals(
-                                                    targetSummaries = retryTargets,
-                                                    isSingleRetry = retryTargets.size == 1,
-                                                )
-                                            }
-                                        }
                                     } else if (approvedCount > 0) {
                                         performBatchHaptic(isSuccess = true)
-                                        val msg = if (isZh) {
-                                            "已批准 $approvedCount 项"
-                                        } else {
-                                            "Approved $approvedCount"
-                                        }
-                                        val autoDismissJob = if (!coordinator.isVerificationMode) {
-                                            scope.launch {
-                                                delay(2_000L)
-                                                batchApprovalSnackbarHostState.currentSnackbarData?.dismiss()
-                                            }
-                                        } else {
-                                            null
-                                        }
-                                        try {
-                                            batchApprovalSnackbarHostState.showSnackbar(
-                                                message = msg,
-                                                duration = SnackbarDuration.Short,
-                                            )
-                                        } finally {
-                                            autoDismissJob?.cancel()
-                                        }
                                     }
                                 }
                             }
@@ -1551,10 +1500,7 @@ fun AgentsHomeScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = tr(
-                                                "Needs you · $approvalCount · oldest first",
-                                                "待你处理 · $approvalCount · 最早优先",
-                                            ),
+                                            text = tr("Needs you", "待你处理"),
                                             style = style.typography.titleSmall,
                                             color = colors.inkSecondary,
                                             maxLines = 1,
@@ -1567,10 +1513,11 @@ fun AgentsHomeScreen(
                                             Spacer(modifier = Modifier.width(spacing.s8))
                                             Surface(
                                                 shape = CircleShape,
-                                                color = if (isBatchApproving) colors.surfaceSubtleBox else colors.tonalButtonBackground,
-                                                contentColor = if (isBatchApproving) colors.inkSecondary else colors.tonalButtonForeground,
+                                                color = colors.tonalButtonBackground,
+                                                contentColor = colors.tonalButtonForeground,
                                                 modifier = Modifier
                                                     .height(36.dp)
+                                                    .alpha(if (isBatchApproving) 0.45f else 1f)
                                                     .clip(CircleShape)
                                                     .clickable(enabled = !isBatchApproving) {
                                                         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1586,35 +1533,20 @@ fun AgentsHomeScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
-                                                    if (isBatchApproving) {
-                                                        PocketIonBrandRingSpinner(
-                                                            size = 15.dp,
-                                                            animated = !coordinator.isVerificationMode,
-                                                        )
-                                                        Text(
-                                                            text = tr("Approving…", "正在批准…"),
-                                                            style = style.typography.labelLarge.copy(
-                                                                fontSize = 14.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.inkSecondary,
-                                                        )
-                                                    } else {
-                                                        Icon(
-                                                            imageVector = Icons.Rounded.Check,
-                                                            contentDescription = null,
-                                                            tint = colors.tonalButtonForeground,
-                                                            modifier = Modifier.size(16.dp),
-                                                        )
-                                                        Text(
-                                                            text = tr("Approve all", "全部批准"),
-                                                            style = style.typography.labelLarge.copy(
-                                                                fontSize = 14.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                            ),
-                                                            color = colors.tonalButtonForeground,
-                                                        )
-                                                    }
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = colors.tonalButtonForeground,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                    Text(
+                                                        text = tr("Approve all", "全部批准"),
+                                                        style = style.typography.labelLarge.copy(
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                        ),
+                                                        color = colors.tonalButtonForeground,
+                                                    )
                                                 }
                                             }
                                         }
@@ -2941,17 +2873,6 @@ fun AgentsHomeScreen(
                 },
             )
         }
-
-        SnackbarHost(
-            hostState = batchApprovalSnackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = spacing.s12)
-                .padding(bottom = 92.dp)
-                .testTag("home-batch-approval-snackbar"),
-        )
 
         if (isApprovalsSheetOpen) {
             HomePendingApprovalsSheet(
