@@ -10254,75 +10254,162 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun homeNeedsApprovalFoldedPillOpensSheetSupportsPerItemAndApproveAll() {
+    fun homeOneTapApproveAllShowsProgressFoldsRowsAndSnackbar() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
-        var batchBiometricCount = 0
-        composeRule.setContent {
-            AntigravityAppRoot(
-                coordinator = coordinator,
-                initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
-                onBatchBiometricPrompt = { _, onSuccess, _ ->
-                    batchBiometricCount += 1
-                    onSuccess()
-                },
-            )
-        }
-        composeRule.waitForIdle()
-
-        // v2 Home many-approvals: 2+ waiting approvals show "Approve all" tonal button aligned with header
-        composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
-        composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("2", substring = true)
-        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
-        composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
-
-        // When > 3 items are waiting, the overflow row opens the Home pending approvals sheet
-        composeRule.runOnIdle {
-            val baseSummaries = coordinator.syncState.value.summaries
-            val template = baseSummaries.first { it.cascadeId == "cas-rate-limiter" }
-            coordinator.conversationSyncStore.updateSummaries { existing ->
-                existing + listOf(
-                    template.copy(
-                        cascadeId = "cas-extra-wait-3",
-                        title = "Verify schema migration",
-                        status = CortexStepStatus.WAITING,
-                    ),
-                    template.copy(
-                        cascadeId = "cas-extra-wait-4",
-                        title = "Run integration smoke suite",
-                        status = CortexStepStatus.WAITING,
-                    ),
+        val releaseGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
                 )
             }
+            composeRule.waitForIdle()
+
+            // v2 Home many-approvals: 2+ approvable asks show "Approve all" button in header
+            composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertTextContains("2", substring = true)
+            composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
+            composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
+
+            // Add two more waiting asks (including a high-risk command) so overflow row also renders
+            composeRule.runOnIdle {
+                val baseSummaries = coordinator.syncState.value.summaries
+                val template = baseSummaries.first { it.cascadeId == "cas-rate-limiter" }
+                coordinator.conversationSyncStore.updateSummaries { existing ->
+                    existing + listOf(
+                        template.copy(
+                            cascadeId = "cas-extra-wait-3",
+                            title = "Ship rate limiter",
+                            status = CortexStepStatus.WAITING,
+                            updatedAtEpochMs = template.updatedAtEpochMs + 1_000L,
+                            pendingInteractionTitle = "gh pr merge 42 --squash --delete-branch",
+                            pendingWaitingSteps = emptyList(),
+                        ),
+                        template.copy(
+                            cascadeId = "cas-extra-wait-4",
+                            title = "Run integration smoke suite",
+                            status = CortexStepStatus.WAITING,
+                            updatedAtEpochMs = template.updatedAtEpochMs + 2_000L,
+                            pendingInteractionTitle = "Run smoke tests",
+                            pendingWaitingSteps = emptyList(),
+                        ),
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("home-needs-approval-overflow").assertIsDisplayed()
+
+            // Risk is visible directly on the Home row before tapping Approve all
+            composeRule.onAllNodesWithText("risky", substring = true)
+                .fetchSemanticsNodes()
+                .let { nodes -> assertTrue("Expected high-risk Home row sub-line to contain 'risky'", nodes.isNotEmpty()) }
+
+            coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
+
+            // Pause resolution via gate to verify Approving… progress state and row spinners
+            coordinator.batchApprovalItemHandlerForTesting = { target ->
+                releaseGate.await()
+                val approved = coordinator.resolveHomeApproval(
+                    cascadeId = target.cascadeId,
+                    allow = true,
+                    preferredStepIndex = target.expectedStepIndex,
+                    biometricVerified = false,
+                )
+                if (approved) {
+                    dev.antigravity.shared.domain.BatchApprovalItemOutcome.Approved
+                } else {
+                    dev.antigravity.shared.domain.BatchApprovalItemOutcome.Failed("Could not approve")
+                }
+            }
+
+            // One tap runs immediately (no sheet, no biometric prompt)
+            composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("home-needs-approval-overflow-spinner", useUnmergedTree = true).assertIsDisplayed()
+
+            // Release gate -> approved rows fold out of Needs you and move into Running; Snackbar displays
+            releaseGate.complete(Unit)
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Approved 4", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitForIdle()
+
+            // Active conversation must never switch during one-tap Approve all
+            assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
+            val rateStatus = coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status
+            assertEquals(CortexStepStatus.IN_PROGRESS, rateStatus)
+        } finally {
+            releaseGate.complete(Unit)
+            coordinator.batchApprovalItemHandlerForTesting = null
+            kotlinx.coroutines.runBlocking { coordinator.close() }
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("home-needs-approval-overflow").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("home-pending-approvals-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("home-approval-item-cas-rate-limiter").assertIsDisplayed()
-        composeRule.onNodeWithTag("home-approval-item-cas-flaky-settlement").assertIsDisplayed()
+    }
 
-        // Close pending approvals sheet and open Approve All review sheet
-        composeRule.onNodeWithTag("btn-close-approvals-sheet").performClick()
-        composeRule.waitForIdle()
-        coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
+    @Test
+    fun homeOneTapApproveAllPartialFailureShowsReasonAndRetriesSingleRow() {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        var failRateLimiter = true
+        try {
+            composeRule.setContent {
+                AntigravityAppRoot(
+                    coordinator = coordinator,
+                    initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+                )
+            }
+            composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("approve-all-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("approve-all-row-cas-flaky-settlement").assertIsDisplayed()
-        composeRule.onNodeWithTag("approve-all-row-cas-rate-limiter").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-approve-all-submit").assertIsDisplayed().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("approve-all-sheet").fetchSemanticsNodes().isEmpty()
+            coordinator.batchApprovalItemHandlerForTesting = { target ->
+                if (target.cascadeId == "cas-rate-limiter" && failRateLimiter) {
+                    dev.antigravity.shared.domain.BatchApprovalItemOutcome.Failed("504 Gateway Timeout")
+                } else {
+                    val approved = coordinator.resolveHomeApproval(
+                        cascadeId = target.cascadeId,
+                        allow = true,
+                        preferredStepIndex = target.expectedStepIndex,
+                        biometricVerified = false,
+                    )
+                    if (approved) {
+                        dev.antigravity.shared.domain.BatchApprovalItemOutcome.Approved
+                    } else {
+                        dev.antigravity.shared.domain.BatchApprovalItemOutcome.Failed("Could not approve")
+                    }
+                }
+            }
+
+            composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("btn-retry-approval-cas-rate-limiter").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("btn-retry-approval-cas-rate-limiter").assertIsDisplayed()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Failed · host didn’t answer", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Approved 1 · 1 failed", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+
+            // Retry only the failed ask -> succeeds and removes Retry button
+            failRateLimiter = false
+            composeRule.onNodeWithTag("btn-retry-approval-cas-rate-limiter").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("btn-retry-approval-cas-rate-limiter").fetchSemanticsNodes().isEmpty()
+            }
+            val rateStatus = coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status
+            assertEquals(CortexStepStatus.IN_PROGRESS, rateStatus)
+        } finally {
+            coordinator.batchApprovalItemHandlerForTesting = null
+            kotlinx.coroutines.runBlocking { coordinator.close() }
         }
-        composeRule.waitForIdle()
-
-        // Single biometric prompt for the whole batch and activeCascadeId remains untouched
-        assertEquals(1, batchBiometricCount)
-        assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
-        kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 
     @Test

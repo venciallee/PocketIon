@@ -6,7 +6,10 @@ import dev.antigravity.shared.model.CortexStepType
 import dev.antigravity.shared.model.RequestedInteraction
 import dev.antigravity.shared.model.RunCommandInteractionSpec
 import dev.antigravity.shared.model.RunCommandPayload
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -38,7 +41,7 @@ class HomeApprovalResolutionTest {
             assertTrue(approved)
 
             val updatedRate = coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }
-            assertEquals(CortexStepStatus.DONE, updatedRate.status)
+            assertEquals(CortexStepStatus.IN_PROGRESS, updatedRate.status)
             assertNull(updatedRate.pendingInteractionTitle)
         } finally {
             coordinator.close()
@@ -177,6 +180,82 @@ class HomeApprovalResolutionTest {
             val unchangedRate = coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }
             assertNotNull(unchangedRate.pendingInteractionTitle)
         } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun batchResolveCapsConcurrencyAtFourAndSilentlyRetriesTransportFailureOnce() = runTest {
+        val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        try {
+            val stateMutex = Mutex()
+            var inFlight = 0
+            var peakInFlight = 0
+            val attemptsByCascade = mutableMapOf<String, Int>()
+
+            coordinator.batchApprovalItemHandlerForTesting = { target ->
+                val attempt = stateMutex.withLock {
+                    inFlight += 1
+                    if (inFlight > peakInFlight) peakInFlight = inFlight
+                    val next = (attemptsByCascade[target.cascadeId] ?: 0) + 1
+                    attemptsByCascade[target.cascadeId] = next
+                    next
+                }
+                yield()
+                yield()
+                stateMutex.withLock { inFlight -= 1 }
+
+                when (target.cascadeId) {
+                    "cas-transient-1" -> if (attempt == 1) {
+                        BatchApprovalItemOutcome.Failed("504 Gateway Timeout")
+                    } else {
+                        BatchApprovalItemOutcome.Approved
+                    }
+                    "cas-hard-fail" -> BatchApprovalItemOutcome.Failed("504 Gateway Timeout")
+                    "cas-non-retryable" -> BatchApprovalItemOutcome.Failed("HTTP 403 forbidden")
+                    else -> BatchApprovalItemOutcome.Approved
+                }
+            }
+
+            val targets = listOf(
+                "cas-ok-1",
+                "cas-ok-2",
+                "cas-ok-3",
+                "cas-transient-1",
+                "cas-hard-fail",
+                "cas-non-retryable",
+            ).map { cid ->
+                BatchApprovalTarget(
+                    cascadeId = cid,
+                    expectedStepIndex = 1,
+                    expectedCommandPreview = "echo ok",
+                )
+            }
+
+            val resolvedOrder = mutableListOf<String>()
+            val outcomes = coordinator.resolveBatchApprovals(
+                targets = targets,
+                maxConcurrency = 4,
+                onItemResolved = { cid, _ -> resolvedOrder.add(cid) },
+            )
+
+            assertTrue(peakInFlight in 2..4, "Expected parallel concurrency in 2..4, got $peakInFlight")
+            assertEquals(targets.size, resolvedOrder.size)
+
+            assertEquals(BatchApprovalItemOutcome.Approved, outcomes["cas-ok-1"])
+            assertEquals(BatchApprovalItemOutcome.Approved, outcomes["cas-transient-1"])
+            assertEquals(2, attemptsByCascade["cas-transient-1"])
+
+            assertEquals(BatchApprovalItemOutcome.Failed("504 Gateway Timeout"), outcomes["cas-hard-fail"])
+            assertEquals(2, attemptsByCascade["cas-hard-fail"])
+
+            assertEquals(BatchApprovalItemOutcome.Failed("HTTP 403 forbidden"), outcomes["cas-non-retryable"])
+            assertEquals(1, attemptsByCascade["cas-non-retryable"])
+
+            assertEquals("host didn’t answer", ApprovalRiskClassifier.conciseFailureReason("504 Gateway Timeout", isChinese = false))
+            assertEquals("主机未响应", ApprovalRiskClassifier.conciseFailureReason("504 Gateway Timeout", isChinese = true))
+        } finally {
+            coordinator.batchApprovalItemHandlerForTesting = null
             coordinator.close()
         }
     }

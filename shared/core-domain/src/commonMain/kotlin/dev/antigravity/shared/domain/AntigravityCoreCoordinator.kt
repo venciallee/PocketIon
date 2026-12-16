@@ -91,6 +91,8 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
@@ -108,7 +110,9 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.Throws
@@ -5260,9 +5264,27 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Builds the oldest-first snapshot of pending conversations for the Approve All sheet.
-     * High-risk commands start unchecked with an explicit risk reason; question-only rows
-     * cannot be checked and prompt the user to open the conversation.
+     * Optional test hook overriding a single batch approval attempt while preserving
+     * parallel dispatch and the one-time silent transport-error retry wrapper.
+     */
+    public var batchApprovalItemHandlerForTesting: (suspend (BatchApprovalTarget) -> BatchApprovalItemOutcome)? = null
+
+    public fun isWaitingApprovalHighRisk(summary: CascadeSummary): Boolean {
+        if (isWaitingConversationQuestionOnly(summary)) return false
+        val step = waitingStepForConversation(summary.cascadeId)
+        val previewText = waitingApprovalPreview(summary).orEmpty()
+        val (commandOrPreview, _) = extractBatchApprovalCommandLine(
+            step = step,
+            summary = summary,
+            previewFallback = previewText,
+        )
+        if (commandOrPreview.isEmpty()) return false
+        return ApprovalRiskClassifier.classify(commandOrPreview).level == ApprovalRiskLevel.HIGH
+    }
+
+    /**
+     * Builds the oldest-first snapshot of pending conversations for Home batch approval.
+     * High-risk commands carry an explicit risk reason; question-only rows remain for manual reply.
      */
     public fun buildBatchApprovalItems(summaries: List<CascadeSummary>): List<BatchApprovalItem> {
         return summaries
@@ -5335,8 +5357,8 @@ public class AntigravityCoreCoordinator(
             if (summary != null) {
                 conversationSyncStore.upsertSummary(
                     summary.copy(
-                        status = if (allow) CortexStepStatus.DONE else CortexStepStatus.CANCELLED,
-                        statusSubtitle = if (allow) "Approved" else "Denied · Awaiting instructions",
+                        status = if (allow) CortexStepStatus.IN_PROGRESS else CortexStepStatus.CANCELLED,
+                        statusSubtitle = if (allow) "Running · Approved action" else "Denied · Awaiting instructions",
                         pendingInteractionTitle = null,
                         pendingWaitingSteps = emptyList(),
                         blockedSubagentCount = 0,
@@ -5391,14 +5413,12 @@ public class AntigravityCoreCoordinator(
         return true
     }
 
-    /**
-     * Verifies that the target conversation's pending step index and command preview have not
-     * changed since review, then approves it in-place without changing `activeCascadeId`.
-     */
-    @Throws(Throwable::class)
-    public suspend fun resolveBatchApprovalItem(
+    private suspend fun resolveBatchApprovalItemOnce(
         target: BatchApprovalTarget,
     ): BatchApprovalItemOutcome {
+        batchApprovalItemHandlerForTesting?.let { testHandler ->
+            return testHandler(target)
+        }
         val targetCid = target.cascadeId.trim()
         if (targetCid.isEmpty()) {
             return BatchApprovalItemOutcome.Failed("Missing conversation identifier")
@@ -5456,7 +5476,7 @@ public class AntigravityCoreCoordinator(
                 cascadeId = resolvedCid,
                 allow = true,
                 preferredStepIndex = currentStep?.stepIndex ?: target.expectedStepIndex,
-                biometricVerified = true,
+                biometricVerified = false,
             )
             if (approved) {
                 BatchApprovalItemOutcome.Approved
@@ -5466,24 +5486,58 @@ public class AntigravityCoreCoordinator(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Throwable) {
-            BatchApprovalItemOutcome.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Approval failed")
+            val raw = ProtocolCompatibilityEngine.formatUserFacingRpcError(e)
+            BatchApprovalItemOutcome.Failed(raw.takeIf { it.isNotBlank() } ?: "Approval failed")
         }
     }
 
     /**
-     * Sequentially resolves each checked [BatchApprovalTarget] by `(cascadeId, stepIndex)`
-     * without switching `activeCascadeId`.
+     * Verifies that the target conversation's pending step index and command preview have not
+     * changed since snapshot, then approves it through the same single-Allow path without changing
+     * `activeCascadeId`. Silently retries once on a transport error.
+     */
+    @Throws(Throwable::class)
+    public suspend fun resolveBatchApprovalItem(
+        target: BatchApprovalTarget,
+    ): BatchApprovalItemOutcome {
+        val firstAttempt = resolveBatchApprovalItemOnce(target)
+        if (firstAttempt is BatchApprovalItemOutcome.Failed &&
+            ApprovalRiskClassifier.isRetryableTransportError(firstAttempt.message)
+        ) {
+            if (!isVerificationMode) {
+                delay(150L)
+            }
+            return resolveBatchApprovalItemOnce(target)
+        }
+        return firstAttempt
+    }
+
+    /**
+     * Resolves each [BatchApprovalTarget] in parallel (up to [maxConcurrency], default 4)
+     * without switching `activeCascadeId`, invoking [onItemResolved] as soon as each item lands.
      */
     @Throws(Throwable::class)
     public suspend fun resolveBatchApprovals(
         targets: List<BatchApprovalTarget>,
+        maxConcurrency: Int = 4,
         onItemResolved: ((cascadeId: String, outcome: BatchApprovalItemOutcome) -> Unit)? = null,
     ): Map<String, BatchApprovalItemOutcome> {
+        if (targets.isEmpty()) return emptyMap()
+        val semaphore = Semaphore(permits = maxConcurrency.coerceAtLeast(1))
+        val resultsMutex = Mutex()
         val results = LinkedHashMap<String, BatchApprovalItemOutcome>(targets.size)
-        for (target in targets) {
-            val outcome = resolveBatchApprovalItem(target)
-            results[target.cascadeId] = outcome
-            onItemResolved?.invoke(target.cascadeId, outcome)
+        coroutineScope {
+            targets.map { target ->
+                async {
+                    val outcome = semaphore.withPermit {
+                        resolveBatchApprovalItem(target)
+                    }
+                    resultsMutex.withLock {
+                        results[target.cascadeId] = outcome
+                        onItemResolved?.invoke(target.cascadeId, outcome)
+                    }
+                }
+            }.awaitAll()
         }
         return results
     }

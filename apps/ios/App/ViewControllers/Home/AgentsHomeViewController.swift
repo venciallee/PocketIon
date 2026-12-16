@@ -23,6 +23,7 @@ public struct AgentsHomeViewController: View {
 
     public typealias HostFilterTarget = AgentsHostFilterScope
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let initialShowGlobalSearch: Bool
     @State private var activeHomeSheet: HomeModalSheet?
     @State private var pendingOpenConversationId: String? = nil
@@ -30,6 +31,17 @@ public struct AgentsHomeViewController: View {
     /// Isolated per-keystroke Home draft & autocomplete state so typing/deleting in the composer
     /// never invalidates `AgentsHomeViewController.body`, the top bar, or the project selector bar.
     @State private var draftState: HomeDraftUIState
+    @State private var isBatchApproving: Bool = false
+    @State private var approvingCascadeIds: Set<String> = []
+    @State private var failedApprovalReasonsByCascadeId: [String: String] = [:]
+    @State private var batchApprovalToast: HomeBatchApprovalToast? = nil
+    @State private var batchApprovalToastTask: Task<Void, Never>? = nil
+    @State private var batchApprovalTask: Task<Void, Never>? = nil
+
+    private struct HomeBatchApprovalToast: Equatable {
+        let message: String
+        let isError: Bool
+    }
 
     private enum HomeModalSheet: String, Identifiable {
         case globalSearch
@@ -38,7 +50,6 @@ public struct AgentsHomeViewController: View {
         case contextMenu
         case googleSignIn
         case pendingApprovals
-        case approveAll
 
         var id: String { rawValue }
     }
@@ -128,12 +139,43 @@ public struct AgentsHomeViewController: View {
         return "checkmark.shield.fill"
     }
 
-    private func approvalSubtitleText(for summary: CascadeSummary) -> String {
+    private var isCurrentHostOnline: Bool {
+        if store.isVerificationMode || !store.hasPairedBackend {
+            return true
+        }
+        switch selectedHost {
+        case .antigravityCloud:
+            if store.activeHost.channel == .cloudRelay {
+                return store.isDeviceNetworkReachable && store.isCloudOnline && !store.isCloudReauthRequired
+            }
+            return store.isLiveBackendConnected && store.activeHost.isOnline
+        case .localHost(let id, let name):
+            return store.isLocalHostOnline(instanceId: id, hostname: name)
+        case .allHosts:
+            guard store.isDeviceNetworkReachable else { return false }
+            return store.hasAnyOnlineLocalHost || store.isCloudOnlyConnected
+        }
+    }
+
+    private func approvalActionPreviewText(for summary: CascadeSummary) -> String {
         let isQuestionOnly = store.isWaitingConversationQuestionOnly(summary)
-        let action = store.waitingApprovalPreview(for: summary)
+        return store.waitingApprovalPreview(for: summary)
             ?? (isQuestionOnly
                 ? lang.t("Answer a question", "回答问题")
                 : lang.t("Approve a command", "批准命令"))
+    }
+
+    private func approvalSubtitleText(for summary: CascadeSummary) -> String {
+        if !isCurrentHostOnline {
+            return lang.t("Host offline", "主机离线")
+        }
+        if let failureReason = failedApprovalReasonsByCascadeId[summary.cascadeId] {
+            return lang.t("Failed · \(failureReason)", "失败 · \(failureReason)")
+        }
+        let action = approvalActionPreviewText(for: summary)
+        if store.isWaitingApprovalHighRisk(for: summary) {
+            return "\(action) · \(lang.t("risky", "有风险"))"
+        }
         let rel = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, language: lang)
         return rel.isEmpty ? action : "\(action) · \(rel)"
     }
@@ -354,6 +396,32 @@ public struct AgentsHomeViewController: View {
                     onDismissKeyboard: dismissHomeKeyboard
                 )
             }
+            .overlay(alignment: .bottom) {
+                if let toast = batchApprovalToast {
+                    HStack(spacing: PocketIonSpacing.s8) {
+                        Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(
+                                toast.isError
+                                    ? PocketIonAccentSlot.coral.swatchColor
+                                    : PocketIonAccentSlot.emerald.swatchColor
+                            )
+                        Text(toast.message)
+                            .pocketIonFont(.subheadSemibold, maxPointSize: 16)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, PocketIonSpacing.s14)
+                    .padding(.trailing, PocketIonSpacing.s16)
+                    .frame(height: 40)
+                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: false)
+                    .padding(.bottom, PocketIonSpacing.s10)
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("home-batch-approval-toast")
+                }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
@@ -507,21 +575,13 @@ public struct AgentsHomeViewController: View {
                     }
                 )
                 .pocketIonModalSheetPresentation(preset: .mediumLarge)
-
-            case .approveAll:
-                ApproveAllSheet(
-                    store: store,
-                    waitingConversations: waitingApprovalConversations,
-                    onOpenConversation: { cid in
-                        pendingOpenConversationId = cid
-                        activeHomeSheet = nil
-                    },
-                    onDismiss: {
-                        activeHomeSheet = nil
-                    }
-                )
-                .pocketIonModalSheetPresentation(preset: .custom([.fraction(0.85), .large]))
             }
+        }
+        .onDisappear {
+            batchApprovalToastTask?.cancel()
+            batchApprovalToastTask = nil
+            batchApprovalTask?.cancel()
+            batchApprovalTask = nil
         }
     }
 
@@ -670,7 +730,11 @@ public struct AgentsHomeViewController: View {
                     .lineLimit(1)
                     .accessibilityIdentifier("home-hero-subtitle")
 
-                Text(lang.t("\(waitingCount) things need you", "\(waitingCount) 件事需要你处理"))
+                Text(
+                    waitingCount == 1
+                        ? lang.t("1 thing needs you", "1 件事需要你处理")
+                        : lang.t("\(waitingCount) things need you", "\(waitingCount) 件事需要你处理")
+                )
                     .pocketIonFont(.title3, maxPointSize: 24)
                     .fontWeight(.bold)
                     .foregroundStyle(AntigravityTheme.inkReading)
@@ -685,9 +749,12 @@ public struct AgentsHomeViewController: View {
 
     private func homeNeedsYouSection(_ summaries: [CascadeSummary]) -> some View {
         let visibleItems = Array(summaries.prefix(3))
-        let overflowCount = max(0, summaries.count - visibleItems.count)
+        let overflowItems = Array(summaries.dropFirst(visibleItems.count))
+        let overflowCount = overflowItems.count
         let approvableCount = summaries.filter { !store.isWaitingConversationQuestionOnly($0) }.count
-        let showApproveAll = approvableCount >= 2
+        let showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
+        let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
+        let overflowIsApproving = overflowItems.contains { approvingCascadeIds.contains($0.cascadeId) }
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
@@ -707,21 +774,31 @@ public struct AgentsHomeViewController: View {
                     Button {
                         AntigravityHaptics.selection()
                         dismissHomeKeyboard()
-                        activeHomeSheet = .approveAll
+                        triggerOneTapApproveAll(summaries)
                     } label: {
-                        HStack(spacing: PocketIonSpacing.s4) {
-                            Text(lang.t("Approve all", "全部批准"))
-                                .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
-                                .foregroundStyle(AntigravityTheme.inkReading)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(AntigravityTheme.inkMuted)
+                        HStack(spacing: PocketIonSpacing.s6) {
+                            if isBatchApproving {
+                                AntigravityRunningArcIndicatorView(
+                                    isAnimated: isAnimated,
+                                    size: 13
+                                )
+                                Text(lang.t("Approving…", "正在批准…"))
+                                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                            } else {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                                Text(lang.t("Approve all", "全部批准"))
+                                    .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                                    .foregroundStyle(AntigravityTheme.inkReading)
+                            }
                         }
-                        .padding(.leading, PocketIonSpacing.s12)
-                        .padding(.trailing, PocketIonSpacing.s8)
-                        .frame(height: 28)
-                        .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
+                        .padding(.horizontal, PocketIonSpacing.s12)
+                        .frame(height: 30)
+                        .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: !isBatchApproving)
                     }
+                    .disabled(isBatchApproving)
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                     .accessibilityIdentifier("btn-approve-all-home")
                 }
@@ -730,14 +807,12 @@ public struct AgentsHomeViewController: View {
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, summary in
-                    Button {
-                        AntigravityHaptics.selection()
-                        triggerOpenConversation(summary.cascadeId)
-                    } label: {
-                        homeNeedsYouRow(summary)
-                    }
-                    .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
-                    .accessibilityIdentifier(index == 0 ? "banner-needs-approval" : "home-needs-you-\(summary.cascadeId)")
+                    homeNeedsYouRowContainer(
+                        summary: summary,
+                        isFirst: index == 0,
+                        isAnimated: isAnimated
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
 
                     if index < visibleItems.count - 1 || overflowCount > 0 {
                         PocketIonInsetDivider()
@@ -750,74 +825,298 @@ public struct AgentsHomeViewController: View {
                         dismissHomeKeyboard()
                         activeHomeSheet = .pendingApprovals
                     } label: {
-                        PocketIonListRow(
-                            leading: .statusDot(slot: .amber, diameter: 8),
-                            title: lang.t("\(overflowCount) more waiting", "还有 \(overflowCount) 项待处理"),
-                            titleColor: AntigravityTheme.inkSecondary,
-                            trailingValue: lang.t("See all", "查看全部"),
-                            showsChevron: true
-                        )
+                        HStack(spacing: 0) {
+                            PocketIonStatusDot(slot: .amber, diameter: 8)
+                                .frame(
+                                    width: PocketIonSpacing.rowLeadSlotWidth,
+                                    height: PocketIonSpacing.rowLeadSlotHeight,
+                                    alignment: .center
+                                )
+                                .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
+
+                            Text(lang.t("\(overflowCount) more waiting", "还有 \(overflowCount) 项待处理"))
+                                .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                                .foregroundStyle(AntigravityTheme.inkReading)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if overflowIsApproving {
+                                AntigravityRunningArcIndicatorView(
+                                    isAnimated: isAnimated,
+                                    size: 16
+                                )
+                                .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
+                                .accessibilityIdentifier("home-needs-you-overflow-spinner")
+                            } else {
+                                Text(lang.t("See all", "查看全部"))
+                                    .pocketIonFont(.footnote, maxPointSize: 16)
+                                    .foregroundStyle(AntigravityTheme.inkSecondary)
+                                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                                    .foregroundStyle(AntigravityTheme.inkMuted)
+                                    .padding(.leading, PocketIonSpacing.s6)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.leading, PocketIonSpacing.rowLeadingInset)
+                        .padding(.trailing, PocketIonSpacing.rowTrailingInset)
+                        .padding(.vertical, PocketIonSpacing.s10)
+                        .frame(minHeight: 50)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
                     .accessibilityIdentifier("btn-see-all-approvals")
                 }
             }
-
-            if showApproveAll {
-                Text(
-                    lang.t(
-                        "Approve all lists every command first. Risky ones stay off until you turn them on.",
-                        "“全部批准”会先列出每条命令。高风险命令默认关闭，需你手动勾选。"
-                    )
-                )
-                .pocketIonFont(.footnote, maxPointSize: 15)
-                .foregroundStyle(AntigravityTheme.inkMuted)
-                .padding(.horizontal, PocketIonSpacing.s4)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("home-needs-you-safety-footnote")
-            }
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.25),
+                value: visibleItems.map(\.cascadeId)
+            )
         }
     }
 
-    private func homeNeedsYouRow(_ summary: CascadeSummary) -> some View {
-        HStack(spacing: 0) {
-            AntigravityIconBadge(
-                systemName: approvalBadgeSymbol(for: summary),
-                slot: .amber
-            )
-            .frame(
-                width: PocketIonSpacing.rowLeadSlotWidth,
-                height: PocketIonSpacing.rowLeadSlotHeight,
-                alignment: .center
-            )
-            .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
-
-            VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
-                Text(store.displayTitle(for: summary))
-                    .pocketIonFont(.calloutSemibold, maxPointSize: 20)
-                    .foregroundStyle(AntigravityTheme.inkReading)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Text(approvalSubtitleText(for: summary))
-                    .pocketIonFont(.footnote, maxPointSize: 16)
-                    .foregroundStyle(PocketIonAccentSlot.amber.textColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+    private func homeNeedsYouRowContainer(
+        summary: CascadeSummary,
+        isFirst: Bool,
+        isAnimated: Bool
+    ) -> some View {
+        let cid = summary.cascadeId
+        let isRowApproving = approvingCascadeIds.contains(cid)
+        let failureReason = failedApprovalReasonsByCascadeId[cid]
+        let isHighRisk = store.isWaitingApprovalHighRisk(for: summary)
+        let isCoral = (failureReason != nil) || (isHighRisk && isCurrentHostOnline)
+        let badgeSlot: PocketIonAccentSlot = isCoral ? .coral : .amber
+        let subtitleColor: Color = {
+            if !isCurrentHostOnline {
+                return AntigravityTheme.inkMuted
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            return isCoral ? PocketIonAccentSlot.coral.textColor : PocketIonAccentSlot.amber.textColor
+        }()
 
-            Image(systemName: "chevron.right")
-                .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
-                .foregroundStyle(AntigravityTheme.inkMuted)
+        return HStack(spacing: 0) {
+            Button {
+                AntigravityHaptics.selection()
+                triggerOpenConversation(cid)
+            } label: {
+                HStack(spacing: 0) {
+                    AntigravityIconBadge(
+                        systemName: approvalBadgeSymbol(for: summary),
+                        slot: badgeSlot
+                    )
+                    .frame(
+                        width: PocketIonSpacing.rowLeadSlotWidth,
+                        height: PocketIonSpacing.rowLeadSlotHeight,
+                        alignment: .center
+                    )
+                    .padding(.trailing, PocketIonSpacing.rowLeadToTextGap)
+
+                    VStack(alignment: .leading, spacing: PocketIonSpacing.s2) {
+                        Text(store.displayTitle(for: summary))
+                            .pocketIonFont(.calloutSemibold, maxPointSize: 20)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Text(approvalSubtitleText(for: summary))
+                            .pocketIonFont(.footnote, maxPointSize: 16)
+                            .foregroundStyle(subtitleColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.84))
+            .accessibilityIdentifier(isFirst ? "banner-needs-approval" : "home-needs-you-\(cid)")
+
+            if isRowApproving {
+                AntigravityRunningArcIndicatorView(
+                    isAnimated: isAnimated,
+                    size: 16
+                )
                 .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
-                .accessibilityHidden(true)
+                .accessibilityIdentifier("home-needs-you-spinner-\(cid)")
+            } else if failureReason != nil && isCurrentHostOnline {
+                Button {
+                    AntigravityHaptics.selection()
+                    triggerRetrySingleApproval(summary)
+                } label: {
+                    HStack(spacing: PocketIonSpacing.s4) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                        Text(lang.t("Retry", "重试"))
+                            .pocketIonFont(.footnoteSemibold, maxPointSize: 15)
+                            .foregroundStyle(AntigravityTheme.inkReading)
+                    }
+                    .padding(.horizontal, PocketIonSpacing.s12)
+                    .frame(height: 30)
+                    .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
+                }
+                .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
+                .padding(.leading, PocketIonSpacing.s8)
+                .accessibilityIdentifier("btn-retry-approval-\(cid)")
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: PocketIonMetrics.IconSize.inline, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .padding(.leading, PocketIonSpacing.rowTextToTrailingGap)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.leading, PocketIonSpacing.rowLeadingInset)
         .padding(.trailing, PocketIonSpacing.rowTrailingInset)
         .padding(.vertical, PocketIonSpacing.s10)
         .frame(minHeight: PocketIonSpacing.listRowHeightSubtitle)
-        .contentShape(Rectangle())
+    }
+
+    private func triggerOneTapApproveAll(_ summaries: [CascadeSummary]) {
+        guard !isBatchApproving, isCurrentHostOnline else { return }
+        let items = store.buildBatchApprovalItems(for: summaries).filter { !$0.isQuestionOnly }
+        let targets = items.map { $0.toTarget() }
+        guard !targets.isEmpty else { return }
+
+        isBatchApproving = true
+        for target in targets {
+            approvingCascadeIds.insert(target.cascadeId)
+            failedApprovalReasonsByCascadeId.removeValue(forKey: target.cascadeId)
+        }
+
+        let isZh = (lang == .zhHans)
+        batchApprovalTask?.cancel()
+        batchApprovalTask = Task { @MainActor in
+            var approvedCount = 0
+            var failedCount = 0
+            let _ = await store.resolveBatchApprovals(targets, maxConcurrency: 4) { cid, outcome in
+                let applyUpdate = {
+                    approvingCascadeIds.remove(cid)
+                    switch outcome {
+                    case .approved:
+                        approvedCount += 1
+                        failedApprovalReasonsByCascadeId.removeValue(forKey: cid)
+                    case .failed(let rawReason):
+                        failedCount += 1
+                        failedApprovalReasonsByCascadeId[cid] = AntigravitySessionStore.conciseBatchApprovalFailureReason(
+                            rawReason,
+                            isChinese: isZh
+                        )
+                    case .changed:
+                        failedCount += 1
+                        failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
+                    case .skippedQuestion:
+                        break
+                    }
+                }
+                if reduceMotion {
+                    applyUpdate()
+                } else {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        applyUpdate()
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            isBatchApproving = false
+            approvingCascadeIds.subtract(targets.map(\.cascadeId))
+            if failedCount > 0 {
+                AntigravityHaptics.errorNotification()
+                presentBatchApprovalToast(
+                    message: lang.t(
+                        "Approved \(approvedCount) · \(failedCount) failed",
+                        "已批准 \(approvedCount) 项 · \(failedCount) 项失败"
+                    ),
+                    isError: true
+                )
+            } else if approvedCount > 0 {
+                AntigravityHaptics.successNotification()
+                presentBatchApprovalToast(
+                    message: lang.t("Approved \(approvedCount)", "已批准 \(approvedCount) 项"),
+                    isError: false
+                )
+            }
+        }
+    }
+
+    private func triggerRetrySingleApproval(_ summary: CascadeSummary) {
+        let cid = summary.cascadeId
+        guard !approvingCascadeIds.contains(cid), isCurrentHostOnline else { return }
+        let items = store.buildBatchApprovalItems(for: [summary]).filter { !$0.isQuestionOnly }
+        guard let target = items.first?.toTarget() else { return }
+
+        approvingCascadeIds.insert(cid)
+        failedApprovalReasonsByCascadeId.removeValue(forKey: cid)
+        let isZh = (lang == .zhHans)
+
+        Task { @MainActor in
+            let outcome = await store.resolveBatchApprovalItem(target)
+            let applyUpdate = {
+                approvingCascadeIds.remove(cid)
+                switch outcome {
+                case .approved:
+                    failedApprovalReasonsByCascadeId.removeValue(forKey: cid)
+                case .failed(let rawReason):
+                    failedApprovalReasonsByCascadeId[cid] = AntigravitySessionStore.conciseBatchApprovalFailureReason(
+                        rawReason,
+                        isChinese: isZh
+                    )
+                case .changed:
+                    failedApprovalReasonsByCascadeId[cid] = isZh ? "内容已变化" : "action changed"
+                case .skippedQuestion:
+                    break
+                }
+            }
+            if reduceMotion {
+                applyUpdate()
+            } else {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    applyUpdate()
+                }
+            }
+            switch outcome {
+            case .approved:
+                AntigravityHaptics.successNotification()
+                presentBatchApprovalToast(
+                    message: lang.t("Approved 1", "已批准 1 项"),
+                    isError: false
+                )
+            case .failed, .changed:
+                AntigravityHaptics.errorNotification()
+                presentBatchApprovalToast(
+                    message: lang.t("Approved 0 · 1 failed", "已批准 0 项 · 1 项失败"),
+                    isError: true
+                )
+            case .skippedQuestion:
+                break
+            }
+        }
+    }
+
+    private func presentBatchApprovalToast(message: String, isError: Bool) {
+        batchApprovalToastTask?.cancel()
+        let toast = HomeBatchApprovalToast(message: message, isError: isError)
+        if reduceMotion {
+            batchApprovalToast = toast
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) {
+                batchApprovalToast = toast
+            }
+        }
+        batchApprovalToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            if batchApprovalToast == toast {
+                if reduceMotion {
+                    batchApprovalToast = nil
+                } else {
+                    withAnimation(.easeIn(duration: 0.2)) {
+                        batchApprovalToast = nil
+                    }
+                }
+            }
+        }
     }
 
     private func homeRunningSection(_ summaries: [CascadeSummary]) -> some View {
@@ -825,7 +1124,11 @@ public struct AgentsHomeViewController: View {
         let isAnimated = !store.isVerificationMode || store.isLiveBackendConnected
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
-            PocketIonSectionEyebrow(lang.t("Running", "运行中"))
+            PocketIonSectionEyebrow(
+                summaries.count >= 1
+                    ? lang.t("Running · \(summaries.count)", "运行中 · \(summaries.count)")
+                    : lang.t("Running", "运行中")
+            )
 
             PocketIonGroupedCard {
                 ForEach(Array(visibleRunning.enumerated()), id: \.element.id) { index, summary in
@@ -5155,18 +5458,6 @@ private struct HomePendingApprovalsSheet: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: PocketIonSpacing.s12) {
-                        Text(
-                            lang.t(
-                                "Approve all lists every command first. Risky ones stay off until you turn them on.",
-                                "“全部批准”会先列出每条命令。高风险命令默认关闭，需你手动勾选。"
-                            )
-                        )
-                        .pocketIonFont(.footnote, maxPointSize: 15)
-                        .foregroundStyle(AntigravityTheme.inkSecondary)
-                        .padding(.horizontal, PocketIonSpacing.s4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("approvals-sheet-safety-note")
-
                         PocketIonSheetNestedCard {
                             LazyVStack(spacing: 0) {
                                 ForEach(Array(sortedWaiting.enumerated()), id: \.element.id) { index, summary in

@@ -25,7 +25,6 @@ import androidx.lifecycle.lifecycleScope
 import dev.antigravity.android.core.platform.AndroidLiveUpdateBuilder
 import dev.antigravity.android.core.platform.AndroidSharePayloadParser
 import dev.antigravity.android.core.platform.AntigravityPerfTrace
-import dev.antigravity.android.core.platform.BatchBiometricAuthenticator
 import dev.antigravity.android.core.platform.SharedIncomingPayload
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AndroidShowcaseScene
@@ -60,7 +59,6 @@ class MainActivity : FragmentActivity() {
     }
     private var hasAutoRequestedNotificationPermission: Boolean = false
 
-    private val batchBiometricAuthenticator = BatchBiometricAuthenticator()
     private var activeCoordinator by mutableStateOf<AntigravityCoreCoordinator?>(null)
     private var activeVerifyScene by mutableStateOf<EsddVerifySceneCase?>(null)
     private var activeShowcaseScene by mutableStateOf<AndroidShowcaseScene?>(null)
@@ -101,18 +99,6 @@ class MainActivity : FragmentActivity() {
                         )
                     },
                     onBiometricPrompt = { _, onSuccess -> onSuccess() },
-                    onBatchBiometricPrompt = { title, onSuccess, onCancel ->
-                        if (coordinator.isVerificationMode) {
-                            onSuccess()
-                        } else {
-                            batchBiometricAuthenticator.authenticate(
-                                context = this@MainActivity,
-                                title = title,
-                                onSuccess = onSuccess,
-                                onCancel = onCancel,
-                            )
-                        }
-                    },
                     onRequestNotificationPermission = { forceFromUserToggle ->
                         requestNotificationPermissionIfNeeded(forceFromUserToggle = forceFromUserToggle)
                     },

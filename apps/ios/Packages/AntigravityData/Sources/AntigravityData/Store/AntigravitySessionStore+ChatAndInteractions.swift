@@ -2711,9 +2711,78 @@ extension AntigravitySessionStore {
         return (resolved, isRunCommandKind)
     }
 
-    /// Builds the oldest-first snapshot of pending conversations for the Approve All sheet.
-    /// High-risk commands start unchecked with an explicit risk reason; question-only rows
-    /// cannot be checked and prompt the user to open the conversation.
+    /// Returns true when the pending action for `summary` is classified as high-risk
+    /// (excluding question-only interactions which cannot be batch-approved).
+    public func isWaitingApprovalHighRisk(for summary: CascadeSummary) -> Bool {
+        guard !isWaitingConversationQuestionOnly(summary) else { return false }
+        let step = waitingStep(forCascadeId: summary.cascadeId)
+        let previewFallback = waitingApprovalPreview(for: summary) ?? ""
+        let extracted = extractBatchApprovalCommandLine(
+            step: step,
+            summary: summary,
+            previewFallback: previewFallback
+        )
+        guard !extracted.preview.isEmpty else { return false }
+        return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
+    }
+
+    /// Returns true when an approval failure message represents a transient transport/network error
+    /// eligible for one silent retry.
+    public static func isRetryableBatchApprovalTransportError(_ message: String) -> Bool {
+        let lower = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        let nonRetryableTokens = [
+            "400", "401", "403", "404", "unauthorized", "forbidden",
+            "schema", "unsupported", "missing conversation", "invalid",
+        ]
+        if nonRetryableTokens.contains(where: { lower.contains($0) }) {
+            return false
+        }
+        let transportTokens = [
+            "timed out", "timeout", "504", "503", "502", "network",
+            "offline", "unreachable", "connection", "reset", "refused",
+            "eof", "broken pipe", "socket", "didn't answer", "didn’t answer",
+            "did not answer", "did not respond", "could not connect",
+            "unable to reach", "dns", "lost", "transport", "host unavailable",
+        ]
+        return transportTokens.contains(where: { lower.contains($0) })
+    }
+
+    /// Formats a batch approval failure reason into a concise single-line detail for the Home row.
+    public static func conciseBatchApprovalFailureReason(_ rawReason: String, isChinese: Bool = false) -> String {
+        let trimmed = rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return isChinese ? "主机未响应" : "host didn’t answer"
+        }
+        let lower = trimmed.lowercased()
+        if lower.contains("timed out")
+            || lower.contains("timeout")
+            || lower.contains("504")
+            || lower.contains("didn't answer")
+            || lower.contains("didn’t answer")
+            || lower.contains("did not answer")
+            || lower.contains("did not respond")
+            || lower.contains("could not connect")
+            || lower.contains("unable to reach")
+            || lower.contains("unreachable")
+            || lower.contains("connection refused")
+            || lower.contains("network connection was lost")
+        {
+            return isChinese ? "主机未响应" : "host didn’t answer"
+        }
+        let firstLine = trimmed
+            .components(separatedBy: .newlines)
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? trimmed
+        if firstLine.hasSuffix(".") {
+            return String(firstLine.dropLast())
+        }
+        return firstLine
+    }
+
+    /// Builds the oldest-first snapshot of pending conversations for Home batch approval.
+    /// High-risk commands are tagged with an explicit risk reason; question-only rows
+    /// cannot be batch-approved and remain for manual reply.
     public func buildBatchApprovalItems(for summaries: [CascadeSummary]) -> [BatchApprovalItem] {
         summaries
             .sorted { $0.updatedAt < $1.updatedAt }
@@ -2833,8 +2902,8 @@ extension AntigravitySessionStore {
             }
             pendingSubagentWaitingStepsByCascadeId.removeValue(forKey: resolvedCid)
             if let sumIdx = summaries.firstIndex(where: { $0.cascadeId == resolvedCid }) {
-                summaries[sumIdx].status = allow ? .done : .cancelled
-                summaries[sumIdx].statusSubtitle = allow ? "Approved" : "Denied · Awaiting instructions"
+                summaries[sumIdx].status = allow ? .inProgress : .cancelled
+                summaries[sumIdx].statusSubtitle = allow ? "Running · Approved action" : "Denied · Awaiting instructions"
                 summaries[sumIdx].pendingInteractionTitle = nil
                 summaries[sumIdx].pendingWaitingSteps = []
                 summaries[sumIdx].blockedSubagentCount = 0
@@ -2917,11 +2986,12 @@ extension AntigravitySessionStore {
         }
     }
 
-    /// Verifies that the target conversation's pending step index and command preview have not
-    /// changed since review, then approves it in-place without mutating `activeCascadeId`.
-    public func resolveBatchApprovalItem(
+    private func resolveBatchApprovalItemOnce(
         _ target: BatchApprovalTarget
     ) async -> BatchApprovalItemOutcome {
+        if let testHandler = batchApprovalItemHandlerForTesting {
+            return await testHandler(target)
+        }
         let targetCid = target.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetCid.isEmpty else {
             return .failed("Missing conversation identifier")
@@ -2982,7 +3052,7 @@ extension AntigravitySessionStore {
             resolvedCid,
             allow: true,
             preferredStepIndex: currentStep?.stepIndex ?? target.expectedStepIndex,
-            biometricVerified: true
+            biometricVerified: false
         )
         if approved {
             return .approved
@@ -2992,20 +3062,62 @@ extension AntigravitySessionStore {
            !failure.isEmpty {
             return .failed(failure)
         }
+        if isLive && kmpEngine == nil && rpcClient == nil {
+            return .failed("host didn’t answer")
+        }
         return .failed("Could not approve pending action")
     }
 
-    /// Sequentially approves each checked `BatchApprovalTarget` by `(cascadeId, stepIndex)`
-    /// without changing `activeCascadeId`.
+    /// Verifies that the target conversation's pending step index and command preview have not
+    /// changed since snapshot, then approves it through the same single-Allow path without mutating
+    /// `activeCascadeId`. Silently retries once on a transport error.
+    public func resolveBatchApprovalItem(
+        _ target: BatchApprovalTarget
+    ) async -> BatchApprovalItemOutcome {
+        let firstAttempt = await resolveBatchApprovalItemOnce(target)
+        if case .failed(let reason) = firstAttempt,
+           Self.isRetryableBatchApprovalTransportError(reason) {
+            if !isVerificationMode {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+            return await resolveBatchApprovalItemOnce(target)
+        }
+        return firstAttempt
+    }
+
+    /// Approves each `BatchApprovalTarget` in parallel (up to `maxConcurrency`, default 4)
+    /// without changing `activeCascadeId`, invoking `onItemResolved` as soon as each item lands.
     public func resolveBatchApprovals(
         _ targets: [BatchApprovalTarget],
+        maxConcurrency: Int = 4,
         onItemResolved: ((String, BatchApprovalItemOutcome) -> Void)? = nil
     ) async -> [String: BatchApprovalItemOutcome] {
+        guard !targets.isEmpty else { return [:] }
+        let limit = max(1, min(maxConcurrency, targets.count))
         var results: [String: BatchApprovalItemOutcome] = [:]
-        for target in targets {
-            let outcome = await resolveBatchApprovalItem(target)
-            results[target.cascadeId] = outcome
-            onItemResolved?(target.cascadeId, outcome)
+        var nextIndex = 0
+
+        await withTaskGroup(of: (String, BatchApprovalItemOutcome).self) { group in
+            while nextIndex < limit {
+                let target = targets[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    let outcome = await self.resolveBatchApprovalItem(target)
+                    return (target.cascadeId, outcome)
+                }
+            }
+            for await (cascadeId, outcome) in group {
+                results[cascadeId] = outcome
+                onItemResolved?(cascadeId, outcome)
+                if nextIndex < targets.count {
+                    let nextTarget = targets[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        let nextOutcome = await self.resolveBatchApprovalItem(nextTarget)
+                        return (nextTarget.cascadeId, nextOutcome)
+                    }
+                }
+            }
         }
         return results
     }

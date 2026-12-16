@@ -284,6 +284,8 @@ public final class AntigravitySessionStore {
     public var selectedContextCategoryFilter: ContextCategory? = nil
     /// Feature-flag override enabling optional side-question entry in slash command popup (false by default in live mode).
     public var includeSideQuestionInSlashMenu: Bool = false
+    /// Optional test hook overriding a single batch approval attempt (the silent transport retry wrapper still applies).
+    @ObservationIgnored public var batchApprovalItemHandlerForTesting: (@MainActor (BatchApprovalTarget) async -> BatchApprovalItemOutcome)? = nil
 
     // MARK: - Active Trajectory & Message List State (`UE07`)
     public var activeCascadeId: String {

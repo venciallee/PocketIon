@@ -100,6 +100,58 @@ public object ApprovalRiskClassifier {
             reason = "Executes command in workspace",
         )
     }
+
+    /**
+     * Returns true when a batch approval failure message represents a transient transport/network error
+     * eligible for one silent retry.
+     */
+    public fun isRetryableTransportError(message: String): Boolean {
+        val lower = message.trim().lowercase()
+        if (lower.isEmpty()) return false
+        val nonRetryableTokens = listOf(
+            "400", "401", "403", "404", "unauthorized", "forbidden",
+            "schema", "unsupported", "missing conversation", "invalid",
+        )
+        if (nonRetryableTokens.any { lower.contains(it) }) {
+            return false
+        }
+        val transportTokens = listOf(
+            "timed out", "timeout", "504", "503", "502", "network",
+            "offline", "unreachable", "connection", "reset", "refused",
+            "eof", "broken pipe", "socket", "didn't answer", "didn’t answer",
+            "did not answer", "did not respond", "could not connect",
+            "unable to reach", "dns", "lost", "transport", "host unavailable",
+        )
+        return transportTokens.any { lower.contains(it) }
+    }
+
+    /**
+     * Formats a batch approval failure reason into a concise single-line detail for the Home row.
+     */
+    public fun conciseFailureReason(rawReason: String, isChinese: Boolean = false): String {
+        val trimmed = rawReason.trim()
+        if (trimmed.isEmpty()) {
+            return if (isChinese) "主机未响应" else "host didn’t answer"
+        }
+        val lower = trimmed.lowercase()
+        val isHostNoAnswer = lower.contains("timed out") ||
+            lower.contains("timeout") ||
+            lower.contains("504") ||
+            lower.contains("didn't answer") ||
+            lower.contains("didn’t answer") ||
+            lower.contains("did not answer") ||
+            lower.contains("did not respond") ||
+            lower.contains("could not connect") ||
+            lower.contains("unable to reach") ||
+            lower.contains("unreachable") ||
+            lower.contains("connection refused") ||
+            lower.contains("network connection was lost")
+        if (isHostNoAnswer) {
+            return if (isChinese) "主机未响应" else "host didn’t answer"
+        }
+        val firstLine = trimmed.lineSequence().firstOrNull()?.trim().orEmpty().ifEmpty { trimmed }
+        return if (firstLine.endsWith(".")) firstLine.dropLast(1) else firstLine
+    }
 }
 
 /**

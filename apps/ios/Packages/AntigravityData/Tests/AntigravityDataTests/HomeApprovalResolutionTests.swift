@@ -27,7 +27,7 @@ final class HomeApprovalResolutionTests: XCTestCase {
         XCTAssertTrue(approved)
 
         let updatedRate = store.summaries.first(where: { $0.cascadeId == "cas-rate-limiter" })
-        XCTAssertEqual(updatedRate?.status, .done)
+        XCTAssertEqual(updatedRate?.status, .inProgress)
         XCTAssertNil(updatedRate?.pendingInteractionTitle)
     }
 
@@ -168,5 +168,133 @@ final class HomeApprovalResolutionTests: XCTestCase {
         // Changed item remains pending for user review
         let unchangedRate = store.summaries.first(where: { $0.cascadeId == "cas-rate-limiter" })
         XCTAssertNotNil(unchangedRate?.pendingInteractionTitle)
+    }
+
+    func testHomeRowRiskFlagMarksHighRiskOnlyAndExcludesQuestions() async {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        guard let rateSummary = store.summaries.first(where: { $0.cascadeId == "cas-rate-limiter" }),
+              let auditSummary = store.summaries.first(where: { $0.cascadeId == "cas-audit-log-admin" }) else {
+            XCTFail("Expected verification summaries")
+            return
+        }
+        XCTAssertFalse(store.isWaitingApprovalHighRisk(for: rateSummary))
+        XCTAssertFalse(store.isWaitingApprovalHighRisk(for: auditSummary))
+
+        let riskySummary = CascadeSummary(
+            cascadeId: "cas-home-risky-merge",
+            title: "Ship rate limiter",
+            projectSlug: "ledger-svc",
+            workspaceUri: rateSummary.workspaceUri,
+            branchName: "main",
+            status: .waiting,
+            stepCount: 10,
+            currentStepIndex: 9,
+            totalSteps: 10,
+            updatedAt: rateSummary.updatedAt.addingTimeInterval(5),
+            relativeTimeLabel: "now",
+            statusSubtitle: "Waiting for approval",
+            isPinned: false,
+            isArchived: false,
+            isUnread: true,
+            modelLabel: rateSummary.modelLabel,
+            pendingInteractionTitle: "Merge PR #42 into main"
+        )
+        store.summaries.append(riskySummary)
+        store.stepsByCascadeId["cas-home-risky-merge"] = [
+            CascadeStep(
+                cascadeId: "cas-home-risky-merge",
+                stepIndex: 9,
+                type: .runCommand,
+                status: .waiting,
+                runCommand: RunCommandPayload(
+                    commandId: "cmd-home-risky",
+                    commandLine: "gh pr merge 42 --squash --delete-branch",
+                    proposedCommandLine: "gh pr merge 42 --squash --delete-branch",
+                    cwd: "~/code/ledger-svc"
+                ),
+                requestedInteraction: RequestedInteraction(
+                    kind: .runCommand,
+                    runCommand: RunCommandInteractionSpec(
+                        proposedCommandLine: "gh pr merge 42 --squash --delete-branch",
+                        cwd: "~/code/ledger-svc",
+                        isDaemon: false
+                    ),
+                    rawMemberKey: "runCommand"
+                )
+            )
+        ]
+
+        XCTAssertTrue(store.isWaitingApprovalHighRisk(for: riskySummary))
+    }
+
+    func testBatchResolveRunsUpToFourInParallelAndSilentlyRetriesTransportFailureOnce() async {
+        let store = AntigravitySessionStore.makeESDDVerificationStore()
+        var inFlight = 0
+        var peakInFlight = 0
+        var attemptsByCascade: [String: Int] = [:]
+
+        store.batchApprovalItemHandlerForTesting = { target in
+            inFlight += 1
+            peakInFlight = max(peakInFlight, inFlight)
+            let attempt = (attemptsByCascade[target.cascadeId] ?? 0) + 1
+            attemptsByCascade[target.cascadeId] = attempt
+            await Task.yield()
+            await Task.yield()
+            inFlight -= 1
+
+            switch target.cascadeId {
+            case "cas-transient-1":
+                // First attempt hits a transport timeout -> silent retry succeeds
+                return attempt == 1 ? .failed("504 Gateway Timeout") : .approved
+            case "cas-hard-fail":
+                // Both attempts hit transport timeout -> stays failed
+                return .failed("504 Gateway Timeout")
+            case "cas-non-retryable":
+                // 403 error must NOT retry
+                return .failed("HTTP 403 forbidden")
+            default:
+                return .approved
+            }
+        }
+        defer { store.batchApprovalItemHandlerForTesting = nil }
+
+        let targets = [
+            "cas-ok-1",
+            "cas-ok-2",
+            "cas-ok-3",
+            "cas-transient-1",
+            "cas-hard-fail",
+            "cas-non-retryable",
+        ].map {
+            BatchApprovalTarget(cascadeId: $0, expectedStepIndex: 1, expectedCommandPreview: "echo ok")
+        }
+
+        var resolvedOrder: [String] = []
+        let outcomes = await store.resolveBatchApprovals(targets, maxConcurrency: 4) { cid, _ in
+            resolvedOrder.append(cid)
+        }
+
+        XCTAssertLessThanOrEqual(peakInFlight, 4)
+        XCTAssertGreaterThan(peakInFlight, 1, "Batch approvals should execute concurrently up to 4")
+        XCTAssertEqual(resolvedOrder.count, targets.count)
+
+        XCTAssertEqual(outcomes["cas-ok-1"], .approved)
+        XCTAssertEqual(outcomes["cas-transient-1"], .approved)
+        XCTAssertEqual(attemptsByCascade["cas-transient-1"], 2)
+
+        XCTAssertEqual(outcomes["cas-hard-fail"], .failed("504 Gateway Timeout"))
+        XCTAssertEqual(attemptsByCascade["cas-hard-fail"], 2)
+
+        XCTAssertEqual(outcomes["cas-non-retryable"], .failed("HTTP 403 forbidden"))
+        XCTAssertEqual(attemptsByCascade["cas-non-retryable"], 1)
+
+        XCTAssertEqual(
+            AntigravitySessionStore.conciseBatchApprovalFailureReason("504 Gateway Timeout", isChinese: false),
+            "host didn’t answer"
+        )
+        XCTAssertEqual(
+            AntigravitySessionStore.conciseBatchApprovalFailureReason("504 Gateway Timeout", isChinese: true),
+            "主机未响应"
+        )
     }
 }

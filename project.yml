@@ -75,7 +75,6 @@ targets:
         NSUserActivityTypes:
           - com.thousandtimes.pocketion.handoff
         NSCameraUsageDescription: "Scan the Remote Control QR code from your paired desktop host."
-        NSFaceIDUsageDescription: "Verify your identity with Face ID before approving a batch of pending agent actions."
         NSMicrophoneUsageDescription: "Dictate prompts in PocketIon using real-time voice transcription."
         NSSpeechRecognitionUsageDescription: "Transcribe spoken voice prompts and live dictation directly into PocketIon."
         NSLocalNetworkUsageDescription: "Connect directly to your paired desktop host or Companion Bridge over LAN and Tailscale."
