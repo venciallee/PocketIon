@@ -1229,7 +1229,7 @@ class AndroidSidebarDrawerGestureTest {
                             onOpenConversation = {},
                             onLongPressConversation = {},
                             onOpenSettings = {},
-                            activeHighlightCascadeId = null,
+                            activeHighlightCascadeId = "",
                         )
                     }
                 }
