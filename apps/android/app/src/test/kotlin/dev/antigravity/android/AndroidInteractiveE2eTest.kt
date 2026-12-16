@@ -10838,26 +10838,29 @@ class AndroidInteractiveE2eTest {
                 ),
             ),
         )
-        coordinator.chatStore.seedFixtureSteps(
-            stepsByCascade = mapOf(
-                cid to listOf(
-                    CascadeStep(
-                        cascadeId = cid,
-                        stepIndex = 0,
-                        type = CortexStepType.USER_INPUT,
-                        status = CortexStepStatus.DONE,
-                        userInput = "Run load test against staging",
-                    ),
-                    CascadeStep(
-                        cascadeId = cid,
-                        stepIndex = 1,
-                        type = CortexStepType.RUN_COMMAND,
-                        status = CortexStepStatus.IN_PROGRESS,
+        coordinator.chatStore.setActiveCascade(cid, markLoadingIfEmpty = false)
+        coordinator.chatStore.applyLiveSteps(
+            cid,
+            listOf(
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 0,
+                    type = CortexStepType.USER_INPUT,
+                    status = CortexStepStatus.DONE,
+                    userInput = "Run load test against staging",
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                        commandId = "cmd-load-1",
                         commandLine = "vegeta attack -rate=2000/s",
+                        cwd = "~",
                     ),
                 ),
             ),
-            activeCascadeId = cid,
         )
         val firstItem = coordinator.enqueueFollowUpMessage(
             cascadeId = cid,
@@ -10999,7 +11002,11 @@ class AndroidInteractiveE2eTest {
                         stepIndex = 1,
                         type = CortexStepType.RUN_COMMAND,
                         status = CortexStepStatus.DONE,
-                        commandLine = "vegeta attack -rate=2000/s",
+                        runCommand = dev.antigravity.shared.model.RunCommandPayload(
+                            commandId = "cmd-load-1",
+                            commandLine = "vegeta attack -rate=2000/s",
+                            cwd = "~",
+                        ),
                     ),
                 ),
             )
