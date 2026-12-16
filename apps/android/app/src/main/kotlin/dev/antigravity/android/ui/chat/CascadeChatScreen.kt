@@ -964,6 +964,7 @@ fun CascadeChatScreen(
         orchState.queuedMessages.filter { it.cascadeId.isEmpty() || it.cascadeId == activeCascadeId }
     }
     var showQueuedMessagesSheet by remember(activeCascadeId) { mutableStateOf(false) }
+    var queuedUndoGeneration by remember(activeCascadeId) { mutableIntStateOf(0) }
     val queuedUndoSnackbarHostState = remember { SnackbarHostState() }
     val queuedRemovedSnackbarMessage = tr("Message removed", "已删除排队消息")
     val queuedUndoSnackbarAction = tr("Undo", "撤销")
@@ -5146,6 +5147,7 @@ fun CascadeChatScreen(
                         duration = SnackbarDuration.Short,
                     )
                     if (result == SnackbarResult.ActionPerformed) {
+                        queuedUndoGeneration += 1
                         coordinator.reinsertQueuedMessage(
                             item = queued,
                             cascadeId = activeCascadeId,
@@ -5167,6 +5169,7 @@ fun CascadeChatScreen(
                 showQueuedMessagesSheet = false
             },
             onDismiss = { showQueuedMessagesSheet = false },
+            undoGeneration = queuedUndoGeneration,
         )
     }
 

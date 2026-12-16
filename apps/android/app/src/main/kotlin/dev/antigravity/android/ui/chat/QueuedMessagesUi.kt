@@ -47,12 +47,12 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -395,6 +395,7 @@ fun QueuedMessagesBottomSheet(
     onMoveItem: (Int, Int) -> Unit,
     onClearAll: () -> Unit,
     onDismiss: () -> Unit,
+    undoGeneration: Int = 0,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -554,18 +555,6 @@ fun QueuedMessagesBottomSheet(
                     val currentItem by rememberUpdatedState(item)
                     val currentIndex by rememberUpdatedState(index)
                     val currentRemove by rememberUpdatedState(onRemoveItemWithUndo)
-                    val dismissState = rememberSwipeToDismissBoxState()
-
-                    LaunchedEffect(dismissState) {
-                        snapshotFlow { dismissState.currentValue }
-                            .collect { value ->
-                                if (value == SwipeToDismissBoxValue.EndToStart) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-                                    currentRemove(currentItem, currentIndex)
-                                }
-                            }
-                    }
 
                     val preview = queuedPreviewText(item)
                     val subtitle = queuedRowSubtitle(item = item, index = index, nowEpochMs = nowEpochMs)
@@ -588,189 +577,200 @@ fun QueuedMessagesBottomSheet(
                             }
                         }
 
-                    SwipeToDismissBox(
-                        state = dismissState,
-                        modifier = itemModifier,
-                        enableDismissFromStartToEnd = false,
-                        enableDismissFromEndToStart = draggingItemId == null,
-                        backgroundContent = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(colors.destructiveSurface, shape = rowShape)
-                                    .padding(horizontal = spacing.s20),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = deleteLabel,
-                                    tint = colors.destructiveForeground,
-                                    modifier = Modifier.size(22.dp),
-                                )
+                    key(item.id, undoGeneration) {
+                        val dismissState = rememberSwipeToDismissBoxState()
+
+                        LaunchedEffect(dismissState.currentValue) {
+                            if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentRemove(currentItem, currentIndex)
                             }
-                        },
-                    ) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    val actions = mutableListOf<CustomAccessibilityAction>()
-                                    if (index > 0) {
-                                        actions.add(
-                                            CustomAccessibilityAction(moveUpLabel) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onMoveItem(index, index - 1)
-                                                true
-                                            },
-                                        )
-                                    }
-                                    if (index + 1 < items.size) {
-                                        actions.add(
-                                            CustomAccessibilityAction(moveDownLabel) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onMoveItem(index, index + 1)
-                                                true
-                                            },
-                                        )
-                                    }
-                                    actions.add(
-                                        CustomAccessibilityAction(deleteLabel) {
-                                            onRemoveItemWithUndo(item, index)
-                                            true
-                                        },
-                                    )
-                                    customActions = actions
-                                }
-                                .testTag("sheet-queued-row-${item.id}"),
-                            shape = rowShape,
-                            color = if (isDragging) colors.surfacePopover else colors.surfaceElevated,
-                            border = if (isDragging) BorderStroke(1.dp, colors.cardBorder) else null,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
+                        }
+
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            modifier = itemModifier,
+                            enableDismissFromStartToEnd = false,
+                            enableDismissFromEndToStart = draggingItemId == null,
+                            backgroundContent = {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
-                                        .clickable(
-                                            enabled = draggingItemId == null,
-                                            role = Role.Button,
-                                            onClick = { onEditItem(item) },
-                                        )
-                                        .padding(
-                                            start = spacing.androidRowLeadingInset,
-                                            end = spacing.androidRowTrailingInset,
-                                            top = spacing.s12,
-                                            bottom = spacing.s12,
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .fillMaxSize()
+                                        .background(colors.destructiveSurface, shape = rowShape)
+                                        .padding(horizontal = spacing.s20),
+                                    contentAlignment = Alignment.CenterEnd,
                                 ) {
-                                    // 40dp leading slot with centered 28dp circular index badge
-                                    Box(
-                                        modifier = Modifier.width(spacing.androidRowLeadSlotWidth),
-                                        contentAlignment = Alignment.Center,
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = deleteLabel,
+                                        tint = colors.destructiveForeground,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            },
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        val actions = mutableListOf<CustomAccessibilityAction>()
+                                        if (index > 0) {
+                                            actions.add(
+                                                CustomAccessibilityAction(moveUpLabel) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onMoveItem(index, index - 1)
+                                                    true
+                                                },
+                                            )
+                                        }
+                                        if (index + 1 < items.size) {
+                                            actions.add(
+                                                CustomAccessibilityAction(moveDownLabel) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onMoveItem(index, index + 1)
+                                                    true
+                                                },
+                                            )
+                                        }
+                                        actions.add(
+                                            CustomAccessibilityAction(deleteLabel) {
+                                                onRemoveItemWithUndo(item, index)
+                                                true
+                                            },
+                                        )
+                                        customActions = actions
+                                    }
+                                    .testTag("sheet-queued-row-${item.id}"),
+                                shape = rowShape,
+                                color = if (isDragging) colors.surfacePopover else colors.surfaceElevated,
+                                border = if (isDragging) BorderStroke(1.dp, colors.cardBorder) else null,
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = spacing.androidRowTwoLineHeight)
+                                            .clickable(
+                                                enabled = draggingItemId == null,
+                                                role = Role.Button,
+                                                onClick = { onEditItem(item) },
+                                            )
+                                            .padding(
+                                                start = spacing.androidRowLeadingInset,
+                                                end = spacing.androidRowTrailingInset,
+                                                top = spacing.s12,
+                                                bottom = spacing.s12,
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        // 40dp leading slot with centered 28dp circular index badge
                                         Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isFirst) {
-                                                        colors.slotAmber.copy(alpha = if (colors.isDark) 0.20f else 0.14f)
-                                                    } else {
-                                                        colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
-                                                    },
-                                                ),
+                                            modifier = Modifier.width(spacing.androidRowLeadSlotWidth),
                                             contentAlignment = Alignment.Center,
                                         ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isFirst) {
+                                                            colors.slotAmber.copy(alpha = if (colors.isDark) 0.20f else 0.14f)
+                                                        } else {
+                                                            colors.inkReading.copy(alpha = if (colors.isDark) 0.08f else 0.06f)
+                                                        },
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "${index + 1}",
+                                                    style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = if (isFirst) colors.slotAmberText else colors.inkSecondary,
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.width(spacing.androidRowLeadToTextGap))
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(spacing.s2),
+                                        ) {
                                             Text(
-                                                text = "${index + 1}",
-                                                style = style.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                text = preview,
+                                                style = style.typography.bodyLarge,
+                                                color = colors.inkReading,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = subtitle,
+                                                style = style.typography.bodyMedium,
                                                 color = if (isFirst) colors.slotAmberText else colors.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("sheet-queued-subtitle-${item.id}"),
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(spacing.s10))
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(spacing.s10),
+                                        ) {
+                                            if (isFirst) {
+                                                Surface(
+                                                    onClick = { onSteerItem(item) },
+                                                    shape = CircleShape,
+                                                    color = colors.tonalButtonBackground,
+                                                    tonalElevation = 0.dp,
+                                                    modifier = Modifier
+                                                        .height(36.dp)
+                                                        .testTag("btn-sheet-steer-queued-${item.id}"),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = spacing.s14),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(spacing.s6),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isStreaming) Icons.Rounded.Bolt else Icons.Rounded.ArrowUpward,
+                                                            contentDescription = null,
+                                                            tint = if (isStreaming) colors.slotAmber else colors.inkReading,
+                                                            modifier = Modifier.size(14.dp),
+                                                        )
+                                                        Text(
+                                                            text = if (isStreaming) tr("Steer", "引导") else tr("Send", "发送"),
+                                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                                fontSize = 13.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            ),
+                                                            color = colors.inkReading,
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Icon(
+                                                imageVector = Icons.Rounded.Menu,
+                                                contentDescription = null,
+                                                tint = colors.inkMuted,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .testTag("queued-drag-handle-${item.id}"),
                                             )
                                         }
                                     }
 
-                                    Spacer(modifier = Modifier.width(spacing.androidRowLeadToTextGap))
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                                    ) {
-                                        Text(
-                                            text = preview,
-                                            style = style.typography.bodyLarge,
-                                            color = colors.inkReading,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = subtitle,
-                                            style = style.typography.bodyMedium,
-                                            color = if (isFirst) colors.slotAmberText else colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.testTag("sheet-queued-subtitle-${item.id}"),
+                                    if (!isLast && !isDragging) {
+                                        HorizontalDivider(
+                                            color = colors.subtleDivider,
+                                            thickness = style.metrics.dividerThickness,
+                                            modifier = Modifier.padding(start = spacing.androidRowTextStartX),
                                         )
                                     }
-
-                                    Spacer(modifier = Modifier.width(spacing.s10))
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(spacing.s10),
-                                    ) {
-                                        if (isFirst) {
-                                            Surface(
-                                                onClick = { onSteerItem(item) },
-                                                shape = CircleShape,
-                                                color = colors.tonalButtonBackground,
-                                                tonalElevation = 0.dp,
-                                                modifier = Modifier
-                                                    .height(36.dp)
-                                                    .testTag("btn-sheet-steer-queued-${item.id}"),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = spacing.s14),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(spacing.s6),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isStreaming) Icons.Rounded.Bolt else Icons.Rounded.ArrowUpward,
-                                                        contentDescription = null,
-                                                        tint = if (isStreaming) colors.slotAmber else colors.inkReading,
-                                                        modifier = Modifier.size(14.dp),
-                                                    )
-                                                    Text(
-                                                        text = if (isStreaming) tr("Steer", "引导") else tr("Send", "发送"),
-                                                        style = MaterialTheme.typography.labelLarge.copy(
-                                                            fontSize = 13.5.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                        ),
-                                                        color = colors.inkReading,
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Icon(
-                                            imageVector = Icons.Rounded.Menu,
-                                            contentDescription = null,
-                                            tint = colors.inkMuted,
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .testTag("queued-drag-handle-${item.id}"),
-                                        )
-                                    }
-                                }
-
-                                if (!isLast && !isDragging) {
-                                    HorizontalDivider(
-                                        color = colors.subtleDivider,
-                                        thickness = style.metrics.dividerThickness,
-                                        modifier = Modifier.padding(start = spacing.androidRowTextStartX),
-                                    )
                                 }
                             }
                         }
