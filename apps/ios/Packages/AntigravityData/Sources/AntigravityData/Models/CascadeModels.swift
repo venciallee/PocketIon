@@ -1966,6 +1966,97 @@ public struct CascadeStep: Codable, Sendable, Equatable, Identifiable {
         })
     }
 
+    /// Returns the **server absolute `stepIndex`** of the earliest non-outbox non-terminal step,
+    /// or `nil` when all steps are settled. Safe to pass directly to server RPC page bounds
+    /// even when `steps` is a tail slice starting at `stepIndex > 0` or has disjoint intervals.
+    public static func earliestNonTerminalServerStepIndex(in steps: [CascadeStep]) -> Int? {
+        steps.first(where: { step in
+            !step.isQueuedInOutbox && (
+                step.status == .inProgress
+                    || step.status == .pending
+                    || step.status == .waiting
+                    || step.status == .blocked
+            )
+        })?.stepIndex
+    }
+
+    public struct StepInterval: Equatable, Hashable, Sendable {
+        public let startIndex: Int
+        public let endIndexExclusive: Int
+        public var count: Int { max(0, endIndexExclusive - startIndex) }
+
+        public init(startIndex: Int, endIndexExclusive: Int) {
+            self.startIndex = startIndex
+            self.endIndexExclusive = endIndexExclusive
+        }
+
+        public func contains(_ stepIndex: Int) -> Bool {
+            stepIndex >= startIndex && stepIndex < endIndexExclusive
+        }
+    }
+
+    public static func coveredStepIntervals(in steps: [CascadeStep]) -> [StepInterval] {
+        let indices = Array(Set(steps.lazy.filter { !$0.isQueuedInOutbox && $0.stepIndex >= 0 }.map(\.stepIndex))).sorted()
+        guard let first = indices.first else { return [] }
+        var out: [StepInterval] = []
+        var start = first
+        var prev = first
+        for cur in indices.dropFirst() {
+            if cur == prev + 1 {
+                prev = cur
+            } else {
+                out.append(StepInterval(startIndex: start, endIndexExclusive: prev + 1))
+                start = cur
+                prev = cur
+            }
+        }
+        out.append(StepInterval(startIndex: start, endIndexExclusive: prev + 1))
+        return out
+    }
+
+    public static func missingStepIntervals(in steps: [CascadeStep], totalStepCount: Int) -> [StepInterval] {
+        guard totalStepCount > 0 else { return [] }
+        let covered = coveredStepIntervals(in: steps)
+        guard !covered.isEmpty else { return [StepInterval(startIndex: 0, endIndexExclusive: totalStepCount)] }
+        var gaps: [StepInterval] = []
+        var cursor = 0
+        for interval in covered {
+            if interval.startIndex >= totalStepCount { break }
+            let clampedStart = max(0, interval.startIndex)
+            let clampedEnd = min(totalStepCount, interval.endIndexExclusive)
+            if clampedStart > cursor {
+                gaps.append(StepInterval(startIndex: cursor, endIndexExclusive: clampedStart))
+            }
+            if clampedEnd > cursor {
+                cursor = clampedEnd
+            }
+        }
+        if cursor < totalStepCount {
+            gaps.append(StepInterval(startIndex: cursor, endIndexExclusive: totalStepCount))
+        }
+        return gaps
+    }
+
+    public static func isStepRangeCovered(in steps: [CascadeStep], startIndex: Int, endIndexExclusive: Int) -> Bool {
+        guard endIndexExclusive > startIndex else { return true }
+        let safeStart = max(0, startIndex)
+        return coveredStepIntervals(in: steps).contains { $0.startIndex <= safeStart && $0.endIndexExclusive >= endIndexExclusive }
+    }
+
+    public static func nextMissingRangeBefore(in steps: [CascadeStep], beforeStepIndex: Int, pageSize: Int) -> StepInterval? {
+        guard beforeStepIndex > 0 else { return nil }
+        let boundedSize = max(1, pageSize)
+        let windowStart = max(0, beforeStepIndex - boundedSize)
+        guard let highestGap = missingStepIntervals(in: steps, totalStepCount: beforeStepIndex)
+            .last(where: { $0.endIndexExclusive > windowStart }) else {
+            return nil
+        }
+        let endExclusive = min(highestGap.endIndexExclusive, beforeStepIndex)
+        let start = max(windowStart, highestGap.startIndex)
+        guard endExclusive > start else { return nil }
+        return StepInterval(startIndex: start, endIndexExclusive: endExclusive)
+    }
+
     /// Returns `true` when `steps` contains at least 2 steps with strictly consecutive server
     /// indices `base, base + 1, ..., base + count - 1` (`base >= 0`), whether starting at step 0
     /// or a server-hydrated tail slice (`base > 0`).

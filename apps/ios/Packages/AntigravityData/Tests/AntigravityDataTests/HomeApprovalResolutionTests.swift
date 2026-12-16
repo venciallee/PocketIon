@@ -274,8 +274,11 @@ final class HomeApprovalResolutionTests: XCTestCase {
         XCTAssertEqual(resolvedOrder.count, targets.count)
 
         XCTAssertEqual(outcomes["cas-ok-1"], .approved)
+        XCTAssertEqual(outcomes["cas-ok-4"], .approved)
+
+        // Failed items must NOT auto-retry (surface Retry on the Home row instead)
         XCTAssertEqual(outcomes["cas-timeout-fail"], .failed("504 Gateway Timeout"))
-        XCTAssertEqual(attemptsByCascade["cas-timeout-fail"], 1, "v2-ds-approve-all: no silent auto-retry")
+        XCTAssertEqual(attemptsByCascade["cas-timeout-fail"], 1)
 
         XCTAssertEqual(outcomes["cas-forbidden-fail"], .failed("HTTP 403 forbidden"))
         XCTAssertEqual(attemptsByCascade["cas-forbidden-fail"], 1)

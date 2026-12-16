@@ -924,7 +924,8 @@ extension AntigravitySessionStore {
                                 self.syncStepsForCascade(
                                     readyCascadeId,
                                     pollUntilIdle: true,
-                                    forceRefresh: true,
+                                    forceRefresh: false,
+                                    bypassIdleCache: true,
                                     cancelInFlight: false
                                 )
                             }
@@ -1211,7 +1212,7 @@ extension AntigravitySessionStore {
         guard !cid.isEmpty, let failed = lastFailedSendByCascadeId.removeValue(forKey: cid) else {
             if !cid.isEmpty {
                 stepLoadErrorText = nil
-                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
             }
             return
         }
@@ -1676,7 +1677,7 @@ extension AntigravitySessionStore {
                     optimisticActiveUntilByCascadeId[activeCascadeId] = Date().addingTimeInterval(
                         Self.optimisticSendWindow(isCloud: activeIsCloud)
                     )
-                    syncStepsForCascade(activeCascadeId, pollUntilIdle: true, forceRefresh: true)
+                    syncStepsForCascade(activeCascadeId, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                 }
             }
         }
@@ -2156,7 +2157,7 @@ extension AntigravitySessionStore {
                     if summaryIsCloud {
                         knownCloudCascadeIds.insert(targetCascadeId)
                     }
-                    syncStepsForCascade(targetCascadeId, pollUntilIdle: true, forceRefresh: true)
+                    syncStepsForCascade(targetCascadeId, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                 }
             } catch {
                 let nextAttempt = entry.retryCount + 1
@@ -2726,28 +2727,6 @@ extension AntigravitySessionStore {
         return WatchApprovalRiskClassifier.classify(commandLine: extracted.preview).level == .high
     }
 
-    /// Returns true when an approval failure message represents a transient transport/network error
-    /// eligible for one silent retry.
-    public static func isRetryableBatchApprovalTransportError(_ message: String) -> Bool {
-        let lower = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !lower.isEmpty else { return false }
-        let nonRetryableTokens = [
-            "400", "401", "403", "404", "unauthorized", "forbidden",
-            "schema", "unsupported", "missing conversation", "invalid",
-        ]
-        if nonRetryableTokens.contains(where: { lower.contains($0) }) {
-            return false
-        }
-        let transportTokens = [
-            "timed out", "timeout", "504", "503", "502", "network",
-            "offline", "unreachable", "connection", "reset", "refused",
-            "eof", "broken pipe", "socket", "didn't answer", "didn’t answer",
-            "did not answer", "did not respond", "could not connect",
-            "unable to reach", "dns", "lost", "transport", "host unavailable",
-        ]
-        return transportTokens.contains(where: { lower.contains($0) })
-    }
-
     /// Formats a batch approval failure reason into a concise single-line detail for the Home row.
     public static func conciseBatchApprovalFailureReason(_ rawReason: String, isChinese: Bool = false) -> String {
         let trimmed = rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2971,7 +2950,7 @@ extension AntigravitySessionStore {
                     isLive: true
                 )
                 syncedStepsMarkerByCascadeId.removeValue(forKey: resolvedCid)
-                syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: true)
+                syncStepsForCascade(resolvedCid, pollUntilIdle: false, forceRefresh: false, bypassIdleCache: true)
                 return true
             }
             // Keep the approval pending and record the failure on this interaction key so
@@ -3070,11 +3049,11 @@ extension AntigravitySessionStore {
 
     /// Verifies that the target conversation's pending step index and command preview have not
     /// changed since snapshot, then approves it through the same single-Allow path without mutating
-    /// `activeCascadeId` (`v2-ds-approve-all`: no silent auto-retry; failed rows stay with Retry).
+    /// `activeCascadeId`. No automatic retry: failed rows expose an explicit per-row Retry action.
     public func resolveBatchApprovalItem(
         _ target: BatchApprovalTarget
     ) async -> BatchApprovalItemOutcome {
-        await resolveBatchApprovalItemOnce(target)
+        return await resolveBatchApprovalItemOnce(target)
     }
 
     /// Approves each `BatchApprovalTarget` in parallel (up to `maxConcurrency`, default 4)
@@ -3389,7 +3368,12 @@ extension AntigravitySessionStore {
                     }
                     if !cid.isEmpty {
                         self.syncedStepsMarkerByCascadeId.removeValue(forKey: cid)
-                        self.syncStepsForCascade(cid, pollUntilIdle: !isRejection && !interactionExpiredOnHost, forceRefresh: true)
+                        self.syncStepsForCascade(
+                            cid,
+                            pollUntilIdle: !isRejection && !interactionExpiredOnHost,
+                            forceRefresh: false,
+                            bypassIdleCache: true
+                        )
                     }
                     if isRejection && !trimmedFeedback.isEmpty && self.activeCascadeId == cid {
                         self.sendApprovalRejectionFeedback(trimmedFeedback)

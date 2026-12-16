@@ -3175,11 +3175,17 @@ extension AntigravitySessionStore {
                        let engine = self.kmpEngine,
                        engine.supportsNativeLiveChatStream {
                         let isCloudChat = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: currentSummary)
-                        engine.startLiveChatStream(
+                        if !self.shouldDeferIdleLargeRelayLiveStream(
                             cascadeId: cascadeId,
-                            isCloud: isCloudChat,
-                            instanceUuidOverride: currentSummary?.originInstanceUuid
-                        )
+                            summary: currentSummary,
+                            isCloud: isCloudChat
+                        ) {
+                            engine.startLiveChatStream(
+                                cascadeId: cascadeId,
+                                isCloud: isCloudChat,
+                                instanceUuidOverride: currentSummary?.originInstanceUuid
+                            )
+                        }
                     }
                     return
                 }
@@ -3265,11 +3271,17 @@ extension AntigravitySessionStore {
                            let engine = self.kmpEngine,
                            engine.supportsNativeLiveChatStream {
                             let isCloudChat = self.resolveEffectiveCloudRuntime(for: cascadeId, summary: refreshedSummary)
-                            engine.startLiveChatStream(
+                            if !self.shouldDeferIdleLargeRelayLiveStream(
                                 cascadeId: cascadeId,
-                                isCloud: isCloudChat,
-                                instanceUuidOverride: refreshedSummary?.originInstanceUuid
-                            )
+                                summary: refreshedSummary,
+                                isCloud: isCloudChat
+                            ) {
+                                engine.startLiveChatStream(
+                                    cascadeId: cascadeId,
+                                    isCloud: isCloudChat,
+                                    instanceUuidOverride: refreshedSummary?.originInstanceUuid
+                                )
+                            }
                         }
                         return
                     }
@@ -3822,7 +3834,12 @@ extension AntigravitySessionStore {
                 // When running on the real KMP engine, hand off continuous real-time updates to
                 // `StreamAgentStateUpdates` (with built-in legacy delta fallback) instead of running a duplicate Swift polling loop.
                 if let engine = self.kmpEngine, engine.supportsNativeLiveChatStream {
-                    if isViewingThisChat || stillActive {
+                    if (isViewingThisChat || stillActive),
+                       !self.shouldDeferIdleLargeRelayLiveStream(
+                           cascadeId: cascadeId,
+                           summary: summaryMeta,
+                           isCloud: summaryIsCloud
+                       ) {
                         engine.startLiveChatStream(
                             cascadeId: cascadeId,
                             isCloud: summaryIsCloud,
@@ -3964,21 +3981,24 @@ extension AntigravitySessionStore {
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
         guard firstStepIndex > 0,
               !isCloud,
-              let engine = kmpEngine,
               !isNetworkingSuspended,
               isDeviceNetworkReachable else {
-            if silentBackgroundPreload {
-                return
+            if !silentBackgroundPreload && firstStepIndex > 0 && !isCloud {
+                earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                    beforeStepIndex: firstStepIndex,
+                    message: "Offline. Reconnect to load earlier messages."
+                )
             }
-            syncStepsForCascade(
-                cascadeId,
-                pollUntilIdle: true,
-                forceRefresh: true,
-                cancelInFlight: true,
-                showLatestSyncIndicator: false
-            )
-            if isLoadingSteps {
-                loadingEarlierHistoryCascadeId = cascadeId
+            return
+        }
+        let engine = kmpEngine
+        let fallbackRpcClient = engine == nil ? rpcClient : nil
+        guard engine != nil || fallbackRpcClient != nil else {
+            if !silentBackgroundPreload {
+                earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                    beforeStepIndex: firstStepIndex,
+                    message: "Host is offline."
+                )
             }
             return
         }
@@ -4023,14 +4043,38 @@ extension AntigravitySessionStore {
                 }
             }
             do {
-                let fetchedSteps = try await engine.loadEarlierHistoryPage(
-                    cascadeId: cascadeId,
-                    beforeStepIndex: firstStepIndex,
-                    pageSize: 80,
-                    knownStepCount: knownCount,
-                    isCloud: false,
-                    instanceUuidOverride: originUuid
-                )
+                let fetchedSteps: [CascadeStep]
+                if let engine {
+                    fetchedSteps = try await engine.loadEarlierHistoryPage(
+                        cascadeId: cascadeId,
+                        beforeStepIndex: firstStepIndex,
+                        pageSize: 50,
+                        knownStepCount: knownCount,
+                        isCloud: false,
+                        instanceUuidOverride: originUuid
+                    )
+                } else if let fallbackRpcClient {
+                    let pageStart = max(0, firstStepIndex - 50)
+                    let pageSlice = try await fallbackRpcClient.fetchBoundedHistoryPage(
+                        cascadeId: cascadeId,
+                        startIndex: pageStart,
+                        endIndexExclusive: firstStepIndex,
+                        knownStepCount: knownCount,
+                        isCloud: false,
+                        instanceUuidOverride: originUuid
+                    )
+                    if pageSlice.isEmpty {
+                        fetchedSteps = []
+                    } else {
+                        var byIdx: [Int: CascadeStep] = [:]
+                        byIdx.reserveCapacity(existingSteps.count + pageSlice.count)
+                        for step in existingSteps { byIdx[step.stepIndex] = step }
+                        for step in pageSlice { byIdx[step.stepIndex] = step }
+                        fetchedSteps = byIdx.values.sorted { $0.stepIndex < $1.stepIndex }
+                    }
+                } else {
+                    fetchedSteps = []
+                }
                 guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
                 guard !fetchedSteps.isEmpty else {
                     if !silentBackgroundPreload {
@@ -4130,7 +4174,7 @@ extension AntigravitySessionStore {
 
         let earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
         let anchorPos = min(existingSteps.count - 1, earliestNonTerminalPos ?? (existingSteps.count - 1))
-        let deltaOffset = baseIndex + anchorPos
+        let deltaOffset = existingSteps[anchorPos].stepIndex
         let maxIncrementalDeltaGap = (activeHost.channel == .cloudRelay) ? 24 : 250
         if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
             return nil
@@ -4540,6 +4584,7 @@ extension AntigravitySessionStore {
             for cid in priorityCascadeIds {
                 guard !cid.isEmpty,
                       !locallyCreatedEmptyCascadeIds.contains(cid),
+                      !unreadablePreloadCascadeIds.contains(cid),
                       !(cid.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cid)),
                       seenPriority.insert(cid).inserted else {
                     continue
@@ -4574,6 +4619,7 @@ extension AntigravitySessionStore {
         func appendCandidate(_ cid: String, alreadyVerified: Bool = false) {
             guard !cid.isEmpty,
                   !locallyCreatedEmptyCascadeIds.contains(cid),
+                  !unreadablePreloadCascadeIds.contains(cid),
                   !(cid.hasPrefix("cas-") && !Self.esddFixtureCascadeIds.contains(cid)),
                   seen.insert(cid).inserted else {
                 return
@@ -4717,10 +4763,53 @@ extension AntigravitySessionStore {
         }
     }
 
+    /// Returns true when viewing a settled, idle, large local conversation over Cloud Relay while
+    /// the summary push stream is healthy. `StreamAgentStateUpdates` has no `stepOffset` on the wire
+    /// and dumps the full `0..N` trajectory (10-20+ MB on long chats) on open, so defer opening it
+    /// until the user sends or `JetboxSubscribeToSummaries` pushes new activity.
+    internal func shouldDeferIdleLargeRelayLiveStream(
+        cascadeId: String,
+        summary: CascadeSummary?,
+        isCloud: Bool
+    ) -> Bool {
+        guard !isCloud,
+              activeHost.channel == .cloudRelay,
+              isSummaryStreamHealthy,
+              let summary else {
+            return false
+        }
+        let existingSteps = stepsByCascadeId[cascadeId] ?? []
+        guard !existingSteps.isEmpty else { return false }
+        let coveredExtent = CascadeStep.coveredStepExtent(in: existingSteps)
+        let knownCount = max(summary.stepCount, coveredExtent)
+        guard knownCount >= 200, summary.stepCount <= coveredExtent else {
+            return false
+        }
+        let summaryIsActive = summary.status == .inProgress
+            || summary.status == .pending
+            || summary.status == .waiting
+            || summary.status == .blocked
+        if summaryIsActive { return false }
+        if let until = optimisticActiveUntilByCascadeId[cascadeId], until > Date() {
+            return false
+        }
+        if hasPendingOptimisticUserTurn(for: cascadeId) { return false }
+        if existingSteps.contains(where: {
+            $0.isQueuedInOutbox
+                || $0.status == .inProgress
+                || $0.status == .pending
+                || $0.status == .waiting
+                || $0.status == .blocked
+        }) { return false }
+        if !(pendingSubagentWaitingStepsByCascadeId[cascadeId] ?? []).isEmpty { return false }
+        return true
+    }
+
     internal func preloadSingleConversation(_ cascadeId: String, expectedGeneration: UInt64) async {
         guard hostSwitchGeneration == expectedGeneration,
               !isNetworkingSuspended,
-              isDeviceNetworkReachable else {
+              isDeviceNetworkReachable,
+              !unreadablePreloadCascadeIds.contains(cascadeId) else {
             return
         }
         guard let summary = summaries.first(where: { $0.cascadeId == cascadeId }) else { return }
@@ -4771,7 +4860,12 @@ extension AntigravitySessionStore {
 
         // Pause background silent preloads during weak-network / high-EWMA-RTT VPN congestion
         // so 100% of tunnel bandwidth stays reserved for active chat and message sends.
-        if let client = rpcClient, await client.isWeakNetworkLink() {
+        // Consult KMP transport telemetry first when KMP owns live traffic (avoiding stale Swift RTT).
+        if let engine = kmpEngine {
+            if await engine.isWeakNetworkLink() {
+                return
+            }
+        } else if let client = rpcClient, await client.isWeakNetworkLink() {
             return
         }
 
@@ -4802,7 +4896,7 @@ extension AntigravitySessionStore {
         let originUuid = latestSummary.originInstanceUuid
         let baselineSteps = confirmedServerSteps(for: cascadeId)
 
-        let fetchTask = Task<[CascadeStep], Never> {
+        let fetchTask = Task<[CascadeStep], Never> { [weak self] in
             do {
                 if let engineRef {
                     return try await engineRef.preloadSteps(
@@ -4824,6 +4918,22 @@ extension AntigravitySessionStore {
                     )
                 }
             } catch {
+                let isUnreadableOnHost: Bool = {
+                    if ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
+                        return true
+                    }
+                    if case let AntigravityRPCError.httpError(code, _) = error, code == 500 {
+                        return true
+                    }
+                    let desc = error.localizedDescription.lowercased()
+                    return desc.contains("http 500") || desc.contains("http 404") || desc.contains("not_found")
+                }()
+                if isUnreadableOnHost {
+                    await MainActor.run {
+                        guard let self, self.hostSwitchGeneration == expectedGeneration else { return }
+                        self.unreadablePreloadCascadeIds.insert(cascadeId)
+                    }
+                }
                 return []
             }
             return []

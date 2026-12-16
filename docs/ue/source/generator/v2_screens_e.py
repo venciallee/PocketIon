@@ -47,8 +47,8 @@ def chev(d='r'):
 def page_with(items, plat, kind=None):
     if plat == 'ios':
         comp = I.composer_running(th) if kind == 'running' else idle_comp()
-        return mist(th, 150) + I.nav_chat(th) + (I.status_strip(th, kind) if kind else '') + stream(items, 'ios', top=(172 if kind else 112), bottom=96) + comp
-    return head('and', kind) + stream(items, 'and', top=(152 if kind else 112), bottom=100) + (A.input_bar('Reply to steer, or queue…', running=True) if kind == 'running' else A.input_bar('Reply…', running=False))
+        return mist(th, 150) + I.nav_chat(th) + (I.status_strip(th, kind) if kind else '') + stream(items, 'ios', top=112, bottom=96) + comp
+    return head('and', kind) + stream(items, 'and', top=112, bottom=100) + (A.input_bar('Queue for after this turn…', running=True) if kind == 'running' else A.input_bar('Reply…', running=False))
 
 
 # ================================================================== 1 · callouts, math, footnotes
@@ -120,10 +120,12 @@ def steps_tools(plat):
         PR.row(th, 'Edited ratelimit.go', PR.diff(th, 96, 4) + PR.chev(th, 'r')),
         PR.row(th, 'Ran the race tests for middleware and router', PR.chev(th, 'r')),
         PR.row(th, 'Queried p99 latency for the last hour · metrics', PR.chev(th, 'r')),
+        PR.row(th, 'Ran the Verify workflow · 4 phases', PR.chev(th, 'r')),
+        PR.row(th, '3 agents split the work · 3 done', PR.chev(th, 'r')),
         PR.row(th, 'Read redis.io · Rate limiting with Redis', PR.chev(th, 'x')))
-    head_ = PR.summary(th, 'done', '6 earlier steps', '', open_=True)
+    head_ = PR.summary(th, 'done', '8 earlier steps', '', open_=True)
     block = f'<div style="display: flex; flex-direction: column; gap: 2px">{head_}{rows}</div>'
-    live = PR.live(th, 'Load testing /transfers at 2000 rps…')
+    live = PR.live(th, 'Load testing /transfers at 2000 rps…', clock='2m 41s')
     items = [P('Tracking down where to hook the limiter.', plat), block, live]
     PR.PLAT = 'ios'
     return page_with(items, plat, 'running')
@@ -142,10 +144,12 @@ def steps_plan(plat):
     PR.PLAT = 'and' if plat == 'and' else 'ios'
     plan = PR.plan(th, steps, href=f'v2-{"ios" if plat == "ios" else "and"}-artifacts.dc.html')
     PR.PLAT = 'ios'
-    wf = C(plat, row(lead(('badge', 'blue', 'sparkle'), plat), 'Dynamic Workflow · Verify', 'Python orchestrator · phase 3 of 4', f'<span style="font-size: 12px; color: {SEC}">Inspect</span>'), pad=RPAD[plat])
-    sub = C(plat, row(lead(('badge', 'violet', 'people'), plat), 'Subagent · load-test', 'Running vegeta · 0:42', arc(th, 13)), pad=RPAD[plat])
-    swarm = C(plat, row(lead(('badge', 'blue', 'people'), plat), 'Agent Swarm · rate limiter', '3 agents · 2 done · 1 running', arc(th, 13)), pad=RPAD[plat])
-    items = [P('Load test is next. Here’s the plan:', plat), plan, wf, sub, swarm]
+    # v3: workflows, subagents and swarms are steps like any other — one grey sentence in the step list,
+    # never a card of their own. The running one is the live line.
+    PR.PLAT = 'and' if plat == 'and' else 'ios'
+    live = PR.live(th, 'Load testing in a subagent…', clock='2m 41s')
+    PR.PLAT = 'ios'
+    items = [P('Load test is next. Here’s the plan:', plat), plan, live]
     return page_with(items, plat, 'running')
 
 
@@ -154,22 +158,29 @@ B({'id': 'steps-plan', 'name': 'Steps · plan · workflow · subagents', 'custom
 
 # ================================================================== 6 · other permission asks (same dock, different subject)
 def ask_card(plat, glyph, tone_, title, subject, allow='Allow'):
-    # Two choices only: Deny · Allow (= this time). Scoped options from the code ("always in this conversation",
-    # "always", "No + tell the agent") live behind a tap on the card, never as a third inline button.
-    ios = plat == 'ios'
-    btns = btn('Deny', 'tonal', plat, h=40, fs=14, w=96) + btn(allow, 'mono', plat, h=40, fs=14, grow=True)
-    return C(plat, f'''<div style="display: flex; align-items: center; gap: {12 if ios else 16}px">{lead(('badge', tone_, glyph), plat)}<span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 600">{title}</span><span style="font-size: 12px; color: {SEC}; {MONO}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{subject}</span></span>{chev()}</div>
-      <div style="display: flex; gap: 8px">{btns}</div>''', pad=('14px 16px' if ios else '16px'), extra='gap: 12px;')
+    """Every ask is the same v3 panel: question, subject, Deny · Allow (no badge, no host line)."""
+    import v2_approval as AP
+    return AP.panel(th, plat, title, [subject], mono=True, inline=True, allow=allow).replace('font-size: 17px; font-weight: 600; line-height: 1.3', 'font-size: 15px; font-weight: 600; line-height: 1.3')
+
+
+def _line(plat, text):
+    import v2_process as PR
+    PR.PLAT = 'and' if plat == 'and' else 'ios'
+    r = PR.row(th, text)
+    PR.PLAT = 'ios'
+    return r
 
 
 def steps_asks(plat):
-    items = [P('Every ask has the same two choices. Tap a card for “always allow”.', plat),
-             ask_card(plat, 'globe', 'emerald', 'Allow browser action on redis.io?', 'click "Accept cookies"'),
-             ask_card(plat, 'link', 'blue', 'Allow fetching this URL?', 'https://raw.githubusercontent.com/…/limits.yaml'),
-             ask_card(plat, 'puzzle', 'cyan', 'Allow metrics tool action?', 'create_monitor · p99 > 5 ms'),
-             C(plat, row(fi('laptop', 16, SEC), 'Approve on Desktop', 'This phone can’t show this request. Open it on your computer.', ''), pad=RPAD[plat]),
-             C(plat, row(ic('check', 15, EM, 2.6), 'Command approved', 'vegeta attack -rate=2000/s · by you, 2m ago', ''), pad=RPAD[plat])]
-    return page_with(items, plat)
+    """Several asks waiting: one panel at a time, with "1 of 3". After an answer the next one slides in.
+    The same panel for every kind of ask (command, browser action, URL, tool). Answered asks leave one grey line."""
+    import v2_approval as AP
+    panel = AP.panel(th, plat, 'Allow fetching this URL?', ['https://raw.githubusercontent.com/acme/ledger-config/main/limits.yaml'], count='1 of 3')
+    items = [bub('Check the shared limits file, then set up a p99 alert.', plat), _line(plat, 'You allowed vegeta attack -rate=2000/s'),
+             P('Next I’ll read the shared limits file and add the alert.', plat)]
+    if plat == 'ios':
+        return mist(th, 150) + I.nav_chat(th) + stream(items, 'ios', top=112, bottom=330) + panel + I.composer_running(th, AP.PLACEHOLDER)
+    return head('and', None) + stream(items, 'and', top=112, bottom=350) + panel + A.input_bar(AP.PLACEHOLDER)
 
 
 B({'id': 'steps-asks', 'name': 'Steps · other permission asks', 'custom': steps_asks})
@@ -177,22 +188,19 @@ B({'id': 'steps-asks', 'name': 'Steps · other permission asks', 'custom': steps
 
 # ================================================================== 7 · message states & actions
 def steps_messages(plat):
+    """Messages: attachments sit above the bubble; actions (Copy · Fork · Good · Bad) only under the latest reply,
+    no timestamp; a failed turn is one coral line with Retry. Fork opens a two-item menu (not drawn: it is a menu)."""
     prompt = f'''<div style="align-self: flex-end; max-width: 300px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">
       <div style="display: flex; gap: 6px">{''.join(f'<span style="height: 28px; padding: 0 9px; border-radius: 14px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; gap: 5px; font-size: 12px; {MONO}">{ico}{n}</span>' for ico, n in [(lang('go', 13, th), 'transfers.go'), (fi('image', 13, SEC), 'p99.png')])}</div>
       {bub('Why is p99 higher for acme?', plat).replace('align-self: flex-end; ', '')}</div>'''
-    failed = f'<div style="align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 4px">{bub("Also try 1500 rps.", plat).replace("align-self: flex-end; ", "opacity: 0.7; ")}<span style="font-size: 12px; color: {COt}; display: flex; align-items: center; gap: 4px">{fi("warn", 12, CO)}Send failed · host offline (retried 2×) · <b>Retry</b></span></div>'
-    queued = f'<div style="align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 4px">{bub("Then open the PR.", plat).replace("align-self: flex-end; ", "opacity: 0.7; ")}<span style="font-size: 12px; color: {SEC}">Queued · Waiting for connection</span></div>'
     answer = P('acme sends 4× more requests in short bursts, so it hits the Redis round-trip more often.', plat)
-    # Same order as the desktop: Copy · Fork · Good · Bad · time. No regenerate/retry here.
-    def act(x, lab, on=False):
-        bg = 'background: rgba(255,255,255,0.10);' if on else ''
-        return f'<span role="button" aria-label="{lab}" style="width: 32px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center; color: {INK if on else SEC}; {bg}">{x}</span>'
-    actions = (f'<div style="display: flex; align-items: center; gap: 4px; margin-top: -4px">{act(ic("copy", 16), "Copy")}{act(ic("branch", 16), "Fork", True)}{act(ic("thumb_up", 16), "Good response")}{act(ic("thumb_down", 16), "Bad response")}'
-               f'<span style="margin-left: 6px; font-size: 12.5px; color: {SEC}">24m ago</span></div>')
-    menu = f'''<div role="menu" aria-label="Fork" style="align-self: flex-start; margin: -8px 0 0 28px; width: 250px; border-radius: {20 if plat == 'ios' else 14}px; padding: 6px; {glass(th, True) if plat == 'ios' else 'background: #2A2B2E; box-shadow: 0 6px 24px rgba(0,0,0,0.5);'} display: flex; flex-direction: column">
-      {''.join(f'<span role="menuitem" style="display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 10px; border-radius: 12px; font-size: 14.5px">{ic(g, 16)}{n}</span>' for g, n in [('folder', 'Fork in Current Folder'), ('branch', 'Fork in New Git Worktree')])}</div>'''
-    err = C(plat, row(fi('warn', 16, CO), 'Model overloaded', 'The agent stopped at step 5. Nothing was lost.', f'<span style="font-size: 12.5px; font-weight: 600">Retry</span>'), pad=RPAD[plat], extra=f'border-color: {rgba(CO, 0.3)};')
-    items = [prompt, answer, actions, menu, err, failed, queued]
+    def act(x, lab):
+        return f'<span role="button" aria-label="{lab}" style="width: 32px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center; color: {SEC}">{x}</span>'
+    actions = f'<div style="display: flex; align-items: center; gap: 4px; margin: -4px 0 0 -6px">{act(ic("copy", 16), "Copy")}{act(ic("branch", 16), "Fork")}{act(ic("thumb_up", 16), "Good response")}{act(ic("thumb_down", 16), "Bad response")}</div>'
+    fs = 13 if plat == 'ios' else 14
+    stopped = (f'<div role="status" style="display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: {fs}px; line-height: 1.4">'
+               f'<span style="flex: 1; min-width: 0; color: {COt}">Stopped · the model is overloaded</span><button style="font-size: {fs}px; font-weight: 600; color: {INK}">Retry</button></div>')
+    items = [prompt, answer, actions, bub('Then try 1500 rps.', plat), stopped]
     return page_with(items, plat)
 
 

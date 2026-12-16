@@ -8421,4 +8421,119 @@ class AdaptiveTrajectorySyncTest {
             assertEquals(0, client.transportPoolResetCount, "Trajectory read timeout must NEVER tear down the healthy HTTP/2 unary pool")
         }
     }
+
+    @Test
+    fun testBackgroundPreloadNeverCallsLoadTrajectoryOn404AndTailSliceCoveredExtentAvoidsFalseGap() = runTest {
+        withContext(Dispatchers.Default) {
+            val recordedPaths = mutableListOf<String>()
+            val requestedOffsets = mutableListOf<Int>()
+            val mutex = Mutex()
+
+            fun readStepOffset(bytes: ByteArray): Int {
+                val cursor = intArrayOf(0)
+                while (cursor[0] < bytes.size) {
+                    val tag = ProtobufStepCodec.readVarint(bytes, cursor)?.toInt() ?: break
+                    when (tag and 0x7) {
+                        0 -> {
+                            val value = ProtobufStepCodec.readVarint(bytes, cursor) ?: break
+                            if (tag ushr 3 == 2) return value.toInt()
+                        }
+                        2 -> {
+                            val length = ProtobufStepCodec.readVarint(bytes, cursor)?.toInt() ?: break
+                            cursor[0] += length
+                        }
+                        5 -> cursor[0] += 4
+                        1 -> cursor[0] += 8
+                        else -> break
+                    }
+                }
+                return 0
+            }
+
+            val engine = MockEngine { request ->
+                val path = request.url.encodedPath
+                val bytes = (request.body as? ByteArrayContent)?.bytes() ?: ByteArray(0)
+                mutex.withLock { recordedPaths.add(path) }
+                when {
+                    path.endsWith("/GetCascadeTrajectorySteps") -> {
+                        val offset = readStepOffset(bytes)
+                        mutex.withLock { requestedOffsets.add(offset) }
+                        if (bytes.decodeToString().contains("cas-missing-preload")) {
+                            respond(
+                                content = """{"code":"not_found","message":"trajectory not found"}""",
+                                status = HttpStatusCode.NotFound,
+                                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                            )
+                        } else {
+                            fun varintField(f: Int, v: Int): ByteArray =
+                                ProtobufStepCodec.encodeVarint(((f shl 3) or 0).toULong()) +
+                                    ProtobufStepCodec.encodeVarint(v.toULong())
+                            fun lenDelim(f: Int, p: ByteArray): ByteArray =
+                                ProtobufStepCodec.encodeVarint(((f shl 3) or 2).toULong()) +
+                                    ProtobufStepCodec.encodeVarint(p.size.toULong()) + p
+                            val deltaPayload = (offset until 3440).fold(ByteArray(0)) { acc, i ->
+                                val step = varintField(1, 15) + varintField(4, 3) +
+                                    lenDelim(20, lenDelim(1, "Reply #$i".encodeToByteArray()))
+                                acc + lenDelim(1, step)
+                            }
+                            respond(
+                                content = deltaPayload,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/proto"),
+                            )
+                        }
+                    }
+                    path.endsWith("/LoadTrajectory") -> respond(
+                        content = "{}",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                    else -> respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            }
+
+            val client = AntigravityKmpRpcClient(
+                host = testHost("demo-preload-guard"),
+                csrfToken = "test-csrf",
+                httpClientOverride = HttpClient(engine),
+            )
+
+            // 1. Background preload hitting 404 must NEVER wake Desktop with LoadTrajectory.
+            runCatching {
+                client.fetchAllTrajectorySteps(
+                    cascadeId = "cas-missing-preload",
+                    knownStepCount = 12,
+                    isCloud = false,
+                    isBackgroundPreload = true,
+                )
+            }
+            assertEquals(
+                0,
+                mutex.withLock { recordedPaths.count { it.endsWith("/LoadTrajectory") } },
+                "Background preload must never issue LoadTrajectory wake RPCs on 404",
+            )
+
+            // 2. Tail-hydrated slice [3319..3439] (size=121, coveredExtent=3440) against known=3440
+            //    has gap=0, so incremental delta starts at 3439 instead of triggering a false tail refetch.
+            mutex.withLock { requestedOffsets.clear() }
+            val tailSlice = (3319 until 3440).map { i ->
+                CascadeStep(
+                    cascadeId = "cas-tail-extent",
+                    stepIndex = i,
+                    type = CortexStepType.PLANNER_RESPONSE,
+                    status = CortexStepStatus.DONE,
+                    plannerResponse = PlannerResponsePayload(response = "Reply #$i"),
+                )
+            }
+            val merged = client.fetchAllTrajectorySteps(
+                cascadeId = "cas-tail-extent",
+                knownStepCount = 3440,
+                isCloud = false,
+                existingSteps = tailSlice,
+                preferTailOnly = true,
+            )
+            assertEquals(3319, merged.first().stepIndex)
+            assertEquals(listOf(3439), mutex.withLock { requestedOffsets.toList() })
+        }
+    }
 }

@@ -30,8 +30,22 @@ import kotlinx.coroutines.launch
 object AppGraph {
     private val lock = Any()
 
-    private val appExceptionHandler = CoroutineExceptionHandler { _, _ ->
-        // Prevent uncaught background coroutine failures from terminating the Android process.
+    private val appExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        // Prevent uncaught background coroutine failures from terminating the Android process
+        // while preserving anonymized diagnostic visibility.
+        val (category, httpStatus) = dev.antigravity.shared.protocol.OperationDiagnosticTrace.classifyThrowable(throwable)
+        dev.antigravity.shared.protocol.OperationDiagnosticTrace.shared.record(
+            dev.antigravity.shared.protocol.DiagnosticEventRecord(
+                opId = dev.antigravity.shared.protocol.OperationDiagnosticTrace.shared.nextOperationId(),
+                timestampEpochMs = System.currentTimeMillis(),
+                operationKind = dev.antigravity.shared.protocol.DiagnosticOperationKind.RECONNECT,
+                channel = dev.antigravity.shared.protocol.DiagnosticChannel.LOCAL,
+                method = "AppGraph.uncaught",
+                failureCategory = category,
+                httpStatus = httpStatus,
+                stateTransition = throwable::class.simpleName ?: "Throwable",
+            ),
+        )
     }
 
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + appExceptionHandler)

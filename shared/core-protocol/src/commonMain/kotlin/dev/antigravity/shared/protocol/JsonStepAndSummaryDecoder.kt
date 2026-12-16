@@ -1005,6 +1005,13 @@ public object JsonStepAndSummaryDecoder {
                     else -> null
                 }
             }
+            requestedStartIndex != null && requestedStartIndex < 0 -> {
+                when {
+                    totalLength != null && rawSteps.size == totalLength -> 0
+                    totalLength != null -> maxOf(0, totalLength - rawSteps.size)
+                    else -> null
+                }
+            }
             else -> 0
         }
 

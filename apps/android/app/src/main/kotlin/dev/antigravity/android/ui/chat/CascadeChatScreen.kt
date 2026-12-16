@@ -2710,10 +2710,15 @@ fun CascadeChatScreen(
         val activeStepsSnapshot = chatState.activeSteps
         val knownHistoryStepCount = activeSummary?.stepCount ?: 0
         val isHydratedTailSlice = CascadeStep.isHydratedTailSlice(activeStepsSnapshot)
+        val hasServerHydratedPrefix = isHydratedTailSlice || (
+            (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0 &&
+                !activeStepsSnapshot.all { it.type == CortexStepType.USER_INPUT } &&
+                activeStepsSnapshot.any { it.hasRenderableChatContent }
+            )
         val isAwaitingHistoricalPrefix = activePendingDraft == null &&
             !coordinator.isVerificationMode &&
             (connectionState.hasPairedBackend || connectionState.isConnected) &&
-            !isHydratedTailSlice &&
+            !hasServerHydratedPrefix &&
             (knownHistoryStepCount > CascadeStep.coveredStepExtent(activeStepsSnapshot) ||
                 (activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0) > 0) &&
             (activeStepsSnapshot.isEmpty() ||
@@ -2723,7 +2728,7 @@ fun CascadeChatScreen(
             !coordinator.isVerificationMode &&
             !isUnsentLocalDraft &&
             (connectionState.hasPairedBackend || connectionState.isConnected) &&
-            isHydratedTailSlice
+            hasServerHydratedPrefix
         val activeFirstStepIndex = activeStepsSnapshot.firstOrNull()?.stepIndex ?: 0
         val activeEarlierServerHistoryError = if (
             activeFirstStepIndex > 0 &&
@@ -2791,8 +2796,11 @@ fun CascadeChatScreen(
                 } catch (t: Throwable) {
                     if (!isBackgroundPreload) {
                         failedEarlierServerHistoryBeforeStepIndex = beforeIdx
-                        earlierServerHistoryErrorMessage = t.message?.takeIf { it.isNotBlank() }
-                            ?: "Failed to load earlier messages"
+                        earlierServerHistoryErrorMessage =
+                            dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
+                                .formatUserFacingRpcError(t)
+                                .takeIf { it.isNotBlank() }
+                                ?: "Failed to load earlier messages"
                     }
                 } finally {
                     isLoadingEarlierServerHistory = false
@@ -2879,6 +2887,7 @@ fun CascadeChatScreen(
             isPullRefreshing -> null
             isTopStripOffline -> null
             isLoadingOlderMessages -> tr("Loading older messages...", "正在加载更早消息...")
+            isLoadingEarlierServerHistory -> tr("Loading earlier messages...", "正在加载更早消息...")
             isActivelyConnectingForChat ->
                 tr("Connecting to $cleanHostLabel...", "正在连接 $cleanHostLabel...")
             isShowingSyncingLatestPill ->
@@ -2894,6 +2903,7 @@ fun CascadeChatScreen(
         }
         val activeFloatingPillTag = when {
             isLoadingOlderMessages -> "chat-loading-older-pill"
+            isLoadingEarlierServerHistory -> "chat-loading-earlier-pill"
             isShowingSyncingLatestPill && !isActivelyConnectingForChat -> "chat-syncing-latest-pill"
             else -> "chat-loading-steps"
         }

@@ -256,9 +256,9 @@ struct ChatScrollAndPagedHistoryTests {
         #expect(earlierCalls.count == 1)
         #expect(earlierCalls.first?.cascadeId == cid)
         #expect(earlierCalls.first?.beforeStepIndex == 252)
-        #expect(earlierCalls.first?.pageSize == 80)
+        #expect(earlierCalls.first?.pageSize == 50)
         #expect(forceCalls.isEmpty)
-        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 172)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
         #expect(store.stepsByCascadeId[cid]?.last?.stepIndex == 299)
         #expect(!store.isLoadingSteps)
     }
@@ -761,7 +761,7 @@ struct ChatScrollAndPagedHistoryTests {
         await store.stepPollingTask?.value
         #expect(store.earlierHistoryLoadFailureByCascadeId[cid] == nil)
         #expect(store.loadingEarlierHistoryCascadeId == nil)
-        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 172)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
     }
 
     @Test
@@ -927,7 +927,7 @@ struct ChatScrollAndPagedHistoryTests {
         store.loadFullHistoryForCascade(cid, silentBackgroundPreload: true)
         #expect(!store.isLoadingSteps)
         await store.stepPollingTask?.value
-        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 172)
+        #expect(store.stepsByCascadeId[cid]?.first?.stepIndex == 202)
     }
 
     @Test
@@ -1057,5 +1057,131 @@ struct ChatScrollAndPagedHistoryTests {
         )
         #expect(liveMerged.first?.stepIndex == 0)
         #expect(liveMerged.last?.stepIndex == 20)
+    }
+
+    @Test("Settled idle large local Cloud Relay chat defers 18MB StreamAgentStateUpdates until active")
+    @MainActor
+    func idleLargeRelayLiveStreamDeferralRespectsActivityAndSummaryStreamHealth() {
+        let host = RemoteHostInstance(
+            instanceId: "demo-relay-host-01",
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/demo-relay-host-01")!,
+            isOnline: true
+        )
+        let cid = "cas-idle-mega-300"
+        let idleSummary = CascadeSummary(
+            cascadeId: cid,
+            title: "Long Idle Chat",
+            projectSlug: "demo",
+            workspaceUri: "file:///Users/dev/demo-repo",
+            status: .done,
+            stepCount: 300,
+            updatedAt: Date(timeIntervalSince1970: 1_750_000_000)
+        )
+        let tailSteps = (280..<300).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: .done,
+                plannerResponse: PlannerResponsePayload(response: "Reply #\(idx)")
+            )
+        }
+        let store = AntigravitySessionStore(
+            activeHost: host,
+            summaries: [idleSummary],
+            activeCascadeId: cid,
+            stepsByCascadeId: [cid: tailSteps],
+            createInitialRPCClient: false
+        )
+        // Without a healthy summary stream, live stream must NOT be deferred.
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: false))
+
+        // With healthy summary stream + settled idle 300-step local chat, defer opening StreamAgentStateUpdates.
+        store.localSummaryStreamTasks["demo-relay-host-01"] = Task { try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        store.hasReceivedLocalStreamEvent = true
+        defer { store.cancelAllSummaryStreams() }
+        #expect(store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: false))
+
+        // Active status or unseen newer server steps immediately disable deferral.
+        var activeSummary = idleSummary
+        activeSummary.status = .inProgress
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: activeSummary, isCloud: false))
+
+        var advancedSummary = idleSummary
+        advancedSummary.stepCount = 305
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: advancedSummary, isCloud: false))
+
+        // Cloud chats and small chats (<200 steps) never defer.
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: idleSummary, isCloud: true))
+        var smallSummary = idleSummary
+        smallSummary.stepCount = 40
+        store.stepsByCascadeId[cid] = Array(tailSteps.prefix(5)).enumerated().map { i, s in
+            var copy = s
+            copy.stepIndex = i
+            return copy
+        }
+        #expect(!store.shouldDeferIdleLargeRelayLiveStream(cascadeId: cid, summary: smallSummary, isCloud: false))
+    }
+
+    @Test("P0 absolute server stepIndex, disjoint intervals, and negative/bounded StreamAgentStateUpdates request bounds")
+    func boundedPagingModelsAndStreamBoundsParity() {
+        let cid = "cas-swift-p0-3701"
+        let tailSteps = (3601..<3701).map { idx in
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: idx,
+                type: .plannerResponse,
+                status: idx == 3651 ? .inProgress : .done,
+                plannerResponse: PlannerResponsePayload(response: "Step #\(idx)")
+            )
+        }
+        // Array position is 50, server absolute stepIndex is 3651.
+        #expect(CascadeStep.earliestNonTerminalStepIndex(in: tailSteps) == 50)
+        #expect(CascadeStep.earliestNonTerminalServerStepIndex(in: tailSteps) == 3651)
+
+        // Disjoint intervals [3500, 3574) + [3651, 3701)
+        let prefixSteps = (3500..<3574).map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done)
+        }
+        let disjoint = prefixSteps + (3651..<3701).map { idx in
+            CascadeStep(cascadeId: cid, stepIndex: idx, type: .plannerResponse, status: .done)
+        }
+        let covered = CascadeStep.coveredStepIntervals(in: disjoint)
+        #expect(covered == [CascadeStep.StepInterval(startIndex: 3500, endIndexExclusive: 3574), CascadeStep.StepInterval(startIndex: 3651, endIndexExclusive: 3701)])
+        let nextPage1 = CascadeStep.nextMissingRangeBefore(in: disjoint, beforeStepIndex: 3651, pageSize: 50)
+        #expect(nextPage1 == CascadeStep.StepInterval(startIndex: 3601, endIndexExclusive: 3651))
+        let nextPage2 = CascadeStep.nextMissingRangeBefore(in: disjoint, beforeStepIndex: 3601, pageSize: 50)
+        #expect(nextPage2 == CascadeStep.StepInterval(startIndex: 3574, endIndexExclusive: 3601))
+        let cacheHit = CascadeStep.nextMissingRangeBefore(in: disjoint, beforeStepIndex: 3551, pageSize: 50)
+        #expect(cacheHit == nil)
+
+        // Negative tail slice (-50) and bounded [start, endExclusive) wire payloads
+        let negBody = AntigravityRPCClient.buildAgentStateUpdatesRequestBody(
+            cascadeId: cid,
+            subscriberId: "sub-1",
+            strippedFields: [],
+            tailStartIndex: -50
+        )
+        if case let .object(bounds) = negBody["initialStepsPageBounds"] {
+            #expect(bounds["startIndex"] == .int(-50))
+            #expect(bounds["endIndexExclusive"] == nil)
+        } else {
+            Issue.record("Expected initialStepsPageBounds for negative tail slice -50")
+        }
+        let pageBody = AntigravityRPCClient.buildAgentStateUpdatesRequestBody(
+            cascadeId: cid,
+            subscriberId: "sub-2",
+            strippedFields: [],
+            tailStartIndex: 3601,
+            tailEndIndexExclusive: 3651
+        )
+        if case let .object(bounds) = pageBody["initialStepsPageBounds"] {
+            #expect(bounds["startIndex"] == .int(3601))
+            #expect(bounds["endIndexExclusive"] == .int(3651))
+        } else {
+            Issue.record("Expected initialStepsPageBounds for bounded page [3601, 3651)")
+        }
     }
 }

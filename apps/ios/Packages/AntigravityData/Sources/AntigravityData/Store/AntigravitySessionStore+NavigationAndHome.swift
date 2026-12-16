@@ -1344,7 +1344,7 @@ extension AntigravitySessionStore {
                         if lastFailedSendByCascadeId[cid] == nil {
                             stepLoadErrorText = nil
                         }
-                        syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                        syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                     }
                     flushNextQueuedMessageIfIdle()
                 }
@@ -1363,7 +1363,7 @@ extension AntigravitySessionStore {
                         if lastFailedSendByCascadeId[cid] == nil {
                             stepLoadErrorText = nil
                         }
-                        syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                        syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
                     }
                     flushNextQueuedMessageIfIdle()
                 }

@@ -1132,5 +1132,45 @@ enum KmpModelConverters {
             upgradeSubscriptionUri: kmp.upgradeSubscriptionUri
         )
     }
+
+    static func toSwiftHostCapabilityProfile(
+        _ kmp: AntigravityShared.HostCapabilityProfile
+    ) -> AntigravityData.HostCapabilityProfile {
+        let stripped: [String: Set<String>] = Dictionary(
+            uniqueKeysWithValues: kmp.strippedFieldsByMethod.map { key, value in
+                (native(key), Set(value.map { native($0) }))
+            }
+        )
+        let downgraded: [String: [String: String]] = Dictionary(
+            uniqueKeysWithValues: kmp.downgradedEnumsByMethod.map { key, value in
+                (
+                    native(key),
+                    Dictionary(uniqueKeysWithValues: value.map { (native($0.key), native($0.value)) })
+                )
+            }
+        )
+        let pageSemantics = AntigravityData.AgentStatePageUpdateSemantics(
+            rawValue: kmp.pageUpdateSemantics.name
+        ) ?? .unknown
+        return AntigravityData.HostCapabilityProfile(
+            hostKey: native(kmp.hostKey),
+            reportedVersion: native(kmp.reportedVersion),
+            isCompanionBridge: kmp.isCompanionBridge,
+            bridgeSupportedMethods: Set(kmp.bridgeSupportedMethods.map { native($0) }),
+            supportedMethods: Set(kmp.supportedMethods.map { native($0) }),
+            unsupportedMethods: Set(kmp.unsupportedMethods.map { native($0) }),
+            strippedFieldsByMethod: stripped,
+            downgradedEnumsByMethod: downgraded,
+            passiveSignals: [:],
+            learnedJsonStepCeiling: kmp.learnedJsonStepCeiling?.intValue,
+            binaryProtobufStepsUnsupported: kmp.binaryProtobufStepsUnsupported,
+            pageUpdateSemantics: pageSemantics,
+            supportsNegativeStreamStartIndex: kmp.supportsNegativeStreamStartIndex?.boolValue,
+            stepOffsetIgnored: kmp.stepOffsetIgnored,
+            updatedAt: kmp.updatedAtEpochMs > 0
+                ? Date(timeIntervalSince1970: Double(kmp.updatedAtEpochMs) / 1000.0)
+                : Date()
+        )
+    }
 }
 #endif

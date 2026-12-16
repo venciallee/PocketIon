@@ -1797,6 +1797,7 @@ extension AntigravitySessionStore {
         pendingPersistHostKeys.removeAll()
         settledEmptyTitleCascadeIds.removeAll()
         preloadAttemptedAtByCascadeId.removeAll()
+        unreadablePreloadCascadeIds.removeAll()
         summaryPollingTask?.cancel()
         summaryPollingTask = nil
         stepPollingTask?.cancel()
@@ -2339,7 +2340,8 @@ extension AntigravitySessionStore {
             syncStepsForCascade(
                 cid,
                 pollUntilIdle: true,
-                forceRefresh: true,
+                forceRefresh: false,
+                bypassIdleCache: true,
                 cancelInFlight: false,
                 showLatestSyncIndicator: isSyncingLatestSteps
             )
@@ -2402,7 +2404,7 @@ extension AntigravitySessionStore {
         startSummarySubscriptionStream()
 
         if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty {
-            syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+            syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
         }
     }
 
@@ -2927,9 +2929,10 @@ extension AntigravitySessionStore {
             lastStreamReopenAttemptAt = .distantPast
             settledEmptyTitleCascadeIds.removeAll()
             preloadAttemptedAtByCascadeId.removeAll()
+        unreadablePreloadCascadeIds.removeAll()
             ensureActiveSummaryStreamRunning()
             if case .cascadeChat(let cid) = activeRoute, !cid.isEmpty {
-                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: true)
+                syncStepsForCascade(cid, pollUntilIdle: true, forceRefresh: false, bypassIdleCache: true)
             }
             flushNextQueuedMessageIfIdle()
             scheduleConversationPreload()
@@ -4071,6 +4074,7 @@ extension AntigravitySessionStore {
         }
         settledEmptyTitleCascadeIds.removeAll()
         preloadAttemptedAtByCascadeId.removeAll()
+        unreadablePreloadCascadeIds.removeAll()
         syncedConfigCascadeIds.removeAll()
         activeArtifacts = []
         selectedArtifactPath = ""
@@ -4191,7 +4195,8 @@ extension AntigravitySessionStore {
             syncStepsForCascade(
                 activeCascadeId,
                 pollUntilIdle: true,
-                forceRefresh: true,
+                forceRefresh: false,
+                bypassIdleCache: true,
                 showLatestSyncIndicator: isSyncingLatestSteps
             )
         } else {

@@ -451,6 +451,12 @@ public protocol AntigravityKmpEnginePort: Sendable {
     /// Secret-redacted connection stability diagnostic report from KMP.
     var connectionDiagnosticsReport: String { get }
 
+    /// Runtime-discovered per-host capability profiles observed by the active KMP transport client.
+    func allCapabilityProfiles() async -> [String: HostCapabilityProfile]
+
+    /// `true` when KMP's active transport client observes weak-network EWMA RTT / congestion.
+    func isWeakNetworkLink() async -> Bool
+
     /// Indicates whether the KMP `ConnectionDomainStore` currently holds an initialized transport client.
     /// When `false` after an interrupted/timed-out handshake, iOS recovery paths must re-establish via
     /// `restoreSavedBackendSession()` instead of probing a nil KMP client.
@@ -1018,6 +1024,8 @@ public extension AntigravityKmpEnginePort {
     var isSummaryStreamHealthy: Bool { false }
     var isUsingShortPollingFallback: Bool { false }
     var connectionDiagnosticsReport: String { "" }
+    func allCapabilityProfiles() async -> [String: HostCapabilityProfile] { [:] }
+    func isWeakNetworkLink() async -> Bool { false }
     var hasActiveBackendClient: Bool { true }
     func ensureSummaryStreamRunning(forceRestart: Bool) async -> Bool { false }
     func stopSummaryStream() {}

@@ -138,6 +138,7 @@ public actor AntigravityRPCClient {
     internal var cachedLocalProjectIdByHostAndName: [String: String] = [:]
     internal var observedLocalProjectUpdatedAtByHostAndUri: [String: Date] = [:]
     internal var lastLocalProjectFetchAtByHost: [String: Date] = [:]
+    internal var lastLocalProjectBudgetAttemptAtByHost: [String: Date] = [:]
     internal var lastLocalProjectFetchAt: Date? = nil
     internal var wokenInstanceCascadeKeys: Set<String> = []
     internal var pinnedInstanceByCascadeId: [String: String] = [:]
@@ -758,7 +759,53 @@ public actor AntigravityRPCClient {
     internal var streamingURLSession: URLSession
     internal var interactiveStreamURLSession: URLSession
     internal var lastTransportPoolResetAt: Date = .distantPast
+    internal var lastPhoneToGoogleHttpResponseAt: Date = .distantPast
+    internal var negativeSliceUnsupportedHosts: Set<String> = []
+    private var activeCloudRelayReadCount: Int = 0
+    private var cloudRelayReadWaiters: [CheckedContinuation<Void, Never>] = []
+    private static let maxConcurrentCloudRelayReads: Int = 2
+    private static let phoneToGoogleSocketHealthWindowSeconds: TimeInterval = 15.0
     public private(set) var transportPoolResetCount: Int = 0
+
+    internal func recordPhoneToGoogleHttpResponse() {
+        lastPhoneToGoogleHttpResponseAt = Date()
+    }
+
+    internal func isPhoneToGoogleHttpSocketRecentlyHealthy(now: Date = Date()) -> Bool {
+        lastPhoneToGoogleHttpResponseAt != .distantPast
+            && now.timeIntervalSince(lastPhoneToGoogleHttpResponseAt) < Self.phoneToGoogleSocketHealthWindowSeconds
+    }
+
+    internal static func isP0PriorityRelayMethod(_ method: String) -> Bool {
+        switch method {
+        case "SendUserCascadeMessage", "StartCascade", "HandleCascadeUserInteraction",
+             "CancelCascadeInvocation", "RequestAgentStatePageUpdate",
+             "DeleteCascadeTrajectory", "RenameCascade", "UpdateConversationAnnotations",
+             "LoadTrajectory":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func acquireCloudRelayReadPermit() async {
+        if activeCloudRelayReadCount < Self.maxConcurrentCloudRelayReads {
+            activeCloudRelayReadCount += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            cloudRelayReadWaiters.append(continuation)
+        }
+    }
+
+    private func releaseCloudRelayReadPermit() {
+        if !cloudRelayReadWaiters.isEmpty {
+            let next = cloudRelayReadWaiters.removeFirst()
+            next.resume()
+        } else {
+            activeCloudRelayReadCount = max(0, activeCloudRelayReadCount - 1)
+        }
+    }
     public private(set) var unaryPoolResetCount: Int = 0
     public private(set) var streamingPoolResetCount: Int = 0
     internal static let singleFlightCoalescedProxyMethods: Set<String> = [
@@ -2540,6 +2587,15 @@ public actor AntigravityRPCClient {
                 isStreaming: false
             )
 
+            let isP0 = Self.isP0PriorityRelayMethod(method)
+            if !isP0 {
+                await self.acquireCloudRelayReadPermit()
+            }
+            defer {
+                if !isP0 {
+                    self.releaseCloudRelayReadPermit()
+                }
+            }
             let (data, response): (Data, URLResponse)
             do {
                 (data, response) = try await self.urlSession.data(for: request)
@@ -2551,15 +2607,17 @@ public actor AntigravityRPCClient {
                 let isDnsGlitch = urlErr.code == .cannotFindHost || urlErr.code == .dnsLookupFailed
                 let isPreConnectWriteRetry = !isIdempotentReadMethod && Self.isPreConnectTransportError(urlErr)
                 let isTimeoutRetry = urlErr.code == .timedOut
-                self.resetTransportConnectionPool(
-                    reason: isTimeoutRetry
-                        ? "proxy_timeout_retry_\(method)"
-                        : (isPreConnectWriteRetry
-                            ? "proxy_preconnect_write_retry_\(method)"
-                            : (isDnsGlitch ? "proxy_dns_retry_\(method)" : "proxy_transport_retry_\(method)")),
-                    force: !isTimeoutRetry,
-                    includeStreaming: false
-                )
+                if !isTimeoutRetry || !self.isPhoneToGoogleHttpSocketRecentlyHealthy() {
+                    self.resetTransportConnectionPool(
+                        reason: isTimeoutRetry
+                            ? "proxy_timeout_retry_\(method)"
+                            : (isPreConnectWriteRetry
+                                ? "proxy_preconnect_write_retry_\(method)"
+                                : (isDnsGlitch ? "proxy_dns_retry_\(method)" : "proxy_transport_retry_\(method)")),
+                        force: !isTimeoutRetry,
+                        includeStreaming: false
+                    )
+                }
                 if isDnsGlitch && !self.hasCustomURLSessionOverride {
                     try await Task.sleep(nanoseconds: 250_000_000)
                 }
@@ -2574,6 +2632,7 @@ public actor AntigravityRPCClient {
             guard let http = response as? HTTPURLResponse else {
                 throw AntigravityRPCError.invalidEndpoint
             }
+            self.recordPhoneToGoogleHttpResponse()
             await self.recordResponseSetCookies(from: http, originURL: self.relayOriginURL)
             if http.statusCode == 429 || http.statusCode == 503 {
                 if let retryAfter = Self.extractRetryAfterDelaySeconds(from: http) {
@@ -2765,8 +2824,16 @@ public actor AntigravityRPCClient {
                 let elapsedMs = Int(Date().timeIntervalSince(callStartedAt) * 1000)
                 Self.logStepSyncDiagnostic("ProxyCommand fail method=\(method) target=\(String(initialTargetUuid.prefix(8))) err=\(errTag) t=\(elapsedMs)ms")
             }
+            let isServerReturnedHttp504: Bool = {
+                if case let AntigravityRPCError.httpError(code, body) = error, code == 504 {
+                    return !body.lowercased().contains("timed out")
+                }
+                return false
+            }()
             if allowTimeoutPoolResetRetry
                 && isTransportTimeout
+                && !isServerReturnedHttp504
+                && !self.isPhoneToGoogleHttpSocketRecentlyHealthy()
                 && !isHeavyInteractiveWrite
                 && !isNonCriticalMetadataRpc
                 && !isBestEffortSearchRpc

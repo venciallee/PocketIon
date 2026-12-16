@@ -5,6 +5,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -12,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -28,8 +30,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -86,6 +86,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,6 +105,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -160,7 +162,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSearchBarPill
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
 import dev.antigravity.android.core.ui.components.AntigravityPullToRefreshIndicator
-import dev.antigravity.android.core.ui.components.AntigravityRunningArcIndicator
 import dev.antigravity.android.core.ui.components.PocketIonBrandMark
 import dev.antigravity.android.core.ui.components.PocketIonBrandMarkStatus
 import dev.antigravity.android.core.ui.components.PocketIonBrandRingSpinner
@@ -206,7 +207,6 @@ import dev.antigravity.shared.domain.WorkspaceAndAutomationStore
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AgentsHostFilterScope
 import dev.antigravity.shared.model.AntigravityCloudDetector
-import dev.antigravity.shared.model.SidebarQuickStatusFilter
 import dev.antigravity.shared.model.SidebarTaskStatusCounts
 import dev.antigravity.shared.model.SidebarTaskStatusHelper
 import dev.antigravity.shared.model.AppLanguage
@@ -327,6 +327,7 @@ fun AgentsHomeScreen(
     var isBatchApproving by remember { mutableStateOf(false) }
     var approvingCascadeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val failedApprovalReasons = remember { mutableStateMapOf<String, String>() }
+    val collapsingApprovedRows = remember { mutableStateMapOf<String, CascadeSummary>() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -1280,7 +1281,8 @@ fun AgentsHomeScreen(
             ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
-                        val isBusyManyWaiting = showNeedsApprovalBanner && approvalCount >= 2
+                        val isBusyManyWaiting = showNeedsApprovalBanner &&
+                            (approvalCount >= 2 || (approvalCount == 1 && runningSummaries.size >= 2))
 
                         // Board 027 (Calm) & Board 033 (Many Waiting) Hero Canvas
                         Box(
@@ -1430,6 +1432,7 @@ fun AgentsHomeScreen(
                                     isBatchApproving = true
                                 }
                                 val targetIds = targets.map { it.cascadeId }.toSet()
+                                val snapshotById = targetSummaries.associateBy { it.cascadeId }
                                 approvingCascadeIds = approvingCascadeIds + targetIds
                                 targetIds.forEach { failedApprovalReasons.remove(it) }
                                 val isZh = lang == AppLanguage.ZH_HANS
@@ -1446,6 +1449,11 @@ fun AgentsHomeScreen(
                                                 BatchApprovalItemOutcome.Approved -> {
                                                     approvedCount += 1
                                                     failedApprovalReasons.remove(cid)
+                                                    if (!style.reducedMotion) {
+                                                        snapshotById[cid]?.let { snapshot ->
+                                                            collapsingApprovedRows[cid] = snapshot
+                                                        }
+                                                    }
                                                 }
                                                 is BatchApprovalItemOutcome.Failed -> {
                                                     failedCount += 1
@@ -1475,9 +1483,13 @@ fun AgentsHomeScreen(
                                 }
                             }
 
-                            if (isBusyManyWaiting || isBatchApproving) {
+                            if (isBusyManyWaiting || isBatchApproving || collapsingApprovedRows.isNotEmpty()) {
                                 // Board 033 + v2-ds-approve-all: Many waiting (>= 2) -> oldest-first top 3 + overflow row + Running
                                 val topWaiting = waitingApprovalSummaries.take(3)
+                                val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
+                                val collapsingVisibleRows = collapsingApprovedRows.values.filter {
+                                    it.cascadeId !in activeWaitingIds
+                                }
                                 val overflowItems = waitingApprovalSummaries.drop(topWaiting.size)
                                 val overflowCount = overflowItems.size
                                 val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
@@ -1492,66 +1504,68 @@ fun AgentsHomeScreen(
                                         !coordinator.isWaitingConversationQuestionOnly(it)
                                     }
                                     val showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = spacing.s4),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = tr("Needs you", "待你处理"),
-                                            style = style.typography.titleSmall,
-                                            color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                    if (totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()) {
+                                        Row(
                                             modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .testTag("home-needs-approval-count"),
-                                        )
-                                        if (showApproveAll) {
-                                            Spacer(modifier = Modifier.width(spacing.s8))
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.tonalButtonBackground,
-                                                contentColor = colors.tonalButtonForeground,
+                                                .fillMaxWidth()
+                                                .padding(horizontal = spacing.s4),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = tr("Needs you", "待你处理"),
+                                                style = style.typography.titleSmall,
+                                                color = colors.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier
-                                                    .height(36.dp)
-                                                    .alpha(if (isBatchApproving) 0.45f else 1f)
-                                                    .clip(CircleShape)
-                                                    .clickable(enabled = !isBatchApproving) {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        launchBatchApprovals(
-                                                            targetSummaries = waitingApprovalSummaries,
-                                                            isSingleRetry = false,
+                                                    .weight(1f, fill = false)
+                                                    .testTag("home-needs-approval-count"),
+                                            )
+                                            if (showApproveAll) {
+                                                Spacer(modifier = Modifier.width(spacing.s8))
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = colors.tonalButtonBackground,
+                                                    contentColor = colors.tonalButtonForeground,
+                                                    modifier = Modifier
+                                                        .height(36.dp)
+                                                        .clip(CircleShape)
+                                                        .alpha(if (isBatchApproving) 0.42f else 1f)
+                                                        .clickable(enabled = !isBatchApproving) {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                            launchBatchApprovals(
+                                                                targetSummaries = waitingApprovalSummaries,
+                                                                isSingleRetry = false,
+                                                            )
+                                                        }
+                                                        .testTag("btn-approve-all-home"),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(start = 12.dp, end = 16.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = colors.tonalButtonForeground,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Text(
+                                                            text = tr("Approve all", "全部批准"),
+                                                            style = style.typography.labelLarge.copy(
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                            ),
+                                                            color = colors.tonalButtonForeground,
                                                         )
                                                     }
-                                                    .testTag("btn-approve-all-home"),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(start = 12.dp, end = 16.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = colors.tonalButtonForeground,
-                                                        modifier = Modifier.size(16.dp),
-                                                    )
-                                                    Text(
-                                                        text = tr("Approve all", "全部批准"),
-                                                        style = style.typography.labelLarge.copy(
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.tonalButtonForeground,
-                                                    )
                                                 }
                                             }
                                         }
                                     }
-                                    if (totalWaitingRows > 0) {
+                                    if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
                                         PocketIonSegmentedGroup(
                                             modifier = Modifier.animateContentSize(
                                                 animationSpec = tween(
@@ -1560,58 +1574,94 @@ fun AgentsHomeScreen(
                                             ),
                                         ) {
                                             topWaiting.forEachIndexed { idx, summary ->
-                                                val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
-                                                val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                                val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
-                                                val waitingReason = coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
-                                                    ?: summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
-                                                    ?: if (isQuestionOnly) {
-                                                        tr("Answer a question", "回答问题")
-                                                    } else {
-                                                        tr("Approve action", "等待审批")
-                                                    }
-                                                val isHighRisk = coordinator.isWaitingApprovalHighRisk(summary)
-                                                val failureReason = failedApprovalReasons[summary.cascadeId]
-                                                val subtitleText = when {
-                                                    !isCurrentHostOnline -> tr("Host offline", "主机离线")
-                                                    failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-                                                    isHighRisk -> "$waitingReason · ${tr("risky", "有风险")}"
-                                                    relTime.isNotBlank() -> "$waitingReason · $relTime"
-                                                    else -> waitingReason
-                                                }
-                                                HomeNeedsYouSegmentedRow(
-                                                    title = coordinator.displayTitleForSummary(summary),
-                                                    subtitle = subtitleText,
-                                                    isWaiting = true,
-                                                    waitingIcon = waitingIconForSummary(summary),
-                                                    animated = !coordinator.isVerificationMode,
-                                                    segmentPosition = pos,
-                                                    isHighRisk = isHighRisk,
-                                                    isOffline = !isCurrentHostOnline,
-                                                    isApproving = summary.cascadeId in approvingCascadeIds,
-                                                    failureReason = failureReason,
-                                                    onRetryClick = if (failureReason != null && isCurrentHostOnline) {
-                                                        {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            launchBatchApprovals(
-                                                                targetSummaries = listOf(summary),
-                                                                isSingleRetry = true,
-                                                            )
+                                                key(summary.cascadeId) {
+                                                    val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
+                                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                                    val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
+                                                    val waitingReason = coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
+                                                        ?: summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
+                                                        ?: if (isQuestionOnly) {
+                                                            tr("Answer a question", "回答问题")
+                                                        } else {
+                                                            tr("Approve action", "等待审批")
                                                         }
-                                                    } else {
-                                                        null
-                                                    },
-                                                    cascadeIdForTags = summary.cascadeId,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        onOpenConversation(summary.cascadeId)
-                                                    },
-                                                    modifier = if (idx == 0) {
-                                                        Modifier.testTag("home-needs-approval-banner")
-                                                    } else {
-                                                        Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
-                                                    },
-                                                )
+                                                    val isHighRisk = coordinator.isWaitingApprovalHighRisk(summary)
+                                                    val failureReason = failedApprovalReasons[summary.cascadeId]
+                                                    val subtitleText = when {
+                                                        !isCurrentHostOnline -> tr("Host offline", "主机离线")
+                                                        failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
+                                                        isHighRisk -> "$waitingReason · ${tr("risky", "有风险")}"
+                                                        relTime.isNotBlank() -> "$waitingReason · $relTime"
+                                                        else -> waitingReason
+                                                    }
+                                                    HomeNeedsYouSegmentedRow(
+                                                        title = coordinator.displayTitleForSummary(summary),
+                                                        subtitle = subtitleText,
+                                                        isWaiting = true,
+                                                        waitingIcon = waitingIconForSummary(summary),
+                                                        animated = !coordinator.isVerificationMode,
+                                                        segmentPosition = pos,
+                                                        isHighRisk = isHighRisk,
+                                                        isOffline = !isCurrentHostOnline,
+                                                        isApproving = summary.cascadeId in approvingCascadeIds,
+                                                        failureReason = failureReason,
+                                                        onRetryClick = if (failureReason != null && isCurrentHostOnline) {
+                                                            {
+                                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                                launchBatchApprovals(
+                                                                    targetSummaries = listOf(summary),
+                                                                    isSingleRetry = true,
+                                                                )
+                                                            }
+                                                        } else {
+                                                            null
+                                                        },
+                                                        cascadeIdForTags = summary.cascadeId,
+                                                        onClick = {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                            onOpenConversation(summary.cascadeId)
+                                                        },
+                                                        modifier = if (idx == 0) {
+                                                            Modifier.testTag("home-needs-approval-banner")
+                                                        } else {
+                                                            Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                            collapsingVisibleRows.forEach { collapsingSummary ->
+                                                key("collapsing-${collapsingSummary.cascadeId}") {
+                                                    val visibleState = remember {
+                                                        MutableTransitionState(true).apply { targetState = false }
+                                                    }
+                                                    LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
+                                                        if (visibleState.isIdle && !visibleState.currentState) {
+                                                            collapsingApprovedRows.remove(collapsingSummary.cascadeId)
+                                                        }
+                                                    }
+                                                    AnimatedVisibility(
+                                                        visibleState = visibleState,
+                                                        exit = fadeOut(animationSpec = tween(250)) +
+                                                            shrinkVertically(animationSpec = tween(250)),
+                                                    ) {
+                                                        HomeNeedsYouSegmentedRow(
+                                                            title = coordinator.displayTitleForSummary(collapsingSummary),
+                                                            subtitle = coordinator.waitingApprovalPreview(collapsingSummary)
+                                                                ?.takeIf { it.isNotBlank() }
+                                                                ?: collapsingSummary.pendingInteractionTitle
+                                                                    ?.takeIf { it.isNotBlank() }
+                                                                ?: tr("Approve action", "等待审批"),
+                                                            isWaiting = true,
+                                                            waitingIcon = waitingIconForSummary(collapsingSummary),
+                                                            animated = false,
+                                                            segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                                            isHighRisk = coordinator.isWaitingApprovalHighRisk(collapsingSummary),
+                                                            isOffline = false,
+                                                            isApproving = true,
+                                                            onClick = {},
+                                                        )
+                                                    }
+                                                }
                                             }
                                             if (overflowCount > 0) {
                                                 PocketIonListRow(
@@ -3572,7 +3622,6 @@ fun AgentsSidebarDrawerContent(
     )
     val scope = rememberCoroutineScope()
     var isPullRefreshing by remember { mutableStateOf(false) }
-    var activeStatusFilter by remember { mutableStateOf<SidebarQuickStatusFilter?>(null) }
     val pullRefreshState = rememberPullToRefreshState()
     val isDrawerSyncing = !coordinator.isVerificationMode &&
         connectionState.hasPairedBackend &&
@@ -3971,105 +4020,18 @@ fun AgentsSidebarDrawerContent(
                 SidebarDrawerProjectionCache.putSections(coordinator, next)
             }
         }
-        val rawPinnedProjectGroups = sections.pinnedProjectGroups
-        val rawUnpinnedGroups = sections.unpinnedGroups
-        val rawRecentsItems = sections.recentsItems
+        val pinnedProjectGroups = sections.pinnedProjectGroups
+        val unpinnedGroups = sections.unpinnedGroups
+        val recentsItems = sections.recentsItems
         val recentsGroupId = AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME
         val recentsTargetProjectId = if (hostScope is AgentsHostFilterScope.AntigravityCloud) {
             "cloud:$recentsGroupId"
         } else {
             recentsGroupId
         }
-        // Quick status filter sits under `Projects` and scopes strictly to `Projects` + `Recents`
-        // (or unpinned flat `Conversations` when ungrouped) so `Pinned` stays fixed and visible above it.
-        val projectsStatusCounts = remember(
-            groupBy,
-            sections.flatItems,
-            rawUnpinnedGroups,
-            rawRecentsItems,
-            failedCascadeIds,
-            retryingCascadeIds,
-            displayOptions.archivedOnly,
-        ) {
-            if (displayOptions.archivedOnly) {
-                SidebarTaskStatusCounts.EMPTY
-            } else if (groupBy == DisplayGroupBy.NONE) {
-                SidebarTaskStatusHelper.countStatuses(
-                    summaries = sections.flatItems,
-                    failedCascadeIds = failedCascadeIds,
-                    retryingCascadeIds = retryingCascadeIds,
-                )
-            } else {
-                var total = SidebarTaskStatusHelper.countStatuses(
-                    summaries = rawRecentsItems,
-                    failedCascadeIds = failedCascadeIds,
-                    retryingCascadeIds = retryingCascadeIds,
-                )
-                for ((_, items) in rawUnpinnedGroups) {
-                    total += SidebarTaskStatusHelper.countStatuses(
-                        summaries = items,
-                        failedCascadeIds = failedCascadeIds,
-                        retryingCascadeIds = retryingCascadeIds,
-                    )
-                }
-                total
-            }
-        }
-        val effectiveStatusFilter = activeStatusFilter?.takeIf {
-            !displayOptions.archivedOnly && projectsStatusCounts.count(it) > 0
-        }
-        LaunchedEffect(effectiveStatusFilter) {
-            if (effectiveStatusFilter == null && activeStatusFilter != null) {
-                activeStatusFilter = null
-            }
-        }
-        val isStatusFiltered = effectiveStatusFilter != null
-        fun matchesStatusFilter(summary: CascadeSummary): Boolean {
-            val filter = effectiveStatusFilter ?: return true
-            return SidebarTaskStatusHelper.classifyConversation(
-                status = summary.status,
-                pendingInteractionTitle = summary.pendingInteractionTitle,
-                isUnread = summary.isUnread,
-                hasFailedSend = summary.cascadeId in failedCascadeIds,
-                isRetryingSend = summary.cascadeId in retryingCascadeIds,
-            ) == filter
-        }
-        val pinnedProjectGroups = rawPinnedProjectGroups
-        val unpinnedGroups = remember(rawUnpinnedGroups, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
-            if (effectiveStatusFilter == null) {
-                rawUnpinnedGroups
-            } else {
-                rawUnpinnedGroups.mapNotNull { (proj, items) ->
-                    val matching = items.filter(::matchesStatusFilter)
-                    if (matching.isEmpty()) null else proj to matching
-                }
-            }
-        }
-        val filteredRuntimeProjectSections = remember(
-            sections.runtimeProjectSections,
-            effectiveStatusFilter,
-            failedCascadeIds,
-            retryingCascadeIds,
-        ) {
-            if (effectiveStatusFilter == null) {
-                sections.runtimeProjectSections
-            } else {
-                sections.runtimeProjectSections.mapNotNull { deviceSection ->
-                    val filteredGroups = deviceSection.projectGroups.mapNotNull { (proj, items) ->
-                        val matching = items.filter(::matchesStatusFilter)
-                        if (matching.isEmpty()) null else proj to matching
-                    }
-                    if (filteredGroups.isEmpty()) null else deviceSection.copy(projectGroups = filteredGroups)
-                }
-            }
-        }
-        val filteredFlatItems = remember(sections.flatItems, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
-            if (effectiveStatusFilter == null) sections.flatItems else sections.flatItems.filter(::matchesStatusFilter)
-        }
-        val recentsItems = remember(rawRecentsItems, effectiveStatusFilter, failedCascadeIds, retryingCascadeIds) {
-            if (effectiveStatusFilter == null) rawRecentsItems else rawRecentsItems.filter(::matchesStatusFilter)
-        }
-        val isRecentsCollapsed = !isStatusFiltered && recentsGroupId in workspaceState.collapsedProjectIds
+        val runtimeProjectSections = sections.runtimeProjectSections
+        val flatItems = sections.flatItems
+        val isRecentsCollapsed = recentsGroupId in workspaceState.collapsedProjectIds
 
         val projectsById = remember(pinnedProjectGroups, unpinnedGroups) {
             (pinnedProjectGroups + unpinnedGroups).associate { (proj, items) -> proj.id to (proj to items) }
@@ -4108,8 +4070,8 @@ fun AgentsSidebarDrawerContent(
             pinnedItems,
             pinnedProjectGroups,
             unpinnedGroups,
-            filteredRuntimeProjectSections,
-            filteredFlatItems,
+            runtimeProjectSections,
+            flatItems,
             recentsItems,
             groupBy,
             workspaceState.collapsedProjectIds,
@@ -4121,9 +4083,6 @@ fun AgentsSidebarDrawerContent(
             pinnedStatusCounts,
             recentsStatusCounts,
             isRecentsCollapsed,
-            projectsStatusCounts,
-            effectiveStatusFilter,
-            displayOptions.archivedOnly,
             failedCascadeIds,
             retryingCascadeIds,
         ) {
@@ -4138,7 +4097,7 @@ fun AgentsSidebarDrawerContent(
                 isLastProjectInSection: Boolean,
                 isPinnedGroup: Boolean,
             ) {
-                val isCollapsed = (isPinnedGroup || !isStatusFiltered) && project.id in workspaceState.collapsedProjectIds
+                val isCollapsed = project.id in workspaceState.collapsedProjectIds
                 val headerIndex = entries.size
                 val showHostDisambiguation = project.runtime != ProjectRuntimeTarget.CLOUD &&
                     project.name.trim().lowercase() in sections.duplicateLocalProjectNames
@@ -4211,12 +4170,6 @@ fun AgentsSidebarDrawerContent(
 
             val projectsHeaderIndex = entries.size
             entries += DrawerListEntry.ProjectsSectionHeader(groupBy = groupBy)
-            if (!displayOptions.archivedOnly && projectsStatusCounts.hasAny) {
-                entries += DrawerListEntry.StatusSummaryBar(
-                    counts = projectsStatusCounts,
-                    activeFilter = effectiveStatusFilter,
-                )
-            }
 
             when (groupBy) {
                 DisplayGroupBy.PROJECT -> {
@@ -4232,7 +4185,7 @@ fun AgentsSidebarDrawerContent(
                 }
 
                 DisplayGroupBy.HOST -> {
-                    filteredRuntimeProjectSections.forEachIndexed { sectionIndex, deviceSection ->
+                    runtimeProjectSections.forEachIndexed { sectionIndex, deviceSection ->
                         entries += DrawerListEntry.RuntimeSectionHeader(
                             sectionKey = deviceSection.sectionKey,
                             title = deviceSection.title,
@@ -4254,7 +4207,7 @@ fun AgentsSidebarDrawerContent(
                 }
 
                 DisplayGroupBy.NONE -> {
-                    filteredFlatItems.forEach { summary ->
+                    flatItems.forEach { summary ->
                         entries += DrawerListEntry.FlatConversation(summary)
                     }
                 }
@@ -4331,15 +4284,10 @@ fun AgentsSidebarDrawerContent(
         val hasAnyVisibleDrawerContent = pinnedItems.isNotEmpty() ||
             pinnedProjectGroups.isNotEmpty() ||
             if (groupBy == DisplayGroupBy.NONE) {
-                filteredFlatItems.isNotEmpty()
+                flatItems.isNotEmpty()
             } else {
                 unpinnedGroups.isNotEmpty() || recentsItems.isNotEmpty()
             }
-        // Keep at most one loading indicator visible in the drawer:
-        // - Pull-to-refresh owns its own top orb spinner.
-        // - Empty initial load shows the centered `Loading conversations...` state without duplicating `Syncing` in the header.
-        // - Populated background sync shows the subtle inline `Syncing` badge next to `Projects`.
-        val showHeaderSyncingBadge = isDrawerSyncing && hasAnyVisibleDrawerContent && !isPullRefreshing
 
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,
@@ -4358,10 +4306,6 @@ fun AgentsSidebarDrawerContent(
                 .fillMaxWidth()
                 .testTag("sidebar-pull-refresh"),
         ) {
-            val projectsHeaderIndex = remember(drawerListEntries) {
-                drawerListEntries.indexOfFirst { it is DrawerListEntry.ProjectsSectionHeader }
-                    .coerceAtLeast(0)
-            }
             LaunchedEffect(
                 displayOptions.archivedOnly,
                 displayOptions.filterScopeLabel,
@@ -4369,11 +4313,6 @@ fun AgentsSidebarDrawerContent(
                 hostScope,
             ) {
                 listState.scrollToItem(0)
-            }
-            LaunchedEffect(effectiveStatusFilter) {
-                if (listState.firstVisibleItemIndex > 0) {
-                    listState.scrollToItem(projectsHeaderIndex)
-                }
             }
             LazyColumn(
                 state = listState,
@@ -4424,7 +4363,6 @@ fun AgentsSidebarDrawerContent(
                             DrawerProjectsSectionHeader(
                                 groupBy = entry.groupBy,
                                 isSticky = false,
-                                isDrawerSyncing = showHeaderSyncingBadge,
                                 onOpenDisplayOptions = onOpenDisplayOptions,
                                 onOpenNewProject = onOpenNewProject,
                                 modifier = Modifier.onSizeChanged { size ->
@@ -4432,18 +4370,6 @@ fun AgentsSidebarDrawerContent(
                                         sectionHeaderHeightsPx[DrawerStickySectionKind.PROJECTS] = size.height
                                     }
                                 },
-                            )
-                        }
-
-                        is DrawerListEntry.StatusSummaryBar -> {
-                            DrawerStatusSummaryBar(
-                                counts = entry.counts,
-                                activeFilter = entry.activeFilter,
-                                animated = !coordinator.isVerificationMode,
-                                onToggleFilter = { target ->
-                                    activeStatusFilter = if (activeStatusFilter == target) null else target
-                                },
-                                onClearFilter = { activeStatusFilter = null },
                             )
                         }
 
@@ -4511,8 +4437,6 @@ fun AgentsSidebarDrawerContent(
                                 projectItems = entry.projectItems,
                                 statusCounts = entry.statusCounts,
                                 isCollapsed = entry.isCollapsed,
-                                isStatusFiltered = isStatusFiltered && !entry.isPinnedGroup,
-                                onClearStatusFilter = { activeStatusFilter = null },
                                 nestedUnderRuntime = entry.nestedUnderRuntime,
                                 isLastProjectInSection = entry.isLastProjectInSection,
                                 isPinnedGroup = entry.isPinnedGroup,
@@ -4585,8 +4509,6 @@ fun AgentsSidebarDrawerContent(
                                 recentsCount = entry.recentsCount,
                                 statusCounts = entry.statusCounts,
                                 isRecentsCollapsed = entry.isCollapsed,
-                                isStatusFiltered = isStatusFiltered,
-                                onClearStatusFilter = { activeStatusFilter = null },
                                 isSticky = false,
                                 coordinator = coordinator,
                                 onNewConversation = onNewConversation,
@@ -4693,9 +4615,6 @@ fun AgentsSidebarDrawerContent(
                 recentsCount = recentsItems.size,
                 recentsStatusCounts = recentsStatusCounts,
                 isRecentsCollapsed = isRecentsCollapsed,
-                isStatusFiltered = isStatusFiltered,
-                onClearStatusFilter = { activeStatusFilter = null },
-                isDrawerSyncing = showHeaderSyncingBadge,
                 coordinator = coordinator,
                 onOpenDisplayOptions = onOpenDisplayOptions,
                 onOpenNewProject = onOpenNewProject,
@@ -4904,13 +4823,6 @@ private sealed interface DrawerListEntry {
         override val key: String = "section-projects"
     }
 
-    data class StatusSummaryBar(
-        val counts: SidebarTaskStatusCounts,
-        val activeFilter: SidebarQuickStatusFilter?,
-    ) : DrawerListEntry {
-        override val key: String = "section-status-summary-bar"
-    }
-
     data class RuntimeSectionHeader(
         val sectionKey: String,
         val title: String,
@@ -4967,7 +4879,6 @@ private sealed interface DrawerListEntry {
 @Composable
 private fun DrawerCollapsedStatusSignals(
     counts: SidebarTaskStatusCounts,
-    animated: Boolean,
     tagPrefix: String,
     tagSuffix: String = "",
 ) {
@@ -5042,10 +4953,7 @@ private fun DrawerCollapsedStatusSignals(
                     .semantics(mergeDescendants = true) { contentDescription = runningDesc }
                     .testTag("$tagPrefix-running$suffix"),
             ) {
-                AntigravityRunningArcIndicator(
-                    animated = animated,
-                    size = 11.dp,
-                )
+                StatusDot(color = colors.statusRunning, size = 6.dp, glow = false)
                 Text(
                     text = "${counts.runningCount}",
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -5082,160 +4990,6 @@ private fun DrawerCollapsedStatusSignals(
                 )
             }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DrawerStatusSummaryBar(
-    counts: SidebarTaskStatusCounts,
-    activeFilter: SidebarQuickStatusFilter?,
-    animated: Boolean,
-    onToggleFilter: (SidebarQuickStatusFilter) -> Unit,
-    onClearFilter: () -> Unit,
-) {
-    val colors = MaterialTheme.antigravityColors
-    val view = LocalView.current
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 14.dp, end = 12.dp, top = 1.dp, bottom = 6.dp)
-            .testTag("sidebar-status-summary-bar"),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (counts.failedCount > 0) {
-            DrawerStatusSummaryChip(
-                filter = SidebarQuickStatusFilter.FAILED,
-                count = counts.failedCount,
-                label = tr("Failed", "发送失败"),
-                tint = colors.statusError,
-                activeFilter = activeFilter,
-                testTag = "sidebar-status-filter-failed",
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onToggleFilter(SidebarQuickStatusFilter.FAILED)
-                },
-                icon = {
-                    StatusDot(color = colors.statusError, size = 6.5.dp, glow = false)
-                },
-            )
-        }
-        if (counts.runningCount > 0) {
-            DrawerStatusSummaryChip(
-                filter = SidebarQuickStatusFilter.RUNNING,
-                count = counts.runningCount,
-                label = tr("Running", "运行中"),
-                tint = colors.statusRunning,
-                activeFilter = activeFilter,
-                testTag = "sidebar-status-filter-running",
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onToggleFilter(SidebarQuickStatusFilter.RUNNING)
-                },
-                icon = {
-                    AntigravityRunningArcIndicator(
-                        animated = animated,
-                        size = 11.dp,
-                    )
-                },
-            )
-        }
-        if (counts.waitingCount > 0) {
-            DrawerStatusSummaryChip(
-                filter = SidebarQuickStatusFilter.WAITING,
-                count = counts.waitingCount,
-                label = tr("Needs you", "待确认"),
-                tint = colors.statusWaiting,
-                activeFilter = activeFilter,
-                testTag = "sidebar-status-filter-waiting",
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onToggleFilter(SidebarQuickStatusFilter.WAITING)
-                },
-                icon = {
-                    StatusDot(color = colors.statusWaiting, size = 6.5.dp, glow = false)
-                },
-            )
-        }
-        if (counts.unreadDoneCount > 0) {
-            DrawerStatusSummaryChip(
-                filter = SidebarQuickStatusFilter.UNREAD_DONE,
-                count = counts.unreadDoneCount,
-                label = tr("Done", "新完成"),
-                tint = colors.statusDone,
-                activeFilter = activeFilter,
-                testTag = "sidebar-status-filter-done",
-                onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    onToggleFilter(SidebarQuickStatusFilter.UNREAD_DONE)
-                },
-                icon = {
-                    StatusDot(color = colors.statusDone, size = 6.5.dp, glow = false)
-                },
-            )
-        }
-        if (activeFilter != null) {
-            Text(
-                text = tr("All", "全部"),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = colors.inkMuted,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(100.dp))
-                    .clickable {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        onClearFilter()
-                    }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                    .testTag("sidebar-status-filter-clear"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DrawerStatusSummaryChip(
-    filter: SidebarQuickStatusFilter,
-    count: Int,
-    label: String,
-    tint: Color,
-    activeFilter: SidebarQuickStatusFilter?,
-    testTag: String,
-    onClick: () -> Unit,
-    icon: @Composable () -> Unit,
-) {
-    val colors = MaterialTheme.antigravityColors
-    val isSelected = activeFilter == filter
-    val isDimmed = activeFilter != null && !isSelected
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-            .clip(RoundedCornerShape(100.dp))
-            .background(if (isSelected) tint.copy(alpha = 0.12f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .graphicsLayer { alpha = if (isDimmed) 0.55f else 1f }
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-            .semantics { selected = isSelected }
-            .testTag(testTag),
-    ) {
-        icon()
-        Text(
-            text = "$count $label",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 12.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                fontFeatureSettings = "tnum",
-            ),
-            color = if (isDimmed) colors.inkMuted else tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -5315,7 +5069,6 @@ private fun DrawerPinnedSectionHeader(
         if (isCollapsed) {
             DrawerCollapsedStatusSignals(
                 counts = statusCounts,
-                animated = !coordinator.isVerificationMode,
                 tagPrefix = if (isSticky) "sticky-sidebar-pinned-collapsed" else "sidebar-pinned-collapsed",
             )
         }
@@ -5343,7 +5096,6 @@ private fun DrawerPinnedSectionHeader(
 private fun DrawerProjectsSectionHeader(
     groupBy: DisplayGroupBy,
     isSticky: Boolean,
-    isDrawerSyncing: Boolean = false,
     onOpenDisplayOptions: () -> Unit,
     onOpenNewProject: () -> Unit,
     modifier: Modifier = Modifier,
@@ -5373,28 +5125,6 @@ private fun DrawerProjectsSectionHeader(
                 ),
                 color = colors.inkSecondary,
             )
-            if (isDrawerSyncing) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.testTag(
-                        if (isSticky) "sticky-sidebar-syncing-indicator" else "sidebar-syncing-indicator",
-                    ),
-                ) {
-                    PocketIonBrandRingSpinner(
-                        size = 13.dp,
-                        tint = colors.inkSecondary,
-                    )
-                    Text(
-                        text = tr("Syncing", "同步中"),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = colors.inkMuted,
-                    )
-                }
-            }
         }
         IconButton(
             onClick = onOpenDisplayOptions,
@@ -5433,8 +5163,6 @@ private fun DrawerRecentsSectionHeader(
     recentsCount: Int,
     statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     isRecentsCollapsed: Boolean,
-    isStatusFiltered: Boolean = false,
-    onClearStatusFilter: () -> Unit = {},
     isSticky: Boolean,
     coordinator: AntigravityCoreCoordinator,
     onNewConversation: (String) -> Unit,
@@ -5444,14 +5172,10 @@ private fun DrawerRecentsSectionHeader(
     var recentsMenuExpanded by remember { mutableStateOf(false) }
     val recentsLabel = tr(AntigravityCloudDetector.NO_PROJECT_DISPLAY_NAME, "最近")
     val toggleRecents: () -> Unit = {
-        if (isStatusFiltered) {
-            onClearStatusFilter()
-        } else {
-            coordinator.workspaceStore.toggleProjectExpanded(
-                projectId = recentsGroupId,
-                persist = !coordinator.isVerificationMode,
-            )
-        }
+        coordinator.workspaceStore.toggleProjectExpanded(
+            projectId = recentsGroupId,
+            persist = !coordinator.isVerificationMode,
+        )
     }
     Box(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -5505,7 +5229,6 @@ private fun DrawerRecentsSectionHeader(
             if (isRecentsCollapsed) {
                 DrawerCollapsedStatusSignals(
                     counts = statusCounts,
-                    animated = !coordinator.isVerificationMode,
                     tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
                     tagSuffix = recentsGroupId,
                 )
@@ -5589,9 +5312,6 @@ private fun DrawerStickyHeaderOverlay(
     recentsCount: Int,
     recentsStatusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     isRecentsCollapsed: Boolean,
-    isStatusFiltered: Boolean = false,
-    onClearStatusFilter: () -> Unit = {},
-    isDrawerSyncing: Boolean = false,
     coordinator: AntigravityCoreCoordinator,
     onOpenDisplayOptions: () -> Unit,
     onOpenNewProject: () -> Unit,
@@ -5643,7 +5363,7 @@ private fun DrawerStickyHeaderOverlay(
     val activeProjectPair = activeProjectRange?.let { projectsById[it.projectId] }
     val showTier2 = activeProjectRange != null &&
         activeProjectPair != null &&
-        (activeProjectRange.projectId !in collapsedProjectIds || (isStatusFiltered && !activeProjectRange.isPinnedGroup))
+        activeProjectRange.projectId !in collapsedProjectIds
 
     Box(
         modifier = modifier
@@ -5670,8 +5390,6 @@ private fun DrawerStickyHeaderOverlay(
                     project = project,
                     projectItems = projectItems,
                     isCollapsed = false,
-                    isStatusFiltered = isStatusFiltered && !activeProjectRange.isPinnedGroup,
-                    onClearStatusFilter = onClearStatusFilter,
                     nestedUnderRuntime = activeProjectRange.nestedUnderRuntime,
                     isLastProjectInSection = false,
                     isPinnedGroup = activeProjectRange.isPinnedGroup,
@@ -5732,7 +5450,6 @@ private fun DrawerStickyHeaderOverlay(
                     DrawerProjectsSectionHeader(
                         groupBy = groupBy,
                         isSticky = true,
-                        isDrawerSyncing = isDrawerSyncing,
                         onOpenDisplayOptions = onOpenDisplayOptions,
                         onOpenNewProject = onOpenNewProject,
                         modifier = Modifier.onSizeChanged { size ->
@@ -5750,8 +5467,6 @@ private fun DrawerStickyHeaderOverlay(
                         recentsCount = recentsCount,
                         statusCounts = recentsStatusCounts,
                         isRecentsCollapsed = isRecentsCollapsed,
-                        isStatusFiltered = isStatusFiltered,
-                        onClearStatusFilter = onClearStatusFilter,
                         isSticky = true,
                         coordinator = coordinator,
                         onNewConversation = onNewConversation,
@@ -5780,8 +5495,6 @@ private fun DrawerProjectHeaderRow(
     projectItems: List<CascadeSummary>,
     statusCounts: SidebarTaskStatusCounts = SidebarTaskStatusCounts.EMPTY,
     isCollapsed: Boolean,
-    isStatusFiltered: Boolean = false,
-    onClearStatusFilter: () -> Unit = {},
     nestedUnderRuntime: Boolean,
     isLastProjectInSection: Boolean,
     isPinnedGroup: Boolean,
@@ -5837,9 +5550,7 @@ private fun DrawerProjectHeaderRow(
                 .fillMaxWidth()
                 .combinedClickable(
                     onClick = {
-                        if (isStatusFiltered) {
-                            onClearStatusFilter()
-                        } else if (projectItems.isNotEmpty()) {
+                        if (projectItems.isNotEmpty()) {
                             coordinator.workspaceStore.toggleProjectExpanded(
                                 projectId = project.id,
                                 persist = !coordinator.isVerificationMode,
@@ -5937,7 +5648,6 @@ private fun DrawerProjectHeaderRow(
             if (isCollapsed && projectItems.isNotEmpty()) {
                 DrawerCollapsedStatusSignals(
                     counts = statusCounts,
-                    animated = !coordinator.isVerificationMode,
                     tagPrefix = if (isSticky) "sticky-project-collapsed" else "project-collapsed",
                     tagSuffix = project.id,
                 )
@@ -5945,14 +5655,10 @@ private fun DrawerProjectHeaderRow(
             if (projectItems.isNotEmpty()) {
                 IconButton(
                     onClick = {
-                        if (isStatusFiltered) {
-                            onClearStatusFilter()
-                        } else {
-                            coordinator.workspaceStore.toggleProjectExpanded(
-                                projectId = project.id,
-                                persist = !coordinator.isVerificationMode,
-                            )
-                        }
+                        coordinator.workspaceStore.toggleProjectExpanded(
+                            projectId = project.id,
+                            persist = !coordinator.isVerificationMode,
+                        )
                     },
                     modifier = Modifier
                         .size(34.dp)

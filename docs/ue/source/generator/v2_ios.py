@@ -35,34 +35,14 @@ def nav_chat(th, title='Add rate limiter', sub=None, dot_tone=None, pressed=Fals
       <span role="heading" aria-level="1" style="max-width: 100%; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{title}</span>
       <a href="v2-ios-chat-info.dc.html" aria-label="Where this runs: MacBook Pro, ledger-svc, branch main" aria-expanded="{str(pressed).lower()}" style="display: flex; align-items: center; gap: 4px; margin: 0 -6px; padding: 1px 6px; border-radius: 8px; font-size: 12px; color: {t['ink'] if pressed else t['sec']}; white-space: nowrap; overflow: hidden; text-decoration: none; {('background: ' + rgba(t['ink'], 0.12) + ';') if pressed else ''}">{sub}{ic('chev_d', 11, t['sec'], 2.6)}</a>
     </div>
-    {gpill(th, f'<span style="color: {tone(th,"emerald",True)}">+128</span><span style="color: {tone(th,"coral",True)}">−14</span>', 'Artifacts: 128 lines added, 14 removed', 'v2-ios-artifacts.dc.html', h=36, pad='0 12px', extra=MONO + '; font-size: 13px')}
     {gbtn(th, ic('more', 20), 'Conversation options', 'v2-ios-chat-menu.dc.html')}
   </div>'''
 
 
 def status_strip(th, kind='waiting'):
-    """Segments only when the agent reports a task boundary (completedCount / totalCount).
-    'noplan': no task boundary yet -> indeterminate ring + elapsed, no bar. Never the step text (that is the live line)."""
-    t = T[th]
-    bar = True
-    if kind == 'waiting':
-        lead = dot(tone(th, 'amber'), 8)
-        txt = f'<span style="font-weight: 600; color: {tone(th,"amber",True)}">Needs approval</span><span style="color: {t["sec"]}"> · 4 of 7 done</span>'
-        cur = 'amber'
-    elif kind == 'noplan':
-        lead = arc(th, 13)
-        txt = f'<span style="font-weight: 600">Working…</span>'
-        cur, bar = 'blue', False
-    else:
-        lead = arc(th, 13)
-        txt = f'<span style="font-weight: 600">Running</span><span style="color: {t["sec"]}"> · 4 of 7 done</span>'
-        cur = 'blue'
-    segs = seg(th, 4, 7, cur, h=3) if bar else ''
-    return f'''
-  <div role="status" style="position: absolute; left: 16px; right: 16px; top: 110px; border-radius: 18px; padding: 9px 14px {10 if bar else 9}px; display: flex; flex-direction: column; gap: 7px; z-index: 3; box-sizing: border-box; {glass(th)}">
-    <div style="display: flex; align-items: center; gap: 8px; font-size: 13px">{lead}<span style="flex: 1">{txt}</span><span style="{MONO}; font-size: 12px; color: {t['sec']}">2:41</span></div>
-    {segs}
-  </div>'''
+    """v3 Simple: there is no top status strip. Running = the live line at the bottom of the turn (spinner +
+    sentence + clock); waiting = the approval panel; progress = the plan list. Kept as a no-op for callers."""
+    return ''
 
 
 def artifact_row(th, tname, glyph, title, meta, href='v2-ios-artifacts.dc.html', trail=''):
@@ -74,7 +54,7 @@ def artifact_row(th, tname, glyph, title, meta, href='v2-ios-artifacts.dc.html',
       </a>'''
 
 
-def composer_running(th, placeholder='Reply to steer, or queue a message…'):
+def composer_running(th, placeholder='Queue for after this turn…'):
     t = T[th]
     stop_bg = t['well']
     return f'''
@@ -134,55 +114,31 @@ def home(th):
 
 # ------------------------------------------------------------------ Chat: approval docked in the control layer
 def chat(th):
+    """Waiting for an approval (v3 Simple): the panel is the only focus. No strip, no divider, no badge,
+    no host line, no Face ID; typing in the composer instead = deny and tell the agent."""
+    import v2_approval as AP
+    import v2_process as PR
     t = T[th]
-    abg, afg = AMBER_CTA[th]
     stream = f'''
-  <div style="position: absolute; left: 16px; right: 16px; top: 120px; bottom: 296px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
-    <div style="align-self: flex-end; max-width: 286px; border-radius: 20px 20px 6px 20px; background: {t['bubble']}; padding: 10px 14px; font-size: 15px">Add a token-bucket limiter to POST /transfers. Per tenant, configurable, p99 under 5 ms.</div>
-    <p style="margin: 0; font-size: 15px; color: {t['body']}">Plan approved with your 2 comments. Tests pass — next is a load test, which needs your OK.</p>
-    {artifact_row(th, 'violet', 'doc', 'Implementation Plan', 'v2 · Approved · 2 comments addressed')}
-    <a href="v2-ios-artifacts.dc.html" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px 0 16px; border-radius: 18px; background: {t['card']}; border: 1px solid {t['hair']}; text-decoration: none">
-      <span style="width: 34px; height: 28px; display: flex; align-items: center; justify-content: center; flex: none; color: {tone(th,'emerald')}">{fi('check', 18)}</span>
-      <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 14.5px; font-weight: 600">4 of 7 steps done</span><span style="font-size: 12px; color: {t['sec']}; {MONO}">go test ./internal/... · 42 passed</span></span>
-      {ic('chev_d', 16, t['muted'], 2.2)}
-    </a>
-    <div style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: {tone(th,'amber',True)}; padding: 2px 4px 0"><span style="flex: 1; height: 1px; background: {rgba(tone(th,'amber'),0.35)}"></span>Waiting for your approval below<span style="flex: 1; height: 1px; background: {rgba(tone(th,'amber'),0.35)}"></span></div>
+  <div style="position: absolute; left: 16px; right: 16px; top: 120px; bottom: 330px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
+    <div style="align-self: flex-end; max-width: 286px; border-radius: 20px 20px 6px 20px; background: {t['bubble']}; padding: 10px 14px; font-size: 15px">Add a token-bucket limiter to POST /transfers. Per tenant, p99 under 5 ms.</div>
+    {PR.summary(th, 'done', 'Worked for 2m 41s', open_=False)}
+    <p style="margin: 0; font-size: 15px; line-height: 1.45; color: {t['body']}">Tests pass. Next is a load test against staging, which needs your OK.</p>
   </div>'''
-    dock = f'''
-  <section aria-label="Approval: Run this command?" style="position: absolute; left: 12px; right: 12px; bottom: 90px; border-radius: 26px; padding: 14px; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; z-index: 3; {glass(th, strong=True)}">
-    <div style="display: flex; align-items: center; gap: 10px">
-      {badge(th, 'amber', 'terminal')}
-      <span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 600">Run this command?</span><span style="font-size: 12px; color: {t['sec']}">MacBook Pro · Request Review</span></span>
-      <button style="height: 32px; padding: 0 10px; font-size: 13px; font-weight: 600; color: {t['sec']}">Edit</button>
-    </div>
-    <code style="display: block; {MONO}; font-size: 12px; line-height: 1.5; color: {t['body']}; background: {t['code']}; border: 1px solid {t['hair']}; border-radius: 12px; padding: 9px 11px; white-space: pre-wrap">vegeta attack -rate=2000/s -duration=30s
-  | vegeta report</code>
-    <div style="display: flex; gap: 8px; padding-top: 2px">
-      <button style="width: 96px; height: 50px; border-radius: 25px; {glass_in(th)}; color: {t['ink']}; font-size: 17px; font-weight: 600; text-align: center; flex: none">Deny</button>
-      <button aria-label="Allow, confirms with Face ID" style="flex: 1; height: 50px; border-radius: 25px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 17px; font-weight: 600">{ic('faceid', 18, sw=2.1)}Allow</button>
-    </div>
-  </section>'''
-    body = mist(th, 150) + nav_chat(th) + stream + dock + composer_running(th)
-    # nav + status strip sit above mist
-    body = body.replace('top: 120px; bottom: 296px;', 'top: 172px; bottom: 318px;', 1)
-    body += status_strip(th, 'waiting')
+    dock = AP.panel(th, 'ios', 'Run this command?', ['vegeta attack -rate=2000/s -duration=30s | vegeta report'])
+    body = mist(th, 150) + nav_chat(th) + stream + dock + composer_running(th, AP.PLACEHOLDER)
     page('v2-ios-chat' + ('' if th == 'dark' else '-light'), 'PocketIon v2 · Chat — approval docked', body, W, H, th)
 
 
-# ------------------------------------------------------------------ Chat: typing while running + send menu
+# ------------------------------------------------------------------ Chat: typing while running
 def typing(th='dark'):
+    """Typing while the agent runs: Send queues the message (it goes out when the turn ends, like desktop);
+    long-press Send = send now. No "Send while running" menu: one default, one hidden alternative."""
     t = T[th]
-    body = mist(th, 150) + nav_chat(th) + status_strip(th, 'running') + f'''
-  <div style="position: absolute; left: 16px; right: 16px; top: 172px; bottom: 300px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
+    body = mist(th, 150) + nav_chat(th) + f'''
+  <div style="position: absolute; left: 16px; right: 16px; top: 112px; bottom: 190px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; overflow: hidden">
     <p style="margin: 0; font-size: 15px; color: {t['body']}">Allowed. Running the load test against staging.</p>
-    <div style="display: flex; align-items: center; gap: 8px; min-height: 28px">{arc(th, 12, 1.8, t['sec'])}<span style="font-size: 13px; font-weight: 500; line-height: 1.4; color: {t['sec']}">Load testing staging at 2000 rps…</span></div>
-  </div>
-
-  <div role="menu" aria-label="Send while running" style="position: absolute; right: 12px; bottom: 218px; width: 252px; border-radius: 22px; padding: 6px; z-index: 4; box-sizing: border-box; {glass(th, strong=True)}">
-    <span style="display: block; padding: 6px 10px 4px; font-size: 12px; color: {t['sec']}">Send while running</span>
-    <button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 10px; border-radius: 14px; background: {rgba('#FFFFFF',0.07) if th=='dark' else rgba('#0C0D10',0.05)}">{ic('queue', 19)}<span style="flex: 1; display: flex; flex-direction: column; line-height: 1.2"><span style="font-weight: 600">Queue</span><span style="font-size: 12px; color: {t['sec']}">Send after this step</span></span>{ic('check', 16, t['ink'], 2.4)}</button>
-    <button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 10px; border-radius: 14px">{ic('steer', 19)}<span style="flex: 1; display: flex; flex-direction: column; line-height: 1.2"><span style="font-weight: 600">Steer now</span><span style="font-size: 12px; color: {t['sec']}">Agent reads it mid-step</span></span></button>
-    <button role="menuitem" style="width: 100%; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 10px; border-radius: 14px; color: {tone(th,'coral',True)}">{ic('stop_send', 19)}<span style="flex: 1; font-weight: 600">Stop &amp; send now</span></button>
+    <div style="display: flex; align-items: center; gap: 8px; min-height: 28px">{arc(th, 12, 1.8, t['sec'])}<span style="font-size: 13px; font-weight: 500; line-height: 1.4; color: {t['sec']}">Load testing staging at 2000 rps…<span style="font-weight: 400; color: {t['muted']}">  2:41</span></span></div>
   </div>
 
   <div style="position: absolute; left: 12px; right: 12px; bottom: 28px; border-radius: 29px; padding: 12px 10px 10px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; z-index: 3; {glass(th)}; border-color: {rgba('#FFFFFF',0.22) if th=='dark' else rgba('#0C0D10',0.18)}">
@@ -194,7 +150,7 @@ def typing(th='dark'):
       <a href="v2-ios-sheet-context.dc.html" aria-label="Add context and permissions" style="width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; color: {t['ink']}">{ic('plus', 21, sw=2)}</a>
       {model_chip(th, h=36, fs=14, href='v2-ios-sheet-model.dc.html')}
       <span style="flex: 1"></span>
-      <button aria-label="Send — long press for options" style="width: 38px; height: 38px; border-radius: 19px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 4px {rgba(t['cta_bg'],0.18)}">{ic('up', 19, sw=2.5)}</button>
+      <button aria-label="Send (queues while the agent runs). Long-press to send now" style="width: 38px; height: 38px; border-radius: 19px; {glass_prominent(th)}; display: flex; align-items: center; justify-content: center">{ic('up', 19, sw=2.5)}</button>
     </div>
   </div>'''
     page('v2-ios-typing', 'PocketIon v2 · Composer while running', body, W, H, th)

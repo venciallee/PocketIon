@@ -1932,18 +1932,18 @@ class AndroidInteractiveE2eTest {
         }
         composeRule.waitForIdle()
 
-        // Global status summary bar displays accurate aggregate counts across all visible groups.
-        composeRule.onNodeWithTag("sidebar-status-summary-bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed().assertTextContains("3 Running")
-        composeRule.onNodeWithTag("sidebar-status-filter-waiting").assertIsDisplayed().assertTextContains("1 Needs you")
-        composeRule.onNodeWithTag("sidebar-status-filter-done").assertIsDisplayed().assertTextContains("1 Done")
+        // Status summary filter bar under Projects is removed to keep the drawer uncluttered.
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-summary-bar").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-filter-running").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-filter-waiting").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-filter-done").fetchSemanticsNodes().size)
 
         // While expanded, collapsed status signals must remain hidden.
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-running-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-active", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 active signals.
+        // Collapse demo-active (5 total: 1 waiting, 2 running, 1 unread done, 1 read done) -> shows all 3 static dot signals.
         composeRule.onNodeWithTag("project-toggle-demo-active").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-count-demo-active", useUnmergedTree = true)
@@ -1970,7 +1970,7 @@ class AndroidInteractiveE2eTest {
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-waiting-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("project-collapsed-done-demo-idle", useUnmergedTree = true).fetchSemanticsNodes().size)
 
-        // Collapse Recents (1 running standalone task) -> running signal "1" displayed.
+        // Collapse Recents (1 running standalone task) -> static running dot signal "1" displayed.
         composeRule.onNodeWithTag("project-toggle-Recents").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-collapsed-running-Recents", useUnmergedTree = true)
@@ -1978,38 +1978,9 @@ class AndroidInteractiveE2eTest {
             .assertContentDescriptionEquals("1 running task")
             .assert(hasAnyChild(hasText("1")))
 
-        // Option A in-place filter: tapping Running temporarily auto-expands collapsed demo-active & Recents,
-        // shows ONLY running conversations, hides idle project, and preserves persisted collapsed state.
-        composeRule.onNodeWithTag("sidebar-status-filter-running").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation-row-cas-run-1").assertIsDisplayed()
-        composeRule.onNodeWithTag("conversation-row-cas-run-2").assertIsDisplayed()
-        composeRule.onNodeWithTag("conversation-row-cas-recents-running").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-wait-1").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-done-unread").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("project-header-demo-idle").fetchSemanticsNodes().size)
-        assertTrue("Persisted collapse state must remain intact while status filter is active", coordinator.workspaceStore.isProjectCollapsed("demo-active"))
-
-        // Switching filter directly to Needs you focuses only the waiting conversation.
-        composeRule.onNodeWithTag("sidebar-status-filter-waiting").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("conversation-row-cas-wait-1").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-run-1").fetchSemanticsNodes().size)
-
-        // Clearing filter restores original collapsed state & right-aligned status signals.
-        composeRule.onNodeWithTag("sidebar-status-filter-clear").performClick()
-        composeRule.waitForIdle()
-        assertEquals(0, composeRule.onAllNodesWithTag("conversation-row-cas-wait-1").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("project-collapsed-running-demo-active", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("project-header-demo-idle").assertIsDisplayed()
-
-        // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals,
-        // while Projects status bar narrows to the remaining unpinned scope (Recents: 1 Running).
+        // Pin demo-active and collapse Pinned -> Pinned collapsed header aggregates all 3 status signals.
         coordinator.toggleProjectPinned("demo-active")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sidebar-status-filter-running").assertIsDisplayed().assertTextContains("1 Running")
-        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-filter-waiting").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("sidebar-status-filter-done").fetchSemanticsNodes().size)
 
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
         composeRule.waitForIdle()
@@ -2019,19 +1990,10 @@ class AndroidInteractiveE2eTest {
             .assertContentDescriptionEquals("2 running tasks")
         composeRule.onNodeWithTag("sidebar-pinned-collapsed-done", useUnmergedTree = true).assertIsDisplayed()
 
-        // Tapping Running under Projects filters only Projects/Recents and leaves Pinned untouched & collapsed.
-        composeRule.onNodeWithTag("sidebar-status-filter-running").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sidebar-section-pinned").assertIsDisplayed()
-        composeRule.onNodeWithTag("sidebar-pinned-collapsed-count", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("conversation-row-cas-recents-running").assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag("project-header-demo-idle").fetchSemanticsNodes().size)
-
-        // Expanding Pinned while Running filter is active still toggles Pinned normally without clearing filter.
+        // Expanding Pinned shows the pinned project header again.
         composeRule.onNodeWithTag("btn-toggle-pinned").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("project-header-demo-active").assertIsDisplayed()
-        composeRule.onNodeWithTag("sidebar-status-filter-clear").assertIsDisplayed()
     }
 
     @Test
@@ -10309,7 +10271,7 @@ class AndroidInteractiveE2eTest {
     }
 
     @Test
-    fun homeOneTapApproveAllShowsProgressFoldsRowsAndSnackbar() {
+    fun homeOneTapApproveAllShowsProgressAndFoldsRowsWithoutSnackbar() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
         val releaseGate = kotlinx.coroutines.CompletableDeferred<Unit>()
         try {
@@ -10321,7 +10283,7 @@ class AndroidInteractiveE2eTest {
             }
             composeRule.waitForIdle()
 
-            // v2-ds-approve-all: header is "Needs you" only (count lives in the headline) + "Approve all" button
+            // v2 Home many-approvals: header is strictly "Needs you" (count is in the headline)
             composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
                 .assertIsDisplayed()
@@ -10364,7 +10326,7 @@ class AndroidInteractiveE2eTest {
 
             coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
 
-            // Pause resolution via gate to verify Approving… progress state and row spinners
+            // Pause resolution via gate to verify disabled Approve all button (same label) and row spinners
             coordinator.batchApprovalItemHandlerForTesting = { target ->
                 releaseGate.await()
                 val approved = coordinator.resolveHomeApproval(
@@ -10380,34 +10342,29 @@ class AndroidInteractiveE2eTest {
                 }
             }
 
-            // One tap runs immediately: button dims with same label, rows and overflow swap chevron for spinner
+            // One tap runs immediately (no sheet, no biometric prompt, no "Approving…" label swap)
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 composeRule.onAllNodesWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
-            composeRule.onNodeWithTag("btn-approve-all-home").assertIsNotEnabled()
             composeRule.onNodeWithTag("btn-approve-all-home")
-                .assertTextContains("Approve all", substring = true)
-            assertTrue(
-                "v2-ds-approve-all removes the 'Approving…' label swap",
-                composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().isEmpty(),
-            )
+                .assertIsDisplayed()
+                .assertIsNotEnabled()
+            assertEquals(0, composeRule.onAllNodesWithText("Approving…", substring = true).fetchSemanticsNodes().size)
             composeRule.onNodeWithTag("home-needs-approval-spinner-cas-rate-limiter", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("home-needs-approval-overflow-spinner", useUnmergedTree = true).assertIsDisplayed()
 
-            // Release gate -> approved rows fold out of Needs you and move into Running (no toast / snackbar)
+            // Release gate -> approved rows fold out of Needs you and move into Running; NO Snackbar
             releaseGate.complete(Unit)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 coordinator.syncState.value.summaries.first { it.cascadeId == "cas-rate-limiter" }.status ==
-                    CortexStepStatus.IN_PROGRESS
+                    CortexStepStatus.IN_PROGRESS &&
+                    composeRule.onAllNodesWithTag("btn-approve-all-home").fetchSemanticsNodes().isEmpty()
             }
             composeRule.waitForIdle()
-            assertTrue(
-                "v2-ds-approve-all removes batch toast/snackbar",
-                composeRule.onAllNodesWithTag("home-batch-approval-snackbar").fetchSemanticsNodes().isEmpty(),
-            )
+            assertEquals(0, composeRule.onAllNodesWithText("Approved 4", substring = true).fetchSemanticsNodes().size)
 
             // Active conversation must never switch during one-tap Approve all
             assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
@@ -10461,10 +10418,8 @@ class AndroidInteractiveE2eTest {
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
-            assertTrue(
-                "v2-ds-approve-all removes batch snackbar and second Retry",
-                composeRule.onAllNodesWithTag("home-batch-approval-snackbar").fetchSemanticsNodes().isEmpty(),
-            )
+            // No toast or Snackbar on partial failure
+            assertEquals(0, composeRule.onAllNodesWithText("Approved 1", substring = true).fetchSemanticsNodes().size)
 
             // Retry only the failed ask -> succeeds and removes Retry button
             failRateLimiter = false

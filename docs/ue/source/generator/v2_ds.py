@@ -85,7 +85,7 @@ def components():
         return f'''<section aria-label="{th} components" style="flex: 1; border-radius: 28px; background: {t['canvas']}; color: {t['ink']}; border: 1px solid {t['hair']}; padding: 28px; display: flex; flex-direction: column; gap: 18px">
           <span style="font-size: 15px; font-weight: 700">{'Obsidian · dark' if th == 'dark' else 'Porcelain · light'}</span>
           {lbl('GLASS CONTROLS (floating layer only)')}
-          <div style="display: flex; align-items: center; gap: 10px">{gbtn(th, ic('sidebar', 21), 'Sidebar')}{gpill(th, dot(tone(th,'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), h=40, fs=14)}{gpill(th, f'<span style="color: {tone(th,"emerald",True)}">+128</span><span style="color: {tone(th,"coral",True)}">−14</span>', h=36, extra=MONO + '; font-size: 13px')}{gpill(th, 'Done', h=38, fs=15)}{gbtn(th, ic('more', 20), 'More')}</div>
+          <div style="display: flex; align-items: center; gap: 10px">{gbtn(th, ic('sidebar', 21), 'Sidebar')}{gpill(th, dot(tone(th,'emerald'), 8) + 'MacBook Pro' + ic('chev_d', 14, t['sec'], 2.4), h=40, fs=14)}{gpill(th, 'Done', h=38, fs=15)}{gbtn(th, ic('more', 20), 'More')}</div>
           {lbl('34×28 ICON BADGES · 7 SLOTS')}
           <div style="display: flex; gap: 10px">{badges}</div>
           {lbl('BUTTONS')}

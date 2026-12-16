@@ -197,7 +197,8 @@ class HomeApprovalResolutionTest {
                 stateMutex.withLock {
                     inFlight += 1
                     if (inFlight > peakInFlight) peakInFlight = inFlight
-                    attemptsByCascade[target.cascadeId] = (attemptsByCascade[target.cascadeId] ?: 0) + 1
+                    val next = (attemptsByCascade[target.cascadeId] ?: 0) + 1
+                    attemptsByCascade[target.cascadeId] = next
                 }
                 yield()
                 yield()
@@ -236,8 +237,12 @@ class HomeApprovalResolutionTest {
             assertEquals(targets.size, resolvedOrder.size)
 
             assertEquals(BatchApprovalItemOutcome.Approved, outcomes["cas-ok-1"])
+            assertEquals(BatchApprovalItemOutcome.Approved, outcomes["cas-ok-4"])
+
+            // Failed items must NOT auto-retry (surface Retry on the Home row instead)
             assertEquals(BatchApprovalItemOutcome.Failed("504 Gateway Timeout"), outcomes["cas-timeout-fail"])
             assertEquals(1, attemptsByCascade["cas-timeout-fail"])
+
             assertEquals(BatchApprovalItemOutcome.Failed("HTTP 403 forbidden"), outcomes["cas-forbidden-fail"])
             assertEquals(1, attemptsByCascade["cas-forbidden-fail"])
 

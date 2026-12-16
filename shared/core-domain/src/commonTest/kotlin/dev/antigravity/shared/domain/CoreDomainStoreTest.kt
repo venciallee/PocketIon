@@ -10730,15 +10730,29 @@ class CoreDomainStoreTest {
                 assertEquals("Repaired Tail #252", page1.first { it.stepIndex == 252 }.plannerResponse?.response)
                 assertFalse(coordinator.chatState.value.isLoadingSteps)
 
-                // 2. When remaining prefix fits within pageSize + 40 (e.g., beforeStepIndex = 100), loads to 0.
+                // 2. Strictly bounded paging: beforeStepIndex = 100 with pageSize = 80 requests ONLY [20, 100),
+                //    never jumping early to 0.
                 offsetMutex.withLock { requestedOffsets.clear() }
-                val finalPage = coordinator.loadEarlierHistoryPage(
+                val page2 = coordinator.loadEarlierHistoryPage(
                     cascadeId = cid,
                     beforeStepIndex = 100,
                     pageSize = 80,
                     knownStepCount = serverStepCount,
                 )
-                assertTrue(0 in offsetMutex.withLock { requestedOffsets.toList() })
+                assertEquals(listOf(20), offsetMutex.withLock { requestedOffsets.toList() })
+                assertEquals(20, page2.first().stepIndex)
+                assertEquals(299, page2.last().stepIndex)
+                assertFalse(coordinator.chatState.value.isLoadingSteps)
+
+                // 3. Final page from beforeStepIndex = 20 loads strictly the remaining [0, 20) prefix.
+                offsetMutex.withLock { requestedOffsets.clear() }
+                val finalPage = coordinator.loadEarlierHistoryPage(
+                    cascadeId = cid,
+                    beforeStepIndex = 20,
+                    pageSize = 80,
+                    knownStepCount = serverStepCount,
+                )
+                assertEquals(listOf(0), offsetMutex.withLock { requestedOffsets.toList() })
                 assertEquals(0, finalPage.first().stepIndex)
                 assertEquals(299, finalPage.last().stepIndex)
                 assertEquals(300, finalPage.size)

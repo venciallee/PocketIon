@@ -1,0 +1,454 @@
+package dev.antigravity.shared.protocol
+
+import dev.antigravity.shared.model.RemoteConnectionChannel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
+
+/** High-level user or background operation class that owns one or more RPC attempts. */
+public enum class DiagnosticOperationKind(public val label: String) {
+    OPEN_CHAT("open-chat"),
+    PAGE_EARLIER("page-earlier"),
+    LIVE_STREAM("live-stream"),
+    SEND_MESSAGE("send"),
+    APPROVAL("approval"),
+    CANCEL("cancel"),
+    PRELOAD("preload"),
+    SUMMARY_SYNC("summary-sync"),
+    POOL_RESET("pool-reset"),
+    RECONNECT("reconnect"),
+    CACHE_MAINTENANCE("cache"),
+}
+
+/**
+ * Failure taxonomy required to separate client-side timeouts, local offline blocks, real HTTP
+ * errors, tunnel faults, transport errors, cancellations, auth errors, decode errors, and
+ * unsupported protocol capabilities.
+ */
+public enum class DiagnosticFailureCategory(public val label: String) {
+    NONE("ok"),
+    CLIENT_TIMEOUT("client-timeout"),
+    LOCAL_OFFLINE_BLOCKED("local-offline"),
+    HTTP_ERROR("http-error"),
+    TUNNEL_UNAVAILABLE("tunnel-unavailable"),
+    TRANSPORT_ERROR("transport-error"),
+    CANCELLED("cancelled"),
+    PROTOCOL_UNSUPPORTED("protocol-unsupported"),
+    AUTH_ERROR("auth-error"),
+    DECODE_ERROR("decode-error"),
+}
+
+/** Transport channel recorded for each diagnostic event. */
+public enum class DiagnosticChannel(public val label: String) {
+    CLOUD_RELAY("relay"),
+    DIRECT_HOST("direct"),
+    DIRECT_CLOUD("cloud"),
+    LOCAL("local");
+
+    public companion object {
+        public fun from(channel: RemoteConnectionChannel?, isDirectCloud: Boolean = false): DiagnosticChannel =
+            when {
+                isDirectCloud -> DIRECT_CLOUD
+                channel == RemoteConnectionChannel.CLOUD_RELAY -> CLOUD_RELAY
+                channel == RemoteConnectionChannel.DIRECT_HOST -> DIRECT_HOST
+                else -> LOCAL
+            }
+    }
+}
+
+/**
+ * Per-phase timing breakdown in milliseconds. Phases not exposed by the active platform HTTP
+ * engine remain `null` and are rendered as `n/a` so unavailable metrics are never fabricated.
+ */
+public data class DiagnosticPhaseTimings(
+    public val totalMs: Long,
+    public val queueMs: Long? = null,
+    public val dnsMs: Long? = null,
+    public val tcpMs: Long? = null,
+    public val tlsMs: Long? = null,
+    public val uploadMs: Long? = null,
+    public val ttfbMs: Long? = null,
+    public val downloadMs: Long? = null,
+    public val decompressMs: Long? = null,
+    public val decodeMs: Long? = null,
+) {
+    public fun formatCompact(): String = buildString {
+        append("tot=${totalMs}ms")
+        queueMs?.let { append(" q=${it}ms") }
+        ttfbMs?.let { append(" ttfb=${it}ms") }
+        downloadMs?.let { append(" dl=${it}ms") }
+        decompressMs?.let { append(" gunzip=${it}ms") }
+        decodeMs?.let { append(" dec=${it}ms") }
+    }
+}
+
+/** Requested vs. actually returned step range for trajectory/stream verification. */
+public data class DiagnosticStepRange(
+    public val requestedStart: Int? = null,
+    public val requestedEndExclusive: Int? = null,
+    public val returnedStart: Int? = null,
+    public val returnedEndExclusive: Int? = null,
+    public val returnedCount: Int = 0,
+    public val totalLength: Int? = null,
+) {
+    public fun formatCompact(): String {
+        val req = when {
+            requestedStart != null && requestedEndExclusive != null -> "[$requestedStart,$requestedEndExclusive)"
+            requestedStart != null -> "[$requestedStart,*)"
+            else -> "none"
+        }
+        val ret = when {
+            returnedStart != null && returnedEndExclusive != null -> "[$returnedStart,$returnedEndExclusive)"
+            returnedCount > 0 -> "n=$returnedCount"
+            else -> "empty"
+        }
+        val tot = totalLength?.let { "/$it" } ?: ""
+        return "req=$req ret=$ret$tot"
+    }
+}
+
+/** Cache lookup tier for L1/L2 hit-rate accounting. */
+public enum class CacheLookupTier {
+    L1_MEMORY,
+    L2_DISK,
+    MISS,
+}
+
+/** Outcome of a background preload decision or execution. */
+public enum class PreloadDiagnosticOutcome {
+    QUEUED,
+    FETCHED,
+    USEFUL_HIT,
+    SKIPPED_BUDGET,
+    NEGATIVE_CACHED,
+    PREEMPTED,
+}
+
+/**
+ * One anonymized diagnostic record correlating a user operation (`opId`) with an RPC attempt,
+ * subscription generation, requested/returned step bounds, bytes, timing, retry, and state change.
+ */
+public data class DiagnosticEventRecord(
+    public val opId: String,
+    public val timestampEpochMs: Long,
+    public val operationKind: DiagnosticOperationKind,
+    public val channel: DiagnosticChannel,
+    public val method: String,
+    public val attempt: Int = 1,
+    public val conversationTag: String? = null,
+    public val hostTag: String? = null,
+    public val subscriptionGeneration: Long? = null,
+    public val timings: DiagnosticPhaseTimings = DiagnosticPhaseTimings(totalMs = 0L),
+    public val stepRange: DiagnosticStepRange? = null,
+    public val wireBytes: Int = 0,
+    public val decodedBytes: Int = 0,
+    public val failureCategory: DiagnosticFailureCategory = DiagnosticFailureCategory.NONE,
+    public val httpStatus: Int? = null,
+    public val stateTransition: String? = null,
+) {
+    public fun formatLine(nowMs: Long): String {
+        val ageSec = ((nowMs - timestampEpochMs).coerceAtLeast(0L)) / 1_000L
+        return buildString {
+            append("[-${ageSec}s] $opId ${operationKind.label} ${channel.label}/$method")
+            if (attempt > 1) append(" try#$attempt")
+            conversationTag?.let { append(" $it") }
+            hostTag?.let { append(" $it") }
+            subscriptionGeneration?.let { append(" sub#$it") }
+            append(" ")
+            append(
+                if (failureCategory == DiagnosticFailureCategory.HTTP_ERROR && httpStatus != null) {
+                    "http-$httpStatus"
+                } else {
+                    failureCategory.label
+                },
+            )
+            append(" ${timings.formatCompact()}")
+            stepRange?.let { append(" ${it.formatCompact()}") }
+            if (wireBytes > 0 || decodedBytes > 0) {
+                append(" bytes=${wireBytes}w/${decodedBytes}d")
+            }
+            stateTransition?.takeIf { it.isNotBlank() }?.let { append(" -> $it") }
+        }
+    }
+}
+
+/** Immutable counter snapshot for diagnostics and automated test assertions. */
+public data class OperationDiagnosticCounters(
+    public val boundedPageFetchCount: Long = 0L,
+    public val fullHistoryFetchCount: Long = 0L,
+    public val streamFrameCount: Long = 0L,
+    public val cacheL1Hits: Long = 0L,
+    public val cacheL2Hits: Long = 0L,
+    public val cacheMisses: Long = 0L,
+    public val preloadQueued: Long = 0L,
+    public val preloadFetched: Long = 0L,
+    public val preloadUsefulHits: Long = 0L,
+    public val preloadSkippedBudget: Long = 0L,
+    public val preloadNegativeCached: Long = 0L,
+    public val preloadPreempted: Long = 0L,
+    public val preloadWastedBytes: Long = 0L,
+    public val poolResetsByReason: Map<String, Long> = emptyMap(),
+    public val evictionsByReason: Map<String, Long> = emptyMap(),
+    public val failuresByCategory: Map<DiagnosticFailureCategory, Long> = emptyMap(),
+)
+
+/**
+ * Bounded, privacy-safe, process-wide operation trace shared across KMP protocol and domain
+ * layers (and surfaced identically on iOS and Android via `connectionDiagnosticsReport()`).
+ *
+ * Strictly records anonymous metadata only: conversation and host identifiers are hashed to
+ * 8-hex tags (`c#<hex>`, `h#<hex>`) and never contain raw session IDs, user identities, tokens,
+ * hostnames, or message content.
+ */
+public class OperationDiagnosticTrace(
+    private val maxRecords: Int = DEFAULT_MAX_RECORDS,
+) {
+    private data class TraceState(
+        val nextOpSeq: Long = 1L,
+        val records: List<DiagnosticEventRecord> = emptyList(),
+        val counters: OperationDiagnosticCounters = OperationDiagnosticCounters(),
+    )
+
+    private val state = MutableStateFlow(TraceState())
+
+    /** Allocates a fresh anonymous operation correlation ID (`op-<seq>`). */
+    public fun nextOperationId(): String {
+        val prev = state.getAndUpdate { it.copy(nextOpSeq = it.nextOpSeq + 1L) }
+        return "op-${prev.nextOpSeq}"
+    }
+
+    public fun recordsSnapshot(): List<DiagnosticEventRecord> = state.value.records
+
+    public fun countersSnapshot(): OperationDiagnosticCounters = state.value.counters
+
+    public fun resetForTesting() {
+        state.value = TraceState()
+    }
+
+    public fun record(record: DiagnosticEventRecord) {
+        state.update { prev ->
+            val nextFailures = if (record.failureCategory != DiagnosticFailureCategory.NONE) {
+                val existing = prev.counters.failuresByCategory[record.failureCategory] ?: 0L
+                prev.counters.failuresByCategory + (record.failureCategory to (existing + 1L))
+            } else {
+                prev.counters.failuresByCategory
+            }
+            prev.copy(
+                records = (prev.records + record).takeLast(maxRecords),
+                counters = prev.counters.copy(failuresByCategory = nextFailures),
+            )
+        }
+    }
+
+    public fun recordHistoryFetch(isFullHistory: Boolean) {
+        state.update { prev ->
+            prev.copy(
+                counters = if (isFullHistory) {
+                    prev.counters.copy(fullHistoryFetchCount = prev.counters.fullHistoryFetchCount + 1L)
+                } else {
+                    prev.counters.copy(boundedPageFetchCount = prev.counters.boundedPageFetchCount + 1L)
+                },
+            )
+        }
+    }
+
+    public fun recordStreamFrame(count: Long = 1L) {
+        if (count <= 0L) return
+        state.update { prev ->
+            prev.copy(counters = prev.counters.copy(streamFrameCount = prev.counters.streamFrameCount + count))
+        }
+    }
+
+    public fun recordCacheLookup(tier: CacheLookupTier) {
+        state.update { prev ->
+            val c = prev.counters
+            prev.copy(
+                counters = when (tier) {
+                    CacheLookupTier.L1_MEMORY -> c.copy(cacheL1Hits = c.cacheL1Hits + 1L)
+                    CacheLookupTier.L2_DISK -> c.copy(cacheL2Hits = c.cacheL2Hits + 1L)
+                    CacheLookupTier.MISS -> c.copy(cacheMisses = c.cacheMisses + 1L)
+                },
+            )
+        }
+    }
+
+    public fun recordCacheEviction(reason: String, count: Int = 1) {
+        if (count <= 0) return
+        val key = sanitizeToken(reason, fallback = "evict")
+        state.update { prev ->
+            val existing = prev.counters.evictionsByReason[key] ?: 0L
+            prev.copy(
+                counters = prev.counters.copy(
+                    evictionsByReason = prev.counters.evictionsByReason + (key to (existing + count)),
+                ),
+            )
+        }
+    }
+
+    public fun recordPoolReset(reason: String, includeStreaming: Boolean) {
+        val base = sanitizeToken(reason, fallback = "reset")
+        val key = if (includeStreaming) "$base(all)" else "$base(unary)"
+        state.update { prev ->
+            val existing = prev.counters.poolResetsByReason[key] ?: 0L
+            prev.copy(
+                counters = prev.counters.copy(
+                    poolResetsByReason = prev.counters.poolResetsByReason + (key to (existing + 1L)),
+                ),
+            )
+        }
+    }
+
+    public fun recordPreloadOutcome(outcome: PreloadDiagnosticOutcome, wastedBytes: Long = 0L) {
+        state.update { prev ->
+            val c = prev.counters
+            val next = when (outcome) {
+                PreloadDiagnosticOutcome.QUEUED -> c.copy(preloadQueued = c.preloadQueued + 1L)
+                PreloadDiagnosticOutcome.FETCHED -> c.copy(preloadFetched = c.preloadFetched + 1L)
+                PreloadDiagnosticOutcome.USEFUL_HIT -> c.copy(preloadUsefulHits = c.preloadUsefulHits + 1L)
+                PreloadDiagnosticOutcome.SKIPPED_BUDGET -> c.copy(preloadSkippedBudget = c.preloadSkippedBudget + 1L)
+                PreloadDiagnosticOutcome.NEGATIVE_CACHED -> c.copy(preloadNegativeCached = c.preloadNegativeCached + 1L)
+                PreloadDiagnosticOutcome.PREEMPTED -> c.copy(preloadPreempted = c.preloadPreempted + 1L)
+            }
+            prev.copy(
+                counters = if (wastedBytes > 0L) {
+                    next.copy(preloadWastedBytes = next.preloadWastedBytes + wastedBytes)
+                } else {
+                    next
+                },
+            )
+        }
+    }
+
+    /** Formats concise, anonymized diagnostic lines for `connectionDiagnosticsReport()`. */
+    public fun formatReportLines(nowMs: Long, maxRecentLines: Int = DEFAULT_REPORT_RECENT_LINES): List<String> {
+        val snap = state.value
+        val c = snap.counters
+        val hasAnyCounter = c.boundedPageFetchCount > 0L ||
+            c.fullHistoryFetchCount > 0L ||
+            c.streamFrameCount > 0L ||
+            c.cacheL1Hits > 0L ||
+            c.cacheL2Hits > 0L ||
+            c.cacheMisses > 0L ||
+            c.preloadFetched > 0L ||
+            c.poolResetsByReason.isNotEmpty() ||
+            c.failuresByCategory.isNotEmpty()
+        if (snap.records.isEmpty() && !hasAnyCounter) return emptyList()
+
+        return buildList {
+            add(
+                "Operation Counters: boundedPages=${c.boundedPageFetchCount} fullHistory=${c.fullHistoryFetchCount} " +
+                    "streamFrames=${c.streamFrameCount} | cache(L1=${c.cacheL1Hits},L2=${c.cacheL2Hits},miss=${c.cacheMisses})",
+            )
+            if (c.preloadQueued > 0L || c.preloadFetched > 0L || c.preloadSkippedBudget > 0L || c.preloadNegativeCached > 0L) {
+                add(
+                    "Preload Stats: queued=${c.preloadQueued} fetched=${c.preloadFetched} useful=${c.preloadUsefulHits} " +
+                        "skippedBudget=${c.preloadSkippedBudget} negCached=${c.preloadNegativeCached} " +
+                        "preempted=${c.preloadPreempted} wastedKB=${c.preloadWastedBytes / 1_024L}",
+                )
+            }
+            if (c.failuresByCategory.isNotEmpty()) {
+                val summary = c.failuresByCategory.entries
+                    .sortedByDescending { it.value }
+                    .joinToString(" ") { "${it.key.label}=${it.value}" }
+                add("Failure Taxonomy: $summary")
+            }
+            if (c.poolResetsByReason.isNotEmpty()) {
+                val summary = c.poolResetsByReason.entries
+                    .sortedByDescending { it.value }
+                    .take(8)
+                    .joinToString(" ") { "${it.key}=${it.value}" }
+                add("Pool Resets By Reason: $summary")
+            }
+            if (c.evictionsByReason.isNotEmpty()) {
+                val summary = c.evictionsByReason.entries
+                    .sortedByDescending { it.value }
+                    .take(6)
+                    .joinToString(" ") { "${it.key}=${it.value}" }
+                add("Cache Evictions: $summary")
+            }
+            if (snap.records.isNotEmpty()) {
+                val recent = snap.records.takeLast(maxRecentLines).asReversed()
+                add("Correlated Operations (${recent.size}/${snap.records.size}):")
+                for (rec in recent) {
+                    add("  ${rec.formatLine(nowMs)}")
+                }
+            }
+        }
+    }
+
+    public companion object {
+        /** Process-wide operation trace shared across coordinator and RPC client instances. */
+        public val shared: OperationDiagnosticTrace = OperationDiagnosticTrace()
+
+        public const val DEFAULT_MAX_RECORDS: Int = 160
+        public const val DEFAULT_REPORT_RECENT_LINES: Int = 20
+
+        /**
+         * Deterministically hashes an identifier (`cascadeId`, `hostKey`, etc.) into a compact
+         * anonymous tag (`c#1a2b3c4d`) using 32-bit FNV-1a so diagnostics correlate events without
+         * exposing real session IDs, hostnames, emails, or account tokens.
+         */
+        public fun anonymizeTag(prefix: String, raw: String?): String? {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            var hash = 0x811c9dc5u
+            for (ch in trimmed) {
+                hash = hash xor ch.code.toUInt()
+                hash *= 0x01000193u
+            }
+            val hex = hash.toString(16).padStart(8, '0')
+            return "$prefix#$hex"
+        }
+
+        /** Classifies any thrown error into the standardized Section 8.3 failure taxonomy. */
+        public fun classifyThrowable(
+            error: Throwable,
+            isOfflineBlocked: Boolean = false,
+        ): Pair<DiagnosticFailureCategory, Int?> {
+            if (isOfflineBlocked) return DiagnosticFailureCategory.LOCAL_OFFLINE_BLOCKED to null
+            if (error is CancellationException) return DiagnosticFailureCategory.CANCELLED to null
+            when (error) {
+                is AntigravityRpcError.Unauthorized -> return DiagnosticFailureCategory.AUTH_ERROR to 401
+                is AntigravityRpcError.DecodingError -> return DiagnosticFailureCategory.DECODE_ERROR to null
+                is AntigravityRpcError.InvalidEndpoint -> return DiagnosticFailureCategory.TRANSPORT_ERROR to null
+                is AntigravityRpcError.InteractionRejected -> return DiagnosticFailureCategory.HTTP_ERROR to 400
+                is AntigravityRpcError.HttpError -> {
+                    val code = error.statusCode
+                    val lower = error.body.lowercase()
+                    return when {
+                        code == 401 || code == 403 -> DiagnosticFailureCategory.AUTH_ERROR to code
+                        ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) ||
+                            lower.contains("tunnel session closed") ||
+                            lower.contains("tunnel unavailable") ->
+                            DiagnosticFailureCategory.TUNNEL_UNAVAILABLE to code
+                        ProtocolCompatibilityEngine.isMethodUnimplementedResponse(code, error.body) ||
+                            AntigravityKmpRpcClient.isBinaryProtobufUnsupportedError(error) ->
+                            DiagnosticFailureCategory.PROTOCOL_UNSUPPORTED to code
+                        code == 408 || (code == 504 && lower.contains("client timeout")) ->
+                            DiagnosticFailureCategory.CLIENT_TIMEOUT to code
+                        else -> DiagnosticFailureCategory.HTTP_ERROR to code
+                    }
+                }
+                else -> {
+                    val msg = (error.message ?: error::class.simpleName ?: "").lowercase()
+                    return when {
+                        msg.contains("local offline") || msg.contains("offline cache") ->
+                            DiagnosticFailureCategory.LOCAL_OFFLINE_BLOCKED to null
+                        msg.contains("timeout") || msg.contains("timed out") ->
+                            DiagnosticFailureCategory.CLIENT_TIMEOUT to null
+                        msg.contains("cancel") ->
+                            DiagnosticFailureCategory.CANCELLED to null
+                        else -> DiagnosticFailureCategory.TRANSPORT_ERROR to null
+                    }
+                }
+            }
+        }
+
+        private fun sanitizeToken(raw: String, fallback: String): String {
+            val cleaned = raw.trim()
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .take(40)
+            return cleaned.ifEmpty { fallback }
+        }
+    }
+}
