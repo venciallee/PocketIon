@@ -513,60 +513,76 @@ public struct AgentsHomeViewController: View {
     // MARK: - Top Bar (Board 018/019: Floating Liquid Glass 44×44 Sidebar + 40pt Host Pill + 44×44 Search)
 
     private var topNavigationBar: some View {
-        AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
-            HStack(spacing: PocketIonSpacing.s8) {
-                AntigravityGlassIconButton(
-                    systemImage: "sidebar.left",
-                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: 18,
-                    iconWeight: .medium,
-                    iconTint: AntigravityTheme.inkReading,
-                    accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
-                    accessibilityIdentifier: "btn-sidebar"
-                ) {
-                    if let onOpenSidebar {
-                        onOpenSidebar()
-                    } else {
-                        withAnimation(AntigravityMotion.drawerOpen()) {
-                            store.isSidebarPresented = true
+        ZStack(alignment: .leading) {
+            AntigravityGlassEffectGroup(spacing: PocketIonSpacing.s8) {
+                HStack(spacing: PocketIonSpacing.s8) {
+                    AntigravityGlassIconButton(
+                        systemImage: "sidebar.left",
+                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                        iconSize: 18,
+                        iconWeight: .medium,
+                        iconTint: AntigravityTheme.inkReading,
+                        accessibilityLabel: lang.t("Open sidebar", "打开侧边栏"),
+                        accessibilityIdentifier: "btn-sidebar"
+                    ) {
+                        if let onOpenSidebar {
+                            onOpenSidebar()
+                        } else {
+                            withAnimation(AntigravityMotion.drawerOpen()) {
+                                store.isSidebarPresented = true
+                            }
                         }
                     }
+                    .fixedSize()
+                    .layoutPriority(1)
+
+                    // Centered Host Switcher Capsule isolated in its own view so unrelated Home
+                    // updates (summaries, draft edits, composer height) never rebuild or diff `UIMenu`.
+                    HomeHostSwitcherMenuView(
+                        store: store,
+                        onOpenGoogleSignIn: {
+                            activeHomeSheet = .googleSignIn
+                        },
+                        onOpenSettings: onOpenSettings
+                    )
+
+                    AntigravityGlassIconButton(
+                        systemImage: "magnifyingglass",
+                        diameter: PocketIonMetrics.GlassControl.iconButtonSize,
+                        iconSize: 17,
+                        iconWeight: .medium,
+                        iconTint: AntigravityTheme.inkReading,
+                        accessibilityLabel: lang.t("Search conversations", "搜索对话"),
+                        accessibilityIdentifier: "btn-global-search"
+                    ) {
+                        activeHomeSheet = .globalSearch
+                    }
+                    .fixedSize()
+                    .layoutPriority(1)
                 }
-                .overlay(alignment: .topTrailing) {
-                    if hasVisibleFailedSendInActiveScope {
+            }
+
+            // Keep the failed-send indicator outside `AntigravityGlassEffectGroup` so iOS 26
+            // `GlassEffectContainer` does not composite the circular glass lens above the dot.
+            if hasVisibleFailedSendInActiveScope {
+                Color.clear
+                    .frame(
+                        width: PocketIonMetrics.GlassControl.iconButtonSize,
+                        height: PocketIonMetrics.GlassControl.iconButtonSize
+                    )
+                    .overlay(alignment: .topTrailing) {
                         Circle()
                             .fill(PocketIonAccentSlot.coral.swatchColor)
                             .frame(width: 8, height: 8)
-                            .offset(x: -3, y: 3)
+                            .padding(1.5)
+                            .background(AntigravityTheme.canvasObsidian, in: Circle())
+                            .padding(.top, 1)
+                            .padding(.trailing, 1)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(lang.t("Send failed", "发送失败"))
                             .accessibilityIdentifier("sidebar-trigger-failed-dot")
                     }
-                }
-                .fixedSize()
-                .layoutPriority(1)
-
-                // Centered Host Switcher Capsule isolated in its own view so unrelated Home
-                // updates (summaries, draft edits, composer height) never rebuild or diff `UIMenu`.
-                HomeHostSwitcherMenuView(
-                    store: store,
-                    onOpenGoogleSignIn: {
-                        activeHomeSheet = .googleSignIn
-                    },
-                    onOpenSettings: onOpenSettings
-                )
-
-                AntigravityGlassIconButton(
-                    systemImage: "magnifyingglass",
-                    diameter: PocketIonMetrics.GlassControl.iconButtonSize,
-                    iconSize: 17,
-                    iconWeight: .medium,
-                    iconTint: AntigravityTheme.inkReading,
-                    accessibilityLabel: lang.t("Search conversations", "搜索对话"),
-                    accessibilityIdentifier: "btn-global-search"
-                ) {
-                    activeHomeSheet = .globalSearch
-                }
-                .fixedSize()
-                .layoutPriority(1)
+                    .allowsHitTesting(false)
             }
         }
     }
