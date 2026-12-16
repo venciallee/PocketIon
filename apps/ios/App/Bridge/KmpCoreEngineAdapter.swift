@@ -1034,6 +1034,43 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         }
     }
 
+    public func browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> AntigravityData.WorkspaceFileSearchResult? {
+        do {
+            guard let result = try await coordinator.browseWorkspaceDirectoryForMention(
+                directoryPath: directoryPath,
+                workspaceRootUri: workspaceRootUri,
+                isCloudSession: isCloudSession,
+                instanceUuidOverride: instanceUuidOverride,
+                forceRefresh: forceRefresh
+            ) else {
+                return nil
+            }
+            let files = result.files.map { item in
+                AntigravityData.WorkspaceFileSearchItem(
+                    path: item.path,
+                    displayName: item.displayName,
+                    uri: item.uri,
+                    isDirectory: item.isDirectory,
+                    isRecent: item.isRecent
+                )
+            }
+            return AntigravityData.WorkspaceFileSearchResult(
+                files: files,
+                isHostUnsupported: result.isHostUnsupported,
+                unsupportedMessage: result.unsupportedMessage,
+                errorMessage: result.errorMessage
+            )
+        } catch {
+            throw KmpModelConverters.mapKmpError(error)
+        }
+    }
+
     public func togglePlugin(
         pluginId: String,
         isEnabled: Bool,

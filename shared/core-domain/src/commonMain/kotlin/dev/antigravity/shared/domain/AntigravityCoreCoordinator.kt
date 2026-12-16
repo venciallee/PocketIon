@@ -538,6 +538,7 @@ public class AntigravityCoreCoordinator(
         hostSearchFiles: List<dev.antigravity.shared.model.WorkspaceFileSearchItem> = emptyList(),
         activeCascadeId: String = chatStore.state.value.activeCascadeId,
         browseFilter: dev.antigravity.shared.model.MentionBrowseCategory? = null,
+        maxPerSection: Int = 12,
     ): List<dev.antigravity.shared.model.ContextCandidateItem> {
         val conn = connectionStore.state.value
         val settings = settingsStore.state.value
@@ -583,7 +584,83 @@ public class AntigravityCoreCoordinator(
             fixtureCandidates = fixtures,
             activeCascadeId = activeCascadeId,
             browseFilter = browseFilter,
+            maxPerSection = maxPerSection,
         )
+    }
+
+    public fun resolveWorkspaceBrowseRootUri(
+        workspaceUri: String?,
+        instanceUuidOverride: String? = null,
+    ): String? {
+        val cleanedWs = workspaceUri?.trim().orEmpty()
+        if (cleanedWs.startsWith("cloud://")) return null
+        if (cleanedWs.isNotEmpty()) return cleanedWs
+        val targetInstanceUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        return collectLocalWorkspaceRootsForMention(targetInstanceUuid).singleOrNull()?.first
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun browseWorkspaceDirectoryForMention(
+        directoryPath: String = "",
+        workspaceRootUri: String? = null,
+        isCloudSession: Boolean = false,
+        instanceUuidOverride: String? = null,
+        forceRefresh: Boolean = false,
+    ): dev.antigravity.shared.model.WorkspaceFileSearchResult? {
+        if (isVerificationMode || isCloudSession) {
+            return null
+        }
+        val cleanedDir = directoryPath.trim()
+        val cleanedRoot = workspaceRootUri?.trim().orEmpty()
+        if (cleanedDir.startsWith("cloud://") || cleanedRoot.startsWith("cloud://")) {
+            return null
+        }
+        val client = connectionStore.activeClient() ?: return null
+        val targetInstanceUuid = instanceUuidOverride?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanedDir.isEmpty() && cleanedRoot.isEmpty()) {
+            val knownLocalWorkspaces = collectLocalWorkspaceRootsForMention(targetInstanceUuid)
+            if (knownLocalWorkspaces.isEmpty()) {
+                return null
+            }
+            if (knownLocalWorkspaces.size > 1) {
+                val rootFolders = knownLocalWorkspaces.map { (uri, label) ->
+                    val cleanName = label.trim().trimEnd('/').ifEmpty {
+                        uri.removePrefix("file://").trimEnd('/').substringAfterLast('/').ifEmpty { uri }
+                    }
+                    val path = dev.antigravity.shared.model.RemoteFolderPathUtils.fileUriToPath(uri)
+                        .trimEnd('/')
+                        .ifEmpty { cleanName }
+                        .let { "$it/" }
+                    dev.antigravity.shared.model.WorkspaceFileSearchItem(
+                        path = path,
+                        displayName = "$cleanName/",
+                        uri = uri,
+                        isDirectory = true,
+                        isRecent = false,
+                    )
+                }
+                return dev.antigravity.shared.model.WorkspaceFileSearchResult(files = rootFolders)
+            }
+            val singleRoot = knownLocalWorkspaces[0].first
+            return withContext(Dispatchers.Default) {
+                client.browseWorkspaceDirectory(
+                    directoryPath = singleRoot,
+                    workspaceRootUri = singleRoot,
+                    instanceUuidOverride = instanceUuidOverride,
+                    forceRefresh = forceRefresh,
+                )
+            }
+        }
+        val effectiveRoot = cleanedRoot.ifEmpty { cleanedDir }
+        val effectiveDir = cleanedDir.ifEmpty { effectiveRoot }
+        return withContext(Dispatchers.Default) {
+            client.browseWorkspaceDirectory(
+                directoryPath = effectiveDir,
+                workspaceRootUri = effectiveRoot,
+                instanceUuidOverride = instanceUuidOverride,
+                forceRefresh = forceRefresh,
+            )
+        }
     }
 
     @Throws(Throwable::class)
@@ -2559,6 +2636,15 @@ public class AntigravityCoreCoordinator(
                                         monitor.receivedAnyFrame = true
                                         consecutiveStreamFailures = 0
                                         lastBackendActivityAtMs = nowMs
+                                        if (!resolvedIsCloud) {
+                                            val liveTarget = targetUuid?.takeIf { it.isNotBlank() }
+                                                ?: connectionStore.state.value.activeHost?.instanceId
+                                            if (!liveTarget.isNullOrBlank() &&
+                                                !connectionStore.state.value.isLocalHostOnline(liveTarget, null)
+                                            ) {
+                                                connectionStore.markInstanceOnline(instanceUuid = liveTarget)
+                                            }
+                                        }
                                         val prevSteps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
                                         val prevSubagentWaitings = chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty()
                                         val prevSummary = conversationSyncStore.state.value.summaries
@@ -4042,8 +4128,7 @@ public class AntigravityCoreCoordinator(
                 val rotatedByExactName = if (exactName.isNotEmpty()) {
                     instances.firstOrNull {
                         it.uuid != exact.uuid && it.status.isReachable &&
-                            !it.name.trim().equals(exactName, ignoreCase = true) &&
-                            it.sameHostFamily(exactName)
+                            it.matchesRotatedFamily(exactName)
                     }
                 } else {
                     null
@@ -4052,8 +4137,7 @@ public class AntigravityCoreCoordinator(
                 if (trimmedHint.isNotEmpty() && !trimmedHint.equals(exactName, ignoreCase = true)) {
                     val rotatedByHint = instances.firstOrNull {
                         it.uuid != exact.uuid && it.status.isReachable &&
-                            !it.name.trim().equals(trimmedHint, ignoreCase = true) &&
-                            it.sameHostFamily(trimmedHint)
+                            it.matchesRotatedFamily(trimmedHint)
                     }
                     if (rotatedByHint != null) return rotatedByHint.uuid
                 }
@@ -5122,18 +5206,27 @@ public class AntigravityCoreCoordinator(
         return dispatched
     }
 
-    public fun waitingStepForConversation(cascadeId: String): CascadeStep? {
+    public fun waitingStepForConversation(
+        cascadeId: String,
+        preferredStepIndex: Int? = null,
+    ): CascadeStep? {
         if (cascadeId.isBlank()) return null
-        val subagent = chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cascadeId]
-            ?.lastOrNull { it.isWaitingForUser }
-        if (subagent != null) return subagent
+        val subagents = chatStore.state.value.pendingSubagentWaitingStepsByCascadeId[cascadeId].orEmpty()
         val steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
-        steps.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }?.let { return it }
-        steps.lastOrNull { it.isWaitingForUser }?.let { return it }
         val summary = syncState.value.summaries.firstOrNull {
             it.cascadeId == cascadeId || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cascadeId)
         }
-        return summary?.pendingWaitingSteps?.lastOrNull { it.isWaitingForUser }
+        val summaryWaitings = summary?.pendingWaitingSteps.orEmpty()
+
+        if (preferredStepIndex != null && preferredStepIndex >= 0) {
+            subagents.lastOrNull { it.stepIndex == preferredStepIndex && it.isWaitingForUser }?.let { return it }
+            steps.lastOrNull { it.stepIndex == preferredStepIndex && it.isWaitingForUser }?.let { return it }
+            summaryWaitings.lastOrNull { it.stepIndex == preferredStepIndex && it.isWaitingForUser }?.let { return it }
+        }
+        subagents.lastOrNull { it.isWaitingForUser }?.let { return it }
+        steps.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }?.let { return it }
+        steps.lastOrNull { it.isWaitingForUser }?.let { return it }
+        return summaryWaitings.lastOrNull { it.isWaitingForUser }
     }
 
     public fun isWaitingConversationQuestionOnly(summary: CascadeSummary): Boolean {
@@ -5151,6 +5244,51 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
+     * Builds the oldest-first snapshot of pending conversations for the Approve All sheet.
+     * High-risk commands start unchecked with an explicit risk reason; question-only rows
+     * cannot be checked and prompt the user to open the conversation.
+     */
+    public fun buildBatchApprovalItems(summaries: List<CascadeSummary>): List<BatchApprovalItem> {
+        return summaries
+            .sortedBy { it.updatedAtEpochMs }
+            .map { summary ->
+                val step = waitingStepForConversation(summary.cascadeId)
+                val isQuestionOnly = isWaitingConversationQuestionOnly(summary)
+                val previewText = waitingApprovalPreview(summary).orEmpty()
+                val (commandOrPreview, isCommand) = extractBatchApprovalCommandLine(
+                    step = step,
+                    summary = summary,
+                    previewFallback = previewText,
+                )
+                val classification = if (!isQuestionOnly && commandOrPreview.isNotEmpty()) {
+                    ApprovalRiskClassifier.classify(commandOrPreview)
+                } else {
+                    ApprovalRiskClassification(
+                        level = ApprovalRiskLevel.STANDARD,
+                        reason = "",
+                    )
+                }
+                val riskReason = if (!isQuestionOnly && classification.level == ApprovalRiskLevel.HIGH) {
+                    classification.reason
+                } else {
+                    null
+                }
+                BatchApprovalItem(
+                    cascadeId = summary.cascadeId,
+                    title = displayTitleForSummary(summary),
+                    stepIndex = step?.stepIndex,
+                    commandPreview = commandOrPreview,
+                    isCommandPreview = isCommand,
+                    isQuestionOnly = isQuestionOnly,
+                    riskLevel = classification.level,
+                    riskReason = riskReason,
+                    isPreselected = !isQuestionOnly && classification.level != ApprovalRiskLevel.HIGH,
+                    updatedAtEpochMs = summary.updatedAtEpochMs,
+                )
+            }
+    }
+
+    /**
      * Resolves a pending approval for [cascadeId] directly from the Home screen without navigating
      * into the conversation. Returns `true` when approved/denied, or `false` when the pending
      * interaction requires manual reply (e.g. `ASK_QUESTION`) or could not be resolved.
@@ -5159,6 +5297,8 @@ public class AntigravityCoreCoordinator(
     public suspend fun resolveHomeApproval(
         cascadeId: String,
         allow: Boolean,
+        preferredStepIndex: Int? = null,
+        biometricVerified: Boolean = false,
     ): Boolean {
         val targetCid = cascadeId.trim()
         if (targetCid.isEmpty()) return false
@@ -5166,7 +5306,7 @@ public class AntigravityCoreCoordinator(
             it.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, targetCid)
         }
         val resolvedCid = summary?.cascadeId ?: targetCid
-        val existingStep = waitingStepForConversation(resolvedCid)
+        val existingStep = waitingStepForConversation(resolvedCid, preferredStepIndex = preferredStepIndex)
         val existingKind = existingStep?.effectiveRequestedInteraction?.kind
         if (existingKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ASK_QUESTION ||
             existingKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ELICITATION
@@ -5174,7 +5314,7 @@ public class AntigravityCoreCoordinator(
             return false
         }
         if (isVerificationMode || connectionStore.activeClient() == null) {
-            val stepIdx = existingStep?.stepIndex ?: (summary?.currentStepIndex ?: 0)
+            val stepIdx = existingStep?.stepIndex ?: preferredStepIndex ?: (summary?.currentStepIndex ?: 0)
             chatStore.resolveWaitingInteractionLocally(resolvedCid, stepIndex = stepIdx, approved = allow)
             if (summary != null) {
                 conversationSyncStore.upsertSummary(
@@ -5204,8 +5344,14 @@ public class AntigravityCoreCoordinator(
             } catch (_: Throwable) {
                 emptyList()
             }
-            refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
-                ?: refreshed.lastOrNull { it.isWaitingForUser }
+            if (preferredStepIndex != null && preferredStepIndex >= 0) {
+                refreshed.lastOrNull { it.stepIndex == preferredStepIndex && it.isWaitingForUser }
+                    ?: refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
+                    ?: refreshed.lastOrNull { it.isWaitingForUser }
+            } else {
+                refreshed.lastOrNull { it.isWaitingForUser && it.effectiveRequestedInteraction != null }
+                    ?: refreshed.lastOrNull { it.isWaitingForUser }
+            }
         } ?: return false
         val kind = resolvedStep.effectiveRequestedInteraction?.kind
         if (kind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ASK_QUESTION ||
@@ -5213,15 +5359,117 @@ public class AntigravityCoreCoordinator(
         ) {
             return false
         }
+        val decision = when {
+            !allow -> InteractionDecision.Reject
+            biometricVerified -> InteractionDecision.AllowWithBiometric
+            else -> InteractionDecision.AllowOnce
+        }
         resolveWaitingInteraction(
             cascadeId = resolvedCid,
             stepIndex = resolvedStep.stepIndex,
-            decision = if (allow) InteractionDecision.AllowOnce else InteractionDecision.Reject,
+            decision = decision,
             workspaceUri = summary?.workspaceUri,
             instanceUuidOverride = summary?.originInstanceUuid,
             stepOverride = resolvedStep,
         )
         return true
+    }
+
+    /**
+     * Verifies that the target conversation's pending step index and command preview have not
+     * changed since review, then approves it in-place without changing `activeCascadeId`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun resolveBatchApprovalItem(
+        target: BatchApprovalTarget,
+    ): BatchApprovalItemOutcome {
+        val targetCid = target.cascadeId.trim()
+        if (targetCid.isEmpty()) {
+            return BatchApprovalItemOutcome.Failed("Missing conversation identifier")
+        }
+        val summary = syncState.value.summaries.firstOrNull {
+            it.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, targetCid)
+        }
+        val resolvedCid = summary?.cascadeId ?: targetCid
+
+        // In live mode, refresh steps for this conversation before sending (without switching activeCascadeId).
+        if (!isVerificationMode && connectionStore.activeClient() != null) {
+            val isCloud = isSummaryCloudRuntime(resolvedCid, summary)
+            try {
+                forceSyncSteps(
+                    cascadeId = resolvedCid,
+                    knownStepCount = summary?.stepCount ?: 0,
+                    isCloud = isCloud,
+                    instanceUuidOverride = summary?.originInstanceUuid,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep cached steps when transient sync fails; dispatch below will surface any live RPC error.
+            }
+        }
+
+        val currentStep = waitingStepForConversation(resolvedCid)
+        val currentKind = currentStep?.effectiveRequestedInteraction?.kind
+        if (currentKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ASK_QUESTION ||
+            currentKind == dev.antigravity.shared.model.RequestedInteraction.MemberKind.ELICITATION
+        ) {
+            return BatchApprovalItemOutcome.SkippedQuestion
+        }
+
+        if (target.expectedStepIndex != null) {
+            if (currentStep == null || currentStep.stepIndex != target.expectedStepIndex) {
+                return BatchApprovalItemOutcome.Changed
+            }
+        }
+
+        val expectedPreview = target.expectedCommandPreview.trim()
+        if (expectedPreview.isNotEmpty() && summary != null) {
+            val latestPreview = extractBatchApprovalCommandLine(
+                step = currentStep,
+                summary = summary,
+                previewFallback = waitingApprovalPreview(summary).orEmpty(),
+            ).first.trim()
+            if (latestPreview != expectedPreview) {
+                return BatchApprovalItemOutcome.Changed
+            }
+        }
+
+        return try {
+            val approved = resolveHomeApproval(
+                cascadeId = resolvedCid,
+                allow = true,
+                preferredStepIndex = currentStep?.stepIndex ?: target.expectedStepIndex,
+                biometricVerified = true,
+            )
+            if (approved) {
+                BatchApprovalItemOutcome.Approved
+            } else {
+                BatchApprovalItemOutcome.Failed("Could not approve pending action")
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            BatchApprovalItemOutcome.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Approval failed")
+        }
+    }
+
+    /**
+     * Sequentially resolves each checked [BatchApprovalTarget] by `(cascadeId, stepIndex)`
+     * without switching `activeCascadeId`.
+     */
+    @Throws(Throwable::class)
+    public suspend fun resolveBatchApprovals(
+        targets: List<BatchApprovalTarget>,
+        onItemResolved: ((cascadeId: String, outcome: BatchApprovalItemOutcome) -> Unit)? = null,
+    ): Map<String, BatchApprovalItemOutcome> {
+        val results = LinkedHashMap<String, BatchApprovalItemOutcome>(targets.size)
+        for (target in targets) {
+            val outcome = resolveBatchApprovalItem(target)
+            results[target.cascadeId] = outcome
+            onItemResolved?.invoke(target.cascadeId, outcome)
+        }
+        return results
     }
 
     @Throws(Throwable::class)
@@ -8174,6 +8422,15 @@ public class AntigravityCoreCoordinator(
             relayTargets = relayTargets,
             onStreamActivity = {
                 lastBackendActivityAtMs = currentTimeMillis()
+            },
+            onTargetStreamActivity = { targetUuid ->
+                val liveTarget = targetUuid?.takeIf { it.isNotBlank() } ?: host.instanceId
+                if (liveTarget.isNotBlank() &&
+                    liveTarget != "unpaired" &&
+                    !connectionStore.state.value.isLocalHostOnline(liveTarget, null)
+                ) {
+                    connectionStore.markInstanceOnline(instanceUuid = liveTarget)
+                }
             },
             onStreamError = { err ->
                 handleSummaryStreamError(err)

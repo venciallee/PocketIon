@@ -3911,4 +3911,87 @@ class CloudRelayAuthAndSyncRegressionTest {
             client.close()
         }
     }
+
+    @Test
+    fun testDeadStrikeBurstCoalescingAndVerifiedHealWithoutDeadCooldown() = runTest {
+        withContext(Dispatchers.Default) {
+            val hostUuid = "demo01a2b3c-burst-heal-v1"
+            val validKey = "AI" + "zaSyKMPBURSTHEAL000000000000000000000"
+            val listPayload = """[[["$hostUuid",["demo01a2b3c-dark-ray","2.40.0",true],1,[1740000000,0]]],5]"""
+            val wsJson = """{"workspaces":[{"workspaceUri":"file:///Users/dev/sample-svc","displayName":"sample-svc"}]}"""
+            val wsResp = """["${ByteString.of(*wsJson.encodeToByteArray()).base64()}",[["content-type","application/json"]]]"""
+
+            val engine = MockEngine { request ->
+                val url = request.url.toString()
+                when {
+                    url.contains("ListInstances") -> respond(
+                        content = listPayload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    url.contains("ProxyCommand") -> respond(
+                        content = wsResp,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json+protobuf"),
+                    )
+                    else -> respond("", HttpStatusCode.NotFound)
+                }
+            }
+
+            val host = RemoteHostInstance(
+                instanceId = hostUuid,
+                hostname = "demo01a2b3c-dark-ray",
+                channel = RemoteConnectionChannel.CLOUD_RELAY,
+                endpointUrl = "https://antigravity.google.com/r/$hostUuid",
+            )
+            val client = AntigravityKmpRpcClient(
+                host = host,
+                sessionCookie = "SAPISID=test_sapisid; SID=test_sid",
+                relayApiKey = validKey,
+                resolvedInstanceUuid = hostUuid,
+                httpClientOverride = HttpClient(engine),
+            )
+            client.enableReadMicroCache = false
+            client.enablePostResetPreWarm = false
+
+            val instances = client.listRelayInstances()
+            assertEquals(1, instances.size)
+            client.seedRelayState(
+                resolvedInstanceUuid = hostUuid,
+                authUser = "0",
+                relayInstances = instances,
+            )
+
+            // 1. Burst of 4 concurrent dead marks within 3s must coalesce to Strike 1 (4s), not Strike 3 (25s)
+            repeat(4) {
+                client.markRelayInstancesDisconnected(setOf(hostUuid))
+            }
+            assertEquals(
+                1,
+                client.deadInstanceStrikeCountForTesting(hostUuid),
+                "4 concurrent dead marks within 3s must coalesce to 1 strike (4s)",
+            )
+            assertEquals(
+                RelayInstanceStatus.DISCONNECTED,
+                client.currentCachedRelayInstances().first { it.uuid == hostUuid }.status,
+            )
+
+            // 2. Even after the dead-instance cooldown is cleared while cachedRelayInstances still shows
+            //    DISCONNECTED (e.g. post-cooldown or timeout downgrade), end-to-end verification heals
+            //    cachedRelayInstances back to CONNECTED.
+            client.setTargetRelayInstance(hostUuid, "demo01a2b3c-dark-ray")
+            assertEquals(
+                RelayInstanceStatus.DISCONNECTED,
+                client.currentCachedRelayInstances().first { it.uuid == hostUuid }.status,
+            )
+            client.markRelayInstanceVerified(hostUuid)
+            assertEquals(
+                RelayInstanceStatus.CONNECTED,
+                client.currentCachedRelayInstances().first { it.uuid == hostUuid }.status,
+                "markRelayInstanceVerified must heal locally-downgraded DISCONNECTED cache even after cooldown expires",
+            )
+
+            client.close()
+        }
+    }
 }

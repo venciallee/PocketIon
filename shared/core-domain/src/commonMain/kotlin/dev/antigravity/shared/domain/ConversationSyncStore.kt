@@ -459,6 +459,7 @@ public class ConversationSyncStore(
         host: RemoteHostInstance,
         relayTargets: List<Pair<String, String>> = emptyList(),
         onStreamActivity: (() -> Unit)? = null,
+        onTargetStreamActivity: ((targetUuid: String?) -> Unit)? = null,
         onStreamError: ((Throwable) -> Unit)? = null,
         onShortPollingFallbackChanged: ((Boolean) -> Unit)? = null,
         onStreamReconnected: ((targetUuid: String?) -> Unit)? = null,
@@ -508,6 +509,7 @@ public class ConversationSyncStore(
                                                     lastFrameAtMs = currentTimeMillis()
                                                     consecutiveErrors = 0
                                                     onStreamActivity?.invoke()
+                                                    onTargetStreamActivity?.invoke(targetUuid)
                                                     if (isFirstFrameOfAttempt && needsReconnectCatchUp) {
                                                         needsReconnectCatchUp = false
                                                         summaryStreamReconnectCatchUpCount += 1

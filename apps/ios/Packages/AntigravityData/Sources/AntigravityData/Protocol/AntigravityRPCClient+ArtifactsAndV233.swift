@@ -2512,6 +2512,126 @@ extension AntigravityRPCClient {
         searchFilesTimeoutCooldownByWorkspaceKey[cacheKey] = Date()
     }
 
+    /// Browses immediate directories and files of `directoryPath` via `LanguageServerService/ReadDir`
+    /// (cached 30s per host + directory + workspace root) so Workspace Files & Folders can navigate
+    /// arbitrary subdirectory depths without truncating to top-level files.
+    ///
+    /// Returns `nil` when `ReadDir` is unavailable or returns no `entries` array (e.g. older hosts),
+    /// allowing callers to fall back to flat `SearchFiles` / `SearchWorkspaceFiles`.
+    public func browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String? = nil,
+        instanceUuidOverride: String? = nil,
+        forceRefresh: Bool = false
+    ) async -> WorkspaceFileSearchResult? {
+        let cleanedDir = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedDir.isEmpty, !cleanedDir.hasPrefix("cloud://") else { return nil }
+        let cleanedRoot = workspaceRootUri?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if cleanedRoot.hasPrefix("cloud://") { return nil }
+
+        let hostKey = capabilityHostKey(for: instanceUuidOverride)
+        let profile = capabilityProfile(forHostKey: hostKey)
+        if profile.isMethodKnownUnsupported("ReadDir") {
+            return nil
+        }
+
+        var dirPath = RemoteFolderPathUtils.fileUriToPath(cleanedDir)
+        while dirPath.count > 1 && dirPath.hasSuffix("/") { dirPath.removeLast() }
+        if dirPath.isEmpty { dirPath = "/" }
+
+        var rootPath: String
+        if !cleanedRoot.isEmpty {
+            rootPath = RemoteFolderPathUtils.fileUriToPath(cleanedRoot)
+            while rootPath.count > 1 && rootPath.hasSuffix("/") { rootPath.removeLast() }
+            if rootPath.isEmpty { rootPath = "/" }
+        } else {
+            rootPath = dirPath
+        }
+
+        let cacheKey = "\(hostKey)|\(dirPath.lowercased())|\(rootPath.lowercased())"
+        let now = Date()
+        if !forceRefresh,
+           let cached = readDirDirectoryCache[cacheKey],
+           now.timeIntervalSince(cached.fetchedAt) < 30.0 {
+            return WorkspaceFileSearchResult(files: cached.items)
+        }
+
+        let targetUuid = Self.nonEmptyString(instanceUuidOverride)
+        let requestUri = RemoteFolderPathUtils.pathToFileUri(dirPath)
+        do {
+            let res = try await callUnaryJSON(
+                method: "ReadDir",
+                body: [
+                    "uri": .string(requestUri),
+                    "userInitiated": .bool(true)
+                ],
+                instanceUuidOverride: targetUuid,
+                allowCrossHostFailover: false,
+                timeoutInterval: 8.0
+            )
+            guard let entries = res["entries"]?.arrayValue else {
+                return nil
+            }
+            let mapped = Self.parseReadDirMentionEntries(
+                entries,
+                dirPath: dirPath,
+                workspaceRootPath: rootPath
+            )
+            if readDirDirectoryCache.count >= 64,
+               readDirDirectoryCache[cacheKey] == nil,
+               let firstKey = readDirDirectoryCache.keys.first {
+                readDirDirectoryCache.removeValue(forKey: firstKey)
+            }
+            readDirDirectoryCache[cacheKey] = ReadDirWorkspaceFileCacheEntry(items: mapped, fetchedAt: Date())
+            return WorkspaceFileSearchResult(files: mapped)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            let isUnsupported = ProtocolCompatibilityEngine.isMethodUnimplementedError(error)
+                || (channel == .cloudRelay
+                    && ProtocolCompatibilityEngine.isRelayUnknownMethodFallbackError(error))
+            if isUnsupported {
+                mutateCapabilityProfile(for: instanceUuidOverride) { profile in
+                    profile.recordMethodUnsupported("ReadDir")
+                }
+                return nil
+            }
+            let isOfflineOrUnregistered: Bool = {
+                if ProtocolCompatibilityEngine.isInstanceNotRegisteredError(error) {
+                    return true
+                }
+                if case let AntigravityRPCError.httpError(code, body) = error,
+                   code == 503,
+                   body.localizedCaseInsensitiveContains("host is offline") {
+                    return true
+                }
+                return false
+            }()
+            let isTimeout: Bool = {
+                guard !isOfflineOrUnregistered else { return false }
+                if let urlErr = error as? URLError, urlErr.code == .timedOut {
+                    return true
+                }
+                if case let AntigravityRPCError.httpError(code, body) = error {
+                    if code == 408 || code == 504 { return true }
+                    let lowerBody = body.lowercased()
+                    if lowerBody.contains("timed out") || lowerBody.contains("timeout") { return true }
+                }
+                let lowerDesc = error.localizedDescription.lowercased()
+                return lowerDesc.contains("timed out") || lowerDesc.contains("-1001")
+            }()
+            let userMessage = isTimeout
+                ? "Directory listing timed out. Check your connection or tap Retry."
+                : ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+            return WorkspaceFileSearchResult(
+                files: [],
+                isHostUnsupported: false,
+                unsupportedMessage: nil,
+                errorMessage: userMessage
+            )
+        }
+    }
+
     private func searchWorkspaceFilesViaReadDir(
         query: String,
         workspaceUri: String,
@@ -2537,9 +2657,9 @@ extension AntigravityRPCClient {
 
         let cacheKey = "\(hostKey)|\(workspacePath.lowercased())"
         let now = Date()
-        let allItems: [WorkspaceFileSearchItem]
+        let baseItems: [WorkspaceFileSearchItem]
         if let cached = readDirWorkspaceFileCache[cacheKey], now.timeIntervalSince(cached.fetchedAt) < 60.0 {
-            allItems = cached.items
+            baseItems = cached.items
         } else {
             guard let rootEntries = await fetchReadDirMentionEntries(
                 dirPath: workspacePath,
@@ -2560,8 +2680,8 @@ extension AntigravityRPCClient {
                 return item.isDirectory
                     && !item.displayName.hasPrefix(".")
                     && !Self.readDirIgnoredDirs.contains(trimmedName)
-            }.prefix(6)
-            if !subdirs.isEmpty && collected.count < 250 {
+            }.prefix(12)
+            if !subdirs.isEmpty && collected.count < 400 {
                 let childBatches = await withTaskGroup(of: [WorkspaceFileSearchItem].self) { group in
                     for dir in subdirs {
                         var dirPath = RemoteFolderPathUtils.fileUriToPath(dir.uri)
@@ -2582,7 +2702,7 @@ extension AntigravityRPCClient {
                 }
                 for batch in childBatches {
                     for item in batch {
-                        if collected.count >= 250 { break }
+                        if collected.count >= 400 { break }
                         if seen.insert(item.path.lowercased()).inserted {
                             collected.append(item)
                         }
@@ -2593,12 +2713,33 @@ extension AntigravityRPCClient {
                 readDirWorkspaceFileCache.removeValue(forKey: firstKey)
             }
             readDirWorkspaceFileCache[cacheKey] = ReadDirWorkspaceFileCacheEntry(items: collected, fetchedAt: Date())
-            allItems = collected
+            baseItems = collected
         }
 
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty {
-            return Array(allItems.prefix(limit))
+            return Array(baseItems.prefix(limit))
+        }
+        let hostPrefix = "\(hostKey)|"
+        let rootSuffix = "|\(workspacePath.lowercased())"
+        let extraBrowsedItems = readDirDirectoryCache.compactMap { key, entry -> [WorkspaceFileSearchItem]? in
+            guard key.hasPrefix(hostPrefix), key.hasSuffix(rootSuffix),
+                  now.timeIntervalSince(entry.fetchedAt) < 60.0 else { return nil }
+            return entry.items
+        }.flatMap { $0 }
+        let allItems: [WorkspaceFileSearchItem]
+        if extraBrowsedItems.isEmpty {
+            allItems = baseItems
+        } else {
+            var seen = Set<String>()
+            var merged: [WorkspaceFileSearchItem] = []
+            for item in baseItems where seen.insert(item.path.lowercased()).inserted {
+                merged.append(item)
+            }
+            for item in extraBrowsedItems where seen.insert(item.path.lowercased()).inserted {
+                merged.append(item)
+            }
+            allItems = merged
         }
         let ranked: [(Int, WorkspaceFileSearchItem)] = allItems.compactMap { item in
             guard let rank = MentionAutocompleteEngine.matchRank(
@@ -2639,7 +2780,19 @@ extension AntigravityRPCClient {
         guard let entries = res["entries"]?.arrayValue else {
             return nil
         }
-        let rootPrefix = "\(workspaceRootPath)/"
+        return Self.parseReadDirMentionEntries(
+            entries,
+            dirPath: dirPath,
+            workspaceRootPath: workspaceRootPath
+        )
+    }
+
+    private static func parseReadDirMentionEntries(
+        _ entries: [JSONValue],
+        dirPath: String,
+        workspaceRootPath: String
+    ) -> [WorkspaceFileSearchItem] {
+        let rootPrefix = workspaceRootPath == "/" ? "/" : "\(workspaceRootPath)/"
         let mapped: [WorkspaceFileSearchItem] = entries.compactMap { elem in
             guard let obj = elem.objectValue,
                   let entryUri = Self.nonEmptyString(obj["uri"]?.stringValue) else {

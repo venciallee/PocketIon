@@ -118,15 +118,15 @@ extension AntigravitySessionStore {
             if exact.status.isReachable {
                 return exact
             }
-            // Same physical machine after Desktop restart / Cloud Relay UUID+suffix rotation:
-            // Require a rotated name (`!= exactName`) so duplicate plain display names preserve strict per-UUID status.
+            // Same physical machine after Desktop restart / Cloud Relay UUID rotation
+            // (including suffix rotation or same machine-unique slug under a new UUID):
+            // `matchesRotatedFamily` preserves strict per-UUID status for plain duplicate display names.
             let exactName = exact.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let exactNameLower = exactName.lowercased()
             if !exactName.isEmpty,
                let rotated = availableRelayInstances.first(where: {
                    $0.uuid != exact.uuid && $0.status.isReachable
-                       && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != exactNameLower
-                       && $0.sameHostFamily(as: exactName)
+                       && $0.matchesRotatedFamily(as: exactName)
                }) {
                 return rotated
             }
@@ -134,8 +134,7 @@ extension AntigravitySessionStore {
             if !trimmedName.isEmpty && trimmedNameLower != exactNameLower,
                let rotated = availableRelayInstances.first(where: {
                    $0.uuid != exact.uuid && $0.status.isReachable
-                       && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != trimmedNameLower
-                       && $0.sameHostFamily(as: trimmedName)
+                       && $0.matchesRotatedFamily(as: trimmedName)
                }) {
                 return rotated
             }
@@ -699,13 +698,11 @@ extension AntigravitySessionStore {
 
         func rotatedOnlineFamilyReplacement(for referenceName: String, excludingUuid: String) -> RelayInstanceInfo? {
             let refTrimmed = referenceName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let refLower = refTrimmed.lowercased()
             guard !refTrimmed.isEmpty else { return nil }
             return availableRelayInstances.first(where: { inst in
                 inst.uuid != excludingUuid
                     && inst.status.isReachable
-                    && inst.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != refLower
-                    && inst.sameHostFamily(as: refTrimmed)
+                    && inst.matchesRotatedFamily(as: refTrimmed)
             })
         }
 
@@ -2944,7 +2941,8 @@ extension AntigravitySessionStore {
         workspaceUri: String,
         hostSearchFiles: [WorkspaceFileSearchItem] = [],
         browseFilter: MentionBrowseCategory? = nil,
-        activeCascadeId activeCascadeIdOverride: String? = nil
+        activeCascadeId activeCascadeIdOverride: String? = nil,
+        maxPerSection: Int = 12
     ) -> [ContextCandidateItem] {
         let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
         let liveRules = (isLive && !hasLiveCustomizationsCatalog) ? [] : customizations.rules
@@ -2969,7 +2967,99 @@ extension AntigravitySessionStore {
             plugins: livePlugins,
             fixtureCandidates: fixtures,
             activeCascadeId: activeCascadeIdOverride ?? activeCascadeId,
-            browseFilter: browseFilter
+            browseFilter: browseFilter,
+            maxPerSection: maxPerSection
+        )
+    }
+
+    public func resolveWorkspaceBrowseRootUri(
+        workspaceUri: String?,
+        instanceUuidOverride: String? = nil
+    ) -> String? {
+        let cleanedWs = workspaceUri?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if cleanedWs.hasPrefix("cloud://") { return nil }
+        if !cleanedWs.isEmpty { return cleanedWs }
+        let targetUuid = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTargetUuid = (targetUuid?.isEmpty == false) ? targetUuid : nil
+        let roots = collectLocalWorkspaceRootsForMention(targetInstanceUuid: effectiveTargetUuid)
+        return roots.count == 1 ? roots[0].uri : nil
+    }
+
+    public func browseWorkspaceDirectoryForMention(
+        directoryPath: String = "",
+        workspaceRootUri: String? = nil,
+        isCloudSession: Bool = false,
+        instanceUuidOverride: String? = nil,
+        forceRefresh: Bool = false
+    ) async -> WorkspaceFileSearchResult? {
+        guard !isVerificationMode, !isCloudSession else { return nil }
+        let cleanedDir = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedRoot = workspaceRootUri?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if cleanedDir.hasPrefix("cloud://") || cleanedRoot.hasPrefix("cloud://") { return nil }
+
+        let targetUuid = instanceUuidOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTargetUuid = (targetUuid?.isEmpty == false) ? targetUuid : nil
+
+        let resolvedDir: String
+        let resolvedRoot: String
+        if cleanedDir.isEmpty && cleanedRoot.isEmpty {
+            let knownLocalWorkspaces = collectLocalWorkspaceRootsForMention(targetInstanceUuid: effectiveTargetUuid)
+            if knownLocalWorkspaces.isEmpty { return nil }
+            if knownLocalWorkspaces.count > 1 {
+                let rootFolders: [WorkspaceFileSearchItem] = knownLocalWorkspaces.map { entry in
+                    let rawName = entry.name.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines))
+                    let cleanName: String = !rawName.isEmpty
+                        ? rawName
+                        : {
+                            let stripped = entry.uri
+                                .replacingOccurrences(of: "file://", with: "")
+                                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                            return stripped.split(separator: "/").last.map(String.init) ?? entry.uri
+                        }()
+                    var filePath = RemoteFolderPathUtils.fileUriToPath(entry.uri)
+                    while filePath.count > 1 && filePath.hasSuffix("/") { filePath.removeLast() }
+                    let path = filePath.isEmpty ? "\(cleanName)/" : "\(filePath)/"
+                    return WorkspaceFileSearchItem(
+                        path: path,
+                        displayName: "\(cleanName)/",
+                        uri: entry.uri,
+                        isDirectory: true,
+                        isRecent: false
+                    )
+                }
+                return WorkspaceFileSearchResult(files: rootFolders)
+            }
+            resolvedRoot = knownLocalWorkspaces[0].uri
+            resolvedDir = resolvedRoot
+        } else {
+            resolvedRoot = cleanedRoot.isEmpty ? cleanedDir : cleanedRoot
+            resolvedDir = cleanedDir.isEmpty ? resolvedRoot : cleanedDir
+        }
+
+        if let engine = kmpEngine {
+            do {
+                return try await engine.browseWorkspaceDirectory(
+                    directoryPath: resolvedDir,
+                    workspaceRootUri: resolvedRoot,
+                    isCloudSession: isCloudSession,
+                    instanceUuidOverride: instanceUuidOverride,
+                    forceRefresh: forceRefresh
+                )
+            } catch {
+                return WorkspaceFileSearchResult(
+                    files: [],
+                    isHostUnsupported: false,
+                    unsupportedMessage: nil,
+                    errorMessage: ProtocolCompatibilityEngine.formatUserFacingRpcError(error)
+                )
+            }
+        }
+        guard let client = rpcClient else { return nil }
+        return await client.browseWorkspaceDirectory(
+            directoryPath: resolvedDir,
+            workspaceRootUri: resolvedRoot,
+            instanceUuidOverride: instanceUuidOverride,
+            forceRefresh: forceRefresh
         )
     }
 

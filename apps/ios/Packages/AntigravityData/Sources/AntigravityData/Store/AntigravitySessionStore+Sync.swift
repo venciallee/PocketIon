@@ -1274,11 +1274,9 @@ extension AntigravitySessionStore {
         for inst in relayInstances {
             newNameByUuid[inst.uuid] = inst.name
             if !inst.status.isReachable {
-                let instNameLower = inst.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 if let replacement = reachableRelays.first(where: {
                     $0.uuid != inst.uuid
-                        && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != instNameLower
-                        && $0.sameHostFamily(as: inst.name)
+                        && $0.matchesRotatedFamily(as: inst.name)
                 }) {
                     reachableReplacementByOfflineUuid[inst.uuid] = replacement
                 }

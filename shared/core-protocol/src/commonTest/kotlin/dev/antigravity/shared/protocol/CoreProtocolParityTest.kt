@@ -2153,4 +2153,118 @@ class CoreProtocolParityTest {
         )
         client.close()
     }
+
+    @Test
+    fun browseWorkspaceDirectoryNavigatesNestedSubdirectoriesCachesAndFallsBackCleanly() = runTest {
+        var readDirCalls = 0
+        var returnEmptyObj = false
+        val mockEngine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val bodyText = (request.body as? io.ktor.http.content.ByteArrayContent)?.bytes()?.decodeToString()
+                ?: (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
+            when {
+                path.endsWith("/ReadDir") -> {
+                    readDirCalls += 1
+                    if (returnEmptyObj) {
+                        respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                    } else if (bodyText.contains("file:///Users/dev/app/apps/ios")) {
+                        respond(
+                            content = """{"entries":[{"uri":"file:///Users/dev/app/apps/ios/AppView.swift","fileType":"FILE_TYPE_FILE"}]}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    } else if (bodyText.contains("file:///Users/dev/app/apps")) {
+                        respond(
+                            content = """{"entries":[{"uri":"file:///Users/dev/app/apps/ios","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/apps/README.md","fileType":"FILE_TYPE_FILE"}]}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    } else {
+                        respond(
+                            content = """{"entries":[{"uri":"file:///Users/dev/app/apps","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/.git","fileType":"FILE_TYPE_DIRECTORY"},{"uri":"file:///Users/dev/app/README.md","fileType":"FILE_TYPE_FILE"}]}""",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                        )
+                    }
+                }
+                path.endsWith("/SearchFiles") -> {
+                    respond(
+                        content = "ProxyCommand/SearchFiles timed out",
+                        status = HttpStatusCode.GatewayTimeout,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                }
+                else -> respond("{}", HttpStatusCode.OK)
+            }
+        }
+        val host = dev.antigravity.shared.model.RemoteHostInstance(
+            instanceId = "host-browse-subdirs",
+            hostname = "Dev-Mac",
+            endpointUrl = "http://127.0.0.1:8787",
+            channel = RemoteConnectionChannel.DIRECT_HOST,
+        )
+        val client = AntigravityKmpRpcClient(
+            host = host,
+            csrfToken = "csrf-test",
+            httpClientOverride = HttpClient(mockEngine),
+        )
+
+        // 1. Root lists non-ignored directories first, then files
+        val root = client.browseWorkspaceDirectory(
+            directoryPath = "/Users/dev/app",
+            workspaceRootUri = "file:///Users/dev/app",
+        )
+        assertNotNull(root)
+        assertEquals(listOf("apps/", "README.md"), root.files.map { it.path })
+        assertTrue(root.files[0].isDirectory)
+        assertFalse(root.files[1].isDirectory)
+
+        // 2. Drill into level-2 and level-3 nested directories with workspace-relative paths
+        val level2 = client.browseWorkspaceDirectory(
+            directoryPath = "/Users/dev/app/apps",
+            workspaceRootUri = "file:///Users/dev/app",
+        )
+        assertNotNull(level2)
+        assertEquals(listOf("apps/ios/", "apps/README.md"), level2.files.map { it.path })
+
+        val level3 = client.browseWorkspaceDirectory(
+            directoryPath = "/Users/dev/app/apps/ios",
+            workspaceRootUri = "file:///Users/dev/app",
+        )
+        assertNotNull(level3)
+        assertEquals(listOf("apps/ios/AppView.swift"), level3.files.map { it.path })
+        assertEquals("AppView.swift", level3.files[0].displayName)
+
+        // 3. Re-visiting cached directory makes zero extra RPCs; forceRefresh re-fetches
+        val callsBeforeCacheHit = readDirCalls
+        val cachedRoot = client.browseWorkspaceDirectory(
+            directoryPath = "/Users/dev/app",
+            workspaceRootUri = "file:///Users/dev/app",
+        )
+        assertNotNull(cachedRoot)
+        assertEquals(callsBeforeCacheHit, readDirCalls)
+        val refreshedRoot = client.browseWorkspaceDirectory(
+            directoryPath = "/Users/dev/app",
+            workspaceRootUri = "file:///Users/dev/app",
+            forceRefresh = true,
+        )
+        assertNotNull(refreshedRoot)
+        assertEquals(callsBeforeCacheHit + 1, readDirCalls)
+
+        // 4. Previously browsed deep file is searchable even during SearchFiles 504 ReadDir fallback
+        val deepSearch = client.searchWorkspaceFiles(
+            query = "AppView",
+            workspaceUri = "file:///Users/dev/app",
+        )
+        assertTrue(deepSearch.files.any { it.path == "apps/ios/AppView.swift" })
+
+        // 5. Missing `entries` key returns null so caller can fall back to flat SearchFiles
+        returnEmptyObj = true
+        val unsupported = client.browseWorkspaceDirectory(
+            directoryPath = "/Users/dev/other",
+            workspaceRootUri = "file:///Users/dev/other",
+        )
+        assertNull(unsupported)
+        client.close()
+    }
 }

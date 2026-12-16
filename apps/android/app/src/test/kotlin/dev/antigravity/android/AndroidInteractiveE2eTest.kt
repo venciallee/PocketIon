@@ -10223,23 +10223,28 @@ class AndroidInteractiveE2eTest {
     @Test
     fun homeNeedsApprovalFoldedPillOpensSheetSupportsPerItemAndApproveAll() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        var batchBiometricCount = 0
         composeRule.setContent {
             AntigravityAppRoot(
                 coordinator = coordinator,
                 initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+                onBatchBiometricPrompt = { _, onSuccess, _ ->
+                    batchBiometricCount += 1
+                    onSuccess()
+                },
             )
         }
         composeRule.waitForIdle()
 
-        // Board 033: 2 waiting approvals render oldest-first segmented stack inline with count header & NO blind "Approve all"
+        // v2 Home many-approvals: 2+ waiting approvals show "Approve all" tonal button aligned with header
         composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextContains("2", substring = true)
-        composeRule.onNodeWithTag("btn-approve-all-home").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
 
-        // When > 3 items are waiting, the overflow row opens the Home pending approvals sheet (still NO blind "Approve all")
+        // When > 3 items are waiting, the overflow row opens the Home pending approvals sheet
         composeRule.runOnIdle {
             val baseSummaries = coordinator.syncState.value.summaries
             val template = baseSummaries.first { it.cascadeId == "cas-rate-limiter" }
@@ -10262,18 +10267,28 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("home-needs-approval-overflow").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home-pending-approvals-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-approve-all-home").assertDoesNotExist()
         composeRule.onNodeWithTag("home-approval-item-cas-rate-limiter").assertIsDisplayed()
         composeRule.onNodeWithTag("home-approval-item-cas-flaky-settlement").assertIsDisplayed()
 
-        // Tapping an approval item opens its conversation so the user inspects before approving
-        composeRule.onNodeWithTag("home-approval-item-cas-rate-limiter").performClick()
+        // Close pending approvals sheet and open Approve All review sheet
+        composeRule.onNodeWithTag("btn-close-approvals-sheet").performClick()
         composeRule.waitForIdle()
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithTag("home-pending-approvals-sheet").fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithTag("btn-chat-back").assertIsDisplayed()
+        coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
+
+        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("approve-all-sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("approve-all-row-cas-flaky-settlement").assertIsDisplayed()
+        composeRule.onNodeWithTag("approve-all-row-cas-rate-limiter").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-approve-all-submit").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("approve-all-sheet").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitForIdle()
+
+        // Single biometric prompt for the whole batch and activeCascadeId remains untouched
+        assertEquals(1, batchBiometricCount)
+        assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 
@@ -11536,6 +11551,175 @@ class AndroidInteractiveE2eTest {
             composeRule.onNodeWithText("Failed after 2m 10s", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Gateway returned 504", substring = true, useUnmergedTree = true).assertIsDisplayed()
         } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
+    }
+
+    @Test
+    fun liveAddContextWorkspaceFilesBrowsesNestedSubdirectoriesAndPreservesMultiSelect() {
+        val serverRunning = java.util.concurrent.atomic.AtomicBoolean(true)
+        val server = java.net.ServerSocket(0)
+        val acceptThread = Thread {
+            while (serverRunning.get()) {
+                val conn = try {
+                    server.accept()
+                } catch (_: Throwable) {
+                    break
+                }
+                Thread {
+                    conn.use { socket ->
+                        try {
+                            val input = java.io.BufferedInputStream(socket.getInputStream())
+                            val headerBuf = java.io.ByteArrayOutputStream()
+                            var prev4 = 0
+                            while (true) {
+                                val b = input.read()
+                                if (b == -1) break
+                                headerBuf.write(b)
+                                prev4 = ((prev4 shl 8) or (b and 0xFF))
+                                if (prev4 == 0x0D0A0D0A) break
+                            }
+                            val headerText = headerBuf.toString(Charsets.UTF_8.name())
+                            val firstLine = headerText.lineSequence().firstOrNull().orEmpty()
+                            val path = firstLine.split(" ").getOrNull(1).orEmpty()
+                            val contentLength = headerText.lineSequence()
+                                .firstOrNull { it.lowercase().startsWith("content-length:") }
+                                ?.substringAfter(":")
+                                ?.trim()
+                                ?.toIntOrNull()
+                                ?: 0
+                            val reqBytes = ByteArray(contentLength)
+                            var offset = 0
+                            while (offset < contentLength) {
+                                val n = input.read(reqBytes, offset, contentLength - offset)
+                                if (n <= 0) break
+                                offset += n
+                            }
+                            val reqBody = String(reqBytes, 0, offset, Charsets.UTF_8)
+                            val bodyText = when {
+                                path.endsWith("/GetWorkspaceInfos") -> """
+                                    {"workspaceInfos":[{"workspaceUri":"file:///Users/dev/sample-repo","gitRootUri":"file:///Users/dev/sample-repo"}]}
+                                """.trimIndent()
+                                path.endsWith("/GetAllCascadeTrajectories") -> """{"trajectorySummaries":{}}"""
+                                path.endsWith("/ListProjects") -> """{"projects":[]}"""
+                                path.endsWith("/ReadDir") -> {
+                                    when {
+                                        reqBody.contains("file:///Users/dev/sample-repo/apps/ios") -> """
+                                            {
+                                              "entries": [
+                                                {"uri": "file:///Users/dev/sample-repo/apps/ios/FeatureView.swift", "fileType": "FILE_TYPE_FILE"}
+                                              ]
+                                            }
+                                        """.trimIndent()
+                                        reqBody.contains("file:///Users/dev/sample-repo/apps") -> """
+                                            {
+                                              "entries": [
+                                                {"uri": "file:///Users/dev/sample-repo/apps/ios", "fileType": "FILE_TYPE_DIRECTORY"}
+                                              ]
+                                            }
+                                        """.trimIndent()
+                                        else -> """
+                                            {
+                                              "entries": [
+                                                {"uri": "file:///Users/dev/sample-repo/apps", "fileType": "FILE_TYPE_DIRECTORY"},
+                                                {"uri": "file:///Users/dev/sample-repo/README.md", "fileType": "FILE_TYPE_FILE"}
+                                              ]
+                                            }
+                                        """.trimIndent()
+                                    }
+                                }
+                                else -> """{}"""
+                            }
+                            val bodyBytes = bodyText.toByteArray(Charsets.UTF_8)
+                            val responseHeaders = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/json\r\n" +
+                                    "Content-Length: ${bodyBytes.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(Charsets.UTF_8)
+                            val out = socket.getOutputStream()
+                            out.write(responseHeaders)
+                            out.write(bodyBytes)
+                            out.flush()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val coordinator = AntigravityCoreCoordinator(
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        try {
+            coordinator.isVerificationMode = false
+            kotlinx.coroutines.runBlocking {
+                coordinator.connectDirectLan(
+                    endpointUrlString = "http://127.0.0.1:${server.localPort}",
+                    csrfToken = "test-csrf",
+                    hostName = "Dev-Mac",
+                    startSummaryStream = false,
+                )
+            }
+            var dismissed = false
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    dev.antigravity.android.ui.chat.AddContextSheetScreen(
+                        coordinator = coordinator,
+                        onDismiss = { dismissed = true },
+                        showHomeBackdrop = false,
+                        isCloudSessionOverride = false,
+                        workspaceUriOverride = "file:///Users/dev/sample-repo",
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. Open Files -> root shows both subdirectory `apps` and top-level file `README.md`
+            composeRule.onNodeWithTag("ctx-menu-files").performClick()
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("ctx-dir-apps/").fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithTag("context-candidate-file:README.md").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // 2. Drill into `apps` -> `ios` -> select deep file `apps/ios/FeatureView.swift`
+            composeRule.onNodeWithTag("ctx-dir-apps/").performClick()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("ctx-dir-breadcrumbs").fetchSemanticsNodes().isNotEmpty() &&
+                    composeRule.onAllNodesWithTag("ctx-dir-apps/ios/").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("ctx-dir-apps/ios/").performClick()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("context-candidate-file:apps/ios/FeatureView.swift")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("context-candidate-file:apps/ios/FeatureView.swift").performClick()
+
+            // 3. Jump back to root via breadcrumb 0, also select `README.md`, and attach both
+            composeRule.onNodeWithTag("ctx-dir-breadcrumb-0").performClick()
+            composeRule.waitUntil(timeoutMillis = 8_000L) {
+                composeRule.onAllNodesWithTag("context-candidate-file:README.md").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("context-candidate-file:README.md").performClick()
+            composeRule.onNodeWithTag("btn-add-context-apply").performClick()
+            composeRule.waitForIdle()
+
+            assertTrue(dismissed)
+            val attached = coordinator.workspaceStore.state.value.attachedComposerChips
+            assertTrue(attached.any { it.targetUri?.endsWith("apps/ios/FeatureView.swift") == true })
+            assertTrue(attached.any { it.targetUri?.endsWith("README.md") == true })
+        } finally {
+            serverRunning.set(false)
+            runCatching { server.close() }
+            runCatching { acceptThread.join(1_000L) }
             kotlinx.coroutines.runBlocking { coordinator.close() }
         }
     }

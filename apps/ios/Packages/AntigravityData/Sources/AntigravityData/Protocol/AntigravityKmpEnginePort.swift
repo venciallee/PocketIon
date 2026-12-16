@@ -599,6 +599,15 @@ public protocol AntigravityKmpEnginePort: Sendable {
         limit: Int
     ) async throws -> WorkspaceFileSearchResult
 
+    /// Browses immediate directories and files of a workspace directory (`ReadDir`).
+    func browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> WorkspaceFileSearchResult?
+
     /// Indicates whether the KMP engine natively synchronizes global and per-conversation permission settings.
     var supportsNativePermissionSync: Bool { get }
 
@@ -696,6 +705,15 @@ public extension AntigravityKmpEnginePort {
         limit: Int
     ) async throws -> WorkspaceFileSearchResult {
         .empty
+    }
+    func browseWorkspaceDirectory(
+        directoryPath: String,
+        workspaceRootUri: String?,
+        isCloudSession: Bool,
+        instanceUuidOverride: String?,
+        forceRefresh: Bool
+    ) async throws -> WorkspaceFileSearchResult? {
+        nil
     }
     func setAutoPinOnMessage(_ enabled: Bool) {}
     func pinConversation(

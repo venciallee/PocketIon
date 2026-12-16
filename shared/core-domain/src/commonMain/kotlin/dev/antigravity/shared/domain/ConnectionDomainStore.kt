@@ -126,24 +126,23 @@ public data class ConnectionState(
             val exact = availableRelayInstances.firstOrNull { it.uuid == trimmedId }
             if (exact != null) {
                 if (exact.status.isReachable) return exact
-                // Same physical machine after Desktop restart / Cloud Relay UUID+suffix rotation
-                // (e.g. `mbp01a2b3c-dark-ray` -> `mbp01a2b3c-bright-sky`):
+                // Same physical machine after Desktop restart / Cloud Relay UUID rotation
+                // (e.g. `mbp01a2b3c-dark-ray` -> `mbp01a2b3c-bright-sky`, or same machine slug
+                // `demo01a2b3c-dark-ray` re-registered under a new UUID):
                 // ListInstances retains the old DISCONNECTED UUID alongside the new CONNECTED instance.
-                // Deliberately require a rotated hostname (`!equals(..., ignoreCase = true)`) so
-                // two separate devices sharing an identical plain display name keep strict per-UUID status.
+                // `matchesRotatedFamily` allows same-name matches only for machine-unique Relay slugs so
+                // two separate devices sharing a plain display name keep strict per-UUID status.
                 val exactName = exact.name.trim()
                 if (exactName.isNotEmpty()) {
                     availableRelayInstances.firstOrNull {
                         it.uuid != exact.uuid && it.status.isReachable &&
-                            !it.name.trim().equals(exactName, ignoreCase = true) &&
-                            it.sameHostFamily(exactName)
+                            it.matchesRotatedFamily(exactName)
                     }?.let { return it }
                 }
                 if (trimmedName.isNotEmpty() && !trimmedName.equals(exactName, ignoreCase = true)) {
                     availableRelayInstances.firstOrNull {
                         it.uuid != exact.uuid && it.status.isReachable &&
-                            !it.name.trim().equals(trimmedName, ignoreCase = true) &&
-                            it.sameHostFamily(trimmedName)
+                            it.matchesRotatedFamily(trimmedName)
                     }?.let { return it }
                 }
                 return null
@@ -1818,8 +1817,7 @@ public class ConnectionDomainStore(
                         inst.uuid != currentActive.instanceId &&
                             inst.status.isReachable &&
                             currentActive.hostname.isNotBlank() &&
-                            !inst.name.trim().equals(currentActive.hostname.trim(), ignoreCase = true) &&
-                            inst.sameHostFamily(currentActive.hostname)
+                            inst.matchesRotatedFamily(currentActive.hostname)
                     }
                     if (sameFamilyOnline != null) {
                         promotedRelayInstance = sameFamilyOnline
@@ -1920,6 +1918,17 @@ public class ConnectionDomainStore(
             } else {
                 prev.knownHosts
             }
+            val nextRelayInstances = if (nextActive != null && nextActive.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+                prev.availableRelayInstances.map { inst ->
+                    if (inst.uuid == nextActive.instanceId && !inst.status.isReachable) {
+                        inst.copy(status = RelayInstanceStatus.CONNECTED)
+                    } else {
+                        inst
+                    }
+                }
+            } else {
+                prev.availableRelayInstances
+            }
             val displayName = nextActive?.hostname?.takeIf { it.isNotBlank() } ?: "Desktop"
             prev.copy(
                 isConnected = true,
@@ -1928,6 +1937,7 @@ public class ConnectionDomainStore(
                 lastPingLatencyMs = if (effectiveLatency > 0) effectiveLatency else prev.lastPingLatencyMs,
                 activeHost = nextActive,
                 knownHosts = nextKnownHosts,
+                availableRelayInstances = nextRelayInstances,
                 errorText = null,
                 statusText = if (effectiveLatency > 0) "Connected · $displayName · ${effectiveLatency}ms" else "Connected · $displayName",
                 lifecyclePhase = if (prev.isNetworkingSuspended) prev.lifecyclePhase else ConnectionLifecyclePhase.OnlineIdle,

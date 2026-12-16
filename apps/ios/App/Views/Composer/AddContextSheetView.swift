@@ -110,6 +110,13 @@ public struct AddContextSheetView: View {
     public var onOpenPermissions: (() -> Void)?
     public var onDismiss: (() -> Void)?
 
+    private struct WorkspaceBreadcrumb: Identifiable, Equatable {
+        let id: String
+        let label: String
+        let targetPath: String
+        let clearsRoot: Bool
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.antigravityDesignProfile) private var designProfile
     @State private var searchQuery: String = ""
@@ -120,6 +127,11 @@ public struct AddContextSheetView: View {
     @State private var liveSearchResult: WorkspaceFileSearchResult = .empty
     @State private var isSearchingWorkspace: Bool = false
     @State private var searchRetryNonce: Int = 0
+    @State private var consumedRetryNonce: Int = 0
+    @State private var activeBrowseRootUri: String = ""
+    @State private var currentBrowsePath: String = ""
+    @State private var isUsingDirectoryBrowse: Bool = false
+    @State private var directoryEntries: [WorkspaceFileSearchItem] = []
     @State private var liveSelectedIds: Set<String> = []
     @State private var liveSelectedCandidatesById: [String: ContextCandidateItem] = [:]
 
@@ -272,19 +284,186 @@ public struct AddContextSheetView: View {
         }
     }
 
+    private var effectiveBrowseRootUri: String {
+        if !activeBrowseRootUri.isEmpty {
+            return activeBrowseRootUri
+        }
+        return store.resolveWorkspaceBrowseRootUri(
+            workspaceUri: workspaceUri,
+            instanceUuidOverride: instanceUuidOverride
+        ) ?? ""
+    }
+
+    private var normalizedBrowseRootPath: String {
+        guard !effectiveBrowseRootUri.isEmpty else { return "" }
+        var p = RemoteFolderPathUtils.fileUriToPath(effectiveBrowseRootUri)
+        while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+        return p
+    }
+
+    private var isSearchQueryEmpty: Bool {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canNavigateUpDirectory: Bool {
+        guard isSearchQueryEmpty, isUsingDirectoryBrowse else { return false }
+        if !activeBrowseRootUri.isEmpty {
+            return true
+        }
+        guard !currentBrowsePath.isEmpty else { return false }
+        return currentBrowsePath != normalizedBrowseRootPath
+    }
+
+    private var workspaceBreadcrumbs: [WorkspaceBreadcrumb] {
+        guard isSearchQueryEmpty, isUsingDirectoryBrowse, canNavigateUpDirectory else { return [] }
+        var crumbs: [WorkspaceBreadcrumb] = []
+        let rootPath = normalizedBrowseRootPath
+        if !activeBrowseRootUri.isEmpty {
+            crumbs.append(
+                WorkspaceBreadcrumb(
+                    id: "root-workspaces",
+                    label: lang.t("Workspaces", "工作区"),
+                    targetPath: "",
+                    clearsRoot: true
+                )
+            )
+        }
+        if !rootPath.isEmpty {
+            let rootName = RemoteFolderPathUtils.basename(of: rootPath)
+            crumbs.append(
+                WorkspaceBreadcrumb(
+                    id: "root:\(rootPath)",
+                    label: rootName.isEmpty ? "/" : rootName,
+                    targetPath: activeBrowseRootUri.isEmpty ? "" : rootPath,
+                    clearsRoot: false
+                )
+            )
+            let prefix = rootPath == "/" ? "/" : "\(rootPath)/"
+            if currentBrowsePath.hasPrefix(prefix) {
+                let relative = String(currentBrowsePath.dropFirst(prefix.count))
+                let segments = relative.split(separator: "/").map(String.init)
+                var running = rootPath == "/" ? "" : rootPath
+                for segment in segments {
+                    running = "\(running)/\(segment)"
+                    crumbs.append(
+                        WorkspaceBreadcrumb(
+                            id: "dir:\(running)",
+                            label: segment,
+                            targetPath: running,
+                            clearsRoot: false
+                        )
+                    )
+                }
+            }
+        }
+        return crumbs
+    }
+
     private var liveWorkspaceCandidates: [ContextCandidateItem] {
         guard let drilldown = liveWorkspaceDrilldown else { return [] }
         return store.filteredMentionCandidates(
             for: searchQuery,
             isCloudSession: false,
-            workspaceUri: workspaceUri,
-            hostSearchFiles: liveSearchResult.files
+            workspaceUri: effectiveBrowseRootUri.isEmpty ? workspaceUri : effectiveBrowseRootUri,
+            hostSearchFiles: liveSearchResult.files,
+            maxPerSection: 50
         ).filter { $0.category == drilldown.candidateCategory }
+    }
+
+    private func directoryCandidate(from item: WorkspaceFileSearchItem) -> ContextCandidateItem {
+        let normPath = item.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let category: ContextCategory = item.isDirectory ? .folder : .files
+        let fallbackTitle = normPath.split(separator: "/").last.map(String.init) ?? normPath
+        let title = item.displayName.isEmpty ? fallbackTitle : item.displayName
+        let dirPart = (normPath as NSString).deletingLastPathComponent
+        let dirSubtitle = dirPart.isEmpty ? normPath : dirPart
+        let resolvedWs = effectiveBrowseRootUri.isEmpty ? workspaceUri : effectiveBrowseRootUri
+        let resolvedUri: String = {
+            if !item.uri.isEmpty { return item.uri }
+            if normPath.hasPrefix("/") { return "file://\(normPath)" }
+            if !resolvedWs.isEmpty && !resolvedWs.hasPrefix("cloud://") {
+                let base = resolvedWs
+                    .replacingOccurrences(of: "file://", with: "")
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                return "file:///\(base)/\(normPath)"
+            }
+            return "antigravity://file/\(normPath)"
+        }()
+        return ContextCandidateItem(
+            id: "file:\(normPath)",
+            category: category,
+            title: title,
+            subtitle: item.isRecent ? "Recently opened · \(dirSubtitle)" : dirSubtitle,
+            chipLabel: "@\(title)",
+            targetUri: resolvedUri,
+            isRecent: item.isRecent
+        )
+    }
+
+    private func currentBrowsedFolderCandidate() -> ContextCandidateItem? {
+        guard !currentBrowsePath.isEmpty else { return nil }
+        let rootPath = normalizedBrowseRootPath
+        let prefix = rootPath == "/" ? "/" : "\(rootPath)/"
+        let relBase: String = (!rootPath.isEmpty && currentBrowsePath.hasPrefix(prefix))
+            ? String(currentBrowsePath.dropFirst(prefix.count))
+            : RemoteFolderPathUtils.basename(of: currentBrowsePath)
+        guard !relBase.isEmpty else { return nil }
+        let name = RemoteFolderPathUtils.basename(of: currentBrowsePath)
+        let item = WorkspaceFileSearchItem(
+            path: "\(relBase)/",
+            displayName: "\(name)/",
+            uri: RemoteFolderPathUtils.pathToFileUri(currentBrowsePath),
+            isDirectory: true,
+            isRecent: false
+        )
+        return directoryCandidate(from: item)
+    }
+
+    private func resetWorkspaceBrowseState() {
+        activeBrowseRootUri = ""
+        currentBrowsePath = ""
+        isUsingDirectoryBrowse = false
+        directoryEntries = []
+        liveSearchResult = .empty
+    }
+
+    private func navigateIntoDirectory(_ item: WorkspaceFileSearchItem) {
+        var nextPath = RemoteFolderPathUtils.fileUriToPath(item.uri)
+        while nextPath.count > 1 && nextPath.hasSuffix("/") { nextPath.removeLast() }
+        guard !nextPath.isEmpty else { return }
+        AntigravityHaptics.selection()
+        withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
+            if effectiveBrowseRootUri.isEmpty {
+                activeBrowseRootUri = item.uri
+            }
+            currentBrowsePath = nextPath
+            directoryEntries = []
+            liveSearchResult = .empty
+        }
+    }
+
+    private func navigateUpDirectory() {
+        let rootPath = normalizedBrowseRootPath
+        withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
+            directoryEntries = []
+            liveSearchResult = .empty
+            if currentBrowsePath.isEmpty || currentBrowsePath == rootPath {
+                activeBrowseRootUri = ""
+                currentBrowsePath = ""
+                return
+            }
+            let parent = RemoteFolderPathUtils.parentPath(of: currentBrowsePath) ?? ""
+            if parent.isEmpty || parent == rootPath || (!rootPath.isEmpty && !parent.hasPrefix(rootPath)) {
+                currentBrowsePath = activeBrowseRootUri.isEmpty ? "" : rootPath
+            } else {
+                currentBrowsePath = parent
+            }
+        }
     }
 
     private var liveWorkspaceSearchTaskKey: String {
         guard let drilldown = liveWorkspaceDrilldown else { return "idle" }
-        return "\(drilldown.rawValue)|\(workspaceUri)|\(instanceUuidOverride ?? "")|\(searchQuery)|\(searchRetryNonce)"
+        return "\(drilldown.rawValue)|\(workspaceUri)|\(activeBrowseRootUri)|\(currentBrowsePath)|\(instanceUuidOverride ?? "")|\(searchQuery)|\(searchRetryNonce)"
     }
 
     public var body: some View {
@@ -329,12 +508,20 @@ public struct AddContextSheetView: View {
                                 iconSize: 15,
                                 iconWeight: .semibold,
                                 iconTint: AntigravityTheme.inkReading,
-                                accessibilityLabel: lang.t("Back", "返回"),
+                                accessibilityLabel: canNavigateUpDirectory
+                                    ? lang.t("Parent folder", "上一级目录")
+                                    : lang.t("Back", "返回"),
                                 accessibilityIdentifier: "btn-add-context-back"
                             ) {
-                                withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
-                                    liveWorkspaceDrilldown = nil
-                                    searchQuery = ""
+                                if canNavigateUpDirectory {
+                                    AntigravityHaptics.selection()
+                                    navigateUpDirectory()
+                                } else {
+                                    withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
+                                        liveWorkspaceDrilldown = nil
+                                        searchQuery = ""
+                                        resetWorkspaceBrowseState()
+                                    }
                                 }
                             }
                         }
@@ -378,13 +565,48 @@ public struct AddContextSheetView: View {
                 return
             }
             isSearchingWorkspace = true
-            if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                try? await Task.sleep(for: .milliseconds(180))
+            let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let forceRefresh = searchRetryNonce != consumedRetryNonce
+            consumedRetryNonce = searchRetryNonce
+            let resolvedRoot = effectiveBrowseRootUri
+
+            if trimmedQuery.isEmpty {
+                let browseRes = await store.browseWorkspaceDirectoryForMention(
+                    directoryPath: currentBrowsePath,
+                    workspaceRootUri: resolvedRoot.isEmpty ? nil : resolvedRoot,
+                    isCloudSession: false,
+                    instanceUuidOverride: instanceUuidOverride,
+                    forceRefresh: forceRefresh
+                )
                 guard !Task.isCancelled else { return }
+                if let browseRes {
+                    isUsingDirectoryBrowse = true
+                    directoryEntries = browseRes.files
+                    liveSearchResult = browseRes
+                    isSearchingWorkspace = false
+                    return
+                }
+                // Host does not support ReadDir (or no local workspace root yet): fall back to flat SearchFiles
+                isUsingDirectoryBrowse = false
+                directoryEntries = []
+                let fallbackRes = await store.searchWorkspaceFilesForMention(
+                    query: "",
+                    workspaceUri: resolvedRoot.isEmpty ? workspaceUri : resolvedRoot,
+                    isCloudSession: false,
+                    instanceUuidOverride: instanceUuidOverride,
+                    limit: 50
+                )
+                guard !Task.isCancelled else { return }
+                liveSearchResult = fallbackRes
+                isSearchingWorkspace = false
+                return
             }
+
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
             let result = await store.searchWorkspaceFilesForMention(
                 query: searchQuery,
-                workspaceUri: workspaceUri,
+                workspaceUri: resolvedRoot.isEmpty ? workspaceUri : resolvedRoot,
                 isCloudSession: false,
                 instanceUuidOverride: instanceUuidOverride,
                 limit: 50
@@ -458,6 +680,7 @@ public struct AddContextSheetView: View {
                                 AntigravityHaptics.selection()
                                 withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
                                     searchQuery = ""
+                                    resetWorkspaceBrowseState()
                                     liveWorkspaceDrilldown = .files
                                 }
                             }
@@ -477,6 +700,7 @@ public struct AddContextSheetView: View {
                                 AntigravityHaptics.selection()
                                 withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
                                     searchQuery = ""
+                                    resetWorkspaceBrowseState()
                                     liveWorkspaceDrilldown = .folder
                                 }
                             }
@@ -652,7 +876,19 @@ public struct AddContextSheetView: View {
     }
 
     private func liveWorkspacePickerContent(for drilldown: LiveWorkspaceDrilldown) -> some View {
-        let candidates = liveWorkspaceCandidates
+        let browsingDir = isSearchQueryEmpty && isUsingDirectoryBrowse
+        let browseFolders: [WorkspaceFileSearchItem] = browsingDir
+            ? directoryEntries.filter(\.isDirectory)
+            : []
+        let browseFiles: [WorkspaceFileSearchItem] = (browsingDir && drilldown == .files)
+            ? directoryEntries.filter { !$0.isDirectory }
+            : []
+        let candidates = browsingDir ? [] : liveWorkspaceCandidates
+        let hasItems = browsingDir
+            ? (!browseFolders.isEmpty || !browseFiles.isEmpty)
+            : !candidates.isEmpty
+        let crumbs = workspaceBreadcrumbs
+
         return VStack(spacing: 0) {
             AntigravityLiquidGlassSearchField(
                 text: $searchQuery,
@@ -662,6 +898,70 @@ public struct AddContextSheetView: View {
             )
             .padding(.horizontal, 16)
             .padding(.top, 4)
+
+            if !crumbs.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: PocketIonSpacing.s4) {
+                            ForEach(Array(crumbs.enumerated()), id: \.element.id) { idx, crumb in
+                                if idx > 0 {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(AntigravityTheme.inkMuted)
+                                        .accessibilityHidden(true)
+                                }
+                                let isLast = (idx == crumbs.count - 1)
+                                Button {
+                                    guard !isLast else { return }
+                                    AntigravityHaptics.selection()
+                                    withAnimation(AntigravityMotion.sheetSubpage(reduceMotion: reduceMotion)) {
+                                        if crumb.clearsRoot {
+                                            activeBrowseRootUri = ""
+                                        }
+                                        currentBrowsePath = crumb.targetPath
+                                        directoryEntries = []
+                                        liveSearchResult = .empty
+                                    }
+                                } label: {
+                                    Text(crumb.label)
+                                        .pocketIonFont(.monoSmall, maxPointSize: 15)
+                                        .fontWeight(isLast ? .semibold : .regular)
+                                        .foregroundStyle(
+                                            isLast
+                                                ? AntigravityTheme.monochromeCTAForeground
+                                                : AntigravityTheme.inkSecondary
+                                        )
+                                        .padding(.horizontal, PocketIonSpacing.s10)
+                                        .frame(height: 30)
+                                        .background(
+                                            Capsule()
+                                                .fill(
+                                                    isLast
+                                                        ? AntigravityTheme.monochromeCTABackground
+                                                        : AntigravityTheme.surfaceWell
+                                                )
+                                        )
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .id(crumb.id)
+                                .accessibilityIdentifier("ctx-dir-breadcrumb-\(idx)")
+                            }
+                        }
+                        .padding(.horizontal, PocketIonSpacing.s16)
+                        .padding(.vertical, PocketIonSpacing.s2)
+                    }
+                    .padding(.top, PocketIonSpacing.s8)
+                    .onChange(of: currentBrowsePath) { _, _ in
+                        if let lastId = crumbs.last?.id {
+                            withAnimation(AntigravityMotion.disclosure(reduceMotion: reduceMotion)) {
+                                proxy.scrollTo(lastId, anchor: .trailing)
+                            }
+                        }
+                    }
+                }
+                .accessibilityIdentifier("ctx-dir-breadcrumbs")
+            }
 
             if let unsupported = liveSearchResult.unsupportedMessage, !unsupported.isEmpty {
                 HStack(spacing: 8) {
@@ -693,6 +993,7 @@ public struct AddContextSheetView: View {
                     Button {
                         AntigravityHaptics.selection()
                         liveSearchResult = .empty
+                        directoryEntries = []
                         searchRetryNonce += 1
                     } label: {
                         Text(lang.t("Retry", "重试"))
@@ -717,46 +1018,90 @@ public struct AddContextSheetView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    if isSearchingWorkspace && candidates.isEmpty {
+                    if isSearchingWorkspace && !hasItems {
                         HStack(spacing: 10) {
                             ProgressView()
                                 .controlSize(.small)
                             Text(
-                                drilldown == .folder
-                                    ? lang.t("Searching workspace folders…", "正在搜索主机文件夹…")
-                                    : lang.t("Searching workspace files…", "正在搜索主机文件…")
+                                browsingDir
+                                    ? lang.t("Loading folder contents…", "正在加载目录内容…")
+                                    : (drilldown == .folder
+                                        ? lang.t("Searching workspace folders…", "正在搜索主机文件夹…")
+                                        : lang.t("Searching workspace files…", "正在搜索主机文件…"))
                             )
                             .font(.system(size: 13.5))
                             .foregroundStyle(AntigravityTheme.inkSecondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 32)
-                    } else if candidates.isEmpty {
-                        VStack(spacing: 6) {
+                    } else if !hasItems {
+                        VStack(spacing: 10) {
                             Image(systemName: drilldown == .folder ? "folder" : "doc.text.magnifyingglass")
                                 .font(.system(size: 24, weight: .regular))
                                 .foregroundStyle(AntigravityTheme.inkMuted)
                             Text(
-                                drilldown == .folder
-                                    ? lang.t("No matching folders found", "未找到匹配的文件夹")
-                                    : lang.t("No matching files found", "未找到匹配的文件")
+                                browsingDir
+                                    ? (drilldown == .folder
+                                        ? lang.t("No subfolders in this directory", "此目录下没有子文件夹")
+                                        : lang.t("This folder is empty", "此文件夹为空"))
+                                    : (drilldown == .folder
+                                        ? lang.t("No matching folders found", "未找到匹配的文件夹")
+                                        : lang.t("No matching files found", "未找到匹配的文件"))
                             )
                             .font(.system(size: 14.5, weight: .medium))
                             .foregroundStyle(AntigravityTheme.inkReading)
-                            Text(
-                                lang.t(
-                                    "Try another keyword or make sure \(hostDisplayName) is connected.",
-                                    "请更换搜索关键词，或确认 \(hostDisplayName) 已在线连接。"
+                            if browsingDir && drilldown == .folder, let currentFolder = currentBrowsedFolderCandidate() {
+                                let isCurrentSelected = liveSelectedIds.contains(currentFolder.id)
+                                PocketIonCapsuleButton(
+                                    isCurrentSelected
+                                        ? lang.t("Selected current folder", "已选择当前文件夹")
+                                        : lang.t("Select this folder", "选择当前文件夹"),
+                                    systemImage: isCurrentSelected ? "checkmark" : "folder.badge.plus",
+                                    role: .secondary,
+                                    size: .compact,
+                                    accessibilityIdentifier: "btn-ctx-select-current-folder"
+                                ) {
+                                    toggleCandidateSelection(currentFolder)
+                                }
+                            } else if !browsingDir {
+                                Text(
+                                    lang.t(
+                                        "Try another keyword or make sure \(hostDisplayName) is connected.",
+                                        "请更换搜索关键词，或确认 \(hostDisplayName) 已在线连接。"
+                                    )
                                 )
-                            )
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(AntigravityTheme.inkSecondary)
-                            .multilineTextAlignment(.center)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(AntigravityTheme.inkSecondary)
+                                .multilineTextAlignment(.center)
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 32)
                         .accessibilityIdentifier("ctx-workspace-empty-state")
+                    } else if browsingDir {
+                        let totalRows = browseFolders.count + browseFiles.count
+                        PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
+                            LazyVStack(spacing: 0) {
+                                ForEach(Array(browseFolders.enumerated()), id: \.element.path) { idx, dirItem in
+                                    if drilldown == .files {
+                                        liveDirectoryNavigationRow(dirItem)
+                                    } else {
+                                        liveBrowsableFolderCandidateRow(dirItem)
+                                    }
+                                    if idx < totalRows - 1 {
+                                        PocketIonInsetDivider()
+                                    }
+                                }
+                                ForEach(Array(browseFiles.enumerated()), id: \.element.path) { idx, fileItem in
+                                    let candidate = directoryCandidate(from: fileItem)
+                                    liveCandidateRow(candidate)
+                                    if browseFolders.count + idx < totalRows - 1 {
+                                        PocketIonInsetDivider()
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         PocketIonSheetNestedCard(cornerRadius: PocketIonRadii.groupInSheet) {
                             LazyVStack(spacing: 0) {
@@ -803,19 +1148,91 @@ public struct AddContextSheetView: View {
         .accessibilityIdentifier("add-context-workspace-picker")
     }
 
+    private func toggleCandidateSelection(_ item: ContextCandidateItem) {
+        AntigravityHaptics.selection()
+        withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
+            if liveSelectedIds.contains(item.id) {
+                liveSelectedIds.remove(item.id)
+                liveSelectedCandidatesById.removeValue(forKey: item.id)
+            } else {
+                liveSelectedIds.insert(item.id)
+                liveSelectedCandidatesById[item.id] = item
+            }
+        }
+    }
+
+    private func liveDirectoryNavigationRow(_ item: WorkspaceFileSearchItem) -> some View {
+        let cleanName = item.displayName.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let displayTitle = cleanName.isEmpty ? item.displayName : cleanName
+        return Button {
+            navigateIntoDirectory(item)
+        } label: {
+            PocketIonListRow(
+                leading: .fileIcon(path: displayTitle, isDirectory: true),
+                title: displayTitle,
+                subtitle: nil,
+                showsChevron: true,
+                minHeight: PocketIonSpacing.listRowHeightSingle
+            )
+        }
+        .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.85))
+        .accessibilityIdentifier("ctx-dir-\(item.path)")
+    }
+
+    private func liveBrowsableFolderCandidateRow(_ dirItem: WorkspaceFileSearchItem) -> some View {
+        let item = directoryCandidate(from: dirItem)
+        let isSelected = liveSelectedIds.contains(item.id)
+        let cleanName = dirItem.displayName.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return HStack(spacing: 0) {
+            Button {
+                toggleCandidateSelection(item)
+            } label: {
+                PocketIonListRow(
+                    leading: .fileIcon(path: item.title, isDirectory: true),
+                    title: item.title,
+                    subtitle: item.subtitle.isEmpty ? nil : item.subtitle,
+                    subtitleIsMonospaced: true,
+                    showsChevron: false,
+                    minHeight: PocketIonSpacing.listRowHeightSingle
+                ) {
+                    if isSelected {
+                        ZStack {
+                            Circle()
+                                .fill(AntigravityTheme.monochromeCTABackground)
+                                .frame(width: 24, height: 24)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(AntigravityTheme.monochromeCTAForeground)
+                        }
+                    } else {
+                        Circle()
+                            .stroke(AntigravityTheme.inkSecondary.opacity(0.45), lineWidth: 1.5)
+                            .frame(width: 24, height: 24)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("ctx-row-\(item.id)")
+
+            Button {
+                navigateIntoDirectory(dirItem)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AntigravityTheme.inkMuted)
+                    .frame(width: 44, height: PocketIonSpacing.listRowHeightSingle)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(lang.t("Open \(cleanName)", "打开 \(cleanName)"))
+            .accessibilityIdentifier("btn-ctx-open-dir-\(item.id)")
+        }
+    }
+
     private func liveCandidateRow(_ item: ContextCandidateItem) -> some View {
         let isSelected = liveSelectedIds.contains(item.id)
         return Button {
-            AntigravityHaptics.selection()
-            withAnimation(AntigravityMotion.selectionPill(reduceMotion: reduceMotion)) {
-                if isSelected {
-                    liveSelectedIds.remove(item.id)
-                    liveSelectedCandidatesById.removeValue(forKey: item.id)
-                } else {
-                    liveSelectedIds.insert(item.id)
-                    liveSelectedCandidatesById[item.id] = item
-                }
-            }
+            toggleCandidateSelection(item)
         } label: {
             PocketIonListRow(
                 leading: .fileIcon(path: item.title, isDirectory: item.category == .folder),

@@ -253,6 +253,7 @@ fun AgentsHomeScreen(
     initialSearchOpen: Boolean = false,
     searchOpenTriggerNonce: Int = 0,
     sendScope: CoroutineScope? = null,
+    onBatchBiometricPrompt: (title: String, onSuccess: () -> Unit, onCancel: () -> Unit) -> Unit = { _, onSuccess, _ -> onSuccess() },
     modifier: Modifier = Modifier,
 ) {
     val style = LocalPocketIonStyle.current
@@ -310,6 +311,7 @@ fun AgentsHomeScreen(
         }
     }
     var isApprovalsSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var isApproveAllSheetOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -1391,17 +1393,61 @@ fun AgentsHomeScreen(
                                         .padding(horizontal = spacing.s16),
                                     verticalArrangement = Arrangement.spacedBy(spacing.s8),
                                 ) {
-                                    Text(
-                                        text = tr(
-                                            "Needs you · $approvalCount · oldest first",
-                                            "待你处理 · $approvalCount · 最早优先",
-                                        ),
-                                        style = style.typography.titleSmall,
-                                        color = colors.inkSecondary,
+                                    val approvableCount = waitingApprovalSummaries.count {
+                                        !coordinator.isWaitingConversationQuestionOnly(it)
+                                    }
+                                    val showApproveAll = approvableCount >= 2
+                                    Row(
                                         modifier = Modifier
-                                            .padding(horizontal = spacing.s4)
-                                            .testTag("home-needs-approval-count"),
-                                    )
+                                            .fillMaxWidth()
+                                            .padding(horizontal = spacing.s4),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = tr(
+                                                "Needs you · $approvalCount · oldest first",
+                                                "待你处理 · $approvalCount · 最早优先",
+                                            ),
+                                            style = style.typography.titleSmall,
+                                            color = colors.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .testTag("home-needs-approval-count"),
+                                        )
+                                        if (showApproveAll) {
+                                            Spacer(modifier = Modifier.width(spacing.s8))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = colors.tonalButtonBackground,
+                                                contentColor = colors.tonalButtonForeground,
+                                                modifier = Modifier
+                                                    .height(32.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                        isApproveAllSheetOpen = true
+                                                    }
+                                                    .testTag("btn-approve-all-home"),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = tr("Approve all", "全部批准"),
+                                                        style = style.typography.labelLarge.copy(
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                        ),
+                                                        color = colors.tonalButtonForeground,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     PocketIonSegmentedGroup {
                                         topWaiting.forEachIndexed { idx, summary ->
                                             val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
@@ -1453,15 +1499,17 @@ fun AgentsHomeScreen(
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = tr(
-                                            "Each one opens its conversation. There’s no “Approve all”.",
-                                            "每项都会打开对应会话确认，不提供一键“全部批准”。",
-                                        ),
-                                        style = style.typography.bodySmall,
-                                        color = colors.inkSecondary,
-                                        modifier = Modifier.padding(horizontal = spacing.s4),
-                                    )
+                                    if (showApproveAll) {
+                                        Text(
+                                            text = tr(
+                                                "Approve all lists every command first. Risky ones stay off until you turn them on.",
+                                                "“全部批准”会先列出每条命令。高风险命令默认关闭，需你手动勾选。",
+                                            ),
+                                            style = style.typography.bodySmall,
+                                            color = colors.inkSecondary,
+                                            modifier = Modifier.padding(horizontal = spacing.s4),
+                                        )
+                                    }
                                     if (runningSummaries.isNotEmpty()) {
                                         Text(
                                             text = tr("Running · ${runningSummaries.size}", "运行中 · ${runningSummaries.size}"),
@@ -2519,6 +2567,19 @@ fun AgentsHomeScreen(
             )
         }
 
+        if (isApproveAllSheetOpen) {
+            ApproveAllSheet(
+                coordinator = coordinator,
+                summaries = waitingApprovalSummaries,
+                onOpenConversation = { cascadeId ->
+                    isApproveAllSheetOpen = false
+                    onOpenConversation(cascadeId)
+                },
+                onBatchBiometricPrompt = onBatchBiometricPrompt,
+                onDismiss = { isApproveAllSheetOpen = false },
+            )
+        }
+
         if (isSearchOpen) {
             GlobalSearchModalSheet(
                 coordinator = coordinator,
@@ -2672,8 +2733,8 @@ private fun HomePendingApprovalsSheet(
         footer = {
             Text(
                 text = tr(
-                    "Each one opens its conversation. There’s no “Approve all”.",
-                    "每项都会打开对应会话确认，不提供一键“全部批准”。",
+                    "Approve all lists every command first. Risky ones stay off until you turn them on.",
+                    "“全部批准”会先列出每条命令。高风险命令默认关闭，需你手动勾选。",
                 ),
                 style = style.typography.bodySmall,
                 color = colors.inkSecondary,
