@@ -21,6 +21,7 @@ import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionLifecyclePhase
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
 import dev.antigravity.shared.protocol.HostReachabilityProbeResult
+import dev.antigravity.shared.protocol.OperationDiagnosticTrace
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
@@ -520,6 +521,7 @@ public class ConnectionDomainStore(
     public fun formatDiagnosticsReport(
         isStreamHealthy: Boolean = false,
         isUsingShortPollingFallback: Boolean = false,
+        summaryStreamLine: String? = null,
     ): String {
         val snapshot = _state.value
         val client = currentClient
@@ -550,7 +552,11 @@ public class ConnectionDomainStore(
                     "Pool Resets: total=${client.transportPoolResetCount} " +
                         "(unary=${client.unaryPoolResetCount}, stream=${client.streamingPoolResetCount})",
                 )
+                client.lastActiveCapabilitySummaryForDiagnostics?.let { capSummary ->
+                    appendLine("Host Paging Caps: $capSummary")
+                }
             }
+            summaryStreamLine?.takeIf { it.isNotBlank() }?.let { appendLine(it) }
             val events = snapshot.recentDiagnosticEvents
             if (events.isNotEmpty()) {
                 appendLine("Recent Events (${events.size}):")
@@ -558,6 +564,10 @@ public class ConnectionDomainStore(
                     val ageSec = ((nowMs - ev.timestampEpochMs).coerceAtLeast(0L)) / 1_000L
                     appendLine("  [-${ageSec}s] ${ev.code}: ${ev.detail}")
                 }
+            }
+            val opTrace = client?.operationTrace ?: OperationDiagnosticTrace.shared
+            for (line in opTrace.formatReportLines(nowMs)) {
+                appendLine(line)
             }
             val relayTrace = client?.relayNetworkTrace ?: RelayNetworkTrace.shared
             for (line in relayTrace.formatReportLines(nowMs)) {

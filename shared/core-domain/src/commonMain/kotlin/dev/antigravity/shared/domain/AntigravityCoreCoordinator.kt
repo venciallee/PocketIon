@@ -66,6 +66,7 @@ import dev.antigravity.shared.model.PocketIonAppMetadata
 import dev.antigravity.shared.model.SemanticVersionComparator
 import dev.antigravity.shared.protocol.AppReleaseUpdateChecker
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
+import dev.antigravity.shared.protocol.HostCapabilityProfile
 import dev.antigravity.shared.protocol.AntigravityRpcError
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
@@ -448,7 +449,22 @@ public class AntigravityCoreCoordinator(
         connectionStore.formatDiagnosticsReport(
             isStreamHealthy = conversationSyncStore.state.value.isStreamHealthy,
             isUsingShortPollingFallback = conversationSyncStore.state.value.isUsingShortPollingFallback,
+            summaryStreamLine = conversationSyncStore.formatSummaryStreamCountersForDiagnostics(),
         )
+
+    /** Returns all runtime-discovered per-host [HostCapabilityProfile] snapshots from the active KMP client. */
+    @Throws(Throwable::class)
+    public suspend fun allHostCapabilityProfiles(): Map<String, HostCapabilityProfile> =
+        withContext(workDispatcher) {
+            connectionStore.activeClient()?.allCapabilityProfiles().orEmpty()
+        }
+
+    /** Returns `true` when KMP's active transport client currently observes weak-network EWMA RTT / congestion. */
+    @Throws(Throwable::class)
+    public suspend fun isWeakNetworkLink(): Boolean =
+        withContext(workDispatcher) {
+            connectionStore.activeClient()?.isWeakNetworkLink() ?: false
+        }
 
     /**
      * Turns on active hop probing for slow or failed Cloud Relay requests. Request timings are

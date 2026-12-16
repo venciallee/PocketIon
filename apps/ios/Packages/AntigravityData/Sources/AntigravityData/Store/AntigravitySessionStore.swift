@@ -1183,21 +1183,40 @@ public final class AntigravitySessionStore {
     }
 
     public func refreshHostCapabilitiesFromClient() async {
-        guard let client = rpcClient else { return }
-        let snapshot = await client.allCapabilityProfiles()
-        for (key, profile) in snapshot {
+        var mergedSnapshot: [String: HostCapabilityProfile] = [:]
+        if let client = rpcClient {
+            let swiftSnapshot = await client.allCapabilityProfiles()
+            for (key, profile) in swiftSnapshot {
+                mergedSnapshot[key] = profile
+            }
+            var activeProfile = await client.capabilityProfile()
+            if activeProfile.reportedVersion == nil,
+               let knownVer = HostCapabilityProfile.normalizedVersionString(activeHost.version) {
+                activeProfile.reportedVersion = knownVer
+            }
+            mergedSnapshot[activeProfile.hostKey] = activeProfile
+            if !activeHost.instanceId.isEmpty {
+                mergedSnapshot[activeHost.instanceId] = activeProfile
+            }
+        }
+        if let engine = kmpEngine {
+            let kmpSnapshot = await engine.allCapabilityProfiles()
+            for (key, kmpProfile) in kmpSnapshot {
+                if var existing = mergedSnapshot[key] {
+                    existing.merge(from: kmpProfile)
+                    mergedSnapshot[key] = existing
+                } else {
+                    mergedSnapshot[key] = kmpProfile
+                }
+            }
+        }
+        guard !mergedSnapshot.isEmpty else { return }
+        for (key, profile) in mergedSnapshot {
             hostCapabilitiesByKey[key] = profile
         }
-        var activeProfile = await client.capabilityProfile()
-        if activeProfile.reportedVersion == nil,
-           let knownVer = HostCapabilityProfile.normalizedVersionString(activeHost.version) {
-            activeProfile.reportedVersion = knownVer
-        }
-        hostCapabilitiesByKey[activeProfile.hostKey] = activeProfile
-        if !activeHost.instanceId.isEmpty {
-            hostCapabilitiesByKey[activeHost.instanceId] = activeProfile
-        }
-        if let version = activeProfile.reportedVersion, !version.isEmpty, activeHost.version != version {
+        let resolvedActive = mergedSnapshot[activeHost.instanceId]
+            ?? mergedSnapshot.values.first(where: { $0.reportedVersion != nil })
+        if let version = resolvedActive?.reportedVersion, !version.isEmpty, activeHost.version != version {
             activeHost.version = version
             if let idx = hosts.firstIndex(where: { $0.instanceId == activeHost.instanceId }) {
                 hosts[idx].version = version

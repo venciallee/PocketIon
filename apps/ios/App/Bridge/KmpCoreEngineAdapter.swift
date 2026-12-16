@@ -777,6 +777,23 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         coordinator.connectionDiagnosticsReport()
     }
 
+    public func allCapabilityProfiles() async -> [String: AntigravityData.HostCapabilityProfile] {
+        guard let kmpMap = try? await coordinator.allHostCapabilityProfiles() else {
+            return [:]
+        }
+        var result: [String: AntigravityData.HostCapabilityProfile] = [:]
+        result.reserveCapacity(kmpMap.count)
+        for (key, profile) in kmpMap {
+            result[key] = KmpModelConverters.toSwiftHostCapabilityProfile(profile)
+        }
+        return result
+    }
+
+    public func isWeakNetworkLink() async -> Bool {
+        let weak = try? await coordinator.isWeakNetworkLink()
+        return weak?.boolValue ?? false
+    }
+
     public var hasActiveBackendClient: Bool {
         coordinator.hasActiveBackendClient()
     }
@@ -1295,6 +1312,8 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var isSummaryStreamHealthy: Bool { false }
     public var isUsingShortPollingFallback: Bool { false }
     public var connectionDiagnosticsReport: String { "" }
+    public func allCapabilityProfiles() async -> [String: AntigravityData.HostCapabilityProfile] { [:] }
+    public func isWeakNetworkLink() async -> Bool { false }
     public var hasActiveBackendClient: Bool { false }
     public func resolveEmbedResource(uri: String, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
     public func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }

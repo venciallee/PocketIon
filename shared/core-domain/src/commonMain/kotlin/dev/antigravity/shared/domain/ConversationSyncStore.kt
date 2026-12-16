@@ -108,6 +108,18 @@ public class ConversationSyncStore(
     @kotlin.concurrent.Volatile
     internal var summaryStreamReconnectCatchUpCount: Int = 0
         private set
+
+    internal fun formatSummaryStreamCountersForDiagnostics(): String? {
+        val total = summaryStreamSilenceRecycleCount +
+            summaryStreamFirstFrameTimeoutCount +
+            summaryStreamFastRecoveryCount +
+            summaryStreamReconnectCatchUpCount
+        if (total == 0) return null
+        return "Summary Stream: silenceRecycle=$summaryStreamSilenceRecycleCount " +
+            "firstFrameTimeout=$summaryStreamFirstFrameTimeoutCount " +
+            "fastRecovery=$summaryStreamFastRecoveryCount " +
+            "reconnectCatchUp=$summaryStreamReconnectCatchUpCount"
+    }
     private val refreshTracker = MutableStateFlow(RefreshConcurrencyTracker())
     private val protectedSummaryExpiryMs = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val pendingPinOverrides = MutableStateFlow<Map<String, PendingPinOverride>>(emptyMap())
