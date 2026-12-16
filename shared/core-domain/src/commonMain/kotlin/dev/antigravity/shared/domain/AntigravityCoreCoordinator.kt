@@ -68,8 +68,11 @@ import dev.antigravity.shared.protocol.AppReleaseUpdateChecker
 import dev.antigravity.shared.protocol.AntigravityKmpRpcClient
 import dev.antigravity.shared.protocol.HostCapabilityProfile
 import dev.antigravity.shared.protocol.AntigravityRpcError
+import dev.antigravity.shared.protocol.AdaptiveNetworkQualityTracker
 import dev.antigravity.shared.protocol.BackendHandshakeResult
 import dev.antigravity.shared.protocol.ConnectionPowerPolicy
+import dev.antigravity.shared.protocol.NetworkQualityBudget
+import dev.antigravity.shared.protocol.NetworkQualityTier
 import dev.antigravity.shared.protocol.DirectOnePlatformCodec
 import dev.antigravity.shared.protocol.FederatedWorkspaceSyncResult
 import dev.antigravity.shared.protocol.GitHubPullRequestStatusClient
@@ -261,11 +264,86 @@ public class AntigravityCoreCoordinator(
     private val inFlightEarlierPageRequests = linkedMapOf<String, CompletableDeferred<List<CascadeStep>>>()
     private val preloadQueue = ArrayDeque<String>()
     private val preloadAttemptedAtMs = mutableMapOf<String, Long>()
+    private val completedPreloadedVersionByCascadeId = mutableMapOf<String, String>()
+    private val runningPreloadLastFetchedAtMs = mutableMapOf<String, Long>()
     private val unreadablePreloadCascadeIds = hashSetOf<String>()
     private var unreadablePreloadHostGeneration: Long = 0L
     private val activePreloadJobsByCascadeId = linkedMapOf<String, Job>()
     private var preloadWorkerJob: Job? = null
     private val activeForegroundSyncCount = MutableStateFlow(0)
+    private val uiBusyForPreload = MutableStateFlow(false)
+    internal var coldStartSettlingUntilMs: Long = 0L
+
+    /** Marks the cold-start settling window so background preload stays paused during app launch. */
+    public fun markColdStartSettling(durationMs: Long = 2_500L) {
+        coldStartSettlingUntilMs = currentTimeMillis() + durationMs.coerceAtLeast(0L)
+    }
+
+    /**
+     * Signals active UI interaction (scroll dragging, drawer animation, or route transition) so
+     * background preload workers yield CPU and network bandwidth immediately.
+     */
+    public fun setUiBusyForPreload(busy: Boolean) {
+        uiBusyForPreload.value = busy
+    }
+
+    /**
+     * Classifies the active network path into one of the five [NetworkQualityTier] budgets
+     * using isolated lightweight control RTT, timeout rate, cellular/low-data flags, and tunnel health.
+     */
+    @Throws(Throwable::class)
+    public suspend fun currentNetworkBudget(): NetworkQualityBudget {
+        val conn = connectionStore.state.value
+        val client = connectionStore.activeClient()
+        if (client != null) {
+            return client.currentNetworkBudget(
+                isReachable = conn.isDeviceNetworkReachable && !conn.isNetworkingSuspended,
+                isExpensiveOrCellular = conn.isNetworkExpensive || (conn.isNetworkExpensiveOrConstrained && !conn.isNetworkConstrained),
+                isConstrainedLowData = conn.isNetworkConstrained,
+            )
+        }
+        return if (!conn.isDeviceNetworkReachable || conn.isNetworkingSuspended) {
+            NetworkQualityBudget.forTier(NetworkQualityTier.VERY_WEAK)
+        } else if (conn.isNetworkConstrained) {
+            NetworkQualityBudget.forTier(NetworkQualityTier.WEAK)
+        } else if (conn.isNetworkExpensive || conn.isNetworkExpensiveOrConstrained) {
+            NetworkQualityBudget.forTier(NetworkQualityTier.CELLULAR_5G)
+        } else {
+            NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
+        }
+    }
+
+    /**
+     * Returns the adaptive on-demand history page size (`50 / 30 / 20 / 10 / 5`), dynamically
+     * scaled down for media/log-heavy chats via EWMA bytes-per-step.
+     */
+    @Throws(Throwable::class)
+    public suspend fun recommendedHistoryPageSize(): Int {
+        val budget = currentNetworkBudget()
+        val client = connectionStore.activeClient()
+        return client?.networkQualityTracker?.effectiveStepWindow(
+            requestedSteps = budget.historyPageSteps,
+            budget = budget,
+            isPreload = false,
+        ) ?: budget.historyPageSteps
+    }
+
+    /**
+     * Returns `true` only when device CPU, thermal, memory, power, UI interaction, foreground sync,
+     * cold-start settling, and network quality tier all permit background smart preloading.
+     */
+    @Throws(Throwable::class)
+    public suspend fun isDeviceResourceIdleForPreload(nowMs: Long = currentTimeMillis()): Boolean {
+        if (powerStateProvider.isLowPowerModeEnabled) return false
+        if (powerStateProvider.isThermalThrottled) return false
+        if (powerStateProvider.isMemoryUnderPressure) return false
+        if (uiBusyForPreload.value) return false
+        if (activeForegroundSyncCount.value > 0) return false
+        if (nowMs < coldStartSettlingUntilMs) return false
+        val conn = connectionStore.state.value
+        if (!conn.isConnected || conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable) return false
+        return currentNetworkBudget().allowBackgroundPreload
+    }
     private var lastBackgroundAutomationsSyncMs: Long = 0L
     private val backgroundAutomationsSyncIntervalMs: Long = 120_000L
     private var lastSlashCommandsSyncMs: Long = 0L
@@ -2281,7 +2359,7 @@ public class AntigravityCoreCoordinator(
     public suspend fun loadEarlierHistoryPage(
         cascadeId: String,
         beforeStepIndex: Int,
-        pageSize: Int = 50,
+        pageSize: Int = 0,
         knownStepCount: Int = 0,
         isCloud: Boolean = false,
         instanceUuidOverride: String? = null,
@@ -2289,7 +2367,11 @@ public class AntigravityCoreCoordinator(
         if (cascadeId.isBlank() || beforeStepIndex <= 0) {
             return chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         }
-        val effectivePageSize = pageSize.coerceAtLeast(5)
+        val effectivePageSize = if (pageSize > 0) {
+            pageSize.coerceAtLeast(5)
+        } else {
+            recommendedHistoryPageSize().coerceAtLeast(5)
+        }
         val existingBeforeFetch = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty()
         val requestedWindowStart = (beforeStepIndex - effectivePageSize).coerceAtLeast(0)
         val rangeCacheBeforeFetch = chatStore.cachedRangeSteps(cascadeId)
@@ -3761,19 +3843,47 @@ public class AntigravityCoreCoordinator(
     ): List<CascadeStep> = withContext(workDispatcher) {
         val client = connectionStore.activeClient()
             ?: return@withContext chatStore.loadCachedSteps(cascadeId)
-        if (!requireRemoteRefresh && client.isWeakNetworkLink()) {
+        val budget = currentNetworkBudget()
+        if (!requireRemoteRefresh && (!budget.allowBackgroundPreload || client.isWeakNetworkLink())) {
             // Pause background silent preloads during weak-network/high-RTT VPN congestion
             // so 100% of tunnel bandwidth remains reserved for active chat and message sends.
             return@withContext chatStore.loadCachedSteps(cascadeId)
         }
-        val steps = chatStore.preloadSteps(
-            client = client,
-            cascadeId = cascadeId,
-            knownStepCount = knownStepCount,
-            isCloud = isCloud,
-            instanceUuidOverride = instanceUuidOverride,
-            requireRemoteRefresh = requireRemoteRefresh,
+        val preloadWindow = client.networkQualityTracker.effectiveStepWindow(
+            requestedSteps = budget.completedUnreadPreloadSteps.coerceAtLeast(15),
+            budget = budget,
+            isPreload = true,
         )
+        val steps = if (!isCloud && preloadWindow > 0 && knownStepCount > preloadWindow) {
+            val startIdx = (knownStepCount - preloadWindow).coerceAtLeast(0)
+            val tailSlice = client.fetchBoundedHistoryPage(
+                cascadeId = cascadeId,
+                startIndex = startIdx,
+                endIndexExclusive = knownStepCount,
+                knownStepCount = knownStepCount,
+                isCloud = false,
+                instanceUuidOverride = instanceUuidOverride,
+            )
+            if (tailSlice.isNotEmpty()) {
+                chatStore.applyLiveSteps(
+                    cascadeId = cascadeId,
+                    steps = tailSlice,
+                    keepLoadingWhileBackfillingOlder = false,
+                    totalLengthHint = maxOf(knownStepCount, CascadeStep.coveredStepExtent(tailSlice)),
+                    isSnapshotComplete = startIdx == 0,
+                )
+            }
+            tailSlice
+        } else {
+            chatStore.preloadSteps(
+                client = client,
+                cascadeId = cascadeId,
+                knownStepCount = knownStepCount,
+                isCloud = isCloud,
+                instanceUuidOverride = instanceUuidOverride,
+                requireRemoteRefresh = requireRemoteRefresh,
+            )
+        }
         conversationSyncStore.applyHydratedStepsMetadata(
             host = connectionStore.state.value.activeHost,
             cascadeId = cascadeId,
@@ -3866,67 +3976,83 @@ public class AntigravityCoreCoordinator(
     }
 
     /**
-     * Schedules bounded-concurrency background preloading of unhydrated conversation titles and
-     * top recent lightweight conversations' steps so both sidebar titles and offline history
-     * browsing work cleanly without head-of-line blocking Cloud Relay on giant trajectories.
+     * Schedules priority-ordered, resource-aware background smart preloading (P1–P5):
+     * - P1: WAITING / PENDING_APPROVAL, COMPLETED + UNREAD, FAILED + UNREAD
+     * - P2: RUNNING (summary-coalesced bounded refresh rate-limited by tier interval, no live streams)
+     * - P3: Visible sidebar rows (`priorityCascadeIds`) and unresolved titles in expanded projects
+     * - P4: Recent read conversations when network & device are idle
+     * - P5: Archived conversations (skipped)
+     *
+     * Large chats are no longer blanket-skipped by `stepCount > 120`; instead they preload a
+     * strictly bounded recent tail governed by per-preload and per-minute byte budgets.
      */
     public fun scheduleConversationPreload(priorityCascadeIds: List<String> = emptyList()) {
         if (!autoPreloadConversations || isVerificationMode) return
         val conn = connectionStore.state.value
         if (!conn.isConnected || conn.isNetworkingSuspended || !conn.isDeviceNetworkReachable) return
+        if (powerStateProvider.isLowPowerModeEnabled ||
+            powerStateProvider.isThermalThrottled ||
+            powerStateProvider.isMemoryUnderPressure ||
+            uiBusyForPreload.value ||
+            currentTimeMillis() < coldStartSettlingUntilMs
+        ) {
+            return
+        }
 
         val isCloudRelay = conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
         val activeHostUuid = conn.activeHost?.instanceId
-        val canWarmRelayLocalSteps = !powerStateProvider.isLowPowerModeEnabled &&
-            !conn.isNetworkExpensiveOrConstrained
-        val maxHydrateCount = if (isCloudRelay) 4 else MAX_BACKGROUND_HYDRATE_COUNT
-        val maxRecentCount = when {
-            !isCloudRelay -> MAX_RECENT_STEP_PRELOAD_COUNT
-            canWarmRelayLocalSteps -> MAX_CLOUD_RELAY_RECENT_STEP_PRELOAD_COUNT
-            else -> 0
+        val syncBudget = when {
+            conn.isNetworkConstrained -> NetworkQualityBudget.forTier(NetworkQualityTier.WEAK)
+            conn.isNetworkExpensive || conn.isNetworkExpensiveOrConstrained -> NetworkQualityBudget.forTier(NetworkQualityTier.CELLULAR_5G)
+            else -> NetworkQualityBudget.forTier(NetworkQualityTier.NORMAL_WIFI)
         }
+        if (!syncBudget.allowBackgroundPreload) return
+
+        val maxHydrateCount = if (isCloudRelay) syncBudget.maxPreloadCandidates.coerceAtMost(4) else MAX_BACKGROUND_HYDRATE_COUNT
+        val maxCandidateCount = if (isCloudRelay) syncBudget.maxPreloadCandidates else maxOf(syncBudget.maxPreloadCandidates, MAX_RECENT_STEP_PRELOAD_COUNT)
         val collapsedIds = workspaceStore.state.value.collapsedProjectIds
         val sync = conversationSyncStore.state.value
         val existingStepsById = chatStore.state.value.stepsByCascadeId
+        val nowMs = currentTimeMillis()
+
         fun isRelayPreloadEligible(s: CascadeSummary): Boolean {
-            if (!isCloudRelay) return true
+            if (s.isArchived) return false
+            if (!isCloudRelay) return isSummaryHostReachable(s, conn)
             // Never open speculative background Cloud streams (`StreamAgentStateUpdates`): Cloud
             // conversations hydrate directly via 1-hop `aicode.clients6.google.com/GetConversation`
             // even when all paired Desktop Macs are offline.
             if (isSummaryCloud(s) || !isSummaryHostReachable(s, conn)) return false
-            // Never block the single-concurrency Cloud Relay worker with oversized trajectories
-            // (e.g. 500+ steps); oversized histories load via tail-first fast-paint when opened.
-            if (s.stepCount > MAX_CLOUD_RELAY_PRELOAD_STEP_COUNT) return false
-            if (canWarmRelayLocalSteps) return true
+            if (syncBudget.allowBackgroundPreload) return true
             if (!s.needsTitleHydration) return false
             return s.originInstanceUuid == null || s.originInstanceUuid == activeHostUuid
         }
 
+        fun isP1HighPriority(s: CascadeSummary): Boolean =
+            s.status == CortexStepStatus.WAITING ||
+                s.status == CortexStepStatus.BLOCKED ||
+                (s.isUnread && (s.status == CortexStepStatus.DONE || s.status == CortexStepStatus.UNSPECIFIED || s.status == CortexStepStatus.ERROR))
+
+        fun isP2Running(s: CascadeSummary): Boolean =
+            s.status == CortexStepStatus.IN_PROGRESS || s.status == CortexStepStatus.PENDING
+
         // Fast-path: when a background worker is already active and the caller is bumping visible
-        // priority rows on scroll idle, prepend eligible priority IDs in O(K) without re-scanning
-        // and re-sorting the full `sync.summaries` list.
+        // priority rows on scroll idle, prepend eligible priority IDs in O(K).
         if (preloadWorkerJob?.isActive == true && priorityCascadeIds.isNotEmpty()) {
             val prioritySet = priorityCascadeIds.toHashSet()
-            val summaryById = if (isCloudRelay) {
-                HashMap<String, CascadeSummary>(prioritySet.size).also { map ->
-                    for (s in sync.summaries) {
-                        if (s.cascadeId in prioritySet) {
-                            map[s.cascadeId] = s
-                            if (map.size == prioritySet.size) break
-                        }
+            val summaryById = HashMap<String, CascadeSummary>(prioritySet.size).also { map ->
+                for (s in sync.summaries) {
+                    if (s.cascadeId in prioritySet) {
+                        map[s.cascadeId] = s
+                        if (map.size == prioritySet.size) break
                     }
                 }
-            } else {
-                emptyMap()
             }
             val accepted = buildList(priorityCascadeIds.size) {
                 val seen = HashSet<String>(priorityCascadeIds.size)
                 for (id in priorityCascadeIds) {
                     if (id.isNotBlank() && !id.startsWith("cascade-new-") && seen.add(id)) {
-                        if (isCloudRelay) {
-                            val summary = summaryById[id] ?: continue
-                            if (!isRelayPreloadEligible(summary)) continue
-                        }
+                        val summary = summaryById[id] ?: continue
+                        if (!isRelayPreloadEligible(summary)) continue
                         add(id)
                     }
                 }
@@ -3959,56 +4085,61 @@ public class AntigravityCoreCoordinator(
 
         val candidates = buildList {
             val seen = mutableSetOf<String>()
-            fun addIfEligible(id: String) {
-                if (id.isNotBlank() && !id.startsWith("cascade-new-") && seen.add(id)) {
-                    if (isCloudRelay) {
-                        val summary = sync.summaries.firstOrNull { it.cascadeId == id } ?: return
-                        if (!isRelayPreloadEligible(summary)) return
-                    }
-                    add(id)
-                }
+            fun addIfEligible(id: String): Boolean {
+                if (size >= maxCandidateCount + maxHydrateCount) return false
+                if (id.isBlank() || id.startsWith("cascade-new-") || !seen.add(id)) return false
+                val summary = sync.summaries.firstOrNull { it.cascadeId == id } ?: return false
+                if (!isRelayPreloadEligible(summary)) return false
+                add(id)
+                return true
             }
+            // P1: WAITING / PENDING_APPROVAL, COMPLETED + UNREAD, FAILED + UNREAD
+            val p1Candidates = sync.summaries.filter { s ->
+                isRelayPreloadEligible(s) && isP1HighPriority(s)
+            }.sortedByDescending { it.updatedAtEpochMs }
+            for (s in p1Candidates.take(maxCandidateCount)) {
+                addIfEligible(s.cascadeId)
+            }
+            // P2: RUNNING (bounded summary-coalesced refresh, rate-limited by tier interval)
+            val p2Candidates = sync.summaries.filter { s ->
+                isRelayPreloadEligible(s) && isP2Running(s) && s.cascadeId != chatStore.state.value.activeCascadeId
+            }.sortedByDescending { it.updatedAtEpochMs }
+            for (s in p2Candidates.take(maxCandidateCount)) {
+                addIfEligible(s.cascadeId)
+            }
+            // P3: Visible sidebar rows (`priorityCascadeIds`) + unresolved titles in expanded projects
             for (cid in priorityCascadeIds) addIfEligible(cid)
-            // 1. Prioritize lightweight unresolved-title conversations in expanded projects BEFORE
-            //    bulk offline step warming so small untitled chats never wait behind large histories.
             val unresolvedExpanded = sync.summaries.filter { s ->
                 !s.isArchived && s.needsTitleHydration &&
                     s.cascadeId !in sync.settledEmptyTitleCascadeIds &&
                     s.projectSlug !in collapsedIds &&
-                    isSummaryHostReachable(s, conn) &&
                     isRelayPreloadEligible(s)
             }
             for (s in unresolvedExpanded.take(maxHydrateCount)) {
                 addIfEligible(s.cascadeId)
             }
-            // 2. Warm recent local Desktop conversations on Direct LAN and on Cloud Relay (Wi-Fi + normal power)
-            //    so recent histories remain readable offline if the paired Mac sleeps or disconnects later.
-            if (maxRecentCount > 0) {
-                val recentExpanded = sync.summaries.filter { s ->
+            // P4: Recent read conversations when network & device are idle
+            val recentExpanded = sync.summaries.filter { s ->
+                !s.isArchived &&
+                    s.projectSlug !in collapsedIds &&
+                    existingStepsById[s.cascadeId].isNullOrEmpty() &&
+                    isRelayPreloadEligible(s)
+            }.sortedByDescending { it.updatedAtEpochMs }
+            for (s in recentExpanded.take(maxCandidateCount)) {
+                addIfEligible(s.cascadeId)
+            }
+            if (isCloudRelay && size < maxCandidateCount) {
+                val remaining = maxCandidateCount - size
+                val recentCollapsed = sync.summaries.filter { s ->
                     !s.isArchived &&
-                        s.projectSlug !in collapsedIds &&
+                        s.projectSlug in collapsedIds &&
                         existingStepsById[s.cascadeId].isNullOrEmpty() &&
-                        isSummaryHostReachable(s, conn) &&
                         isRelayPreloadEligible(s)
                 }.sortedByDescending { it.updatedAtEpochMs }
-                for (s in recentExpanded.take(maxRecentCount)) {
+                for (s in recentCollapsed.take(remaining)) {
                     addIfEligible(s.cascadeId)
                 }
-                if (isCloudRelay && recentExpanded.size < maxRecentCount) {
-                    val remaining = maxRecentCount - recentExpanded.size
-                    val recentCollapsed = sync.summaries.filter { s ->
-                        !s.isArchived &&
-                            s.projectSlug in collapsedIds &&
-                            existingStepsById[s.cascadeId].isNullOrEmpty() &&
-                            isSummaryHostReachable(s, conn) &&
-                            isRelayPreloadEligible(s)
-                    }.sortedByDescending { it.updatedAtEpochMs }
-                    for (s in recentCollapsed.take(remaining)) {
-                        addIfEligible(s.cascadeId)
-                    }
-                }
             }
-            // 3. Lastly hydrate unresolved-title conversations in collapsed projects (Direct LAN only)
             if (!isCloudRelay) {
                 val unresolvedCollapsed = sync.summaries.filter { s ->
                     !s.isArchived && s.needsTitleHydration &&
@@ -4026,13 +4157,6 @@ public class AntigravityCoreCoordinator(
         scope.launch {
             try {
                 preloadMutex.withLock {
-                    // Re-insert explicit priorities at the front of the queue
-                    for (cid in priorityCascadeIds.asReversed()) {
-                        if (cid in candidates) {
-                            preloadQueue.remove(cid)
-                            preloadQueue.addFirst(cid)
-                        }
-                    }
                     for (cid in candidates) {
                         if (cid !in preloadQueue) {
                             preloadQueue.addLast(cid)
@@ -4063,6 +4187,8 @@ public class AntigravityCoreCoordinator(
         scope.launch {
             try {
                 val activeJobs = preloadMutex.withLock {
+                    completedPreloadedVersionByCascadeId.clear()
+                    runningPreloadLastFetchedAtMs.clear()
                     val snapshot = activePreloadJobsByCascadeId.values.toList()
                     activePreloadJobsByCascadeId.clear()
                     snapshot
@@ -4110,17 +4236,33 @@ public class AntigravityCoreCoordinator(
 
     private suspend fun runPreloadWorkers() {
         val conn = connectionStore.state.value
-        val maxConcurrency = if (
+        val initialBudget = currentNetworkBudget()
+        if (!initialBudget.allowBackgroundPreload) return
+        val maxConcurrency = if (conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY) {
+            initialBudget.relayPreloadConcurrency.coerceIn(0, 1)
+        } else if (
             powerStateProvider.isLowPowerModeEnabled ||
-            conn.isNetworkExpensiveOrConstrained ||
-            conn.activeHost?.channel == RemoteConnectionChannel.CLOUD_RELAY
-        ) 1 else 2
+            powerStateProvider.isThermalThrottled ||
+            powerStateProvider.isMemoryUnderPressure ||
+            conn.isNetworkExpensiveOrConstrained
+        ) {
+            1
+        } else {
+            2
+        }
+        if (maxConcurrency <= 0) return
         coroutineScope {
             repeat(maxConcurrency) {
                 launch {
                     while (isActive) {
                         if (activeForegroundSyncCount.value > 0) {
                             activeForegroundSyncCount.first { it == 0 }
+                        }
+                        if (uiBusyForPreload.value) {
+                            uiBusyForPreload.first { !it }
+                        }
+                        if (!isDeviceResourceIdleForPreload()) {
+                            break
                         }
                         val nextId = preloadMutex.withLock {
                             if (preloadQueue.isEmpty()) null else preloadQueue.removeFirst()
@@ -4133,7 +4275,9 @@ public class AntigravityCoreCoordinator(
                             preloadSingleConversation(nextId)
                         }
                         val preemptedBeforeStart = preloadMutex.withLock {
-                            if (activeForegroundSyncCount.value > 0 && chatStore.state.value.activeCascadeId != nextId) {
+                            if ((activeForegroundSyncCount.value > 0 || uiBusyForPreload.value) &&
+                                chatStore.state.value.activeCascadeId != nextId
+                            ) {
                                 preloadQueue.remove(nextId)
                                 preloadQueue.addFirst(nextId)
                                 true
@@ -4167,29 +4311,68 @@ public class AntigravityCoreCoordinator(
     private suspend fun preloadSingleConversation(cascadeId: String) {
         val summary = conversationSyncStore.state.value.summaries.firstOrNull { it.cascadeId == cascadeId } ?: return
         val conn = connectionStore.state.value
-        if (!isSummaryHostReachable(summary, conn)) return
+        if (summary.isArchived || !isSummaryHostReachable(summary, conn)) return
         val nowMs = currentTimeMillis()
+        if (!isDeviceResourceIdleForPreload(nowMs)) return
+        val budget = currentNetworkBudget()
+        if (!budget.allowBackgroundPreload) return
+        val client = connectionStore.activeClient() ?: return
+
+        val isCompletedOrFailedUnread = summary.isUnread &&
+            (summary.status == CortexStepStatus.DONE ||
+                summary.status == CortexStepStatus.UNSPECIFIED ||
+                summary.status == CortexStepStatus.ERROR)
+        val isRunningBackground = summary.status == CortexStepStatus.IN_PROGRESS ||
+            summary.status == CortexStepStatus.PENDING
+        val isWaitingApproval = summary.status == CortexStepStatus.WAITING ||
+            summary.status == CortexStepStatus.BLOCKED
+        val completedVersionKey = "${summary.stepCount}|${summary.updatedAtEpochMs}|${summary.status.name}"
+
         val currentHostGen = hostSwitchGeneration
         val skipPreload = preloadMutex.withLock {
             if (unreadablePreloadHostGeneration != currentHostGen) {
                 unreadablePreloadCascadeIds.clear()
                 unreadablePreloadHostGeneration = currentHostGen
             }
-            if (cascadeId in unreadablePreloadCascadeIds) {
-                true
-            } else {
-                val prev = preloadAttemptedAtMs[cascadeId]
-                if (prev != null && (nowMs - prev) < PRELOAD_RETRY_COOLDOWN_MS) {
-                    true
-                } else {
-                    preloadAttemptedAtMs[cascadeId] = nowMs
-                    false
+            when {
+                cascadeId in unreadablePreloadCascadeIds -> true
+                isCompletedOrFailedUnread && completedPreloadedVersionByCascadeId[cascadeId] == completedVersionKey -> true
+                isRunningBackground -> {
+                    val lastRunningAt = runningPreloadLastFetchedAtMs[cascadeId]
+                    if (lastRunningAt != null && (nowMs - lastRunningAt) < budget.runningMinRefreshIntervalMs) {
+                        true
+                    } else {
+                        runningPreloadLastFetchedAtMs[cascadeId] = nowMs
+                        false
+                    }
+                }
+                else -> {
+                    val prev = preloadAttemptedAtMs[cascadeId]
+                    if (prev != null && (nowMs - prev) < PRELOAD_RETRY_COOLDOWN_MS) {
+                        true
+                    } else {
+                        preloadAttemptedAtMs[cascadeId] = nowMs
+                        false
+                    }
                 }
             }
         }
         if (skipPreload) return
 
-        val client = connectionStore.activeClient() ?: return
+        val desiredSteps = when {
+            isCompletedOrFailedUnread || isWaitingApproval -> budget.completedUnreadPreloadSteps
+            isRunningBackground -> budget.runningPreloadSteps
+            else -> minOf(budget.completedUnreadPreloadSteps, 20)
+        }
+        val scaledWindow = client.networkQualityTracker.effectiveStepWindow(
+            requestedSteps = desiredSteps,
+            budget = budget,
+            isPreload = true,
+        )
+        if (scaledWindow <= 0 || !client.networkQualityTracker.canAffordPreload(scaledWindow, budget, nowMs)) {
+            return
+        }
+
         val isCloud = isSummaryCloud(summary)
         val shouldMarkHydrating = summary.needsTitleHydration
         if (shouldMarkHydrating) {
@@ -4205,27 +4388,75 @@ public class AntigravityCoreCoordinator(
                     conn = conn,
                 )
             }
-            var steps = chatStore.preloadSteps(
-                client = client,
-                cascadeId = cascadeId,
-                knownStepCount = summary.stepCount,
-                isCloud = isCloud,
-                instanceUuidOverride = resolvedTargetUuid,
-                requireRemoteRefresh = false,
-            )
-            if (steps.isNotEmpty() && shouldMarkHydrating &&
-                CascadeSummaryTitleResolver.deriveTitleFromSteps(steps) == null
-            ) {
-                steps = chatStore.preloadSteps(
+            val steps: List<CascadeStep> = if (!isCloud && summary.stepCount > scaledWindow) {
+                // Bounded recent-tail preload for large conversations (e.g. 3,701-step Completed+Unread
+                // or Running chat): fetches ONLY [total - scaledWindow, total), NEVER full history,
+                // and strictly preserves unread state and existing cached intervals.
+                val startIdx = (summary.stepCount - scaledWindow).coerceAtLeast(0)
+                val tailSlice = client.fetchBoundedHistoryPage(
+                    cascadeId = cascadeId,
+                    startIndex = startIdx,
+                    endIndexExclusive = summary.stepCount,
+                    knownStepCount = summary.stepCount,
+                    isCloud = false,
+                    instanceUuidOverride = resolvedTargetUuid,
+                )
+                if (tailSlice.isNotEmpty()) {
+                    chatStore.applyLiveSteps(
+                        cascadeId = cascadeId,
+                        steps = tailSlice,
+                        keepLoadingWhileBackfillingOlder = false,
+                        totalLengthHint = maxOf(summary.stepCount, CascadeStep.coveredStepExtent(tailSlice)),
+                        isSnapshotComplete = startIdx == 0,
+                    )
+                    chatStore.persistLiveStepsSnapshot(
+                        cascadeId = cascadeId,
+                        steps = chatStore.state.value.stepsByCascadeId[cascadeId].orEmpty().ifEmpty { tailSlice },
+                        summaryUpdatedAtEpochMs = summary.updatedAtEpochMs,
+                    )
+                }
+                tailSlice
+            } else {
+                var loaded = chatStore.preloadSteps(
                     client = client,
                     cascadeId = cascadeId,
                     knownStepCount = summary.stepCount,
                     isCloud = isCloud,
                     instanceUuidOverride = resolvedTargetUuid,
-                    requireRemoteRefresh = true,
+                    requireRemoteRefresh = isRunningBackground || isCompletedOrFailedUnread,
                 )
+                if (loaded.isNotEmpty() && shouldMarkHydrating &&
+                    CascadeSummaryTitleResolver.deriveTitleFromSteps(loaded) == null
+                ) {
+                    loaded = chatStore.preloadSteps(
+                        client = client,
+                        cascadeId = cascadeId,
+                        knownStepCount = summary.stepCount,
+                        isCloud = isCloud,
+                        instanceUuidOverride = resolvedTargetUuid,
+                        requireRemoteRefresh = true,
+                    )
+                }
+                loaded
+            }
+            if (hostSwitchGeneration != currentHostGen || !connectionStore.state.value.isConnected) {
+                return
             }
             if (steps.isNotEmpty()) {
+                val estimatedBytes = steps.sumOf { s ->
+                    val resp = s.plannerResponse?.response?.length ?: 0
+                    val thought = s.plannerResponse?.thinking?.length ?: 0
+                    val user = s.userInput?.length ?: 0
+                    val cmd = (s.runCommand?.outputPreview?.length ?: 0) + (s.runCommand?.commandLine?.length ?: 0)
+                    (resp + thought + user + cmd + 512).toLong()
+                }
+                client.networkQualityTracker.recordPreloadBytes(estimatedBytes, currentTimeMillis())
+                if (isCompletedOrFailedUnread) {
+                    preloadMutex.withLock {
+                        completedPreloadedVersionByCascadeId[cascadeId] = completedVersionKey
+                    }
+                }
+                // Apply hydrated metadata silently (never marks unread chats read or triggers duplicate alerts).
                 conversationSyncStore.applyHydratedStepsMetadata(
                     host = conn.activeHost,
                     cascadeId = cascadeId,
@@ -4239,6 +4470,9 @@ public class AntigravityCoreCoordinator(
             withContext(NonCancellable) {
                 preloadMutex.withLock {
                     preloadAttemptedAtMs.remove(cascadeId)
+                    if (isRunningBackground) {
+                        runningPreloadLastFetchedAtMs.remove(cascadeId)
+                    }
                 }
             }
             throw e
@@ -4256,7 +4490,7 @@ public class AntigravityCoreCoordinator(
                     }
                 }
             }
-            // Settle cleanly so the row does not spin indefinitely; refresh/reconnect or tapping retries.
+            // Settle cleanly so the row does not spin indefinitely; preserve any existing cache intact.
             if (shouldMarkHydrating) {
                 conversationSyncStore.markSettledEmptyTitle(cascadeId)
             }

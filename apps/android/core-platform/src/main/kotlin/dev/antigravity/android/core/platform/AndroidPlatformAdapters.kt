@@ -1,12 +1,14 @@
 package dev.antigravity.android.core.platform
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -382,16 +384,36 @@ class AndroidNetworkReachabilityMonitor(
 }
 
 /**
- * Low-power mode adapter backed by [PowerManager.isPowerSaveMode].
+ * Power, thermal, and memory resource-state adapter backed by [PowerManager] and [ActivityManager].
  */
 class AndroidPowerStateProvider(
     context: Context,
 ) : PowerStateProviding {
     private val powerManager: PowerManager? =
         context.applicationContext.getSystemService(PowerManager::class.java)
+    private val activityManager: ActivityManager? =
+        context.applicationContext.getSystemService(ActivityManager::class.java)
 
     override val isLowPowerModeEnabled: Boolean
         get() = runCatching { powerManager?.isPowerSaveMode == true }.getOrDefault(false)
+
+    override val isThermalThrottled: Boolean
+        get() = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                (powerManager?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) >=
+                    PowerManager.THERMAL_STATUS_SEVERE
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
+    override val isMemoryUnderPressure: Boolean
+        get() = runCatching {
+            val am = activityManager ?: return@runCatching false
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            info.lowMemory
+        }.getOrDefault(false)
 }
 
 /**

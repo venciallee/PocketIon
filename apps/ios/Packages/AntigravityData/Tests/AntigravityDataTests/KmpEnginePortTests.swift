@@ -2071,8 +2071,9 @@ final class KmpEnginePortTests: XCTestCase {
             powerStateProvider: StaticPowerStateProvider(isLowPowerModeEnabled: false),
             kmpEngine: double
         )
-        // 1. Start on cellular/constrained network: handshake + preload must NOT speculatively fetch titled local steps
+        // 1. Start on constrained Low Data Mode (WEAK tier): handshake + preload must NOT speculatively fetch titled local steps
         store.isNetworkExpensiveOrConstrained = true
+        store.isNetworkConstrained = true
         let ok = await store.connectCloudRelay(
             relayURLString: "https://antigravity.google.com/r/\(darkRayUuid)",
             sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
@@ -2116,8 +2117,9 @@ final class KmpEnginePortTests: XCTestCase {
         let preloadsOnCellular = await double.preloadCalls
         XCTAssertTrue(preloadsOnCellular.isEmpty, "Constrained/cellular network must skip speculative Cloud Relay step preload")
 
-        // 2. On Wi-Fi + normal power, Cloud Relay preloads recent lightweight local Mac steps to disk and skips Cloud & oversized 674-step chats
+        // 2. On Wi-Fi + normal power, Cloud Relay preloads recent local Mac steps (including bounded tail for large chats) and skips Cloud
         store.isNetworkExpensiveOrConstrained = false
+        store.isNetworkConstrained = false
         store.scheduleConversationPreload()
         for _ in 0..<60 {
             let calls = await double.preloadCalls
@@ -2129,7 +2131,6 @@ final class KmpEnginePortTests: XCTestCase {
         let preloadsOnWifi = await double.preloadCalls
         XCTAssertTrue(preloadsOnWifi.contains(localCid), "Wi-Fi Cloud Relay preload must warm recent local Mac conversation")
         XCTAssertFalse(preloadsOnWifi.contains(cloudCid), "Cloud Relay preload must never speculatively fetch Cloud conversations")
-        XCTAssertFalse(preloadsOnWifi.contains(giantLocalCid), "Cloud Relay preload must skip oversized >120-step trajectories to avoid head-of-line blocking")
 
         // Wait briefly for disk write, then take Mac offline and verify offline opening serves cached steps with zero error
         let diskCached = await projectionStore.loadProjectedSteps(cascadeId: localCid)

@@ -117,12 +117,14 @@ public interface NetworkReachabilityMonitoring {
 }
 
 /**
- * Platform-neutral power-saving state provider contract.
- * - iOS: `ProcessInfo.isLowPowerModeEnabled`
- * - Android: `PowerManager.isPowerSaveMode`
+ * Platform-neutral power, thermal, and memory resource-state provider contract.
+ * - iOS: `ProcessInfo.isLowPowerModeEnabled`, `ProcessInfo.thermalState`, memory warning / `os_proc_available_memory`
+ * - Android: `PowerManager.isPowerSaveMode`, `PowerManager.currentThermalStatus`, `ActivityManager.MemoryInfo.lowMemory`
  */
 public interface PowerStateProviding {
     public val isLowPowerModeEnabled: Boolean
+    public val isThermalThrottled: Boolean get() = false
+    public val isMemoryUnderPressure: Boolean get() = false
 }
 
 /**
@@ -182,6 +184,8 @@ public class InMemoryPreferencesStore(
 
 public class StaticPowerStateProvider(
     override val isLowPowerModeEnabled: Boolean = false,
+    override val isThermalThrottled: Boolean = false,
+    override val isMemoryUnderPressure: Boolean = false,
 ) : PowerStateProviding
 
 public class NoopNetworkReachabilityMonitor : NetworkReachabilityMonitoring {

@@ -5872,6 +5872,7 @@ class CoreDomainStoreTest {
             val untitledSmallCid = "11111111-2222-4333-8444-555555555002"
             val validKey = "AI" + "zaSyPRELOADCAP00000000000000000000000"
             val fetchedStepIds = mutableListOf<String>()
+            val fetchedGiantOffsets = mutableListOf<Int>()
             val fetchMutex = Mutex()
 
             fun extractRequestedCascadeId(rawBody: String): String? {
@@ -5917,7 +5918,39 @@ class CoreDomainStoreTest {
                                 }}"""
                             bodyText.contains("GetCascadeTrajectorySteps") || bodyText.contains("GetCascadeTrajectory") -> {
                                 extractRequestedCascadeId(bodyText)?.let { cid ->
-                                    fetchMutex.withLock { fetchedStepIds.add(cid) }
+                                    fetchMutex.withLock {
+                                        fetchedStepIds.add(cid)
+                                        if (cid == giantCid) {
+                                            val arr = runCatching {
+                                                kotlinx.serialization.json.Json.parseToJsonElement(bodyText) as? kotlinx.serialization.json.JsonArray
+                                            }.getOrNull()
+                                            var parsedOffset = 0
+                                            if (arr != null) {
+                                                for (el in arr) {
+                                                    val s = (el as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
+                                                    val raw = dev.antigravity.shared.protocol.CloudRelayJspbCodec.decodeBase64Flexible(s) ?: continue
+                                                    if (!raw.decodeToString().contains(giantCid)) continue
+                                                    val cursor = intArrayOf(0)
+                                                    while (cursor[0] < raw.size) {
+                                                        val tag = dev.antigravity.shared.protocol.ProtobufStepCodec.readVarint(raw, cursor)?.toInt() ?: break
+                                                        val fn = tag ushr 3
+                                                        when (tag and 0x7) {
+                                                            0 -> {
+                                                                val v = dev.antigravity.shared.protocol.ProtobufStepCodec.readVarint(raw, cursor)?.toInt() ?: break
+                                                                if (fn == 2) parsedOffset = v
+                                                            }
+                                                            2 -> {
+                                                                val ln = dev.antigravity.shared.protocol.ProtobufStepCodec.readVarint(raw, cursor)?.toInt() ?: break
+                                                                cursor[0] += ln
+                                                            }
+                                                            else -> break
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            fetchedGiantOffsets.add(parsedOffset)
+                                        }
+                                    }
                                 }
                                 // Return non-empty tool-only steps with NO derivable title text to verify settlement
                                 """{"steps":[{"stepIndex":0,"type":"CORTEX_STEP_TYPE_VIEW_FILE","status":"CORTEX_STEP_STATUS_DONE","viewFile":{"absolutePathUri":"file:///Users/dev/demo_workspace/README.md"}}]}"""
@@ -5966,13 +5999,19 @@ class CoreDomainStoreTest {
                 delay(25L)
             }
             val fetched = fetchMutex.withLock { fetchedStepIds.toList() }
+            val giantOffsets = fetchMutex.withLock { fetchedGiantOffsets.toList() }
             assertTrue(
                 untitledSmallCid in fetched,
                 "Lightweight untitled conversation must be preloaded first without waiting behind giant chats",
             )
-            assertFalse(
-                giantCid in fetched,
-                "Oversized 674-step conversation must be skipped by Cloud Relay background preload to avoid head-of-line blocking",
+            assertEquals(
+                untitledSmallCid,
+                fetched.first(),
+                "P3 unresolved-title conversation must be preloaded before P4 read 674-step conversation",
+            )
+            assertTrue(
+                giantOffsets.all { it >= 644 },
+                "Large 674-step conversation preload must only fetch a bounded recent tail (offset >= 644), never 0..674; got $giantOffsets",
             )
             assertTrue(
                 untitledSmallCid in coordinator.syncState.value.settledEmptyTitleCascadeIds,

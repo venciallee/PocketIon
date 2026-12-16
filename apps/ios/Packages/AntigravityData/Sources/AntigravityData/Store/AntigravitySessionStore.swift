@@ -1361,7 +1361,14 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var conversationPreloadTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var conversationPreloadQueue: [String] = []
     @ObservationIgnored internal var preloadAttemptedAtByCascadeId: [String: Date] = [:]
+    @ObservationIgnored internal var completedPreloadedVersionByCascadeId: [String: String] = [:]
+    @ObservationIgnored internal var runningPreloadLastFetchedAtByCascadeId: [String: Date] = [:]
     @ObservationIgnored internal var unreadablePreloadCascadeIds: Set<String> = []
+    @ObservationIgnored public let adaptiveNetworkTracker = AdaptiveNetworkQualityTracker()
+    @ObservationIgnored public var isUiBusyForPreload: Bool = false
+    @ObservationIgnored public var isMemoryUnderPressure: Bool = false
+    @ObservationIgnored internal var thermalThrottledOverrideForTesting: Bool? = nil
+    @ObservationIgnored internal var coldStartSettlingUntil: Date = .distantPast
     @ObservationIgnored internal var preloadPersistDebounceTask: Task<Void, Never>? = nil
     @ObservationIgnored internal var pendingPersistHostKeys: Set<String> = []
     @ObservationIgnored internal var hostSwitchTask: Task<Void, Never>? = nil
@@ -1585,6 +1592,48 @@ public final class AntigravitySessionStore {
     @ObservationIgnored internal var kmpDeltaOffsetIgnoredHosts: Set<String> = []
     internal var lastNetworkStatus: NetworkReachabilityStatus? = nil
     internal var isNetworkExpensiveOrConstrained: Bool = false
+    internal var isNetworkExpensive: Bool = false
+    internal var isNetworkConstrained: Bool = false
+
+    public var isThermalThrottled: Bool {
+        if let override = thermalThrottledOverrideForTesting { return override }
+        let state = ProcessInfo.processInfo.thermalState
+        return state == .serious || state == .critical
+    }
+
+    public func markColdStartSettling(durationSeconds: TimeInterval = 2.5) {
+        coldStartSettlingUntil = Date().addingTimeInterval(max(0, durationSeconds))
+    }
+
+    public func currentNetworkBudget(now: TimeInterval? = nil) -> NetworkQualityBudget {
+        let expensive = isNetworkExpensive || (isNetworkExpensiveOrConstrained && !isNetworkConstrained)
+        return adaptiveNetworkTracker.classify(
+            isReachable: isDeviceNetworkReachable && !isNetworkingSuspended,
+            isExpensiveOrCellular: expensive,
+            isConstrainedLowData: isNetworkConstrained,
+            now: now
+        )
+    }
+
+    public func recommendedHistoryPageSize() -> Int {
+        let budget = currentNetworkBudget()
+        return adaptiveNetworkTracker.effectiveStepWindow(
+            requestedSteps: budget.historyPageSteps,
+            budget: budget,
+            isPreload: false
+        )
+    }
+
+    public func isDeviceResourceIdleForPreload(now: Date = Date()) -> Bool {
+        if isLowPowerModeEnabled { return false }
+        if isThermalThrottled { return false }
+        if isMemoryUnderPressure { return false }
+        if isUiBusyForPreload { return false }
+        if activeForegroundStepSyncCount > 0 { return false }
+        if now < coldStartSettlingUntil { return false }
+        if isNetworkingSuspended || !isDeviceNetworkReachable { return false }
+        return currentNetworkBudget(now: now.timeIntervalSince1970).allowBackgroundPreload
+    }
     @ObservationIgnored internal var lastBackendActivityAt: Date = .distantPast
     internal var lastRelayTopologyProbeAt: Date = .distantPast
     internal var lastFullSyncAt: Date = .distantPast

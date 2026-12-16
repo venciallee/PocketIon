@@ -1206,6 +1206,7 @@ public class AntigravityKmpRpcClient(
     internal var shedMetadataRpcCount: Int = 0
         private set
     private var ewmaRttMs: Double? = null
+    public val networkQualityTracker: AdaptiveNetworkQualityTracker = AdaptiveNetworkQualityTracker()
     private var consecutiveFastCoreSuccesses: Int = 0
     @kotlin.concurrent.Volatile
     internal var lastObservedRetryAfterMs: Long? = null
@@ -1273,6 +1274,7 @@ public class AntigravityKmpRpcClient(
             metadataSheddingUntilMs = 0L
             if (elapsedMs != null && elapsedMs >= 0L) {
                 ewmaRttMs = ConnectionPowerPolicy.updateEwmaRttMs(ewmaRttMs, elapsedMs)
+                networkQualityTracker.recordControlRttSample(elapsedMs)
                 if (elapsedMs < ConnectionPowerPolicy.STREAM_FAST_RECOVERY_MAX_RTT_MS) {
                     consecutiveFastCoreSuccesses += 1
                 } else {
@@ -1287,6 +1289,7 @@ public class AntigravityKmpRpcClient(
         stateMutex.withLock {
             consecutiveFastCoreSuccesses = 0
             consecutiveCoreRelayTransportFailures += 1
+            networkQualityTracker.recordRequestOutcome(timedOut = true)
             if (consecutiveCoreRelayTransportFailures >= ConnectionPowerPolicy.METADATA_SHEDDING_FAILURE_THRESHOLD) {
                 metadataSheddingUntilMs = max(metadataSheddingUntilMs, nowMs + metadataSheddingCooldownMs)
             }
@@ -1324,6 +1327,23 @@ public class AntigravityKmpRpcClient(
         val nowMs = currentTimeMillis()
         nowMs >= metadataSheddingUntilMs &&
             consecutiveFastCoreSuccesses >= ConnectionPowerPolicy.STREAM_FAST_RECOVERY_SUCCESS_THRESHOLD
+    }
+
+    @Throws(Throwable::class)
+    public suspend fun currentNetworkBudget(
+        isReachable: Boolean = true,
+        isExpensiveOrCellular: Boolean = false,
+        isConstrainedLowData: Boolean = false,
+    ): NetworkQualityBudget = stateMutex.withLock {
+        val nowMs = currentTimeMillis()
+        val tunnelDegraded = nowMs < metadataSheddingUntilMs
+        networkQualityTracker.classify(
+            isReachable = isReachable,
+            isExpensiveOrCellular = isExpensiveOrCellular,
+            isConstrainedLowData = isConstrainedLowData,
+            isTunnelDegraded = tunnelDegraded,
+            nowMs = nowMs,
+        )
     }
 
     @Throws(Throwable::class)
@@ -2841,6 +2861,7 @@ public class AntigravityKmpRpcClient(
         val nowMs = currentTimeMillis()
         stateMutex.withLock {
             if (reasonIsUnregistered) {
+                networkQualityTracker.recordTunnelDegraded(nowMs)
                 lastEndToEndVerifiedAtMsByUuid.remove(clean)
                 consecutiveTransientProbeFailuresByUuid.remove(clean)
                 val prevStrikeAt = lastDeadStrikeAtMsByUuid[clean]
@@ -10646,8 +10667,18 @@ public class AntigravityKmpRpcClient(
             if (stepsByIndex.isNotEmpty()) {
                 mutateCapabilityProfile(targetUuid) { it.recordMethodSupported("StreamAgentStateUpdates") }
                 val sorted = stepsByIndex.values.sortedBy { it.stepIndex }
+                val estimatedBytes = sorted.sumOf { s ->
+                    val resp = s.plannerResponse?.response?.length ?: 0
+                    val thought = s.plannerResponse?.thinking?.length ?: 0
+                    val user = s.userInput?.length ?: 0
+                    val cmd = (s.runCommand?.outputPreview?.length ?: 0) + (s.runCommand?.commandLine?.length ?: 0)
+                    (resp + thought + user + cmd + 512).toLong()
+                }
+                stateMutex.withLock {
+                    networkQualityTracker.recordPayloadBytesPerStep(estimatedBytes, sorted.size)
+                }
                 logStepSyncDiag(
-                    "StepSync BoundedPage(stream) OK cid=$cidTag target=$targetTag range=$safeStart..$safeEnd steps=${sorted.size} t=${currentTimeMillis() - reqStartMs}ms"
+                    "StepSync BoundedPage(stream) OK cid=$cidTag target=$targetTag range=$safeStart..$safeEnd steps=${sorted.size} bytes~$estimatedBytes t=${currentTimeMillis() - reqStartMs}ms"
                 )
                 return sorted to true
             }

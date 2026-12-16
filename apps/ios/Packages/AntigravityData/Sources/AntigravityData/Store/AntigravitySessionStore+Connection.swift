@@ -2422,6 +2422,13 @@ extension AntigravitySessionStore {
         lastNetworkStatus = status
         isDeviceNetworkReachable = status.isSatisfied
         isNetworkExpensiveOrConstrained = status.isExpensiveOrConstrained
+        if case let .satisfied(_, isExpensive, isConstrained) = status {
+            isNetworkExpensive = isExpensive
+            isNetworkConstrained = isConstrained
+        } else {
+            isNetworkExpensive = false
+            isNetworkConstrained = false
+        }
 
         guard !isVerificationMode, !isNetworkingSuspended, hasPairedBackend else { return }
 

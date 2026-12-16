@@ -4043,18 +4043,19 @@ extension AntigravitySessionStore {
                 }
             }
             do {
+                let adaptivePageSize = self?.recommendedHistoryPageSize() ?? 50
                 let fetchedSteps: [CascadeStep]
                 if let engine {
                     fetchedSteps = try await engine.loadEarlierHistoryPage(
                         cascadeId: cascadeId,
                         beforeStepIndex: firstStepIndex,
-                        pageSize: 50,
+                        pageSize: adaptivePageSize,
                         knownStepCount: knownCount,
                         isCloud: false,
                         instanceUuidOverride: originUuid
                     )
                 } else if let fallbackRpcClient {
-                    let pageStart = max(0, firstStepIndex - 50)
+                    let pageStart = max(0, firstStepIndex - adaptivePageSize)
                     let pageSlice = try await fallbackRpcClient.fetchBoundedHistoryPage(
                         cascadeId: cascadeId,
                         startIndex: pageStart,
@@ -4527,12 +4528,15 @@ extension AntigravitySessionStore {
         guard !isVerificationMode, !isNetworkingSuspended, isDeviceNetworkReachable else { return }
         guard isLiveBackendConnected || (hasPairedBackend && activeHost.isOnline) else { return }
         guard kmpEngine != nil || rpcClient != nil else { return }
+        guard isDeviceResourceIdleForPreload() else { return }
+
+        let budget = currentNetworkBudget()
+        guard budget.allowBackgroundPreload else { return }
 
         let isCloudRelay = (activeHost.channel == .cloudRelay)
         let activeHostUuid = activeHost.instanceId
-        let canWarmRelayLocalSteps = !isLowPowerModeEnabled && !isNetworkExpensiveOrConstrained
-        let maxBackgroundHydrateCount = isCloudRelay ? 4 : 32
-        let maxRecentStepPreloadCount = isCloudRelay ? (canWarmRelayLocalSteps ? 12 : 0) : 8
+        let maxBackgroundHydrateCount = isCloudRelay ? min(4, budget.maxPreloadCandidates) : 32
+        let maxRecentStepPreloadCount = isCloudRelay ? budget.maxPreloadCandidates : max(budget.maxPreloadCandidates, 8)
         let collapsedIds = appearancePreferences.collapsedProjectIds
         let cloudIndex = makeSummaryCloudLookupIndex()
         let cloudHostOnline: Bool = isCloudRelay
@@ -4551,19 +4555,29 @@ extension AntigravitySessionStore {
         }
 
         func isRelayPreloadEligible(_ s: CascadeSummary, isCloud: Bool) -> Bool {
+            guard !s.isArchived else { return false }
             guard isCloudRelay else { return true }
             // Never open speculative background Cloud streams (`StreamAgentStateUpdates`): Cloud
             // conversations hydrate directly via 1-hop `aicode.clients6.google.com/GetConversation`
             // even when all paired Desktop Macs are offline.
             guard !isCloud, isSummaryHostOnlineCached(s, isCloud: false) else { return false }
-            // Never block the single-concurrency Cloud Relay background worker with oversized
-            // trajectories (e.g. 500+ steps); large histories load via tail-first fast-paint on tap.
-            guard s.stepCount <= Self.maxCloudRelayPreloadStepCount else { return false }
-            if canWarmRelayLocalSteps {
+            // Large conversations are no longer blanket-skipped by stepCount > 120; they preload
+            // a strictly bounded recent tail governed by `budget.perPreloadMaxBytes` & 1-min cap.
+            if budget.allowBackgroundPreload {
                 return true
             }
             guard s.needsTitleHydration else { return false }
             return s.originInstanceUuid == nil || s.originInstanceUuid == activeHostUuid
+        }
+
+        func isP1HighPriority(_ s: CascadeSummary) -> Bool {
+            s.status == .waiting
+                || s.status == .blocked
+                || (s.isUnread && (s.status == .done || s.status == .unspecified || s.status == .error))
+        }
+
+        func isP2Running(_ s: CascadeSummary) -> Bool {
+            s.status == .inProgress || s.status == .pending
         }
 
         // Fast-path: if a background preload worker is already active and the caller is simply
@@ -4638,8 +4652,10 @@ extension AntigravitySessionStore {
             appendCandidate(cid)
         }
 
-        // Single pass over `summaries` to gather unhydrated titles and recent uncached histories
-        // without repeating `isSummaryCloudRuntime` / `isSummaryHostOnline` across 3 passes.
+        // Single pass over `summaries` to classify P1 (Waiting / Completed+Unread / Failed+Unread),
+        // P2 (Running), P3 (visible / unresolved titles), and P4 (recent read).
+        var p1HighPriority: [CascadeSummary] = []
+        var p2Running: [CascadeSummary] = []
         var unresolvedExpandedIds: [String] = []
         var unresolvedCollapsedIds: [String] = []
         var recentExpanded: [CascadeSummary] = []
@@ -4650,6 +4666,14 @@ extension AntigravitySessionStore {
             let isCloud = cloudIndex.isSummaryCloudRuntime(s)
             guard isSummaryHostOnlineCached(s, isCloud: isCloud) else { continue }
             let isCollapsed = collapsedIds.contains(s.projectSlug)
+
+            if isRelayPreloadEligible(s, isCloud: isCloud) {
+                if isP1HighPriority(s) {
+                    p1HighPriority.append(s)
+                } else if isP2Running(s) && s.cascadeId != activeCascadeId {
+                    p2Running.append(s)
+                }
+            }
 
             if s.needsTitleHydration && !settledEmptyTitleCascadeIds.contains(s.cascadeId) {
                 if !isCollapsed {
@@ -4673,14 +4697,24 @@ extension AntigravitySessionStore {
             }
         }
 
-        // 1. Prioritize lightweight unhydrated titles in expanded projects BEFORE bulk offline
-        //    step warming so small untitled chats never wait behind large histories.
+        // P1: WAITING / PENDING_APPROVAL, COMPLETED + UNREAD, FAILED + UNREAD
+        p1HighPriority.sort { $0.updatedAt > $1.updatedAt }
+        for s in p1HighPriority.prefix(maxRecentStepPreloadCount) {
+            appendCandidate(s.cascadeId, alreadyVerified: true)
+        }
+
+        // P2: RUNNING (bounded summary-coalesced refresh, rate-limited by tier interval)
+        p2Running.sort { $0.updatedAt > $1.updatedAt }
+        for s in p2Running.prefix(maxRecentStepPreloadCount) {
+            appendCandidate(s.cascadeId, alreadyVerified: true)
+        }
+
+        // P3: Unresolved titles in expanded projects
         for cid in unresolvedExpandedIds {
             appendCandidate(cid, alreadyVerified: true)
         }
 
-        // 2. Preload recent local Desktop conversations on Direct LAN and on Cloud Relay (Wi-Fi + normal power)
-        //    so recent local histories remain readable offline if the paired Mac sleeps or disconnects later.
+        // P4: Recent read conversations when network & device are idle
         if maxRecentStepPreloadCount > 0 {
             recentExpanded.sort { $0.updatedAt > $1.updatedAt }
             for s in recentExpanded.prefix(maxRecentStepPreloadCount) {
@@ -4695,7 +4729,6 @@ extension AntigravitySessionStore {
             }
         }
 
-        // 3. Hydrate unhydrated titles in collapsed projects last (Direct LAN only)
         if !isCloudRelay {
             for cid in unresolvedCollapsedIds {
                 appendCandidate(cid, alreadyVerified: true)
@@ -4717,7 +4750,10 @@ extension AntigravitySessionStore {
         }
 
         guard conversationPreloadTask == nil else { return }
-        let maxConcurrency = (isLowPowerModeEnabled || isNetworkExpensiveOrConstrained || activeHost.channel == .cloudRelay) ? 1 : 2
+        let maxConcurrency = (activeHost.channel == .cloudRelay)
+            ? max(0, min(1, budget.relayPreloadConcurrency))
+            : ((isLowPowerModeEnabled || isThermalThrottled || isMemoryUnderPressure || isNetworkExpensiveOrConstrained) ? 1 : 2)
+        guard maxConcurrency > 0 else { return }
         let generation = hostSwitchGeneration
 
         conversationPreloadTask = Task { [weak self] in
@@ -4730,15 +4766,16 @@ extension AntigravitySessionStore {
                 for _ in 0..<maxConcurrency {
                     group.addTask { [weak self] in
                         while !Task.isCancelled {
-                            // Yield immediately whenever foreground conversation loading is active so
-                            // background preload RPCs never contend with user-initiated chat opens.
+                            // Yield immediately whenever foreground conversation loading or UI interaction is active.
                             var isForegroundBusy = await MainActor.run {
-                                (self?.activeForegroundStepSyncCount ?? 0) > 0
+                                guard let self else { return false }
+                                return self.activeForegroundStepSyncCount > 0 || self.isUiBusyForPreload
                             }
                             while isForegroundBusy && !Task.isCancelled {
                                 try? await Task.sleep(nanoseconds: 120_000_000)
                                 isForegroundBusy = await MainActor.run {
-                                    (self?.activeForegroundStepSyncCount ?? 0) > 0
+                                    guard let self else { return false }
+                                    return self.activeForegroundStepSyncCount > 0 || self.isUiBusyForPreload
                                 }
                             }
                             if Task.isCancelled { break }
@@ -4746,8 +4783,7 @@ extension AntigravitySessionStore {
                             let nextId: String? = await MainActor.run {
                                 guard let self,
                                       self.hostSwitchGeneration == generation,
-                                      !self.isNetworkingSuspended,
-                                      self.isDeviceNetworkReachable,
+                                      self.isDeviceResourceIdleForPreload(),
                                       !self.conversationPreloadQueue.isEmpty else {
                                     return nil
                                 }
@@ -4807,20 +4843,55 @@ extension AntigravitySessionStore {
 
     internal func preloadSingleConversation(_ cascadeId: String, expectedGeneration: UInt64) async {
         guard hostSwitchGeneration == expectedGeneration,
-              !isNetworkingSuspended,
-              isDeviceNetworkReachable,
+              isDeviceResourceIdleForPreload(),
               !unreadablePreloadCascadeIds.contains(cascadeId) else {
             return
         }
-        guard let summary = summaries.first(where: { $0.cascadeId == cascadeId }) else { return }
+        guard let summary = summaries.first(where: { $0.cascadeId == cascadeId }), !summary.isArchived else { return }
         guard isSummaryHostOnline(summary) else { return }
 
         let now = Date()
-        if let prevAttempt = preloadAttemptedAtByCascadeId[cascadeId],
-           now.timeIntervalSince(prevAttempt) < 30.0 {
+        let budget = currentNetworkBudget(now: now.timeIntervalSince1970)
+        guard budget.allowBackgroundPreload else { return }
+
+        let isCompletedOrFailedUnread = summary.isUnread && (summary.status == .done || summary.status == .unspecified || summary.status == .error)
+        let isRunningBackground = summary.status == .inProgress || summary.status == .pending
+        let isWaitingApproval = summary.status == .waiting || summary.status == .blocked
+        let completedVersionKey = "\(summary.stepCount)|\(Int64(summary.updatedAt.timeIntervalSince1970 * 1000))|\(summary.status.rawValue)"
+
+        if isCompletedOrFailedUnread {
+            if completedPreloadedVersionByCascadeId[cascadeId] == completedVersionKey {
+                return
+            }
+        } else if isRunningBackground {
+            if let lastRunning = runningPreloadLastFetchedAtByCascadeId[cascadeId],
+               now.timeIntervalSince(lastRunning) < budget.runningMinRefreshIntervalSeconds {
+                return
+            }
+            runningPreloadLastFetchedAtByCascadeId[cascadeId] = now
+        } else if let prevAttempt = preloadAttemptedAtByCascadeId[cascadeId],
+                  now.timeIntervalSince(prevAttempt) < 30.0 {
             return
         }
         preloadAttemptedAtByCascadeId[cascadeId] = now
+
+        let desiredSteps: Int
+        if isCompletedOrFailedUnread || isWaitingApproval {
+            desiredSteps = budget.completedUnreadPreloadSteps
+        } else if isRunningBackground {
+            desiredSteps = budget.runningPreloadSteps
+        } else {
+            desiredSteps = min(budget.completedUnreadPreloadSteps, 20)
+        }
+        let scaledWindow = adaptiveNetworkTracker.effectiveStepWindow(
+            requestedSteps: desiredSteps,
+            budget: budget,
+            isPreload: true
+        )
+        guard scaledWindow > 0,
+              adaptiveNetworkTracker.canAffordPreload(stepCount: scaledWindow, budget: budget, now: now.timeIntervalSince1970) else {
+            return
+        }
 
         // 1. Check in-memory & disk cache first (zero network RPCs when already cached)
         let storeRef = projectionStore
@@ -4904,9 +4975,20 @@ extension AntigravitySessionStore {
                         knownStepCount: knownStepCount,
                         isCloud: summaryIsCloud,
                         instanceUuidOverride: originUuid,
-                        requireRemoteRefresh: shouldMarkHydrating
+                        requireRemoteRefresh: shouldMarkHydrating || isRunningBackground || isCompletedOrFailedUnread
                     )
                 } else if let clientRef {
+                    if !summaryIsCloud && knownStepCount > scaledWindow {
+                        let startIdx = max(0, knownStepCount - scaledWindow)
+                        return try await clientRef.fetchBoundedHistoryPage(
+                            cascadeId: cascadeId,
+                            startIndex: startIdx,
+                            endIndexExclusive: knownStepCount,
+                            knownStepCount: knownStepCount,
+                            isCloud: false,
+                            instanceUuidOverride: originUuid
+                        )
+                    }
                     return try await clientRef.fetchAllTrajectorySteps(
                         cascadeId: cascadeId,
                         knownStepCount: knownStepCount,
@@ -4946,10 +5028,24 @@ extension AntigravitySessionStore {
         }
         if Task.isCancelled || wasPreempted || hostSwitchGeneration != expectedGeneration || isNetworkingSuspended {
             preloadAttemptedAtByCascadeId.removeValue(forKey: cascadeId)
+            if isRunningBackground {
+                runningPreloadLastFetchedAtByCascadeId.removeValue(forKey: cascadeId)
+            }
             return
         }
 
         if !remoteSteps.isEmpty {
+            let estimatedBytes: Int64 = remoteSteps.reduce(0) { acc, step in
+                let resp = step.plannerResponse?.response.utf8.count ?? 0
+                let thought = step.plannerResponse?.thinking?.utf8.count ?? 0
+                let user = step.userInput?.utf8.count ?? 0
+                let cmd = (step.runCommand?.outputPreview?.utf8.count ?? 0) + (step.runCommand?.commandLine.utf8.count ?? 0)
+                return acc + Int64(resp + thought + user + cmd + 512)
+            }
+            adaptiveNetworkTracker.recordPreloadBytes(estimatedBytes)
+            if isCompletedOrFailedUnread {
+                completedPreloadedVersionByCascadeId[cascadeId] = completedVersionKey
+            }
             let currentCached = stepsByCascadeId[cascadeId] ?? []
             let confirmedBase = confirmedServerSteps(for: cascadeId)
             let confirmedRemote = Self.mergeConfirmedServerPrefix(
