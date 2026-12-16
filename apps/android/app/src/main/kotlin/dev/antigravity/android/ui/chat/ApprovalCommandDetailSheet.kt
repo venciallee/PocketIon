@@ -1,37 +1,19 @@
 package dev.antigravity.android.ui.chat
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -44,11 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -57,19 +36,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.android.core.ui.components.AntigravityMaterialSheetContainer
-import dev.antigravity.android.core.ui.components.PocketIonApprovalActionBar
 import dev.antigravity.android.core.ui.components.PocketIonButtonSize
-import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
-import dev.antigravity.android.core.ui.components.PocketIonListRow
-import dev.antigravity.android.core.ui.components.PocketIonPrimaryButton
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.theme.AntigravityExtendedColors
-import dev.antigravity.android.core.ui.motion.AntigravityMotion
 import dev.antigravity.android.core.ui.theme.LocalPocketIonStyle
 import dev.antigravity.android.core.ui.theme.PocketIonAccentSlot
 import dev.antigravity.android.core.ui.theme.tr
+import dev.antigravity.shared.model.RunCommandPayload
 import kotlinx.coroutines.delay
 
 internal data class CommandRiskFinding(
@@ -83,7 +56,7 @@ internal data class CommandRiskFinding(
 
 /**
  * Deterministic client-side command risk token highlighter and factual reason extractor
- * for Boards 054, 055, and 056. Never fabricates telemetry or counts.
+ * for inline approval panels. Never fabricates telemetry or counts.
  */
 internal object CommandRiskAnalyzer {
     private data class RiskRule(
@@ -237,7 +210,7 @@ internal object CommandRiskAnalyzer {
 internal data class ApprovalCommandDetailPreview(
     val title: String,
     val detail: String,
-    val reason: String?,
+    val reason: String? = null,
     val hostLabel: String? = null,
     val cwd: String? = null,
     val shellLabel: String? = null,
@@ -253,13 +226,40 @@ internal data class ApprovalCommandDetailPreview(
     val onDenyWithFeedback: ((String) -> Unit)? = null,
     val allowLabel: String? = null,
     val requiresBiometric: Boolean = true,
-)
+    val output: String? = null,
+    val durationMs: Int? = null,
+    val durationLabel: String? = null,
+    val exitCode: Int? = null,
+    val isRunning: Boolean = false,
+) {
+    companion object {
+        fun fromCommandOutput(
+            preview: CommandOutputFullScreenPreview,
+            title: String? = null,
+        ): ApprovalCommandDetailPreview = ApprovalCommandDetailPreview(
+            title = title?.trim()?.takeIf { it.isNotEmpty() }
+                ?: preview.commandLine.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+                ?: "Command",
+            detail = preview.commandLine,
+            hostLabel = preview.hostLabel,
+            output = preview.output,
+            durationMs = preview.durationMs,
+            exitCode = preview.exitCode,
+            isRunning = preview.isRunning,
+        )
+    }
+}
 
 /**
- * Board 056 — Command Detail Bottom Sheet:
- * Full highlighted command box (`⤢ N lines` + Copy), segmented Host/cwd/shell + Agent task rows,
- * factual `"Why it needs you"` risk findings, optional scoped allow / deny-with-feedback controls,
- * and sticky 48dp monochrome `Deny` + biometric `Allow` footer.
+ * PocketIon UE v3 Simple — Read-Only Full-Screen Command Detail Sheet (`v2-and-command-detail.png`):
+ * Opened from an expanded ran command's "Full screen" button.
+ * - Header: step sentence (20sp), subtitle `"Finished in <dur>"` / `"用时 <dur>"`, close `✕` button.
+ * - Whole command wrapped in a rounded code well (12sp mono, wrapped, never truncated).
+ * - Command output below (11sp mono, scrollable).
+ * - Single full-width bottom `Copy` (`复制`) 48dp tonal pill button.
+ *
+ * Approval never happens here: no host/workspace cards, no risk reason cards, no Deny/Allow bar,
+ * and no biometric icons.
  */
 @Composable
 internal fun ApprovalCommandDetailBottomSheet(
@@ -270,10 +270,7 @@ internal fun ApprovalCommandDetailBottomSheet(
     val colors = style.colors
     val clipboard = LocalClipboardManager.current
 
-    var didCopy by remember(preview.detail) { mutableStateOf(false) }
-    var expandFullHeight by remember(preview.detail) { mutableStateOf(false) }
-    var showMoreOptions by remember(preview.detail) { mutableStateOf(false) }
-    var denyFeedbackText by remember(preview.detail) { mutableStateOf("") }
+    var didCopy by remember(preview.detail, preview.output) { mutableStateOf(false) }
 
     LaunchedEffect(didCopy) {
         if (didCopy) {
@@ -282,433 +279,172 @@ internal fun ApprovalCommandDetailBottomSheet(
         }
     }
 
-    val lineCount = remember(preview.detail) {
-        preview.detail.trimEnd('\n').lines().size.coerceAtLeast(1)
+    val resolvedDuration = remember(preview.durationLabel, preview.durationMs) {
+        preview.durationLabel?.trim()?.takeIf { it.isNotEmpty() }
+            ?: RunCommandPayload.formatDuration(preview.durationMs)
     }
-    val riskFindings = remember(preview.detail) { CommandRiskAnalyzer.analyze(preview.detail) }
-    val highlightedCommand = remember(preview.detail, colors) {
-        CommandRiskAnalyzer.buildHighlightedCommand(preview.detail, colors)
-    }
-    val moreChevronRotation by animateFloatAsState(
-        targetValue = if (showMoreOptions) 180f else 0f,
-        animationSpec = AntigravityMotion.Disclosure.chevronSpec(style.reducedMotion),
-        label = "approval-detail-more-chevron",
-    )
 
-    val hasFooterActions = preview.onAllowOnce != null || preview.onDeny != null
-    val hasExtraApprovalChoices = (preview.supportsScopedAllow && (preview.onAllowInConversation != null || preview.onAlwaysAllow != null)) ||
-        (preview.supportsDenyFeedback && preview.onDenyWithFeedback != null)
+    val subtitleText: String? = when {
+        preview.isRunning -> tr("Running…", "运行中…")
+        resolvedDuration != null && preview.exitCode != null && preview.exitCode != 0 ->
+            tr(
+                "Finished in $resolvedDuration · exit ${preview.exitCode}",
+                "用时 $resolvedDuration · 退出码 ${preview.exitCode}",
+            )
+        resolvedDuration != null ->
+            tr("Finished in $resolvedDuration", "用时 $resolvedDuration")
+        preview.exitCode != null && preview.exitCode != 0 ->
+            tr("Exit ${preview.exitCode}", "退出码 ${preview.exitCode}")
+        else -> null
+    }
+
+    val trimmedOutput = remember(preview.output) {
+        preview.output?.trimEnd('\n', '\r')?.takeIf { it.isNotEmpty() }
+    }
+
+    val copyPayload = remember(preview.detail, trimmedOutput) {
+        val cmd = preview.detail.trimEnd('\n', '\r')
+        when {
+            cmd.isNotEmpty() && !trimmedOutput.isNullOrEmpty() -> "$cmd\n\n$trimmedOutput"
+            cmd.isNotEmpty() -> cmd
+            else -> trimmedOutput.orEmpty()
+        }
+    }
 
     AntigravityMaterialSheetContainer(
         onDismiss = onDismiss,
         scrimTestTag = "approval-command-sheet-scrim",
+        sheetModifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.94f),
+        showDragHandle = true,
+        showBorder = false,
         containerColor = colors.surfaceSheetContainer,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .weight(1f)
                 .testTag("approval-command-detail-sheet"),
         ) {
-            // Sheet Header
+            // Header: step sentence (20sp), subtitle ("Finished in <dur>"), and close button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 4.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.Terminal,
-                    slot = PocketIonAccentSlot.AMBER,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = preview.title,
-                        style = style.typography.titleMedium.copy(fontSize = 16.sp),
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = tr(
-                            "$lineCount ${if (lineCount == 1) "line" else "lines"} · Review before running",
-                            "共 $lineCount 行 · 执行前请仔细核对",
+                        text = preview.title.ifBlank { tr("Command", "命令") },
+                        style = style.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Normal,
                         ),
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
+                        color = colors.inkReading,
+                        softWrap = true,
                     )
+                    if (!subtitleText.isNullOrBlank()) {
+                        Text(
+                            text = subtitleText,
+                            style = style.typography.secondary.copy(fontSize = 13.sp),
+                            color = colors.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("btn-command-detail-close"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = tr("Close", "关闭"),
-                        tint = colors.inkSecondary,
-                        modifier = Modifier.size(20.dp),
+                        tint = colors.inkReading,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
 
-            // Scrollable Body
+            // Scrollable Body: wrapped command well (12sp mono) + scrollable command output (11sp mono)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = if (hasFooterActions) 14.dp else 24.dp),
+                    .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Command code box (r14, #0B0C0E) with inline risk highlights + Copy + line count
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.surfaceCodeBlock,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = preview.shellLabel?.takeIf { it.isNotBlank() } ?: "sh",
-                                style = style.typography.mono.copy(fontSize = 11.5.sp),
-                                color = colors.inkMuted,
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
-                            if (lineCount > 6) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = colors.surfaceWell,
-                                    border = BorderStroke(1.dp, colors.cardBorder),
-                                    modifier = Modifier.clickable(role = Role.Button) {
-                                        expandFullHeight = !expandFullHeight
-                                    },
-                                ) {
-                                    Text(
-                                        text = if (expandFullHeight) {
-                                            tr("Compact", "收起高度")
-                                        } else {
-                                            tr("$lineCount lines", "$lineCount 行")
-                                        },
-                                        style = style.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                        color = colors.inkSecondary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.surfaceWell,
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                modifier = Modifier.clickable(role = Role.Button) {
-                                    clipboard.setText(AnnotatedString(preview.detail))
-                                    didCopy = true
-                                },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (didCopy) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                        contentDescription = tr("Copy command", "复制命令"),
-                                        tint = if (didCopy) colors.statusDone else colors.inkSecondary,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Text(
-                                        text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
-                                        style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                        color = if (didCopy) colors.statusDone else colors.inkReading,
-                                    )
-                                }
-                            }
-                        }
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
-                        SelectionContainer {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(
-                                        if (expandFullHeight) {
-                                            Modifier
-                                        } else {
-                                            Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())
-                                        },
-                                    )
-                                    .padding(14.dp),
-                            ) {
-                                Text(
-                                    text = highlightedCommand,
-                                    style = style.typography.mono.copy(
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 19.sp,
-                                    ),
-                                    color = colors.inkReading,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Segmented Host / Working Directory & Agent Task Context rows (Board 056)
-                val hasHostMeta = !preview.hostLabel.isNullOrBlank() || !preview.cwd.isNullOrBlank()
-                val hasTaskMeta = !preview.taskContextTitle.isNullOrBlank()
-                if (hasHostMeta || hasTaskMeta) {
-                    PocketIonSegmentedGroup {
-                        if (hasHostMeta) {
-                            PocketIonListRow(
-                                title = preview.hostLabel?.takeIf { it.isNotBlank() } ?: tr("Paired host", "已配对主机"),
-                                subtitle = preview.cwd?.takeIf { it.isNotBlank() },
-                                trailingValue = preview.shellLabel?.takeIf { it.isNotBlank() },
-                                segmentPosition = if (hasTaskMeta) PocketIonSegmentedPosition.TOP else PocketIonSegmentedPosition.SINGLE,
-                                containerColor = colors.surfaceElevated,
-                                leadingContent = {
-                                    PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.Computer,
-                                        slot = PocketIonAccentSlot.ION_BLUE,
-                                    )
-                                },
-                            )
-                        }
-                        if (hasTaskMeta) {
-                            PocketIonListRow(
-                                title = preview.taskContextTitle.orEmpty(),
-                                subtitle = preview.taskContextSubtitle,
-                                segmentPosition = if (hasHostMeta) PocketIonSegmentedPosition.BOTTOM else PocketIonSegmentedPosition.SINGLE,
-                                containerColor = colors.surfaceElevated,
-                                leadingContent = {
-                                    PocketIonLeadingIconBox(
-                                        icon = Icons.Rounded.AutoAwesome,
-                                        slot = PocketIonAccentSlot.VIOLET,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // "Why it needs you" factual risk rows (Board 056 — never fabricates metrics)
-                val reasonText = preview.reason?.trim()?.takeIf { it.isNotEmpty() }
-                if (riskFindings.isNotEmpty() || reasonText != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = tr("WHY IT NEEDS YOU", "需要你确认的原因"),
-                            style = style.typography.sectionCaption,
-                            color = colors.inkSecondary,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                        PocketIonSegmentedGroup {
-                            val totalRows = riskFindings.size + if (reasonText != null) 1 else 0
-                            var currentRow = 0
-                            riskFindings.forEach { finding ->
-                                val pos = segmentedPositionFor(currentRow, totalRows)
-                                currentRow += 1
-                                PocketIonListRow(
-                                    title = tr(finding.titleEn, finding.titleZh),
-                                    subtitle = tr(finding.detailEn, finding.detailZh),
-                                    trailingValue = finding.token,
-                                    segmentPosition = pos,
-                                    containerColor = colors.surfaceElevated,
-                                    leadingContent = {
-                                        PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.WarningAmber,
-                                            slot = if (finding.isHighRisk) PocketIonAccentSlot.CORAL else PocketIonAccentSlot.AMBER,
-                                        )
-                                    },
-                                )
-                            }
-                            if (reasonText != null) {
-                                val pos = segmentedPositionFor(currentRow, totalRows)
-                                PocketIonListRow(
-                                    title = tr("Policy check", "权限策略提示"),
-                                    subtitle = reasonText,
-                                    segmentPosition = pos,
-                                    containerColor = colors.surfaceElevated,
-                                    leadingContent = {
-                                        PocketIonLeadingIconBox(
-                                            icon = Icons.Rounded.Shield,
-                                            slot = PocketIonAccentSlot.AMBER,
-                                        )
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Scope note
-                val effectiveScopeNote = preview.scopeNote?.takeIf { it.isNotBlank() }
-                    ?: tr(
-                        "Allowing runs this request once on the paired host. You can deny at any time.",
-                        "允许后将在已配对主机上执行一次该操作，你随时可以拒绝。",
-                    )
-                Text(
-                    text = effectiveScopeNote,
-                    style = style.typography.bodySmall,
-                    color = colors.inkMuted,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-
-                // Expandable Scoped Allow & Deny with Feedback (keeps primary card clean)
-                if (hasExtraApprovalChoices) {
-                    Surface(
-                        shape = RoundedCornerShape(style.radii.card),
-                        color = colors.surfaceElevated,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .clickable(role = Role.Button) { showMoreOptions = !showMoreOptions }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = tr("More approval options", "更多审批选项"),
-                                    style = style.typography.titleSmall.copy(fontSize = 14.sp),
-                                    color = colors.inkReading,
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = colors.inkSecondary,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .rotate(moreChevronRotation),
-                                )
-                            }
-                            AnimatedVisibility(
-                                visible = showMoreOptions,
-                                enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
-                                exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                        .padding(bottom = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
-                                    if (preview.supportsScopedAllow && preview.onAllowInConversation != null) {
-                                        PocketIonSecondaryButton(
-                                            text = tr("Allow in this conversation", "在当前对话中允许"),
-                                            onClick = {
-                                                onDismiss()
-                                                preview.onAllowInConversation.invoke()
-                                            },
-                                            size = PocketIonButtonSize.SMALL_40,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                    if (preview.supportsScopedAllow && preview.onAlwaysAllow != null) {
-                                        PocketIonSecondaryButton(
-                                            text = tr("Always allow", "始终允许"),
-                                            onClick = {
-                                                onDismiss()
-                                                preview.onAlwaysAllow.invoke()
-                                            },
-                                            size = PocketIonButtonSize.SMALL_40,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                    if (preview.supportsDenyFeedback && preview.onDenyWithFeedback != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = colors.surfaceObsidian,
-                                            border = BorderStroke(1.dp, colors.cardBorder),
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                BasicTextField(
-                                                    value = denyFeedbackText,
-                                                    onValueChange = { denyFeedbackText = it },
-                                                    textStyle = style.typography.secondary.copy(color = colors.inkReading),
-                                                    cursorBrush = SolidColor(colors.inkReading),
-                                                    maxLines = 2,
-                                                    modifier = Modifier.weight(1f),
-                                                    decorationBox = { inner ->
-                                                        if (denyFeedbackText.isEmpty()) {
-                                                            Text(
-                                                                text = tr("Deny with a note for the agent…", "输入拒绝原因发给 Agent…"),
-                                                                style = style.typography.secondary,
-                                                                color = colors.inkMuted,
-                                                            )
-                                                        }
-                                                        inner()
-                                                    },
-                                                )
-                                                PocketIonPrimaryButton(
-                                                    text = tr("Send", "发送"),
-                                                    onClick = {
-                                                        val feedback = denyFeedbackText.trim()
-                                                        if (feedback.isNotEmpty()) {
-                                                            onDismiss()
-                                                            preview.onDenyWithFeedback.invoke(feedback)
-                                                        }
-                                                    },
-                                                    enabled = denyFeedbackText.isNotBlank(),
-                                                    size = PocketIonButtonSize.SMALL_40,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Sticky Monochrome Deny + Biometric Allow Action Bar (Board 056)
-            if (hasFooterActions) {
-                HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
-                PocketIonApprovalActionBar(
-                    denyText = tr("Deny", "拒绝"),
-                    allowText = preview.allowLabel ?: tr("Allow", "允许"),
-                    onDeny = {
-                        onDismiss()
-                        preview.onDeny?.invoke()
-                    },
-                    onAllow = {
-                        onDismiss()
-                        preview.onAllowOnce?.invoke()
-                    },
-                    allowIcon = if (preview.requiresBiometric) Icons.Rounded.Check else null,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                )
+                        .testTag("command-detail-code-well"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.surfaceCodeBlock,
+                    shadowElevation = 0.dp,
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = preview.detail,
+                            style = style.typography.mono12.copy(
+                                fontSize = 12.sp,
+                                lineHeight = 18.5.sp,
+                            ),
+                            color = colors.inkReading,
+                            softWrap = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
+                if (trimmedOutput != null) {
+                    SelectionContainer {
+                        Text(
+                            text = trimmedOutput,
+                            style = style.typography.mono.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 17.5.sp,
+                            ),
+                            color = colors.inkSecondary,
+                            softWrap = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 2.dp)
+                                .testTag("command-detail-output"),
+                        )
+                    }
+                }
             }
+
+            // Single full-width 48dp tonal Copy pill pinned at bottom
+            PocketIonSecondaryButton(
+                text = if (didCopy) tr("Copied", "已复制") else tr("Copy", "复制"),
+                onClick = {
+                    if (copyPayload.isNotEmpty()) {
+                        clipboard.setText(AnnotatedString(copyPayload))
+                        didCopy = true
+                    }
+                },
+                enabled = copyPayload.isNotEmpty(),
+                size = PocketIonButtonSize.REGULAR_48,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .testTag("btn-command-detail-copy"),
+            )
         }
     }
-}
-
-private fun segmentedPositionFor(index: Int, total: Int): PocketIonSegmentedPosition = when {
-    total <= 1 -> PocketIonSegmentedPosition.SINGLE
-    index == 0 -> PocketIonSegmentedPosition.TOP
-    index == total - 1 -> PocketIonSegmentedPosition.BOTTOM
-    else -> PocketIonSegmentedPosition.MIDDLE
 }

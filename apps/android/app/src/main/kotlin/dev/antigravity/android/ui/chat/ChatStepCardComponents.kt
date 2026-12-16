@@ -254,6 +254,7 @@ internal fun CascadeStepItemView(
     hostLabel: String? = null,
     workspacePath: String? = null,
     onOpenActivity: (() -> Unit)? = null,
+    isLatestAssistantReply: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -599,6 +600,7 @@ internal fun CascadeStepItemView(
                 isVerificationMode = isVerificationMode,
                 isTrailingItem = isTrailingItem,
                 isSessionStreaming = isSessionStreaming,
+                isLatestAssistantReply = isLatestAssistantReply,
             )
         }
 
@@ -3741,10 +3743,10 @@ private fun PlannerResponseStepView(
     isVerificationMode: Boolean = false,
     isTrailingItem: Boolean = true,
     isSessionStreaming: Boolean = true,
+    isLatestAssistantReply: Boolean = true,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val lang = LocalAppLanguage.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -3766,9 +3768,6 @@ private fun PlannerResponseStepView(
         isSessionStreaming &&
         (step.status == CortexStepStatus.IN_PROGRESS || step.status == CortexStepStatus.PENDING)
     val isStreamingThought = isStepActivelyStreaming && planner.response.isBlank()
-    val relativeTimeLabel = remember(step.createdAtEpochMs, lang) {
-        formatChatRelativeTime(epochMs = step.createdAtEpochMs, language = lang)
-    }
     val seconds = planner.thinkingDurationSeconds?.toInt()
     val thoughtTag = if (seconds == 14) "row-thought-14s" else "row-thought-${step.stepIndex}"
     val extractedPrs = remember(planner.response) {
@@ -3878,8 +3877,8 @@ private fun PlannerResponseStepView(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // 32dp round action buttons (Copy, Fork menu, Good, Bad, relative time)
-            if (showFooterActions && !isStepActivelyStreaming) {
+            // 32dp round action buttons (Copy, Fork menu, Good, Bad) — latest assistant reply only, no timestamp (UE v3)
+            if (showFooterActions && isLatestAssistantReply && !isStepActivelyStreaming) {
                 fun handleThumbTap(kind: MessageFeedbackKind) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val isTurningOn = selectedFeedback != kind
@@ -3899,7 +3898,7 @@ private fun PlannerResponseStepView(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         // Copy
                         Box(
@@ -4068,15 +4067,6 @@ private fun PlannerResponseStepView(
                                 contentDescription = tr("Bad response", "踩"),
                                 tint = if (isNegative) colors.inkReading else colors.inkSecondary,
                                 modifier = Modifier.size(15.dp),
-                            )
-                        }
-
-                        if (!relativeTimeLabel.isNullOrBlank()) {
-                            Text(
-                                text = relativeTimeLabel,
-                                style = style.typography.bodySmall,
-                                color = colors.inkMuted,
-                                modifier = Modifier.padding(start = 4.dp),
                             )
                         }
                     }
