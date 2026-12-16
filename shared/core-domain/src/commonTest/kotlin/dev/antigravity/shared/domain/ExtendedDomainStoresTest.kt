@@ -421,7 +421,7 @@ class ExtendedDomainStoresTest {
             ),
         )
         assertEquals(
-            "你的个人开发智能体",
+            "你的个人助理",
             dev.antigravity.shared.model.UserGreetingFormatter.homeHeroSubtitle(
                 dev.antigravity.shared.model.AppLanguage.ZH_HANS,
             ),

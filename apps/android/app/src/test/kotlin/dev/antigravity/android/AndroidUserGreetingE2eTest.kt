@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithText
 import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.home.AgentsHomeScreen
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AppLanguage
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -49,5 +50,24 @@ class AndroidUserGreetingE2eTest {
         composeRule.onNodeWithText("Welcome back, Vencial.").assertIsDisplayed()
         composeRule.onNodeWithText("I’m PocketIon, your Personal Dev Agent.").assertIsDisplayed()
         composeRule.onNodeWithText("Alex", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun liveHomeGreetingRendersChinesePersonalAssistantHeadline() {
+        val coordinator = AntigravityCoreCoordinator()
+        coordinator.connectionStore.setUserDisplayName("Vencial Lee", persist = false)
+
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true, language = AppLanguage.ZH_HANS) {
+                AgentsHomeScreen(
+                    coordinator = coordinator,
+                    onOpenSidebar = {},
+                    onOpenConversation = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("欢迎回来，Vencial。").assertIsDisplayed()
+        composeRule.onNodeWithText("我是 PocketIon，你的个人助理。").assertIsDisplayed()
     }
 }

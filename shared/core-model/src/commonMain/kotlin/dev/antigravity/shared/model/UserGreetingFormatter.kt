@@ -78,7 +78,7 @@ public object UserGreetingFormatter {
     public fun homeHeroSubtitle(
         language: AppLanguage = AppLanguage.ENGLISH,
     ): String = if (language.isChinese) {
-        "你的个人开发智能体"
+        "你的个人助理"
     } else {
         "Your personal dev agent"
     }

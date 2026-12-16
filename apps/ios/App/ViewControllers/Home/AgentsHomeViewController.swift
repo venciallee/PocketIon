@@ -645,7 +645,7 @@ public struct AgentsHomeViewController: View {
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("home-hero-subtitle")
 
-                Text(lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人开发代理。"))
+                Text(lang.t("I’m PocketIon, your Personal Dev Agent.", "我是 PocketIon，你的个人助理。"))
                     .font(.system(size: 27, weight: .bold))
                     .tracking(-0.4)
                     .lineSpacing(3)

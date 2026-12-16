@@ -73,7 +73,7 @@ public enum UserGreetingFormatter: Sendable {
         language: AppLanguage = .english
     ) -> String {
         if language.isChinese {
-            return "你的个人开发智能体"
+            return "你的个人助理"
         }
         return "Your personal dev agent"
     }

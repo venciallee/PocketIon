@@ -1299,7 +1299,7 @@ fun AgentsHomeScreen(
                                 }
                                 val heroHeadlineText = tr(
                                     "I’m PocketIon, your Personal Dev Agent.",
-                                    "我是 PocketIon，你的个人开发智能体。",
+                                    "我是 PocketIon，你的个人助理。",
                                 )
                                 val busyHeadlineText = tr(
                                     "$approvalCount things need you",

@@ -62,7 +62,7 @@ final class UserGreetingTests: XCTestCase {
         )
         XCTAssertEqual(
             UserGreetingFormatter.homeHeroSubtitle(language: .zhHans),
-            "你的个人开发智能体"
+            "你的个人助理"
         )
         XCTAssertEqual(
             UserGreetingFormatter.compactBackdropGreeting(displayName: "Vencial Lee", language: .zhHans),
@@ -132,7 +132,7 @@ final class UserGreetingTests: XCTestCase {
         // Switching app language updates hero greeting and subtitle immediately
         liveStore.setAppLanguage(.zhHans)
         XCTAssertEqual(liveStore.homeHeroGreetingText, "欢迎回来，Vencial。")
-        XCTAssertEqual(liveStore.homeHeroSubtitleText, "你的个人开发智能体")
+        XCTAssertEqual(liveStore.homeHeroSubtitleText, "你的个人助理")
         liveStore.setAppLanguage(.english)
         XCTAssertEqual(liveStore.homeHeroGreetingText, "Welcome back, Vencial.")
         XCTAssertEqual(liveStore.homeHeroSubtitleText, "Your personal dev agent")
