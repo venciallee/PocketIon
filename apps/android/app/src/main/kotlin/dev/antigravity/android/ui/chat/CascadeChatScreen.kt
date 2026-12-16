@@ -1,6 +1,5 @@
 package dev.antigravity.android.ui.chat
 
-import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -8,8 +7,10 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.draw.rotate
@@ -768,7 +769,6 @@ fun CascadeChatScreen(
     var isRenameDialogVisible by remember(activeCascadeId) { mutableStateOf(false) }
     var renameDraftTitle by remember(activeCascadeId) { mutableStateOf("") }
     var isDockedApprovalExpanded by remember(activeCascadeId) { mutableStateOf(false) }
-    var turnStartedElapsedMs by remember(activeCascadeId) { mutableStateOf<Long?>(null) }
     val clipboardManager = LocalClipboardManager.current
     val headerHaptics = LocalHapticFeedback.current
     LaunchedEffect(activeCascadeId) {
@@ -846,15 +846,6 @@ fun CascadeChatScreen(
     LaunchedEffect(pendingWaitingStep?.waitingInteractionKey) {
         if (pendingWaitingStep == null) {
             isDockedApprovalExpanded = false
-        }
-    }
-    LaunchedEffect(isCascadeStreaming, pendingWaitingStep != null) {
-        if (isCascadeStreaming || pendingWaitingStep != null) {
-            if (turnStartedElapsedMs == null) {
-                turnStartedElapsedMs = SystemClock.elapsedRealtime()
-            }
-        } else {
-            turnStartedElapsedMs = null
         }
     }
 
@@ -2120,74 +2111,61 @@ fun CascadeChatScreen(
                     }
                 }
 
-                // Persistent Top Status / Progress / Offline Strip (Boards 051, 052, 053, 065)
+                // Persistent Top Status / Progress / Offline Strip (v2-ds-turn-states; Boards 051, 052, 053, 065)
                 if (activePendingDraft == null) {
                     val isUnsentDraftTopBar = coordinator.isUnsentLocalNewConversation(activeCascadeId)
                     val isSyncingOrConnectingTopBar = !coordinator.isVerificationMode &&
                         !isUnsentDraftTopBar &&
                         (connectionState.hasPairedBackend || connectionState.isConnected) &&
                         (chatState.isSyncingLatestSteps || (!connectionState.isConnected && connectionState.isConnecting))
-                    val latestStepPlan = remember(chatState.activeSteps) {
-                        chatState.activeSteps.lastOrNull { it.stepPlan != null }?.stepPlan
+                    val activeStepPlan = remember(displayItems) {
+                        CascadeDisplayItem.activeTurnStepPlan(displayItems)
                     }
                     val latestTaskBoundary = remember(chatState.activeSteps) {
                         chatState.activeSteps.lastOrNull { it.taskBoundary != null }?.taskBoundary
                     }
-                    val activeStepHint = remember(chatState.activeSteps, latestStepPlan, latestTaskBoundary) {
-                        val turnStartIdx = chatState.activeSteps.indexOfLast {
-                            it.type == CortexStepType.USER_INPUT && !it.isQueuedInOutbox
-                        }
-                        val turnSteps = if (turnStartIdx + 1 < chatState.activeSteps.size) {
-                            chatState.activeSteps.subList(turnStartIdx + 1, chatState.activeSteps.size)
-                        } else {
-                            emptyList()
-                        }
-                        var hint: String? = null
-                        for (i in turnSteps.lastIndex downTo 0) {
-                            val step = turnSteps[i]
-                            val candidate = step.stepPlan?.steps
-                                ?.firstOrNull { it.status == StepPlanStatus.IN_PROGRESS }
-                                ?.title
-                                ?.trim()
-                                ?.takeIf { it.isNotEmpty() }
-                                ?: step.focusUpdate?.trim()?.takeIf { it.isNotEmpty() }
-                                ?: step.taskBoundary?.taskStatus?.trim()?.takeIf { it.isNotEmpty() }
-                                ?: step.displayToolSummary?.trim()?.takeIf { it.isNotEmpty() }
-                            if (candidate != null) {
-                                hint = candidate
-                                break
-                            }
-                        }
-                        hint
-                            ?: latestStepPlan?.steps
-                                ?.firstOrNull { it.status == StepPlanStatus.IN_PROGRESS }
-                                ?.title
-                                ?.takeIf { it.isNotBlank() }
-                            ?: latestTaskBoundary?.taskStatus?.takeIf { it.isNotBlank() }
+                    val activeTurnFocus = remember(displayItems) {
+                        CascadeDisplayItem.activeTurnLatestFocus(displayItems)
                     }
-                    val planCompleted = latestStepPlan?.completedCount ?: latestTaskBoundary?.completedCount ?: 0
-                    val planTotal = latestStepPlan?.totalCount ?: latestTaskBoundary?.totalCount ?: 0
+                    val activeTurnStartedAtEpochMs = remember(displayItems) {
+                        CascadeDisplayItem.activeTurnStartedAtEpochMs(displayItems)
+                    }
+                    val planCompleted = activeStepPlan?.completedCount ?: latestTaskBoundary?.completedCount ?: 0
+                    val planTotal = activeStepPlan?.totalCount ?: latestTaskBoundary?.totalCount ?: 0
                     val staticElapsed = latestTaskBoundary?.elapsedLabel?.takeIf { it.isNotBlank() }
+                    val isOfflineBanner = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel)
+                    val isStripRunning = isCascadeStreaming && !isSyncingOrConnectingTopBar
+                    val isStripVisible = isOfflineBanner || pendingWaitingStep != null || isStripRunning
 
-                    ChatTopStatusStrip(
-                        isOffline = isHeaderHostOffline && (isNoInternetTopLevel || isOfflinePairedTopLevel),
-                        isNoInternet = isNoInternetTopLevel,
-                        isUncachedEmpty = isUncachedOfflineEmptyTopLevel,
-                        pendingOutboxCount = chatState.pendingOutboxCount,
-                        hostLabel = cleanHostLabel,
-                        isWaitingApproval = pendingWaitingStep != null,
-                        isRunning = isCascadeStreaming && !isSyncingOrConnectingTopBar,
-                        completedCount = planCompleted,
-                        totalCount = planTotal,
-                        currentStepLabel = activeStepHint,
-                        startedElapsedMs = turnStartedElapsedMs,
-                        staticElapsedFallback = staticElapsed,
-                        animated = !coordinator.isVerificationMode,
-                        onRetryOffline = {
-                            coordinator.chatStore.clearStepLoadError()
-                            onRetryLoadSteps()
-                        },
-                    )
+                    AnimatedVisibility(
+                        visible = isStripVisible,
+                        enter = expandVertically(
+                            animationSpec = AntigravityMotion.Springs.defaultSpatial(style.reducedMotion),
+                        ) + fadeIn(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
+                        exit = shrinkVertically(
+                            animationSpec = AntigravityMotion.Springs.defaultSpatial(style.reducedMotion),
+                        ) + fadeOut(animationSpec = tween(durationMillis = if (style.reducedMotion) 0 else 150)),
+                    ) {
+                        ChatTopStatusStrip(
+                            isOffline = isOfflineBanner,
+                            isNoInternet = isNoInternetTopLevel,
+                            isUncachedEmpty = isUncachedOfflineEmptyTopLevel,
+                            pendingOutboxCount = chatState.pendingOutboxCount,
+                            hostLabel = cleanHostLabel,
+                            isWaitingApproval = pendingWaitingStep != null,
+                            isRunning = isStripRunning,
+                            completedCount = planCompleted,
+                            totalCount = planTotal,
+                            currentStepLabel = activeTurnFocus,
+                            startedAtEpochMs = activeTurnStartedAtEpochMs,
+                            staticElapsedFallback = staticElapsed,
+                            animated = !coordinator.isVerificationMode,
+                            onRetryOffline = {
+                                coordinator.chatStore.clearStepLoadError()
+                                onRetryLoadSteps()
+                            },
+                        )
+                    }
                 }
 
                 HorizontalDivider(
@@ -3557,21 +3535,29 @@ fun CascadeChatScreen(
                     }
                 }
                 val rawRenderedRows = syncFlattenedRows ?: asyncFlattenedRows
-                val isEffectiveSessionStreaming = isCascadeStreaming || coordinator.isVerificationMode
-                val renderedRows = remember(rawRenderedRows, isEffectiveSessionStreaming) {
-                    if (!isEffectiveSessionStreaming) {
-                        rawRenderedRows
-                    } else {
-                        rawRenderedRows.filterNot { row ->
-                            row is CascadeTimelineRow.EvidenceGroupHeader &&
-                                row.isTrailingItem &&
-                                row.group.steps.isEmpty() &&
-                                row.group.stepPlan?.steps.isNullOrEmpty() &&
-                                (!row.group.isRunningWork || row.group.latestFocus.isNullOrBlank())
+                val renderedRows = remember(rawRenderedRows, isCascadeStreaming, coordinator.isVerificationMode) {
+                    rawRenderedRows.filter { row ->
+                        if (row is CascadeTimelineRow.EvidenceGroupHeader && row.isTrailingItem) {
+                            val group = row.group
+                            val isRunningGroup = isCascadeStreaming || (coordinator.isVerificationMode && group.isRunningWork)
+                            val hasPlan = group.stepPlan?.steps?.isNotEmpty() == true
+                            !(isRunningGroup && group.steps.isEmpty() && !hasPlan)
+                        } else {
+                            true
                         }
                     }
                 }
                 val firstRenderedRowId = renderedRows.firstOrNull()?.id
+                val trailingTurnTerminalOutcome = remember(chatState.activeSteps, activeSummary?.status) {
+                    val terminal = CascadeStep.latestTurnTerminalStatus(chatState.activeSteps)
+                    when {
+                        terminal == CortexStepStatus.ERROR || activeSummary?.status == CortexStepStatus.ERROR ->
+                            CascadeDisplayItem.EvidenceGroupOutcome.FAILED
+                        terminal == CortexStepStatus.CANCELLED || activeSummary?.status == CortexStepStatus.CANCELLED ->
+                            CascadeDisplayItem.EvidenceGroupOutcome.STOPPED
+                        else -> CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED
+                    }
+                }
                 val inlineSubagentWaitings = remember(
                     pendingSubagentWaitingSteps,
                     pendingWaitingStep?.waitingInteractionKey,
@@ -4191,14 +4177,22 @@ fun CascadeChatScreen(
                         when (row) {
                             is CascadeTimelineRow.EvidenceGroupHeader -> {
                                 val group = row.group
+                                val resolvedOutcome = when {
+                                    group.outcome != CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED -> group.outcome
+                                    row.isTrailingItem -> trailingTurnTerminalOutcome
+                                    else -> CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED
+                                }
+                                val isGroupStreaming = isCascadeStreaming ||
+                                    (coordinator.isVerificationMode && group.isRunningWork)
                                 Box(modifier = Modifier.padding(top = if (isFirstRow) 0.dp else 8.dp)) {
                                     EvidenceGroupHeaderRow(
                                         item = group,
                                         expanded = row.isExpanded,
                                         planExpanded = group.id in chatState.expandedStepPlanGroupIds,
                                         isTrailingItem = row.isTrailingItem,
-                                        isSessionStreaming = isCascadeStreaming || coordinator.isVerificationMode,
+                                        isSessionStreaming = isGroupStreaming,
                                         isVerificationMode = coordinator.isVerificationMode,
+                                        resolvedOutcome = resolvedOutcome,
                                         onToggle = {
                                             if (!row.isExpanded) {
                                                 // Unpin bottom-follow when manually expanding so streaming ticks
@@ -4208,6 +4202,7 @@ fun CascadeChatScreen(
                                             coordinator.chatStore.toggleEvidenceGroupExpanded(group.id)
                                         },
                                         onTogglePlan = { coordinator.chatStore.toggleStepPlanExpanded(group.id) },
+                                        onOpenPlanReview = onOpenPlanReview,
                                     )
                                 }
                             }
@@ -5944,7 +5939,7 @@ private fun ChatTopStatusStrip(
     completedCount: Int,
     totalCount: Int,
     currentStepLabel: String?,
-    startedElapsedMs: Long?,
+    startedAtEpochMs: Long?,
     staticElapsedFallback: String?,
     animated: Boolean,
     onRetryOffline: () -> Unit,
@@ -6023,7 +6018,7 @@ private fun ChatTopStatusStrip(
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     ChatRunElapsedTimerText(
-                        startedElapsedMs = startedElapsedMs,
+                        startedAtEpochMs = startedAtEpochMs,
                         isRunning = false,
                         staticFallback = staticElapsedFallback,
                     )
@@ -6079,7 +6074,7 @@ private fun ChatTopStatusStrip(
                         modifier = Modifier.weight(1f),
                     )
                     ChatRunElapsedTimerText(
-                        startedElapsedMs = startedElapsedMs,
+                        startedAtEpochMs = startedAtEpochMs,
                         isRunning = animated,
                         staticFallback = staticElapsedFallback,
                     )
@@ -6092,7 +6087,7 @@ private fun ChatTopStatusStrip(
         }
 
         isRunning -> {
-            // Board 052: Running WITHOUT a task plan -> single row spinner + Working… + elapsed (no fake bar)
+            // v2-ds-turn-states Panel 1: Running WITHOUT a task plan -> single row spinner + Working… + optional latestFocus + clock
             Row(
                 modifier = modifier
                     .fillMaxWidth()
@@ -6127,7 +6122,7 @@ private fun ChatTopStatusStrip(
                     Spacer(modifier = Modifier.weight(1f))
                 }
                 ChatRunElapsedTimerText(
-                    startedElapsedMs = startedElapsedMs,
+                    startedAtEpochMs = startedAtEpochMs,
                     isRunning = animated,
                     staticFallback = staticElapsedFallback,
                 )
@@ -6137,30 +6132,30 @@ private fun ChatTopStatusStrip(
 }
 
 /**
- * Isolated leaf mono elapsed timer (`2:41` / `0:14`, `tnum`) for [ChatTopStatusStrip].
- * Ticks strictly inside this leaf so chat transcript and composer perform zero recompositions.
+ * Isolated leaf mono elapsed timer (`11:29` / `0:01`, `tnum`) for [ChatTopStatusStrip] anchored
+ * strictly to host-supplied [startedAtEpochMs] (never resets when opening a running chat).
  */
 @Composable
 private fun ChatRunElapsedTimerText(
-    startedElapsedMs: Long?,
+    startedAtEpochMs: Long?,
     isRunning: Boolean,
     staticFallback: String?,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    var elapsedSec by remember(startedElapsedMs) {
-        val initial = if (startedElapsedMs != null) {
-            ((SystemClock.elapsedRealtime() - startedElapsedMs).coerceAtLeast(0L) / 1000L).toInt()
+    var elapsedSec by remember(startedAtEpochMs) {
+        val initial = if (startedAtEpochMs != null && startedAtEpochMs > 1_000_000_000_000L) {
+            ((System.currentTimeMillis() - startedAtEpochMs).coerceAtLeast(0L) / 1000L).toInt()
         } else {
-            0
+            -1
         }
         mutableIntStateOf(initial)
     }
 
-    LaunchedEffect(startedElapsedMs, isRunning) {
-        if (!isRunning || startedElapsedMs == null) return@LaunchedEffect
+    LaunchedEffect(startedAtEpochMs, isRunning) {
+        if (!isRunning || startedAtEpochMs == null || startedAtEpochMs <= 1_000_000_000_000L) return@LaunchedEffect
         while (true) {
-            val sec = ((SystemClock.elapsedRealtime() - startedElapsedMs).coerceAtLeast(0L) / 1000L).toInt()
+            val sec = ((System.currentTimeMillis() - startedAtEpochMs).coerceAtLeast(0L) / 1000L).toInt()
             if (sec != elapsedSec) {
                 elapsedSec = sec
             }
@@ -6169,10 +6164,8 @@ private fun ChatRunElapsedTimerText(
     }
 
     val label = when {
-        startedElapsedMs != null && (elapsedSec > 0 || staticFallback.isNullOrBlank()) -> {
-            val mins = elapsedSec / 60
-            val secs = elapsedSec % 60
-            "$mins:${secs.toString().padStart(2, '0')}"
+        startedAtEpochMs != null && startedAtEpochMs > 1_000_000_000_000L && elapsedSec >= 0 -> {
+            CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(elapsedSec)
         }
         !staticFallback.isNullOrBlank() -> staticFallback
         else -> return

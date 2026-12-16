@@ -7946,6 +7946,161 @@ final class AntigravityCompatibilityTests: XCTestCase {
             [finalReply1.id]
         )
     }
+
+    @MainActor
+    func testActiveTurnStartedAtFocusFilesChangedAndOutcomeMetadata() async throws {
+        let host = RemoteHostInstance(
+            instanceId: "host-turn-states",
+            hostname: "demo-mac",
+            version: "2.38.0",
+            channel: .directHost,
+            endpointURL: URL(string: "http://127.0.0.1:42100")!,
+            isOnline: true
+        )
+        let store = AntigravitySessionStore(
+            hosts: [host],
+            activeHost: host,
+            createInitialRPCClient: false
+        )
+        let cid = "cas-turn-states-clock"
+        let hostStart = Date().addingTimeInterval(-689) // 11m 29s ago
+
+        var steps: [CascadeStep] = [
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 0,
+                type: .userInput,
+                status: .done,
+                createdAt: hostStart.addingTimeInterval(-2),
+                userInput: "Fix 504 on workspace search"
+            )
+        ]
+        // 3 distinct edited files across 4 codeAction steps + 15 search/view steps = 19 steps, 3 files changed
+        let editedFiles = [
+            "file:///Users/dev/demo-repo/Router.swift",
+            "file:///Users/dev/demo-repo/Search.swift",
+            "file:///Users/dev/demo-repo/Router.swift",
+            "file:///Users/dev/demo-repo/Tests.swift",
+        ]
+        for (offset, uri) in editedFiles.enumerated() {
+            steps.append(
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: offset + 1,
+                    type: .codeAction,
+                    status: .done,
+                    createdAt: hostStart.addingTimeInterval(Double(offset * 10)),
+                    codeAction: CodeActionPayload(targetFileUri: uri, description: "Edit file", additions: 3, deletions: 1)
+                )
+            )
+        }
+        for idx in 5...18 {
+            steps.append(
+                CascadeStep(
+                    cascadeId: cid,
+                    stepIndex: idx,
+                    type: .viewFile,
+                    status: .done,
+                    createdAt: hostStart.addingTimeInterval(Double(idx * 20)),
+                    viewFile: ViewFilePayload(fileUri: "file:///Users/dev/demo-repo/File\(idx).swift", startLine: 1, endLine: 40)
+                )
+            )
+        }
+        steps.append(
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 19,
+                type: .ephemeralMessage,
+                status: .inProgress,
+                createdAt: hostStart.addingTimeInterval(650),
+                focusUpdate: "Searching host folders"
+            )
+        )
+        steps.append(
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 20,
+                type: .search,
+                status: .inProgress,
+                createdAt: hostStart.addingTimeInterval(689),
+                search: SearchPayload(query: "search_files", scopeDirectory: "~/workspace", matchCount: 0)
+            )
+        )
+
+        store.activeCascadeId = cid
+        store.stepsByCascadeId[cid] = steps
+
+        // 1. activeTurnStartedAt reflects host trailing group startedAt (11m 29s ago), never Date()
+        let startedAt = try XCTUnwrap(store.activeTurnStartedAt)
+        XCTAssertEqual(startedAt.timeIntervalSince1970, hostStart.timeIntervalSince1970, accuracy: 0.5)
+        XCTAssertEqual(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(689), "11:29")
+        XCTAssertEqual(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(1), "0:01")
+        XCTAssertEqual(CascadeEvidenceGroupMetadata.formatClockElapsedSeconds(3665), "1:01:05")
+
+        // 2. activeTurnLatestFocus returns host latestFocus only (and nil when absent)
+        XCTAssertEqual(store.activeTurnLatestFocus, "Searching host folders")
+
+        // 3. filesChangedCount counts distinct edited files (3) across 19 visible steps
+        let items = store.displayItems
+        guard case .evidenceGroup(_, let groupedSteps, let meta) = items.last else {
+            XCTFail("Expected trailing evidenceGroup")
+            return
+        }
+        XCTAssertEqual(groupedSteps.count, 19)
+        XCTAssertEqual(meta.filesChangedCount, 3)
+        XCTAssertEqual(meta.outcome, .completed)
+
+        // 4. Flatten sets currentStep to the trailing running step so earlierStepCount = 18
+        let rows = CascadeTimelineRow.flatten(items: items, expandedEvidenceGroupIds: [])
+        guard case .evidenceGroupHeader(_, let stepCount, _, _, let currentStep, _, _) = rows.last else {
+            XCTFail("Expected trailing evidenceGroupHeader")
+            return
+        }
+        XCTAssertEqual(stepCount, 19)
+        XCTAssertEqual(currentStep?.stepIndex, 20)
+
+        // 5. Missing latestFocus returns nil (never falls back to displayToolSummary)
+        let noFocusSteps = steps.filter { $0.focusUpdate == nil }
+        let noFocusItems = CascadeDisplayItem.buildDisplayItems(from: noFocusSteps)
+        XCTAssertNil(CascadeDisplayItem.activeTurnLatestFocus(in: noFocusItems))
+
+        // 6. Outcome distinguishes stopped vs failed turns
+        let stoppedSteps = [
+            steps[0],
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .runCommand,
+                status: .cancelled,
+                createdAt: hostStart,
+                runCommand: RunCommandPayload(commandId: "cmd-stop", commandLine: "swift test", cwd: "/Users/dev/demo-repo")
+            )
+        ]
+        if case .evidenceGroup(_, _, let stoppedMeta) = CascadeDisplayItem.buildDisplayItems(from: stoppedSteps).last {
+            XCTAssertEqual(stoppedMeta.outcome, .stopped)
+        } else {
+            XCTFail("Expected stopped evidenceGroup")
+        }
+
+        let failedSteps = [
+            steps[0],
+            CascadeStep(
+                cascadeId: cid,
+                stepIndex: 1,
+                type: .runCommand,
+                status: .done,
+                createdAt: hostStart,
+                runCommand: RunCommandPayload(commandId: "cmd-fail", commandLine: "swift test", cwd: "/Users/dev/demo-repo", exitCode: 1)
+            ),
+            CascadeStep(cascadeId: cid, stepIndex: 2, type: .errorMessage, status: .error, createdAt: hostStart.addingTimeInterval(5), errorMessage: ErrorMessagePayload(message: "Build failed"))
+        ]
+        let failedItems = CascadeDisplayItem.buildDisplayItems(from: failedSteps)
+        if case .evidenceGroup(_, _, let failedMeta) = failedItems[1] {
+            XCTAssertEqual(failedMeta.outcome, .failed)
+        } else {
+            XCTFail("Expected failed evidenceGroup before error card")
+        }
+    }
 }
 
 private final class LockedArray<Element>: @unchecked Sendable {

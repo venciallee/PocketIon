@@ -1269,4 +1269,120 @@ class CoreModelParityTest {
             ),
         )
     }
+
+    @Test
+    fun activeTurnStartedAtFocusFilesChangedAndOutcomeParity() {
+        val cid = "cas-turn-states-kmp"
+        val hostStartMs = 1_760_000_000_000L
+        val steps = listOf(
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 0,
+                type = CortexStepType.USER_INPUT,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = hostStartMs - 2_000L,
+                userInput = "Fix 504 on workspace search",
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 1,
+                type = CortexStepType.CODE_ACTION,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = hostStartMs,
+                codeAction = CodeActionPayload(targetFileUri = "file:///Users/dev/demo-repo/A.kt", description = "Edit A", additions = 2, deletions = 0),
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 2,
+                type = CortexStepType.CODE_ACTION,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = hostStartMs + 10_000L,
+                codeAction = CodeActionPayload(targetFileUri = "file:///Users/dev/demo-repo/A.kt", description = "Refine A", additions = 1, deletions = 0),
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 3,
+                type = CortexStepType.CODE_ACTION,
+                status = CortexStepStatus.DONE,
+                createdAtEpochMs = hostStartMs + 20_000L,
+                codeAction = CodeActionPayload(targetFileUri = "file:///Users/dev/demo-repo/B.kt", description = "Edit B", additions = 4, deletions = 1),
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 4,
+                type = CortexStepType.EPHEMERAL_MESSAGE,
+                status = CortexStepStatus.IN_PROGRESS,
+                createdAtEpochMs = hostStartMs + 30_000L,
+                focusUpdate = "Searching host folders",
+            ),
+            CascadeStep(
+                cascadeId = cid,
+                stepIndex = 5,
+                type = CortexStepType.SEARCH,
+                status = CortexStepStatus.IN_PROGRESS,
+                createdAtEpochMs = hostStartMs + 689_000L,
+                search = SearchPayload(query = "search_files", scopeDirectory = "~/workspace", matchCount = 0),
+            ),
+        )
+
+        val items = CascadeDisplayItem.buildDisplayItems(steps)
+        assertEquals(hostStartMs, CascadeDisplayItem.activeTurnStartedAtEpochMs(items))
+        assertEquals("Searching host folders", CascadeDisplayItem.activeTurnLatestFocus(items))
+        assertEquals("11:29", CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(689))
+        assertEquals("0:01", CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(1))
+        assertEquals("1:01:05", CascadeDisplayItem.EvidenceGroup.formatClockElapsedSeconds(3665))
+
+        val group = items.last() as CascadeDisplayItem.EvidenceGroup
+        assertEquals(4, group.steps.size)
+        assertEquals(2, group.filesChangedCount)
+        assertEquals(5, group.currentStep?.stepIndex)
+        assertEquals(CascadeDisplayItem.EvidenceGroupOutcome.COMPLETED, group.outcome)
+
+        val noFocusItems = CascadeDisplayItem.buildDisplayItems(steps.filter { it.focusUpdate == null })
+        assertNull(CascadeDisplayItem.activeTurnLatestFocus(noFocusItems))
+
+        val stoppedItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                steps[0],
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.CANCELLED,
+                    createdAtEpochMs = hostStartMs,
+                    runCommand = RunCommandPayload(commandId = "cmd-stop", commandLine = "./gradlew test", cwd = "/Users/dev/demo-repo"),
+                ),
+            ),
+        )
+        assertEquals(
+            CascadeDisplayItem.EvidenceGroupOutcome.STOPPED,
+            (stoppedItems.last() as CascadeDisplayItem.EvidenceGroup).outcome,
+        )
+
+        val failedItems = CascadeDisplayItem.buildDisplayItems(
+            listOf(
+                steps[0],
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 1,
+                    type = CortexStepType.RUN_COMMAND,
+                    status = CortexStepStatus.DONE,
+                    createdAtEpochMs = hostStartMs,
+                    runCommand = RunCommandPayload(commandId = "cmd-fail", commandLine = "./gradlew test", cwd = "/Users/dev/demo-repo", exitCode = 1),
+                ),
+                CascadeStep(
+                    cascadeId = cid,
+                    stepIndex = 2,
+                    type = CortexStepType.ERROR_MESSAGE,
+                    status = CortexStepStatus.ERROR,
+                    createdAtEpochMs = hostStartMs + 5_000L,
+                    errorMessage = ErrorMessagePayload(message = "Test failed"),
+                ),
+            ),
+        )
+        assertEquals(
+            CascadeDisplayItem.EvidenceGroupOutcome.FAILED,
+            (failedItems[1] as CascadeDisplayItem.EvidenceGroup).outcome,
+        )
+    }
 }
