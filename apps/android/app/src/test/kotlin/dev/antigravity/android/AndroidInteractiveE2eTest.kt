@@ -10217,23 +10217,28 @@ class AndroidInteractiveE2eTest {
     @Test
     fun homeNeedsApprovalFoldedPillOpensSheetSupportsPerItemAndApproveAll() {
         val coordinator = AntigravityCoreCoordinator.createEsddVerificationCoordinator()
+        var batchBiometricCount = 0
         composeRule.setContent {
             AntigravityAppRoot(
                 coordinator = coordinator,
                 initialVerifyScene = EsddVerifySceneCase.AGENTS_HOME,
+                onBatchBiometricPrompt = { _, onSuccess, _ ->
+                    batchBiometricCount += 1
+                    onSuccess()
+                },
             )
         }
         composeRule.waitForIdle()
 
-        // Board 033: 2 waiting approvals render oldest-first segmented stack inline with count header & NO blind "Approve all"
+        // v2 Home many-approvals: 2+ waiting approvals show "Approve all" tonal button aligned with header
         composeRule.onNodeWithTag("home-needs-approval-banner").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-count", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextContains("2", substring = true)
-        composeRule.onNodeWithTag("btn-approve-all-home").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed()
         composeRule.onNodeWithTag("home-needs-approval-item-cas-rate-limiter").assertIsDisplayed()
 
-        // When > 3 items are waiting, the overflow row opens the Home pending approvals sheet (still NO blind "Approve all")
+        // When > 3 items are waiting, the overflow row opens the Home pending approvals sheet
         composeRule.runOnIdle {
             val baseSummaries = coordinator.syncState.value.summaries
             val template = baseSummaries.first { it.cascadeId == "cas-rate-limiter" }
@@ -10256,18 +10261,28 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("home-needs-approval-overflow").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home-pending-approvals-sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-approve-all-home").assertDoesNotExist()
         composeRule.onNodeWithTag("home-approval-item-cas-rate-limiter").assertIsDisplayed()
         composeRule.onNodeWithTag("home-approval-item-cas-flaky-settlement").assertIsDisplayed()
 
-        // Tapping an approval item opens its conversation so the user inspects before approving
-        composeRule.onNodeWithTag("home-approval-item-cas-rate-limiter").performClick()
+        // Close pending approvals sheet and open Approve All review sheet
+        composeRule.onNodeWithTag("btn-close-approvals-sheet").performClick()
         composeRule.waitForIdle()
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithTag("home-pending-approvals-sheet").fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithTag("btn-chat-back").assertIsDisplayed()
+        coordinator.chatStore.setActiveCascade("cas-dark-mode-cloud")
+
+        composeRule.onNodeWithTag("btn-approve-all-home").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("approve-all-sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("approve-all-row-cas-flaky-settlement").assertIsDisplayed()
+        composeRule.onNodeWithTag("approve-all-row-cas-rate-limiter").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-approve-all-submit").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("approve-all-sheet").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitForIdle()
+
+        // Single biometric prompt for the whole batch and activeCascadeId remains untouched
+        assertEquals(1, batchBiometricCount)
+        assertEquals("cas-dark-mode-cloud", coordinator.chatState.value.activeCascadeId)
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
 

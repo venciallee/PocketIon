@@ -2626,6 +2626,64 @@ extension AntigravitySessionStore {
         return nil
     }
 
+    private func extractBatchApprovalCommandLine(
+        step: CascadeStep?,
+        summary: CascadeSummary,
+        previewFallback: String
+    ) -> (preview: String, isCommand: Bool) {
+        if let cmd = step?.runCommand?.commandLine.trimmingCharacters(in: .whitespacesAndNewlines),
+           !cmd.isEmpty {
+            return (cmd, true)
+        }
+        if let proposed = step?.effectiveRequestedInteraction?.runCommand?.proposedCommandLine.trimmingCharacters(in: .whitespacesAndNewlines),
+           !proposed.isEmpty {
+            return (proposed, true)
+        }
+        let isRunCommandKind = step?.effectiveRequestedInteraction?.kind == .runCommand
+        let trimmedFallback = previewFallback.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = trimmedFallback.isEmpty
+            ? (summary.pendingInteractionTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : trimmedFallback
+        return (resolved, isRunCommandKind)
+    }
+
+    /// Builds the oldest-first snapshot of pending conversations for the Approve All sheet.
+    /// High-risk commands start unchecked with an explicit risk reason; question-only rows
+    /// cannot be checked and prompt the user to open the conversation.
+    public func buildBatchApprovalItems(for summaries: [CascadeSummary]) -> [BatchApprovalItem] {
+        summaries
+            .sorted { $0.updatedAt < $1.updatedAt }
+            .map { summary in
+                let step = waitingStep(forCascadeId: summary.cascadeId)
+                let isQuestionOnly = isWaitingConversationQuestionOnly(summary)
+                let previewFallback = waitingApprovalPreview(for: summary) ?? ""
+                let extracted = extractBatchApprovalCommandLine(
+                    step: step,
+                    summary: summary,
+                    previewFallback: previewFallback
+                )
+                let classification: (level: WatchApprovalRiskLevel, reason: String)
+                if !isQuestionOnly && !extracted.preview.isEmpty {
+                    classification = WatchApprovalRiskClassifier.classify(commandLine: extracted.preview)
+                } else {
+                    classification = (.standard, "")
+                }
+                let riskReason = (!isQuestionOnly && classification.level == .high) ? classification.reason : nil
+                return BatchApprovalItem(
+                    cascadeId: summary.cascadeId,
+                    title: displayTitle(for: summary),
+                    stepIndex: step?.stepIndex,
+                    commandPreview: extracted.preview,
+                    isCommandPreview: extracted.isCommand,
+                    isQuestionOnly: isQuestionOnly,
+                    riskLevel: classification.level,
+                    riskReason: riskReason,
+                    isPreselected: !isQuestionOnly && classification.level != .high,
+                    updatedAt: summary.updatedAt
+                )
+            }
+    }
+
     /// Resolves a waiting approval for `cascadeId` directly from the Home screen without navigating
     /// into the conversation. Returns `true` if the approval/denial was dispatched, or `false` if
     /// the interaction requires manual reply (e.g. `askQuestion`) or could not be located.
@@ -2633,7 +2691,8 @@ extension AntigravitySessionStore {
     public func resolveWaitingApprovalForConversation(
         _ cascadeId: String,
         allow: Bool,
-        preferredStepIndex: Int? = nil
+        preferredStepIndex: Int? = nil,
+        biometricVerified: Bool = false
     ) async -> Bool {
         let targetCid = cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetCid.isEmpty else { return false }
@@ -2687,7 +2746,14 @@ extension AntigravitySessionStore {
             return false
         }
 
-        let decision: InteractionDecision = allow ? .allowOnce : .reject
+        let decision: InteractionDecision
+        if !allow {
+            decision = .reject
+        } else if biometricVerified {
+            decision = .allowWithFaceID
+        } else {
+            decision = .allowOnce
+        }
         lastNotifiedAlertSignatureByCascadeId.removeValue(forKey: resolvedCid)
         stepConfirmedWaitingCascadeIds.remove(resolvedCid)
 
@@ -2785,6 +2851,99 @@ extension AntigravitySessionStore {
             approvalFailureByKey[approvalKey] = error.localizedDescription
             return false
         }
+    }
+
+    /// Verifies that the target conversation's pending step index and command preview have not
+    /// changed since review, then approves it in-place without mutating `activeCascadeId`.
+    public func resolveBatchApprovalItem(
+        _ target: BatchApprovalTarget
+    ) async -> BatchApprovalItemOutcome {
+        let targetCid = target.cascadeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetCid.isEmpty else {
+            return .failed("Missing conversation identifier")
+        }
+        let summary = summaries.first(where: {
+            $0.cascadeId == targetCid || AntigravityCloudDetector.matchesCascadeIdentifier($0.cascadeId, targetCid)
+        })
+        let resolvedCid = summary?.cascadeId ?? targetCid
+
+        let isLive = !isVerificationMode && (hasPairedBackend || isLiveBackendConnected)
+        if isLive {
+            let isCloud = resolveEffectiveCloudRuntime(for: resolvedCid, summary: summary)
+            if let engine = kmpEngine {
+                if let fetched = try? await engine.forceSyncSteps(
+                    cascadeId: resolvedCid,
+                    knownStepCount: summary?.stepCount ?? 0,
+                    isCloud: isCloud,
+                    instanceUuidOverride: summary?.originInstanceUuid
+                ), !fetched.isEmpty {
+                    stepsByCascadeId[resolvedCid] = fetched
+                }
+            } else if let client = rpcClient {
+                if let fetched = try? await client.fetchAllTrajectorySteps(
+                    cascadeId: resolvedCid,
+                    isCloud: isCloud,
+                    instanceUuidOverride: summary?.originInstanceUuid
+                ), !fetched.isEmpty {
+                    stepsByCascadeId[resolvedCid] = fetched
+                }
+            }
+        }
+
+        let currentStep = waitingStep(forCascadeId: resolvedCid)
+        let currentKind = currentStep?.effectiveRequestedInteraction?.kind
+        if currentKind == .askQuestion || currentKind == .elicitation {
+            return .skippedQuestion
+        }
+
+        if let expectedIdx = target.expectedStepIndex {
+            guard let step = currentStep, step.stepIndex == expectedIdx else {
+                return .changed
+            }
+        }
+
+        let expectedPreview = target.expectedCommandPreview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !expectedPreview.isEmpty, let summary {
+            let latestPreview = extractBatchApprovalCommandLine(
+                step: currentStep,
+                summary: summary,
+                previewFallback: waitingApprovalPreview(for: summary) ?? ""
+            ).preview.trimmingCharacters(in: .whitespacesAndNewlines)
+            if latestPreview != expectedPreview {
+                return .changed
+            }
+        }
+
+        let approved = await resolveWaitingApprovalForConversation(
+            resolvedCid,
+            allow: true,
+            preferredStepIndex: currentStep?.stepIndex ?? target.expectedStepIndex,
+            biometricVerified: true
+        )
+        if approved {
+            return .approved
+        }
+        if let step = currentStep,
+           let failure = approvalFailureMessage(for: step, cascadeId: resolvedCid),
+           !failure.isEmpty {
+            return .failed(failure)
+        }
+        return .failed("Could not approve pending action")
+    }
+
+    /// Sequentially approves each checked `BatchApprovalTarget` by `(cascadeId, stepIndex)`
+    /// without changing `activeCascadeId`.
+    public func resolveBatchApprovals(
+        _ targets: [BatchApprovalTarget],
+        onItemResolved: ((String, BatchApprovalItemOutcome) -> Void)? = nil
+    ) async -> [String: BatchApprovalItemOutcome] {
+        var results: [String: BatchApprovalItemOutcome] = [:]
+        for target in targets {
+            let outcome = await resolveBatchApprovalItem(target)
+            results[target.cascadeId] = outcome
+            onItemResolved?(target.cascadeId, outcome)
+        }
+        return results
     }
 
     public static func approvalStateKey(cascadeId: String, step: CascadeStep) -> String {

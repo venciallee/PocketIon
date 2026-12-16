@@ -184,6 +184,9 @@ fun AntigravityAppRoot(
     noticeAutoDismissMs: Long = DEFAULT_TOP_NOTICE_AUTO_DISMISS_MS,
     onResolvedDarkThemeChanged: (Boolean) -> Unit = {},
     onBiometricPrompt: (title: String, onSuccess: () -> Unit) -> Unit = { _, onSuccess -> onSuccess() },
+    onBatchBiometricPrompt: (title: String, onSuccess: () -> Unit, onCancel: () -> Unit) -> Unit = { title, onSuccess, _ ->
+        onBiometricPrompt(title, onSuccess)
+    },
     onRequestNotificationPermission: (forceFromUserToggle: Boolean) -> Unit = {},
 ) {
     // Synchronously configure coordinator for deterministic ESDD verification scenes before Frame 0
@@ -1135,6 +1138,7 @@ fun AntigravityAppRoot(
                             initialSearchOpen = initialShowcaseScene == AndroidShowcaseScene.GLOBAL_SEARCH,
                             searchOpenTriggerNonce = homeSearchOpenTriggerNonce,
                             sendScope = scope,
+                            onBatchBiometricPrompt = onBatchBiometricPrompt,
                         )
                     }
 
