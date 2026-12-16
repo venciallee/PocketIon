@@ -3981,21 +3981,24 @@ extension AntigravitySessionStore {
         let isCloud = resolveEffectiveCloudRuntime(for: cascadeId, summary: summary)
         guard firstStepIndex > 0,
               !isCloud,
-              let engine = kmpEngine,
               !isNetworkingSuspended,
               isDeviceNetworkReachable else {
-            if silentBackgroundPreload {
-                return
+            if !silentBackgroundPreload && firstStepIndex > 0 && !isCloud {
+                earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                    beforeStepIndex: firstStepIndex,
+                    message: "Offline. Reconnect to load earlier messages."
+                )
             }
-            syncStepsForCascade(
-                cascadeId,
-                pollUntilIdle: true,
-                forceRefresh: true,
-                cancelInFlight: true,
-                showLatestSyncIndicator: false
-            )
-            if isLoadingSteps {
-                loadingEarlierHistoryCascadeId = cascadeId
+            return
+        }
+        let engine = kmpEngine
+        let fallbackRpcClient = engine == nil ? rpcClient : nil
+        guard engine != nil || fallbackRpcClient != nil else {
+            if !silentBackgroundPreload {
+                earlierHistoryLoadFailureByCascadeId[cascadeId] = EarlierHistoryLoadFailure(
+                    beforeStepIndex: firstStepIndex,
+                    message: "Host is offline."
+                )
             }
             return
         }
@@ -4040,14 +4043,38 @@ extension AntigravitySessionStore {
                 }
             }
             do {
-                let fetchedSteps = try await engine.loadEarlierHistoryPage(
-                    cascadeId: cascadeId,
-                    beforeStepIndex: firstStepIndex,
-                    pageSize: 80,
-                    knownStepCount: knownCount,
-                    isCloud: false,
-                    instanceUuidOverride: originUuid
-                )
+                let fetchedSteps: [CascadeStep]
+                if let engine {
+                    fetchedSteps = try await engine.loadEarlierHistoryPage(
+                        cascadeId: cascadeId,
+                        beforeStepIndex: firstStepIndex,
+                        pageSize: 50,
+                        knownStepCount: knownCount,
+                        isCloud: false,
+                        instanceUuidOverride: originUuid
+                    )
+                } else if let fallbackRpcClient {
+                    let pageStart = max(0, firstStepIndex - 50)
+                    let pageSlice = try await fallbackRpcClient.fetchBoundedHistoryPage(
+                        cascadeId: cascadeId,
+                        startIndex: pageStart,
+                        endIndexExclusive: firstStepIndex,
+                        knownStepCount: knownCount,
+                        isCloud: false,
+                        instanceUuidOverride: originUuid
+                    )
+                    if pageSlice.isEmpty {
+                        fetchedSteps = []
+                    } else {
+                        var byIdx: [Int: CascadeStep] = [:]
+                        byIdx.reserveCapacity(existingSteps.count + pageSlice.count)
+                        for step in existingSteps { byIdx[step.stepIndex] = step }
+                        for step in pageSlice { byIdx[step.stepIndex] = step }
+                        fetchedSteps = byIdx.values.sorted { $0.stepIndex < $1.stepIndex }
+                    }
+                } else {
+                    fetchedSteps = []
+                }
                 guard let self, !Task.isCancelled, self.stepSyncGeneration == generation else { return }
                 guard !fetchedSteps.isEmpty else {
                     if !silentBackgroundPreload {
@@ -4147,7 +4174,7 @@ extension AntigravitySessionStore {
 
         let earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
         let anchorPos = min(existingSteps.count - 1, earliestNonTerminalPos ?? (existingSteps.count - 1))
-        let deltaOffset = baseIndex + anchorPos
+        let deltaOffset = existingSteps[anchorPos].stepIndex
         let maxIncrementalDeltaGap = (activeHost.channel == .cloudRelay) ? 24 : 250
         if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
             return nil

@@ -243,7 +243,7 @@ class EarlierHistoryPageFailureTest {
     }
 
     @Test
-    fun testConversationNotLoadedOnDesktopStillFallsBackToFullHistory() = runTest {
+    fun testConversationNotLoadedOnDesktopWakesAndRetriesSameBoundedPageWithoutFullHistory() = runTest {
         withContext(Dispatchers.Default) {
             withTailHydratedConversation(
                 answerStepsRequest = { offset, earlierRequests ->
@@ -256,11 +256,10 @@ class EarlierHistoryPageFailureTest {
             ) { coordinator, requestedOffsets ->
                 val steps = coordinator.loadPageBeforeCachedTail()
 
-                assertEquals(0, steps.first().stepIndex)
-                assertEquals(SERVER_STEP_COUNT, steps.size)
+                assertEquals(EXPECTED_PAGE_OFFSET, steps.first().stepIndex)
                 val offsets = requestedOffsets()
-                assertEquals(EXPECTED_PAGE_OFFSET, offsets.first())
-                assertEquals(0, offsets.last(), "the full-history path must run after the page was rejected")
+                assertEquals(listOf(EXPECTED_PAGE_OFFSET, EXPECTED_PAGE_OFFSET), offsets,
+                    "after LoadTrajectory wake, must retry the exact same bounded page and never request offset 0")
                 assertFalse(coordinator.chatState.value.isLoadingSteps)
             }
         }

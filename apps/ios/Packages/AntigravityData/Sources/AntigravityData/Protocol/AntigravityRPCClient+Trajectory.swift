@@ -315,7 +315,7 @@ extension AntigravityRPCClient {
             || lower == "initial_executor_metadatas_page_bounds"
     }
 
-    private static func buildAgentStateUpdatesRequestBody(
+    internal static func buildAgentStateUpdatesRequestBody(
         cascadeId: String,
         subscriberId: String,
         strippedFields: Set<String>,
@@ -351,7 +351,11 @@ extension AntigravityRPCClient {
             ])
         }
         if !isStreamFieldStripped(strippedFields, camelName: "initialStepsPageBounds", snakeName: "initial_steps_page_bounds") {
-            if let tailStartIndex, tailStartIndex > 0 {
+            if let tailStartIndex, tailStartIndex < 0 {
+                body["initialStepsPageBounds"] = .object([
+                    "startIndex": .int(tailStartIndex)
+                ])
+            } else if let tailStartIndex, tailStartIndex > 0 {
                 var bounds: [String: JSONValue] = ["startIndex": .int(tailStartIndex)]
                 if let tailEndIndexExclusive, tailEndIndexExclusive > tailStartIndex {
                     bounds["endIndexExclusive"] = .int(tailEndIndexExclusive)
@@ -491,7 +495,7 @@ extension AntigravityRPCClient {
 
         let earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
         let anchorPos = min(existingSteps.count - 1, earliestNonTerminalPos ?? (existingSteps.count - 1))
-        let deltaOffset = baseIndex + anchorPos
+        let deltaOffset = existingSteps[anchorPos].stepIndex
         let maxIncrementalDeltaGap = (channel == .cloudRelay) ? 24 : 250
         if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
             return nil
@@ -3026,6 +3030,7 @@ extension AntigravityRPCClient {
                     knownStepCount: knownStepCount,
                     timeoutSeconds: cloudPrimaryTimeoutSeconds,
                     isBackgroundPreload: isBackgroundPreload,
+                    preferTailOnly: preferTailOnly,
                     onPartialSteps: onPartialSteps
                 )
                 let p0Ms = Int(Date().timeIntervalSince(p0Start) * 1000)
@@ -3533,6 +3538,7 @@ extension AntigravityRPCClient {
                         knownStepCount: knownStepCount,
                         timeoutSeconds: localStreamTimeout,
                         isBackgroundPreload: isBackgroundPreload,
+                        preferTailOnly: preferTailOnly,
                         onPartialSteps: onPartialSteps
                     )
                     if case let .snapshot(steps, authoritativeEmpty) = streamOutcome,
@@ -3723,6 +3729,144 @@ extension AntigravityRPCClient {
         return SingleInstanceFetchOutcome(steps: adaptiveSteps)
     }
 
+    /// Fetches a strictly bounded historical step interval `[startIndex, endIndexExclusive)` on demand.
+    /// Primary path uses `StreamAgentStateUpdates` with `initialStepsPageBounds: { startIndex, endIndexExclusive }`
+    /// so payload size stays strictly O(pageSize) regardless of total conversation length.
+    /// NEVER falls back to an unbounded `0..N` full-history download.
+    public func fetchBoundedHistoryPage(
+        cascadeId: String,
+        startIndex: Int,
+        endIndexExclusive: Int,
+        knownStepCount: Int = 0,
+        isCloud: Bool = false,
+        instanceUuidOverride: String? = nil,
+        timeoutSeconds: TimeInterval = 12.0
+    ) async throws -> [CascadeStep] {
+        let clampedStart = max(0, startIndex)
+        let clampedEnd = max(clampedStart, endIndexExclusive)
+        guard !cascadeId.isEmpty, clampedEnd > clampedStart else { return [] }
+
+        let targetUuid = instanceUuidOverride
+        let hostKey = capabilityHostKey(for: targetUuid)
+        let profile = capabilityProfile(forHostKey: hostKey)
+        let currentStripped = profile.strippedFieldsByMethod["StreamAgentStateUpdates"] ?? []
+        let boundsStripped = Self.isStreamFieldStripped(
+            currentStripped,
+            camelName: "initialStepsPageBounds",
+            snakeName: "initial_steps_page_bounds"
+        )
+        let canUseBoundedStream = !profile.isMethodKnownUnsupported("StreamAgentStateUpdates") && !boundsStripped
+
+        var streamError: Error? = nil
+        var streamUnsupportedOrNoFrames = !canUseBoundedStream
+
+        if canUseBoundedStream {
+            var didWakeTrajectory = false
+            for attempt in 0..<2 {
+                let subscriberId = "pocket-page-\(UUID().uuidString.lowercased())"
+                let payload = Self.buildAgentStateUpdatesRequestBody(
+                    cascadeId: cascadeId,
+                    subscriberId: subscriberId,
+                    strippedFields: currentStripped,
+                    tailStartIndex: clampedStart,
+                    tailEndIndexExclusive: clampedEnd,
+                    legacyBackendField: nil
+                )
+                do {
+                    let result = try await readAgentStateSnapshotOnce(
+                        cascadeId: cascadeId,
+                        subscriberId: subscriberId,
+                        requestPayload: payload,
+                        isRemoteCloud: isCloud,
+                        knownStepCount: max(knownStepCount, clampedEnd),
+                        activeTailStartIndex: clampedStart,
+                        activeTailEndExclusive: clampedEnd,
+                        targetUuid: targetUuid,
+                        timeoutSeconds: timeoutSeconds,
+                        preferTailOnly: true,
+                        onPartialSteps: nil
+                    )
+                    if !result.steps.isEmpty {
+                        mutateCapabilityProfile(for: targetUuid) { p in
+                            p.recordMethodSupported("StreamAgentStateUpdates")
+                        }
+                        return result.steps
+                    }
+                    if result.timedOut {
+                        throw AntigravityRPCError.httpError(
+                            statusCode: 504,
+                            body: "Bounded history page [\(clampedStart)..\(clampedEnd)) timed out."
+                        )
+                    }
+                    if result.sawMainTrajectory {
+                        return []
+                    }
+                    streamUnsupportedOrNoFrames = true
+                    break
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let AntigravityRPCError.unauthorized(msg) {
+                    throw AntigravityRPCError.unauthorized(msg)
+                } catch {
+                    if attempt == 0 && !didWakeTrajectory && !isCloud
+                        && ProtocolCompatibilityEngine.isTrajectoryNotFoundError(error) {
+                        didWakeTrajectory = true
+                        _ = try? await loadTrajectory(cascadeId: cascadeId, instanceUuidOverride: targetUuid)
+                        continue
+                    }
+                    if case let AntigravityRPCError.httpError(_, body) = error {
+                        if let unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(from: body) {
+                            mutateCapabilityProfile(for: targetUuid) { p in
+                                p.recordStrippedField(unknownField, forMethod: "StreamAgentStateUpdates")
+                            }
+                            if unknownField.caseInsensitiveCompare("initialStepsPageBounds") == .orderedSame
+                                || unknownField.caseInsensitiveCompare("initial_steps_page_bounds") == .orderedSame {
+                                streamUnsupportedOrNoFrames = true
+                                break
+                            }
+                            continue
+                        }
+                    }
+                    if ProtocolCompatibilityEngine.isMethodUnimplementedError(error) {
+                        mutateCapabilityProfile(for: targetUuid) { p in
+                            p.recordMethodUnsupported("StreamAgentStateUpdates")
+                        }
+                        streamUnsupportedOrNoFrames = true
+                        break
+                    }
+                    streamError = error
+                    break
+                }
+            }
+        }
+
+        // Legacy fallback ONLY when StreamAgentStateUpdates / initialStepsPageBounds is unsupported
+        // and the remaining tail span is small enough that GetCascadeTrajectorySteps(stepOffset)
+        // cannot trigger a large multi-megabyte full-history download.
+        let effectiveTotal = max(knownStepCount, clampedEnd)
+        let tailSpanFromStart = effectiveTotal - clampedStart
+        let maxLegacySpan = channel == .cloudRelay ? 160 : 400
+        if streamUnsupportedOrNoFrames && !isCloud && tailSpanFromStart <= maxLegacySpan {
+            return try await fetchTrajectoryStepsProtobuf(
+                cascadeId: cascadeId,
+                startIndex: clampedStart,
+                endIndex: clampedEnd,
+                instanceUuidOverride: targetUuid,
+                allowNonCriticalRepair: false,
+                repairUnknownSteps: false,
+                timeoutInterval: timeoutSeconds
+            )
+        }
+
+        if let streamError {
+            throw streamError
+        }
+        throw AntigravityRPCError.httpError(
+            statusCode: 501,
+            body: "Host does not support bounded history paging for range [\(clampedStart)..\(clampedEnd))."
+        )
+    }
+
     /// Reads the initial trajectory snapshot from Antigravity 2.x's authoritative
     /// `StreamAgentStateUpdates` server-streaming Connect-RPC (`mainTrajectoryUpdate.stepsUpdate`),
     /// using `CLIENT_TRAJECTORY_VERBOSITY_PROD_UI`, empty metadata page bounds, and tail-first
@@ -3735,6 +3879,7 @@ extension AntigravityRPCClient {
         knownStepCount: Int = 0,
         timeoutSeconds: TimeInterval = 12.0,
         isBackgroundPreload: Bool = false,
+        preferTailOnly: Bool = true,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil
     ) async throws -> [CascadeStep]? {
         let outcome = try await fetchStepsViaAgentStateStreamOutcome(
@@ -3744,6 +3889,7 @@ extension AntigravityRPCClient {
             knownStepCount: knownStepCount,
             timeoutSeconds: timeoutSeconds,
             isBackgroundPreload: isBackgroundPreload,
+            preferTailOnly: preferTailOnly,
             onPartialSteps: onPartialSteps
         )
         switch outcome {
@@ -3764,9 +3910,11 @@ extension AntigravityRPCClient {
         knownStepCount: Int = 0,
         timeoutSeconds: TimeInterval = 12.0,
         isBackgroundPreload: Bool = false,
+        preferTailOnly: Bool = true,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil
     ) async throws -> AgentStateStreamOutcome {
-        let initialProfile = capabilityProfile(forHostKey: capabilityHostKey(for: targetUuid))
+        let hostKey = capabilityHostKey(for: targetUuid)
+        let initialProfile = capabilityProfile(forHostKey: hostKey)
         if initialProfile.isMethodKnownUnsupported("StreamAgentStateUpdates") {
             return .unsupported
         }
@@ -3782,10 +3930,12 @@ extension AntigravityRPCClient {
         var lastError: Error? = nil
         var variantIndex = 0
         var appendedBackendTypeFallback = false
-        var allowTailPagingForCanonical = knownStepCount >= 60
-            && onPartialSteps != nil
-            && !isBackgroundPreload
-            && !initialProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate")
+        var allowTailPagingForCanonical = preferTailOnly || (
+            knownStepCount >= 60
+                && onPartialSteps != nil
+                && !isBackgroundPreload
+                && !initialProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate")
+        )
 
         while variantIndex < legacyBackendQueue.count {
             let legacyBackendField = legacyBackendQueue[variantIndex]
@@ -3799,22 +3949,28 @@ extension AntigravityRPCClient {
             var sawAnyStreamResponse = false
 
             while fieldStripRetries <= 4 {
-                let currentProfile = capabilityProfile(forHostKey: capabilityHostKey(for: targetUuid))
+                let currentProfile = capabilityProfile(forHostKey: hostKey)
                 let currentStripped = currentProfile.strippedFieldsByMethod["StreamAgentStateUpdates"] ?? []
+                let boundsStripped = Self.isStreamFieldStripped(currentStripped, camelName: "initialStepsPageBounds", snakeName: "initial_steps_page_bounds")
+                if preferTailOnly && boundsStripped && knownStepCount >= 50 {
+                    return .unsupported
+                }
                 let subscriberId = "pocket-\(UUID().uuidString.lowercased())"
                 let canUsePageBounds = legacyBackendField == nil
                     && allowTailPagingForCanonical
-                    && !currentProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate")
-                    && !Self.isStreamFieldStripped(currentStripped, camelName: "initialStepsPageBounds", snakeName: "initial_steps_page_bounds")
+                    && !boundsStripped
+                    && (preferTailOnly || !currentProfile.isMethodKnownUnsupported("RequestAgentStatePageUpdate"))
                 let activeTailStartIndex: Int? = {
-                    guard canUsePageBounds, knownStepCount >= 60 else { return nil }
-                    let start = max(0, knownStepCount - 50)
-                    return start > 0 ? start : nil
+                    guard canUsePageBounds else { return nil }
+                    if knownStepCount >= 60 {
+                        let start = max(0, knownStepCount - 50)
+                        return start > 0 ? start : nil
+                    }
+                    if preferTailOnly && knownStepCount == 0 && !negativeSliceUnsupportedHosts.contains(hostKey) {
+                        return -50
+                    }
+                    return nil
                 }()
-                // Do not send a `[0, 1)` metadata probe when `knownStepCount == 0`: over high-RTT
-                // Cloud Relay links (~3.5s/RTT), probing adds 1-2 extra sequential round trips.
-                // Cloud conversations now take the direct OnePlatform `GetConversation` fast-path
-                // above; Relay fallback streams fetch in a single RTT.
                 let activeTailEndExclusive: Int? = nil
                 let variant = Self.buildAgentStateUpdatesRequestBody(
                     cascadeId: cascadeId,
@@ -3836,6 +3992,7 @@ extension AntigravityRPCClient {
                         activeTailEndExclusive: activeTailEndExclusive,
                         targetUuid: targetUuid,
                         timeoutSeconds: timeoutSeconds,
+                        preferTailOnly: preferTailOnly,
                         onPartialSteps: onPartialSteps
                     )
                     if result.needsTailOvershootRetry {
@@ -3984,6 +4141,7 @@ extension AntigravityRPCClient {
         activeTailEndExclusive: Int?,
         targetUuid: String?,
         timeoutSeconds: TimeInterval,
+        preferTailOnly: Bool = true,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil
     ) async throws -> AgentStateSnapshotReadResult {
         let stream = try subscribeEnvelopeStream(
@@ -4024,6 +4182,7 @@ extension AntigravityRPCClient {
                 knownStepCount: Int,
                 activeTailStartIndex: Int?,
                 isMetadataProbe: Bool,
+                preferTailOnly: Bool,
                 hasPartialCallback: Bool
             ) -> FrameAction {
                 lock.lock()
@@ -4081,7 +4240,8 @@ extension AntigravityRPCClient {
                     var backfillStart: Int? = nil
                     var backfillEnd: Int? = nil
                     var customSettle: TimeInterval? = nil
-                    if (activeTailStartIndex != nil || (isMetadataProbe && didRequestTailSlice)),
+                    if !preferTailOnly,
+                       (activeTailStartIndex != nil || (isMetadataProbe && didRequestTailSlice)),
                        !didRequestFullBackfill,
                        let total = reportedTotalLength,
                        stepsByIndex.count < total {
@@ -4089,9 +4249,16 @@ extension AntigravityRPCClient {
                         backfillStart = 0
                         backfillEnd = total
                         if isMetadataProbe && total > 50 {
-                            // Tail 40 steps are already painted; keep Phase 2 full-history backfill bounded
-                            // so multi-MB Cloud chats settle smoothly instead of stalling.
                             customSettle = 2.5
+                        }
+                    } else if preferTailOnly, let tailStart = activeTailStartIndex {
+                        let expectedTailCount: Int = {
+                            guard let total = reportedTotalLength else { return stepsByIndex.count }
+                            if tailStart < 0 { return min(total, -tailStart) }
+                            return max(0, total - tailStart)
+                        }()
+                        if stepsByIndex.count >= expectedTailCount {
+                            return .completeNow
                         }
                     }
                     let effectiveSettle: TimeInterval? = {
@@ -4122,6 +4289,7 @@ extension AntigravityRPCClient {
                     )
                 }
                 if let tailStart = activeTailStartIndex,
+                   tailStart > 0,
                    let total = reportedTotalLength,
                    total > 0,
                    total <= tailStart,
@@ -4129,15 +4297,12 @@ extension AntigravityRPCClient {
                     didRequestFullBackfill = true
                     return .requestTailOvershootExpand(totalLen: total)
                 }
-                // Proto3 JSON (`application/json+protobuf`) omits default scalar `uint32 totalLength = 0`,
-                // so `reportedTotalLength == nil` with `sawMainTrajectory && stepsByIndex.isEmpty` on a brand-new
-                // conversation (`knownStepCount == 0`) represents an authoritative 0-step snapshot.
                 let isReportedEmpty = (reportedTotalLength == 0)
                     || (reportedTotalLength == nil
                         && stepsByIndex.isEmpty
                         && knownStepCount == 0
                         && !isMetadataProbe
-                        && activeTailStartIndex == nil)
+                        && (activeTailStartIndex == nil || (activeTailStartIndex ?? 0) < 0))
                 if sawMainTrajectory && isReportedEmpty {
                     // Wait through `emptyZeroGraceSeconds` instead of aborting on Frame 1, because
                     // Antigravity 2.x may emit an initial empty stub while hydrating SQLite/disk steps on Frame 2.
@@ -4279,6 +4444,7 @@ extension AntigravityRPCClient {
                     knownStepCount: knownStepCount,
                     activeTailStartIndex: activeTailStartIndex,
                     isMetadataProbe: isMetadataProbe,
+                    preferTailOnly: preferTailOnly,
                     hasPartialCallback: onPartialSteps != nil
                 )
                 switch action {
@@ -4356,10 +4522,11 @@ extension AntigravityRPCClient {
                         cancelBox.cancel()
                     }
                 case .requestTailOvershootExpand(let totalLen):
+                    let boundedStart = preferTailOnly ? max(0, totalLen - 50) : 0
                     let ok = try await capturedSelf.requestAgentStatePageUpdate(
                         cascadeId: cascadeId,
                         subscriberId: subscriberId,
-                        startIndex: 0,
+                        startIndex: boundedStart,
                         endIndexExclusive: totalLen,
                         isRemoteCloud: isRemoteCloud,
                         targetUuid: targetUuid

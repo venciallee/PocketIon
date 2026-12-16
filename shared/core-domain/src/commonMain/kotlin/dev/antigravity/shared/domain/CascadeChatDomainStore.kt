@@ -366,6 +366,67 @@ public class CascadeChatDomainStore(
         MutableStateFlow<Map<String, List<PendingOptimisticUserTurn>>>(emptyMap())
     private val confirmedServerStepsByCascadeId =
         MutableStateFlow<Map<String, List<CascadeStep>>>(emptyMap())
+    private val stepRangeCacheByCascadeId =
+        MutableStateFlow<Map<String, Map<Int, CascadeStep>>>(emptyMap())
+
+    internal fun recordConfirmedStepsInRangeCache(cascadeId: String, steps: List<CascadeStep>) {
+        if (cascadeId.isBlank() || steps.isEmpty()) return
+        val canonical = CascadeStep.canonicalizeSteps(steps)
+        if (canonical.isEmpty()) return
+        stepRangeCacheByCascadeId.update { prev ->
+            val current = prev[cascadeId]
+            val merged = LinkedHashMap<Int, CascadeStep>((current?.size ?: 0) + canonical.size)
+            if (current != null) {
+                merged.putAll(current)
+            }
+            for (step in canonical) {
+                merged[step.stepIndex] = step
+            }
+            // Keep per-conversation range cache bounded to avoid unbounded memory growth on huge sessions.
+            val bounded: Map<Int, CascadeStep> = if (merged.size > MAX_RANGE_CACHE_STEPS_PER_CASCADE) {
+                val sortedKeys = merged.keys.sorted()
+                val dropCount = sortedKeys.size - MAX_RANGE_CACHE_STEPS_PER_CASCADE
+                val trimmed = LinkedHashMap<Int, CascadeStep>(MAX_RANGE_CACHE_STEPS_PER_CASCADE)
+                for (i in dropCount until sortedKeys.size) {
+                    val k = sortedKeys[i]
+                    merged[k]?.let { trimmed[k] = it }
+                }
+                trimmed
+            } else {
+                merged
+            }
+            val next = LinkedHashMap(prev)
+            next.remove(cascadeId)
+            next[cascadeId] = bounded
+            while (next.size > MAX_RANGE_CACHE_CASCADES) {
+                val oldestKey = next.keys.firstOrNull { it != cascadeId } ?: break
+                next.remove(oldestKey)
+            }
+            next
+        }
+    }
+
+    internal fun cachedRangeSteps(cascadeId: String): List<CascadeStep> {
+        if (cascadeId.isBlank()) return emptyList()
+        val fromRange = stepRangeCacheByCascadeId.value[cascadeId].orEmpty()
+        val fromVisible = _state.value.stepsByCascadeId[cascadeId].orEmpty()
+        if (fromRange.isEmpty()) return CascadeStep.canonicalizeSteps(fromVisible)
+        if (fromVisible.isEmpty()) return fromRange.values.sortedBy { it.stepIndex }
+        val merged = LinkedHashMap<Int, CascadeStep>(fromRange.size + fromVisible.size)
+        merged.putAll(fromRange)
+        for (step in fromVisible) {
+            merged[step.stepIndex] = step
+        }
+        return merged.values.sortedBy { it.stepIndex }
+    }
+
+    internal fun cachedCoveredIntervals(cascadeId: String): List<dev.antigravity.shared.model.StepInterval> =
+        CascadeStep.coveredStepIntervals(cachedRangeSteps(cascadeId))
+
+    internal fun cachedStepsInRange(cascadeId: String, startIndex: Int, endIndexExclusive: Int): List<CascadeStep> {
+        if (cascadeId.isBlank() || endIndexExclusive <= startIndex) return emptyList()
+        return cachedRangeSteps(cascadeId).filter { it.stepIndex in startIndex until endIndexExclusive }
+    }
 
     public fun isUnsentLocalNewConversation(cascadeId: String): Boolean {
         if (cascadeId.isBlank()) return true
@@ -1164,6 +1225,7 @@ public class CascadeChatDomainStore(
         invalidateFreshness(targetCascadeId)
         val previousPending = pendingOptimisticTurnsByCascadeId.value[targetCascadeId]
         val previousConfirmed = confirmedServerStepsByCascadeId.value[targetCascadeId]
+        val previousRangeCache = stepRangeCacheByCascadeId.value[targetCascadeId]
         pendingOptimisticTurnsByCascadeId.update { it - targetCascadeId }
         val previousSteps = _state.value.stepsByCascadeId[targetCascadeId].orEmpty()
         val previousFeedback = _state.value.stepFeedbackByStepId
@@ -1171,6 +1233,9 @@ public class CascadeChatDomainStore(
         val truncated = previousSteps.filter { it.stepIndex <= stepIndex }
         if (previousConfirmed != null) {
             confirmedServerStepsByCascadeId.update { it + (targetCascadeId to previousConfirmed.filter { s -> s.stepIndex <= stepIndex }) }
+        }
+        if (previousRangeCache != null) {
+            stepRangeCacheByCascadeId.update { it + (targetCascadeId to previousRangeCache.filterKeys { idx -> idx <= stepIndex }) }
         }
         val removedIds = previousSteps.filter { it.stepIndex > stepIndex }.map { it.id }.toSet()
         val targetDraftKey = canonicalDraftKey(targetCascadeId)
@@ -1212,6 +1277,9 @@ public class CascadeChatDomainStore(
                 }
                 if (previousConfirmed != null) {
                     confirmedServerStepsByCascadeId.update { it + (targetCascadeId to previousConfirmed) }
+                }
+                if (previousRangeCache != null) {
+                    stepRangeCacheByCascadeId.update { it + (targetCascadeId to previousRangeCache) }
                 }
                 var rollbackHome = ""
                 var rollbackDrafts: Map<String, String> = emptyMap()
@@ -1815,6 +1883,10 @@ public class CascadeChatDomainStore(
         val existing = _state.value.stepsByCascadeId[cascadeId].orEmpty()
         val hadPendingOptimistic = hasPendingOptimisticUserTurn(cascadeId)
         val confirmedBase = confirmedServerSteps(cascadeId)
+        if (confirmedBase.isNotEmpty()) {
+            recordConfirmedStepsInRangeCache(cascadeId, confirmedBase)
+        }
+        recordConfirmedStepsInRangeCache(cascadeId, steps)
         val confirmedMerged = mergeIncomingWithCachedPrefix(
             existing = confirmedBase,
             incoming = steps,
@@ -2141,6 +2213,10 @@ public class CascadeChatDomainStore(
                 var resolvedFailedByConfirmed = false
                 val mergedSteps = if (remoteSteps.isNotEmpty()) {
                     val confirmedBase = confirmedServerSteps(cascadeId)
+                    if (confirmedBase.isNotEmpty()) {
+                        recordConfirmedStepsInRangeCache(cascadeId, confirmedBase)
+                    }
+                    recordConfirmedStepsInRangeCache(cascadeId, remoteSteps)
                     val confirmedMerged = mergeServerPrefix(confirmedBase, remoteSteps)
                     confirmedServerStepsByCascadeId.update { it + (cascadeId to confirmedMerged) }
                     if (existingFailedBeforeMerge != null &&
@@ -3918,6 +3994,7 @@ public class CascadeChatDomainStore(
         syncedMarkersByCascadeId.value = emptyMap()
         pendingOptimisticTurnsByCascadeId.value = emptyMap()
         confirmedServerStepsByCascadeId.value = emptyMap()
+        stepRangeCacheByCascadeId.value = emptyMap()
         if (clearPersistedDrafts) {
             draftPersistJob?.cancel()
             draftPersistJob = null
@@ -4124,6 +4201,18 @@ public class CascadeChatDomainStore(
             }
         } else {
             confirmedServerStepsByCascadeId.update { it - oldId }
+        }
+        val migratedRange = stepRangeCacheByCascadeId.value[oldId]
+            ?.mapValues { (_, s) -> s.copy(cascadeId = newId) }
+        if (migratedRange != null) {
+            stepRangeCacheByCascadeId.update { prev ->
+                val merged = LinkedHashMap<Int, CascadeStep>(migratedRange.size + (prev[newId]?.size ?: 0))
+                merged.putAll(migratedRange)
+                prev[newId]?.let { merged.putAll(it) }
+                (prev - oldId) + (newId to merged)
+            }
+        } else {
+            stepRangeCacheByCascadeId.update { it - oldId }
         }
         val oldMigrated = _state.value.stepsByCascadeId[oldId].orEmpty().map { it.copy(cascadeId = newId) }
         val existingNew = _state.value.stepsByCascadeId[newId].orEmpty()
@@ -4556,6 +4645,8 @@ public class CascadeChatDomainStore(
         internal const val KEY_COMPOSER_DRAFTS: String = "antigravity.kmp.composerDrafts.v1"
         internal const val MAX_PERSISTED_CONVERSATION_DRAFTS: Int = 50
         internal const val MAX_PERSISTED_DRAFT_CHARS: Int = 16_000
+        internal const val MAX_RANGE_CACHE_STEPS_PER_CASCADE: Int = 4_096
+        internal const val MAX_RANGE_CACHE_CASCADES: Int = 24
 
         private val draftsJson = Json {
             ignoreUnknownKeys = true

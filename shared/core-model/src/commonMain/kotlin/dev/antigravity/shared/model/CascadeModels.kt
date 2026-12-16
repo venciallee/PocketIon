@@ -764,6 +764,19 @@ public data class StepMediaAttachment(
     }
 }
 
+/**
+ * Half-open `[startIndex, endIndexExclusive)` server step range used by bounded pagination
+ * and disjoint range-cache tracking.
+ */
+@Serializable
+public data class StepInterval(
+    val startIndex: Int,
+    val endIndexExclusive: Int,
+) {
+    public val count: Int get() = (endIndexExclusive - startIndex).coerceAtLeast(0)
+    public fun contains(stepIndex: Int): Boolean = stepIndex in startIndex until endIndexExclusive
+}
+
 @Serializable
 public data class CascadeStep(
     public val cascadeId: String,
@@ -1649,6 +1662,168 @@ public data class CascadeStep(
                         step.status == CortexStepStatus.BLOCKED
                     )
             }
+
+        /**
+         * Returns the **server absolute `stepIndex`** of the earliest non-outbox step that is still
+         * non-terminal (`IN_PROGRESS`, `PENDING`, `WAITING`, or `BLOCKED`), or `null` if all steps
+         * have settled. Unlike [earliestNonTerminalStepIndex] (which returns the 0-based local list
+         * position for array indexing), this value is safe to pass directly to server RPC page bounds
+         * (`initialStepsPageBounds.startIndex`, `stepOffset`) even when `steps` is a tail slice
+         * starting at `stepIndex > 0` or contains disjoint cached intervals.
+         */
+        public fun earliestNonTerminalServerStepIndex(steps: List<CascadeStep>): Int? =
+            steps.firstOrNull { step ->
+                !step.isQueuedInOutbox && (
+                    step.status == CortexStepStatus.IN_PROGRESS ||
+                        step.status == CortexStepStatus.PENDING ||
+                        step.status == CortexStepStatus.WAITING ||
+                        step.status == CortexStepStatus.BLOCKED
+                    )
+            }?.stepIndex
+
+        /**
+         * Computes maximal contiguous `[startIndex, endIndexExclusive)` intervals covered by
+         * confirmed server steps (`stepIndex >= 0 && !isQueuedInOutbox`).
+         */
+        public fun coveredStepIntervals(steps: List<CascadeStep>): List<StepInterval> {
+            val indices = steps
+                .asSequence()
+                .filter { !it.isQueuedInOutbox && it.stepIndex >= 0 }
+                .map { it.stepIndex }
+                .distinct()
+                .sorted()
+                .toList()
+            if (indices.isEmpty()) return emptyList()
+            val out = mutableListOf<StepInterval>()
+            var start = indices[0]
+            var prev = indices[0]
+            for (i in 1 until indices.size) {
+                val cur = indices[i]
+                if (cur == prev + 1) {
+                    prev = cur
+                } else {
+                    out.add(StepInterval(start, prev + 1))
+                    start = cur
+                    prev = cur
+                }
+            }
+            out.add(StepInterval(start, prev + 1))
+            return out
+        }
+
+        /**
+         * Computes missing `[startIndex, endIndexExclusive)` gaps within `[0, totalStepCount)`.
+         */
+        public fun missingStepIntervals(
+            steps: List<CascadeStep>,
+            totalStepCount: Int,
+        ): List<StepInterval> {
+            if (totalStepCount <= 0) return emptyList()
+            val covered = coveredStepIntervals(steps)
+            if (covered.isEmpty()) return listOf(StepInterval(0, totalStepCount))
+            val gaps = mutableListOf<StepInterval>()
+            var cursor = 0
+            for (interval in covered) {
+                if (interval.startIndex >= totalStepCount) break
+                val clampedStart = interval.startIndex.coerceAtLeast(0)
+                val clampedEnd = interval.endIndexExclusive.coerceAtMost(totalStepCount)
+                if (clampedStart > cursor) {
+                    gaps.add(StepInterval(cursor, clampedStart))
+                }
+                if (clampedEnd > cursor) {
+                    cursor = clampedEnd
+                }
+            }
+            if (cursor < totalStepCount) {
+                gaps.add(StepInterval(cursor, totalStepCount))
+            }
+            return gaps
+        }
+
+        /**
+         * Returns `true` when every server index in `[startIndex, endIndexExclusive)` is already
+         * covered by confirmed server steps in [steps].
+         */
+        public fun isStepRangeCovered(
+            steps: List<CascadeStep>,
+            startIndex: Int,
+            endIndexExclusive: Int,
+        ): Boolean {
+            if (endIndexExclusive <= startIndex) return true
+            val safeStart = startIndex.coerceAtLeast(0)
+            return coveredStepIntervals(steps).any { it.startIndex <= safeStart && it.endIndexExclusive >= endIndexExclusive }
+        }
+
+        /**
+         * Computes the highest missing `[startIndex, endIndexExclusive)` interval within the
+         * requested window `[max(0, beforeStepIndex - pageSize), beforeStepIndex)`.
+         * Returns `null` when that entire window is already covered by [steps] (0-RTT cache hit).
+         */
+        public fun nextMissingRangeBefore(
+            steps: List<CascadeStep>,
+            beforeStepIndex: Int,
+            pageSize: Int,
+        ): StepInterval? {
+            if (beforeStepIndex <= 0) return null
+            val boundedSize = pageSize.coerceAtLeast(1)
+            val windowStart = (beforeStepIndex - boundedSize).coerceAtLeast(0)
+            val missing = missingStepIntervals(steps, totalStepCount = beforeStepIndex)
+            val highestGapInWindow = missing.lastOrNull { it.endIndexExclusive > windowStart } ?: return null
+            val endExclusive = highestGapInWindow.endIndexExclusive.coerceAtMost(beforeStepIndex)
+            val start = maxOf(windowStart, highestGapInWindow.startIndex)
+            if (endExclusive <= start) return null
+            return StepInterval(startIndex = start, endIndexExclusive = endExclusive)
+        }
+
+        /**
+         * Interval-preserving merge of server steps by absolute `stepIndex`: preserves disjoint
+         * cached intervals (e.g. `[0, 3574)` + fresh tail `[3651, 3701)`), replaces overlapping
+         * indices with fresher incoming steps (keeping `createdAtEpochMs` when omitted), and
+         * trims indices `>= totalLengthHint` when the server reports a shorter trajectory after
+         * rollback/regeneration.
+         */
+        public fun mergeStepSlices(
+            existing: List<CascadeStep>,
+            incoming: List<CascadeStep>,
+            totalLengthHint: Int? = null,
+        ): List<CascadeStep> {
+            if (existing.isEmpty()) {
+                val filtered = if (totalLengthHint != null && totalLengthHint >= 0) {
+                    incoming.filter { it.stepIndex < totalLengthHint }
+                } else {
+                    incoming
+                }
+                return canonicalizeSteps(filtered)
+            }
+            if (incoming.isEmpty()) {
+                val filtered = if (totalLengthHint != null && totalLengthHint >= 0) {
+                    existing.filter { it.stepIndex < totalLengthHint }
+                } else {
+                    existing
+                }
+                return canonicalizeSteps(filtered)
+            }
+            val mergedByIdx = LinkedHashMap<Int, CascadeStep>(existing.size + incoming.size)
+            for (step in existing) {
+                if (totalLengthHint == null || totalLengthHint < 0 || step.stepIndex < totalLengthHint) {
+                    mergedByIdx[step.stepIndex] = step
+                }
+            }
+            for (step in incoming) {
+                if (totalLengthHint != null && totalLengthHint >= 0 && step.stepIndex >= totalLengthHint) continue
+                val prev = mergedByIdx[step.stepIndex]
+                mergedByIdx[step.stepIndex] = if (
+                    step.createdAtEpochMs <= 0L &&
+                    prev != null &&
+                    prev.createdAtEpochMs > 0L
+                ) {
+                    step.copy(createdAtEpochMs = prev.createdAtEpochMs)
+                } else {
+                    step
+                }
+            }
+            return canonicalizeSteps(mergedByIdx.values.sortedBy { it.stepIndex })
+        }
 
         /**
          * Returns `true` when the active trailing segment of the latest turn (non-housekeeping
