@@ -275,6 +275,7 @@ public class AntigravityKmpRpcClient(
             "GetSlashCommands",
             "GetAllWorkflows",
             "ListMcpPrompts",
+            "GetSidecars",
         )
         private val TRAJECTORY_READ_METHODS: Set<String> = setOf(
             "GetCascadeTrajectorySteps",
@@ -4357,7 +4358,12 @@ public class AntigravityKmpRpcClient(
                     "ProxyCommand fail method=$method target=${initialTargetUuid.take(8)} err=$errTag t=${currentTimeMillis() - callStartMs}ms"
                 )
             }
-            if (isTransportTimeout && !isNonCriticalMetadataRpc && !isBestEffortSearchRpc && !isTightBudgetTimeout) {
+            if (isTransportTimeout &&
+                !isNonCriticalMetadataRpc &&
+                !isBestEffortSearchRpc &&
+                !isTightBudgetTimeout &&
+                method !in TRAJECTORY_READ_METHODS
+            ) {
                 resetTransportConnectionPool(
                     reason = "proxy_timeout_$method",
                     force = false,
@@ -6468,6 +6474,7 @@ public class AntigravityKmpRpcClient(
         targetUuid: String?,
         allowNonCriticalRepair: Boolean = true,
         isBackgroundPreload: Boolean = false,
+        onTimedOut: (() -> Unit)? = null,
     ): List<CascadeStep>? {
         if (!CascadeStep.hasContiguousStepRange(existingSteps)) return null
         val baseIndex = existingSteps.first().stepIndex
@@ -6488,7 +6495,7 @@ public class AntigravityKmpRpcClient(
         // Never download a multi-hundred-step stale cache gap in one unpaginated RPC over Cloud Relay
         // (e.g. cached 0..15 vs server 320+ = multi-MB 10-30s stall). Defer to tail-first fast-paint
         // so the latest 48 steps paint in ~1.5s and earlier history pages on demand.
-        val maxIncrementalDeltaGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 80 else 250
+        val maxIncrementalDeltaGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 24 else 250
         if (knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap) {
             return null
         }
@@ -6501,7 +6508,7 @@ public class AntigravityKmpRpcClient(
                 instanceUuidOverride = targetUuid,
                 allowCrossHostFailover = false,
                 allowNonCriticalRepair = allowNonCriticalRepair,
-                perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 9_000L else null,
+                perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 7_000L else null,
             )
         } catch (e: AntigravityRpcError.Unauthorized) {
             throw e
@@ -6510,6 +6517,8 @@ public class AntigravityKmpRpcClient(
         } catch (e: Throwable) {
             if (isBinaryProtobufUnsupportedError(e)) {
                 recordBinaryProtobufStepsUnsupported(targetUuid)
+            } else if (isTransportTimeoutError(e)) {
+                onTimedOut?.invoke()
             }
             if (!isBackgroundPreload) {
                 logStepSyncDiag(
@@ -8653,6 +8662,7 @@ public class AntigravityKmpRpcClient(
 
         var primaryError: Throwable? = null
         if (channel != RemoteConnectionChannel.CLOUD_RELAY || primaryTarget != null) {
+            var deltaTimedOut = false
             if (!isRemoteCloud && existingSteps.size >= 2) {
                 try {
                     val incremental = tryFetchIncrementalBinaryDelta(
@@ -8662,6 +8672,7 @@ public class AntigravityKmpRpcClient(
                         targetUuid = primaryTarget,
                         allowNonCriticalRepair = if (channel == RemoteConnectionChannel.CLOUD_RELAY && preferTailOnly) false else allowNonCriticalRepair,
                         isBackgroundPreload = isBackgroundPreload,
+                        onTimedOut = { deltaTimedOut = true },
                     )
                     if (!incremental.isNullOrEmpty()) {
                         val wakeKey = "${primaryTarget ?: "direct"}|$cascadeId"
@@ -8673,7 +8684,7 @@ public class AntigravityKmpRpcClient(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    // Fall through to full fetch below
+                    // Fall through to compact tail / full fetch below
                 }
             }
             try {
@@ -8687,7 +8698,8 @@ public class AntigravityKmpRpcClient(
                     existingFirstStep = existingSteps.firstOrNull()?.takeIf { it.stepIndex == 0 },
                     isBackgroundPreload = isBackgroundPreload,
                     isPeerProbe = false,
-                    preferTailOnly = preferTailOnly,
+                    preferTailOnly = preferTailOnly || (deltaTimedOut && channel == RemoteConnectionChannel.CLOUD_RELAY),
+                    forceTailOnlyOnTimeout = deltaTimedOut && channel == RemoteConnectionChannel.CLOUD_RELAY,
                     onPartialSteps = onPartialSteps,
                 )
                 if (outcome.steps.isNotEmpty()) {
@@ -8950,6 +8962,7 @@ public class AntigravityKmpRpcClient(
         isBackgroundPreload: Boolean = false,
         isPeerProbe: Boolean = false,
         preferTailOnly: Boolean = false,
+        forceTailOnlyOnTimeout: Boolean = false,
         onPartialSteps: (suspend (List<CascadeStep>) -> Unit)? = null,
     ): SingleInstanceFetchOutcome {
         val fetchStartMs = currentTimeMillis()
@@ -9082,21 +9095,23 @@ public class AntigravityKmpRpcClient(
             // with on-demand earlier history rather than blocking on a multi-megabyte full download.
             val tailMinSteps = when {
                 channel != RemoteConnectionChannel.CLOUD_RELAY -> 80
+                forceTailOnlyOnTimeout -> 24
                 preferTailOnly -> 60
                 else -> 30
             }
             val tailWindow = when {
                 channel != RemoteConnectionChannel.CLOUD_RELAY -> 48
-                preferTailOnly && existingStepsCount == 0 && knownStepCount >= 300 -> 24
+                forceTailOnlyOnTimeout -> 12
+                preferTailOnly && knownStepCount >= 150 -> 20
                 preferTailOnly -> 48
                 else -> 24
             }
-            val maxIncrementalGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 80 else 250
+            val maxIncrementalGap = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 24 else 250
             val hasLargeStaleCacheGap = existingStepsCount > 0 &&
                 knownStepCount >= tailMinSteps &&
                 (knownStepCount - existingStepsCount) > maxIncrementalGap
-            val shouldAttemptTailFirst = (onPartialSteps != null || (preferTailOnly && channel == RemoteConnectionChannel.CLOUD_RELAY)) &&
-                (existingStepsCount == 0 || hasLargeStaleCacheGap) &&
+            val shouldAttemptTailFirst = (onPartialSteps != null || ((preferTailOnly || forceTailOnlyOnTimeout) && channel == RemoteConnectionChannel.CLOUD_RELAY)) &&
+                (existingStepsCount == 0 || hasLargeStaleCacheGap || forceTailOnlyOnTimeout) &&
                 knownStepCount >= tailMinSteps &&
                 !offsetIgnored
             if (shouldAttemptTailFirst) {
@@ -9111,7 +9126,7 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = allowNonCriticalRepair,
                         repairUnknownSteps = false,
-                        perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 9_000L else null,
+                        perCallTimeoutMs = if (channel == RemoteConnectionChannel.CLOUD_RELAY) 7_000L else null,
                     )
                     if (tailSteps.isNotEmpty()) {
                         // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
@@ -9193,16 +9208,16 @@ public class AntigravityKmpRpcClient(
                 }
             }
 
-            // Adaptive tail shrink on timeout: on media/log-heavy 1000+ step sessions over Cloud Relay,
-            // even 48 steps can exceed several MB and time out. Immediately retry a compact 16-step tail
-            // (~2-3 recent turns) with a tight 8s deadline before falling back to streaming.
+            // Adaptive tail shrink on timeout: on media/log-heavy coding sessions over Cloud Relay,
+            // even 20 steps can exceed several MB and time out. Immediately retry a compact 10-step tail
+            // (~1-2 recent turns) with a tight 6s deadline before falling back to streaming.
             if (tailHitTimeout &&
                 channel == RemoteConnectionChannel.CLOUD_RELAY &&
                 !isBinaryProtobufStepsUnsupported(targetUuid) &&
                 knownStepCount >= 24 &&
-                tailWindow > 16
+                tailWindow > 10
             ) {
-                val compactTailWindow = 16
+                val compactTailWindow = 10
                 val compactTailOffset = max(0, knownStepCount - compactTailWindow)
                 val compactStartMs = currentTimeMillis()
                 try {
@@ -9214,7 +9229,7 @@ public class AntigravityKmpRpcClient(
                         allowCrossHostFailover = false,
                         allowNonCriticalRepair = false,
                         repairUnknownSteps = false,
-                        perCallTimeoutMs = 8_000L,
+                        perCallTimeoutMs = 6_000L,
                     )
                     if (compactSteps.isNotEmpty()) {
                         tailFastPainted = true

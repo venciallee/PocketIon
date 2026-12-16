@@ -476,7 +476,8 @@ extension AntigravityRPCClient {
         knownStepCount: Int,
         targetUuid: String?,
         allowNonCriticalRepair: Bool = true,
-        isBackgroundPreload: Bool = false
+        isBackgroundPreload: Bool = false,
+        onTimedOut: (@Sendable () -> Void)? = nil
     ) async throws -> [CascadeStep]? {
         guard CascadeStep.hasContiguousStepRange(in: existingSteps),
               let baseIndex = existingSteps.first?.stepIndex,
@@ -491,7 +492,7 @@ extension AntigravityRPCClient {
         let earliestNonTerminalPos = CascadeStep.earliestNonTerminalStepIndex(in: existingSteps)
         let anchorPos = min(existingSteps.count - 1, earliestNonTerminalPos ?? (existingSteps.count - 1))
         let deltaOffset = baseIndex + anchorPos
-        let maxIncrementalDeltaGap = (channel == .cloudRelay) ? 80 : 250
+        let maxIncrementalDeltaGap = (channel == .cloudRelay) ? 24 : 250
         if knownStepCount > 0 && (knownStepCount - deltaOffset) > maxIncrementalDeltaGap {
             return nil
         }
@@ -505,7 +506,7 @@ extension AntigravityRPCClient {
                 instanceUuidOverride: targetUuid,
                 allowCrossHostFailover: false,
                 allowNonCriticalRepair: allowNonCriticalRepair,
-                timeoutInterval: (channel == .cloudRelay) ? 9.0 : nil
+                timeoutInterval: (channel == .cloudRelay) ? 7.0 : nil
             )
         } catch let AntigravityRPCError.unauthorized(msg) {
             throw AntigravityRPCError.unauthorized(msg)
@@ -514,6 +515,8 @@ extension AntigravityRPCClient {
         } catch {
             if Self.isBinaryProtobufUnsupportedError(error) {
                 recordBinaryProtobufStepsUnsupported(for: targetUuid)
+            } else if Self.isTransportTimeoutError(error) {
+                onTimedOut?()
             }
             if !isBackgroundPreload {
                 let elapsedMs = Int(Date().timeIntervalSince(deltaStart) * 1000)
@@ -2644,6 +2647,13 @@ extension AntigravityRPCClient {
 
         var primaryError: Error? = nil
         if channel != .cloudRelay || primaryTarget != nil {
+            final class DeltaTimeoutFlag: @unchecked Sendable {
+                private let lock = NSLock()
+                private var value = false
+                func mark() { lock.lock(); value = true; lock.unlock() }
+                func read() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+            }
+            let deltaTimedOutFlag = DeltaTimeoutFlag()
             if !isRemoteCloud && existingSteps.count >= 2 {
                 do {
                     if let incremental = try await tryFetchIncrementalBinaryDelta(
@@ -2652,7 +2662,8 @@ extension AntigravityRPCClient {
                         knownStepCount: knownStepCount,
                         targetUuid: primaryTarget,
                         allowNonCriticalRepair: (channel == .cloudRelay && preferTailOnly) ? false : allowNonCriticalRepair,
-                        isBackgroundPreload: isBackgroundPreload
+                        isBackgroundPreload: isBackgroundPreload,
+                        onTimedOut: { deltaTimedOutFlag.mark() }
                     ), !incremental.isEmpty {
                         let wakeKey = "\(primaryTarget ?? "direct")|\(cascadeId)"
                         wokenInstanceCascadeKeys.insert(wakeKey)
@@ -2663,9 +2674,10 @@ extension AntigravityRPCClient {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    // Fall through to full fetch below
+                    // Fall through to compact tail / full fetch below
                 }
             }
+            let deltaTimedOut = deltaTimedOutFlag.read()
             do {
                 let outcome = try await fetchStepsFromSingleInstanceOutcome(
                     cascadeId: cascadeId,
@@ -2677,7 +2689,8 @@ extension AntigravityRPCClient {
                     existingFirstStep: existingSteps.first?.stepIndex == 0 ? existingSteps.first : nil,
                     isBackgroundPreload: isBackgroundPreload,
                     isPeerProbe: false,
-                    preferTailOnly: preferTailOnly,
+                    preferTailOnly: preferTailOnly || (deltaTimedOut && channel == .cloudRelay),
+                    forceTailOnlyOnTimeout: deltaTimedOut && channel == .cloudRelay,
                     onPartialSteps: onPartialSteps
                 )
                 if !outcome.steps.isEmpty {
@@ -2968,6 +2981,7 @@ extension AntigravityRPCClient {
         isBackgroundPreload: Bool = false,
         isPeerProbe: Bool = false,
         preferTailOnly: Bool = false,
+        forceTailOnlyOnTimeout: Bool = false,
         onPartialSteps: (@Sendable ([CascadeStep]) async -> Void)? = nil
     ) async throws -> SingleInstanceFetchOutcome {
         let fetchStart = Date()
@@ -3086,18 +3100,19 @@ extension AntigravityRPCClient {
             var tailHitTrajectoryNotFound = false
             var tailHitTimeout = false
 
-            let tailMinSteps = (channel == .cloudRelay) ? (preferTailOnly ? 60 : 50) : 80
+            let tailMinSteps = (channel == .cloudRelay) ? (forceTailOnlyOnTimeout ? 24 : (preferTailOnly ? 60 : 50)) : 80
             let tailWindow: Int = {
                 if channel != .cloudRelay { return 48 }
-                if preferTailOnly && existingStepsCount == 0 && knownStepCount >= 300 { return 24 }
+                if forceTailOnlyOnTimeout { return 12 }
+                if preferTailOnly && knownStepCount >= 150 { return 20 }
                 return preferTailOnly ? 48 : 32
             }()
-            let maxIncrementalGap = (channel == .cloudRelay) ? 80 : 250
+            let maxIncrementalGap = (channel == .cloudRelay) ? 24 : 250
             let hasLargeStaleCacheGap = existingStepsCount > 0
                 && knownStepCount >= tailMinSteps
                 && (knownStepCount - existingStepsCount) > maxIncrementalGap
-            let shouldAttemptTailFirst = (onPartialSteps != nil || (preferTailOnly && channel == .cloudRelay))
-                && (existingStepsCount == 0 || hasLargeStaleCacheGap)
+            let shouldAttemptTailFirst = (onPartialSteps != nil || ((preferTailOnly || forceTailOnlyOnTimeout) && channel == .cloudRelay))
+                && (existingStepsCount == 0 || hasLargeStaleCacheGap || forceTailOnlyOnTimeout)
                 && knownStepCount >= tailMinSteps
                 && !stepOffsetIgnoredHosts.contains(hostKey)
             if shouldAttemptTailFirst {
@@ -3112,7 +3127,7 @@ extension AntigravityRPCClient {
                         allowCrossHostFailover: false,
                         allowNonCriticalRepair: allowNonCriticalRepair,
                         repairUnknownSteps: false,
-                        timeoutInterval: (channel == .cloudRelay) ? 9.0 : nil
+                        timeoutInterval: (channel == .cloudRelay) ? 7.0 : nil
                     )
                     if !tailSteps.isEmpty {
                         // GetCascadeTrajectorySteps has no endIndex on the wire: when summary.stepCount
@@ -3196,15 +3211,15 @@ extension AntigravityRPCClient {
                 }
             }
 
-            // Adaptive tail shrink on timeout: on media/log-heavy 1000+ step sessions over Cloud Relay,
-            // even 48 steps can exceed several MB and time out. Immediately retry a compact 16-step tail
-            // (~2-3 recent turns) with a tight 8s deadline before falling back to streaming.
+            // Adaptive tail shrink on timeout: on media/log-heavy coding sessions over Cloud Relay,
+            // even 20 steps can exceed several MB and time out. Immediately retry a compact 10-step tail
+            // (~1-2 recent turns) with a tight 6s deadline before falling back to streaming.
             if tailHitTimeout,
                channel == .cloudRelay,
                !isBinaryProtobufStepsUnsupported(for: targetUuid),
                knownStepCount >= 24,
-               tailWindow > 16 {
-                let compactTailWindow = 16
+               tailWindow > 10 {
+                let compactTailWindow = 10
                 let compactTailOffset = max(0, knownStepCount - compactTailWindow)
                 let compactStart = Date()
                 do {
@@ -3216,7 +3231,7 @@ extension AntigravityRPCClient {
                         allowCrossHostFailover: false,
                         allowNonCriticalRepair: false,
                         repairUnknownSteps: false,
-                        timeoutInterval: 8.0
+                        timeoutInterval: 6.0
                     )
                     if !compactSteps.isEmpty {
                         tailFastPainted = true

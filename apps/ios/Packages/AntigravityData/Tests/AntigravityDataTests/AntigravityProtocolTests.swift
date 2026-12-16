@@ -10035,7 +10035,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
                     }
                     let offset = decodeOffset(from: rawReq)
                     let flags = recorder.recordOffset(offset)
-                    if flags.failAll || (flags.fail48 && offset == 1676) {
+                    if flags.failAll || (flags.fail48 && offset == 1680) {
                         return makeResp(504, "application/json+protobuf", #"[4,"deadline_exceeded: timed out"]"#)
                     }
                     let total = flags.growUser ? 1760 : 1700
@@ -10067,7 +10067,7 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
         )
         _ = try await client.listRelayInstances()
 
-        // 1. 24-step long-chat tail (1676) times out -> immediately shrinks to 16-step tail (1684)
+        // 1. 20-step long-chat tail (1680) times out -> immediately shrinks to 10-step tail (1690)
         let compactSteps = try await client.fetchAllTrajectorySteps(
             cascadeId: "cas-swift-giant-1700",
             knownStepCount: 1700,
@@ -10076,13 +10076,13 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             preferTailOnly: true
         )
         let stats1 = recorder.snapshot()
-        XCTAssertEqual(compactSteps.count, 16)
-        XCTAssertEqual(compactSteps.first?.stepIndex, 1684)
+        XCTAssertEqual(compactSteps.count, 10)
+        XCTAssertEqual(compactSteps.first?.stepIndex, 1690)
         XCTAssertEqual(compactSteps.last?.stepIndex, 1699)
-        XCTAssertEqual(stats1.offsets, [1676, 1684])
+        XCTAssertEqual(stats1.offsets, [1680, 1690])
         XCTAssertEqual(stats1.jsonFallbacks, 0)
 
-        // 2. Growing chat (1700 -> 1760) where tailOffset 1676 lands on USER_INPUT must NOT poison stepOffsetIgnoredHosts
+        // 2. Growing chat (1700 -> 1760) where tailOffset 1680 lands on USER_INPUT must NOT poison stepOffsetIgnoredHosts
         recorder.configure(failAll: false, fail48: false, growUser: true)
         let grownSteps = try await client.fetchAllTrajectorySteps(
             cascadeId: "cas-swift-giant-growing",
@@ -10091,8 +10091,8 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             instanceUuidOverride: instanceUuid,
             preferTailOnly: true
         )
-        XCTAssertEqual(grownSteps.count, 84)
-        XCTAssertEqual(grownSteps.first?.stepIndex, 1676)
+        XCTAssertEqual(grownSteps.count, 80)
+        XCTAssertEqual(grownSteps.first?.stepIndex, 1680)
         XCTAssertEqual(grownSteps.last?.stepIndex, 1759)
 
         recorder.configure(failAll: false, fail48: false, growUser: false)
@@ -10103,9 +10103,9 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             instanceUuidOverride: instanceUuid,
             preferTailOnly: true
         )
-        XCTAssertEqual(followUpSteps.count, 24)
-        XCTAssertEqual(followUpSteps.first?.stepIndex, 1676)
-        XCTAssertEqual(recorder.snapshot().offsets, [1676])
+        XCTAssertEqual(followUpSteps.count, 20)
+        XCTAssertEqual(followUpSteps.first?.stepIndex, 1680)
+        XCTAssertEqual(recorder.snapshot().offsets, [1680])
 
         // 3. When both 48-step and 16-step Binary Protobuf tails time out, must skip doomed Path 2 JSON
         recorder.configure(failAll: true, fail48: true, growUser: false)
@@ -10478,6 +10478,146 @@ final class AskQuestionAndStaleWaitingTests: XCTestCase {
             trace.contains(where: { $0.contains("StepSync DeltaProto OK") && $0.contains("cas-swift-delta-1") }),
             "Swift foreground delta must log StepSync DeltaProto OK into Copy Diagnostics: \(trace)"
         )
+    }
+
+    func testSwiftDeltaTimeoutAndStaleGapNeverFallBackToZeroOrResetPoolAndGetSidecarsNonCritical() async throws {
+        let instanceUuid = "a1b2c3d4-0001-4000-8000-0000000000c6-v2"
+
+        final class Recorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var offsets: [Int] = []
+            var failOffset: Int = -1
+            func configure(failOffset: Int) { lock.lock(); offsets = []; self.failOffset = failOffset; lock.unlock() }
+            func record(_ off: Int) -> Bool { lock.lock(); defer { lock.unlock() }; offsets.append(off); return off == failOffset }
+            func snapshot() -> [Int] { lock.lock(); defer { lock.unlock() }; return offsets }
+        }
+        let recorder = Recorder()
+
+        @Sendable func encodeVarint(_ v: Int) -> [UInt8] {
+            var out: [UInt8] = []
+            var x = UInt64(bitPattern: Int64(v))
+            while x >= 0x80 { out.append(UInt8((x & 0x7F) | 0x80)); x >>= 7 }
+            out.append(UInt8(x))
+            return out
+        }
+        @Sendable func encodeLd(_ f: Int, _ b: [UInt8]) -> [UInt8] { encodeVarint((f << 3) | 2) + encodeVarint(b.count) + b }
+        @Sendable func encodeVf(_ f: Int, _ v: Int) -> [UInt8] { encodeVarint((f << 3) | 0) + encodeVarint(v) }
+        @Sendable func decodeOff(_ data: Data) -> Int {
+            let bytes = [UInt8](data); var i = 0
+            while i < bytes.count {
+                let tag = Int(bytes[i]); i += 1
+                let fn = tag >> 3; let wt = tag & 7
+                if wt == 2 {
+                    var len = 0; var s = 0
+                    while i < bytes.count { let b = Int(bytes[i]); i += 1; len |= (b & 0x7F) << s; if (b & 0x80) == 0 { break }; s += 7 }
+                    i += len
+                } else if wt == 0 {
+                    var v = 0; var s = 0
+                    while i < bytes.count { let b = Int(bytes[i]); i += 1; v |= (b & 0x7F) << s; if (b & 0x80) == 0 { break }; s += 7 }
+                    if fn == 2 { return v }
+                }
+            }
+            return 0
+        }
+        @Sendable func buildSteps(from off: Int, to total: Int) -> Data {
+            var out: [UInt8] = []
+            for idx in off..<total {
+                let st = encodeVf(1, 15) + encodeVf(4, 3) + encodeLd(20, encodeLd(1, Array("Reply #\(idx)".utf8)))
+                out.append(contentsOf: encodeLd(1, st))
+            }
+            return Data(out)
+        }
+
+        HostIsolationMockRelayURLProtocol.storage.setHandler { request in
+            let url = request.url ?? URL(string: "https://antigravity.google.com")!
+            let path = url.path
+            let makeResp: (Int, String, String) -> (HTTPURLResponse, Data) = { code, ct, body in
+                (HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": ct])!, Data(body.utf8))
+            }
+            if path.hasSuffix("/ListInstances") {
+                return makeResp(200, "application/json+protobuf", #"[[["\#(instanceUuid)","demo-mac",1,null,null,null,"2.36.0"]]]"#)
+            }
+            if path.hasSuffix("/ProxyCommand") {
+                let body = HostIsolationMockRelayURLProtocol.readBody(from: request)
+                let arr = (try? JSONSerialization.jsonObject(with: body)) as? [Any]
+                let rpcPath = (arr?.count ?? 0) > 1 ? (arr?[1] as? String ?? "") : ""
+                let b64 = (arr?.count ?? 0) > 2 ? (arr?[2] as? String ?? "") : ""
+                let rawReq = Data(base64Encoded: b64) ?? Data()
+                if rpcPath.hasSuffix("/GetSidecars") {
+                    return makeResp(504, "application/json+protobuf", #"[4,"deadline_exceeded"]"#)
+                }
+                if rpcPath.hasSuffix("/GetCascadeTrajectorySteps") {
+                    let off = decodeOff(rawReq)
+                    if recorder.record(off) {
+                        return makeResp(504, "application/json+protobuf", #"[4,"deadline_exceeded"]"#)
+                    }
+                    let respB64 = buildSteps(from: off, to: 2425).base64EncodedString()
+                    return makeResp(200, "application/json+protobuf", #"["\#(respB64)",[["content-type","application/proto"]]]"#)
+                }
+            }
+            let okB64 = Data("{}".utf8).base64EncodedString()
+            return makeResp(200, "application/json+protobuf", #"["\#(okB64)",[["content-type","application/json"]]]"#)
+        }
+        defer { HostIsolationMockRelayURLProtocol.storage.setHandler(nil) }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HostIsolationMockRelayURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = RemoteHostInstance(
+            instanceId: instanceUuid,
+            hostname: "demo-mac",
+            channel: .cloudRelay,
+            endpointURL: URL(string: "https://antigravity.google.com/r/\(instanceUuid)")!,
+            isOnline: true
+        )
+        let client = AntigravityRPCClient(
+            host: host,
+            sessionCookie: "SAPISID=test_sapisid; SID=test_sid",
+            resolvedInstanceUuid: instanceUuid,
+            relayApiKey: "AI" + "zaSySWIFTHOL00000000000000000000000",
+            urlSession: session
+        )
+        _ = try await client.resolveCloudRelayInstance(preferredIdentifier: "demo-mac")
+
+        // 1. GetSidecars 504 must never reset pool.
+        _ = try? await client.callUnaryJSON(method: "GetSidecars", body: [:], instanceUuidOverride: instanceUuid)
+        let resets1 = await client.transportPoolResetCount
+        XCTAssertEqual(resets1, 0)
+
+        // 2. 77-step gap (2425 - 2348 > 24) jumps straight to 20-step tail (2405), never stepOffset = 0.
+        let staleCached = (2320..<2348).map { i in
+            CascadeStep(cascadeId: "cas-swift-gap", stepIndex: i, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Reply #\(i)"))
+        }
+        let tailGap = try await client.fetchAllTrajectorySteps(
+            cascadeId: "cas-swift-gap",
+            knownStepCount: 2425,
+            isCloud: false,
+            instanceUuidOverride: instanceUuid,
+            existingSteps: staleCached,
+            preferTailOnly: true
+        )
+        XCTAssertEqual(tailGap.count, 20)
+        XCTAssertEqual(tailGap.first?.stepIndex, 2405)
+        XCTAssertEqual(recorder.snapshot(), [2405])
+
+        // 3. Timed-out 15-step delta (2410) falls back to 12-step compact tail (2413), never stepOffset = 0 or pool reset!
+        recorder.configure(failOffset: 2410)
+        let nearCached = (2400..<2411).map { i in
+            CascadeStep(cascadeId: "cas-swift-dt", stepIndex: i, type: .plannerResponse, status: .done, plannerResponse: PlannerResponsePayload(response: "Reply #\(i)"))
+        }
+        let recovered = try await client.fetchAllTrajectorySteps(
+            cascadeId: "cas-swift-dt",
+            knownStepCount: 2425,
+            isCloud: false,
+            instanceUuidOverride: instanceUuid,
+            existingSteps: nearCached,
+            preferTailOnly: true
+        )
+        let resets2 = await client.transportPoolResetCount
+        XCTAssertEqual(recovered.count, 12)
+        XCTAssertEqual(recovered.first?.stepIndex, 2413)
+        XCTAssertEqual(recorder.snapshot(), [2410, 2413])
+        XCTAssertEqual(resets2, 0, "Trajectory read timeout must never reset healthy HTTP/2 unary pool")
     }
 }
 
