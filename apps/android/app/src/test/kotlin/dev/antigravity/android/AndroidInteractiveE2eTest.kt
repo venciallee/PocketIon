@@ -6853,7 +6853,7 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("search-project-web-console").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("global-search-sheet").assertDoesNotExist()
-        assertEquals("web-console", coordinator.workspaceState.value.selectedProjectId)
+        assertEquals("web-console", coordinator.workspaceStore.state.value.selectedProjectId)
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
