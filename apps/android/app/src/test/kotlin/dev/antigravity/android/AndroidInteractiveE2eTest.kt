@@ -1,9 +1,12 @@
 package dev.antigravity.android
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +50,10 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
+import dev.antigravity.android.core.ui.theme.AntigravityTheme
 import dev.antigravity.android.ui.AntigravityAppRoot
+import dev.antigravity.android.ui.chat.ComposerModelAssistChip
+import dev.antigravity.android.ui.chat.ComposerModelPillParts
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
 import dev.antigravity.shared.model.AgentPermissionPreset
 import dev.antigravity.shared.model.AppAppearanceMode
@@ -8401,6 +8407,56 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithTag("model-picker-sheet").assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun composerModelChipHugsTextWithoutFixedCapAndPreservesEffortWhenTight() {
+        val longParts = ComposerModelPillParts(
+            name = "Gemini 4 Ultra Preview Extended",
+            effort = "High",
+        )
+        composeRule.setContent {
+            AntigravityTheme(darkTheme = true) {
+                Column {
+                    Box(
+                        modifier = Modifier.width(420.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        ComposerModelAssistChip(
+                            parts = longParts,
+                            onClick = {},
+                            modifier = Modifier.testTag("chip-wide"),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.width(180.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        ComposerModelAssistChip(
+                            parts = longParts,
+                            onClick = {},
+                            modifier = Modifier.testTag("chip-tight"),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val wideBounds = composeRule.onNodeWithTag("chip-wide").getUnclippedBoundsInRoot()
+        val wideWidth = wideBounds.right - wideBounds.left
+        assertTrue(
+            "Model chip should hug its full label past the old 220dp cap when room exists, got $wideWidth",
+            wideWidth > 220.dp && wideWidth < 420.dp,
+        )
+
+        val tightBounds = composeRule.onNodeWithTag("chip-tight").getUnclippedBoundsInRoot()
+        val tightWidth = tightBounds.right - tightBounds.left
+        assertTrue(
+            "Model chip should compress cleanly inside a tight 180dp toolbar slot, got $tightWidth",
+            tightWidth <= 180.dp,
+        )
+        composeRule.onNodeWithTag("chip-tight").assertTextContains("· High", substring = true)
     }
 
     @Test

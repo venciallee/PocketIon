@@ -628,6 +628,7 @@ public struct ChatComposerView: View {
                     } else if expanded {
                         HStack(spacing: PocketIonSpacing.s6) {
                             composerPlusButton(isExpanded: true)
+                                .layoutPriority(2)
                             ComposerModelChipView(
                                 store: store,
                                 conversationCascadeId: isHomeComposer ? nil : store.activeCascadeId,
@@ -636,8 +637,9 @@ public struct ChatComposerView: View {
                             ) {
                                 openComposerSheet(.modelAndMode)
                             }
+                            .layoutPriority(1)
                             Color.clear
-                                .frame(maxWidth: .infinity)
+                                .frame(minWidth: 0, maxWidth: .infinity)
                                 .frame(height: PocketIonMetrics.Composer.actionSlotSize)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -645,6 +647,7 @@ public struct ChatComposerView: View {
                                 }
                                 .accessibilityHidden(true)
                             composerTrailingActionSlot(isExpanded: true)
+                                .layoutPriority(2)
                         }
                         .opacity(isExpandedToolbarVisible ? 1.0 : 0.0)
                         .accessibilityElement(children: .contain)
@@ -1970,7 +1973,9 @@ private struct VoiceElapsedTimerLabel: View {
 
 /// Isolated leaf capsule for the expanded composer model chip (`v2-ds-composer-model`):
 /// - `36pt` interactive Liquid Glass capsule (`.glassEffect(.regular.interactive())` on iOS 26+).
-/// - Displays `<model> · <effort>` where the model name truncates first and the effort level never truncates.
+/// - Hugs its text with no fixed max width (`.layoutPriority(1)` in the expanded toolbar so it claims
+///   room before the trailing empty space). Only when the row runs out of room does the model name
+///   truncate in the middle (`Gemini…4 Neon`), keeping the version; the effort level never truncates.
 /// - Animates label changes via `.contentTransition(.numericText())` and width via `spring 0.30 / 0.82`.
 /// - Keeps `store.selectedModelConfig` observation isolated so model changes never invalidate `ChatComposerView`.
 private struct ComposerModelChipView: View {
@@ -2000,7 +2005,7 @@ private struct ComposerModelChipView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AntigravityTheme.inkReading)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
                     .layoutPriority(0)
                     .contentTransition(.numericText())
 
@@ -2023,7 +2028,6 @@ private struct ComposerModelChipView: View {
             .padding(.leading, 13)
             .padding(.trailing, 10)
             .frame(height: 36)
-            .frame(maxWidth: 220, alignment: .leading)
             .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
             .contentShape(Capsule())
         }

@@ -13,13 +13,13 @@ Then run:
 
 This single command synchronizes EVERY brand icon surface across:
   - iOS AppIcon (Default, Dark, Tinted 1024x1024 opaque sRGB)
-  - iOS LaunchScreen logo (`LaunchLogo@{2x,3x}.png` continuous squircle RGBA)
+  - iOS LaunchScreen icon (`LaunchIcon{,-Dark}@{2x,3x}.png` 96pt continuous squircle RGBA)
   - iOS in-app preview badge (`AntigravityAppIconPreview@{2x,3x}.png`)
   - Shared Apple SwiftUI vector brand mark (`apps/ios/SharedUI/Brand/AntigravityBrandMark.swift`)
     compiled into iOS App, Live Activity / Dynamic Island, Share Extension, Watch & WatchWidgets
   - Apple Watch AppIcon (1024x1024 opaque sRGB)
   - Android Adaptive Icon (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`)
-  - Android 12+ Splash Screen background color (`values-v31/themes.xml`)
+  - Android core-splashscreen foreground & day/night colors (`ic_splash_foreground.xml`, `values{,-night}/colors.xml`)
   - Android 24dp status-bar / Live Update notification icon (`core-platform/.../ic_stat_brand.xml`)
   - Android legacy mipmaps (`mipmap-{mdpi..xxxhdpi}/ic_launcher{,_round}.png`), in-app badge & Google Play 512x512 icon
 
@@ -1043,15 +1043,70 @@ public struct AntigravityBrandAppIconView: View {{
 """
 
 
-def update_android_splash_theme(themes_path: Path, splash_hex: str) -> str:
-    content = themes_path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r'(<item\s+name="android:windowSplashScreenIconBackgroundColor">)#[0-9A-Fa-f]{6,8}(</item>)',
-        rf"\g<1>{splash_hex.upper()}\g<2>",
+def generate_android_splash_foreground_xml(
+    color_svg_path: Path,
+    spec: dict[str, Any],
+) -> str:
+    """Generates a single appearance-adaptive splash foreground vector referencing @color/launch_icon_mark."""
+    root = ET.fromstring(color_svg_path.read_text(encoding="utf-8"))
+    vx, vy, vw, vh = parse_viewbox(root)
+    shapes = collect_shapes(root)
+
+    safe_scale = float(spec["canvas"].get("androidAdaptiveSafeScale", 0.7373))
+    target_box = 102.4 * safe_scale
+    scale = target_box / max(vw, vh)
+    tx = 54.0 - (vx + vw / 2.0) * scale
+    ty = 54.0 - (vy + vh / 2.0) * scale
+
+    blocks: list[str] = []
+    for sh in shapes:
+        d_and = transform_path_for_android(sh.d, scale, tx, ty)
+        attrs: list[str] = []
+        if sh.fill and sh.fill != "none":
+            attrs.append('android:fillColor="@color/launch_icon_mark"')
+        else:
+            attrs.append('android:fillColor="#00000000"')
+        attrs.append(f'android:pathData="{d_and}"')
+        if sh.stroke and sh.stroke != "none" and sh.stroke_width > 0:
+            attrs.append('android:strokeColor="@color/launch_icon_mark"')
+            if sh.stroke_linecap in ("butt", "round", "square"):
+                attrs.append(f'android:strokeLineCap="{sh.stroke_linecap}"')
+            if sh.stroke_linejoin in ("miter", "round", "bevel") and sh.stroke_linejoin != "miter":
+                attrs.append(f'android:strokeLineJoin="{sh.stroke_linejoin}"')
+            attrs.append(f'android:strokeWidth="{sh.stroke_width * scale:.2f}"')
+        attr_str = "\n".join(f"        {a}" for a in attrs)
+        blocks.append(f"    <path\n{attr_str} />")
+
+    src_name = color_svg_path.name
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated from assets/brand/{src_name} by scripts/render-brand-icons.py. Do not edit manually. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+{chr(10).join(blocks)}
+</vector>
+"""
+
+
+def update_android_splash_colors(colors_path: Path, icon_bg_hex: str, mark_hex: str) -> str:
+    content = colors_path.read_text(encoding="utf-8")
+    updated, bg_count = re.subn(
+        r'(<color\s+name="launch_icon_background">)#[0-9A-Fa-f]{6,8}(</color>)',
+        rf"\g<1>{icon_bg_hex.upper()}\g<2>",
         content,
     )
-    if count == 0:
-        raise RuntimeError(f"Could not locate android:windowSplashScreenIconBackgroundColor in {themes_path}")
+    if bg_count == 0:
+        raise RuntimeError(f"Could not locate launch_icon_background in {colors_path}")
+    updated, mark_count = re.subn(
+        r'(<color\s+name="launch_icon_mark">)#[0-9A-Fa-f]{6,8}(</color>)',
+        rf"\g<1>{mark_hex.upper()}\g<2>",
+        updated,
+    )
+    if mark_count == 0:
+        raise RuntimeError(f"Could not locate launch_icon_mark in {colors_path}")
     return updated
 
 
@@ -1278,7 +1333,7 @@ func resizeOpaque(_ image: CGImage, size: Int) -> CGImage {
     return ctx.makeImage()!
 }
 
-func renderLaunchLogo(
+func renderLaunchIcon(
     _ master: CGImage,
     size: Int,
     rimHex: String,
@@ -1305,54 +1360,17 @@ func renderLaunchLogo(
     }
     ctx.restoreGState()
 
-    let inset = max(1.0, f * 0.0104)
-    let rimRect = rect.insetBy(dx: inset / 2.0, dy: inset / 2.0)
-    let rimPath = RoundedRectangle(cornerRadius: rimRect.width * 0.2237, style: .continuous).path(in: rimRect).cgPath
-    ctx.saveGState()
-    ctx.addPath(rimPath)
-    ctx.setStrokeColor(RGB(rimHex).cgColor(alpha: rimAlpha))
-    ctx.setLineWidth(inset)
-    ctx.strokePath()
-    ctx.restoreGState()
-    return ctx.makeImage()!
-}
-
-func renderLaunchObsidianHero(
-    _ master: CGImage,
-    canvasSize: Int,
-    rimHex: String,
-    rimAlpha: CGFloat,
-    topRimHex: String,
-    topRimAlpha: CGFloat
-) -> CGImage {
-    let ctx = makeContext(width: canvasSize, height: canvasSize, opaque: false)
-    let f = CGFloat(canvasSize)
-    let iconSide = round(f * (110.0 / 240.0))
-    let origin = (f - iconSide) / 2.0
-    let iconRect = CGRect(x: origin, y: origin, width: iconSide, height: iconSide)
-    let squircle = RoundedRectangle(cornerRadius: iconSide * 0.2237, style: .continuous).path(in: iconRect).cgPath
-
-    // Soft grounded Obsidian shadow behind the hero squircle
-    ctx.saveGState()
-    ctx.setShadow(
-        offset: CGSize(width: 0, height: -f * 0.028),
-        blur: f * 0.095,
-        color: RGB("#000000").cgColor(alpha: 0.55)
-    )
-    ctx.addPath(squircle)
-    ctx.setFillColor(RGB("#0E0F11").cgColor())
-    ctx.fillPath()
-    ctx.restoreGState()
-
-    let logo = renderLaunchLogo(
-        master,
-        size: Int(iconSide),
-        rimHex: rimHex,
-        rimAlpha: rimAlpha,
-        topRimHex: topRimHex,
-        topRimAlpha: topRimAlpha
-    )
-    ctx.draw(logo, in: iconRect)
+    if rimAlpha > 0 {
+        let inset = max(1.0, f * 0.0104)
+        let rimRect = rect.insetBy(dx: inset / 2.0, dy: inset / 2.0)
+        let rimPath = RoundedRectangle(cornerRadius: rimRect.width * 0.2237, style: .continuous).path(in: rimRect).cgPath
+        ctx.saveGState()
+        ctx.addPath(rimPath)
+        ctx.setStrokeColor(RGB(rimHex).cgColor(alpha: rimAlpha))
+        ctx.setLineWidth(inset)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
     return ctx.makeImage()!
 }
 
@@ -1418,27 +1436,23 @@ savePNG(resizeOpaque(defaultImg, size: 192), to: "\(iosPreview)/AntigravityAppIc
 savePNG(resizeOpaque(darkImg, size: 128), to: "\(iosPreview)/AntigravityAppIconPreview-Dark@2x.png", opaque: true)
 savePNG(resizeOpaque(darkImg, size: 192), to: "\(iosPreview)/AntigravityAppIconPreview-Dark@3x.png", opaque: true)
 
-let launchDir = "\(root)/apps/ios/App/Resources/Assets.xcassets/LaunchLogo.imageset"
+let launchDir = "\(root)/apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset"
+let defaultCfg = (canvas["default"] as? [String: Any]) ?? [:]
+let lightRimHex = (defaultCfg["borderColor"] as? String) ?? "#0C0D10"
+let lightRimAlpha = CGFloat((defaultCfg["borderAlpha"] as? NSNumber)?.doubleValue ?? 0.06)
 let rimHex = (canvas["launchLogoRimColor"] as? String) ?? "#FFFFFF"
 let rimAlpha = CGFloat((canvas["launchLogoRimAlpha"] as? NSNumber)?.doubleValue ?? 0.12)
 let topRimHex = (canvas["launchLogoTopRimColor"] as? String) ?? "#FFFFFF"
 let topRimAlpha = CGFloat((canvas["launchLogoTopRimAlpha"] as? NSNumber)?.doubleValue ?? 0.14)
-savePNG(
-    renderLaunchLogo(darkImg, size: 160, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
-    to: "\(launchDir)/LaunchLogo@2x.png",
-    opaque: false
-)
-savePNG(
-    renderLaunchLogo(darkImg, size: 240, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
-    to: "\(launchDir)/LaunchLogo@3x.png",
-    opaque: false
-)
-
-let launchArtworkDir = "\(root)/apps/ios/App/Resources/LaunchArtwork"
-for (suffix, px) in [("", 240), ("@2x", 480), ("@3x", 720)] {
+for (suffix, px) in [("@2x", 192), ("@3x", 288)] {
     savePNG(
-        renderLaunchObsidianHero(darkImg, canvasSize: px, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
-        to: "\(launchArtworkDir)/LaunchObsidianHero\(suffix).png",
+        renderLaunchIcon(defaultImg, size: px, rimHex: lightRimHex, rimAlpha: lightRimAlpha, topRimHex: lightRimHex, topRimAlpha: 0.0),
+        to: "\(launchDir)/LaunchIcon\(suffix).png",
+        opaque: false
+    )
+    savePNG(
+        renderLaunchIcon(darkImg, size: px, rimHex: rimHex, rimAlpha: rimAlpha, topRimHex: topRimHex, topRimAlpha: topRimAlpha),
+        to: "\(launchDir)/LaunchIcon-Dark\(suffix).png",
         opaque: false
     )
 }
@@ -1454,7 +1468,7 @@ for (folder, px) in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 
 }
 savePNG(resizeOpaque(darkImg, size: 192), to: "\(androidRes)/drawable-nodpi/ic_brand_badge.png", opaque: true)
 savePNG(resizeOpaque(androidImg, size: 512), to: "\(root)/docs/store/google-play/ic_play_store_512.png", opaque: true)
-print("[OK] macOS native Swift renderer exported all 25 raster PNG targets")
+print("[OK] macOS native Swift renderer exported all 24 raster PNG targets")
 """
 
 
@@ -1695,6 +1709,18 @@ svg {{ width: 1024px; height: 1024px; display: block; }}
     dark_img.resize((128, 128), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@2x.png", format="PNG", optimize=True)
     dark_img.resize((192, 192), Image.Resampling.LANCZOS).save(preview_dir / "AntigravityAppIconPreview-Dark@3x.png", format="PNG", optimize=True)
 
+    from PIL import ImageDraw
+    launch_dir = repo_root / "apps" / "ios" / "App" / "Resources" / "Assets.xcassets" / "LaunchIcon.imageset"
+    launch_dir.mkdir(parents=True, exist_ok=True)
+    for src_img, stem in ((default_img, "LaunchIcon"), (dark_img, "LaunchIcon-Dark")):
+        for suffix, size in (("@2x", 192), ("@3x", 288)):
+            tile = src_img.resize((size, size), Image.Resampling.LANCZOS).convert("RGBA")
+            mask = Image.new("L", (size, size), 0)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=round(size * 0.2237), fill=255)
+            out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            out.paste(tile, (0, 0), mask)
+            out.save(launch_dir / f"{stem}{suffix}.png", format="PNG", optimize=True)
+
     android_res = repo_root / "apps" / "android" / "app" / "src" / "main" / "res"
     for folder, size in (("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):
         r = android_img.resize((size, size), Image.Resampling.LANCZOS)
@@ -1717,11 +1743,10 @@ EXPECTED_RASTER_OUTPUTS = [
     "apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset/AntigravityAppIconPreview@3x.png",
     "apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset/AntigravityAppIconPreview-Dark@2x.png",
     "apps/ios/App/Resources/Assets.xcassets/AntigravityAppIconPreview.imageset/AntigravityAppIconPreview-Dark@3x.png",
-    "apps/ios/App/Resources/Assets.xcassets/LaunchLogo.imageset/LaunchLogo@2x.png",
-    "apps/ios/App/Resources/Assets.xcassets/LaunchLogo.imageset/LaunchLogo@3x.png",
-    "apps/ios/App/Resources/LaunchArtwork/LaunchObsidianHero.png",
-    "apps/ios/App/Resources/LaunchArtwork/LaunchObsidianHero@2x.png",
-    "apps/ios/App/Resources/LaunchArtwork/LaunchObsidianHero@3x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset/LaunchIcon@2x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset/LaunchIcon@3x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset/LaunchIcon-Dark@2x.png",
+    "apps/ios/App/Resources/Assets.xcassets/LaunchIcon.imageset/LaunchIcon-Dark@3x.png",
     "apps/ios/Watch/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
     "apps/android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
     "apps/android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
@@ -1747,7 +1772,8 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
     safe_scale = float(spec["canvas"].get("androidAdaptiveSafeScale", 0.6771))
     adaptive_box = 102.4 * safe_scale
 
-    themes_v31 = repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "values-v31" / "themes.xml"
+    colors_light = repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "values" / "colors.xml"
+    colors_night = repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "values-night" / "colors.xml"
 
     return {
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_background.xml": (
@@ -1755,6 +1781,9 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
         ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_foreground.xml": (
             generate_android_foreground_xml(android_fg_svg, mono_svg, spec)
+        ),
+        repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_splash_foreground.xml": (
+            generate_android_splash_foreground_xml(color_svg, spec)
         ),
         repo_root / "apps" / "android" / "app" / "src" / "main" / "res" / "drawable" / "ic_launcher_monochrome.xml": (
             generate_android_monochrome_xml(
@@ -1774,9 +1803,15 @@ def compute_deterministic_outputs(repo_root: Path, brand_dir: Path, spec: dict[s
                 header_comment="Android Status Bar & Live Update Notification Monochrome Brand Icon (24dp)",
             )
         ),
-        themes_v31: update_android_splash_theme(
-            themes_v31,
+        colors_light: update_android_splash_colors(
+            colors_light,
+            spec["canvas"]["default"]["gradientTop"],
+            spec["canvas"]["default"]["glyphColor"],
+        ),
+        colors_night: update_android_splash_colors(
+            colors_night,
             spec["canvas"]["androidSplashIconBackground"],
+            spec["canvas"]["dark"]["glyphColor"],
         ),
         repo_root / "apps" / "ios" / "SharedUI" / "Brand" / "AntigravityBrandMark.swift": (
             generate_apple_swift_brand_mark(mono_svg, spec)

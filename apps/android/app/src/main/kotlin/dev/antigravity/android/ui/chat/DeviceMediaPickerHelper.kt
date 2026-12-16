@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -188,7 +187,9 @@ internal fun isComposerExpandedState(
 /**
  * M3 AssistChip model selector displayed inside the expanded two-state composer toolbar
  * (`v2-ds-composer-model` / `v2-and-typing`):
- * - Displays `<model> · <effort>` with `ArrowDropDown`; model name truncates first, effort never truncates.
+ * - Hugs its text with no fixed max width cap; only when the toolbar row runs out of room does
+ *   the model name shorten in the middle (`Gemini…4 Neon`), keeping the version, while the effort
+ *   level never shortens.
  * - Animates label transitions (`150ms`) and width changes (`spring 0.30 / 0.82`).
  */
 @Composable
@@ -210,7 +211,6 @@ internal fun ComposerModelAssistChip(
         enabled = enabled,
         modifier = modifier
             .height(32.dp)
-            .widthIn(max = 220.dp)
             .animateContentSize(
                 animationSpec = AntigravityMotion.Composer.modelChipWidthSpec(style.reducedMotion),
             )
@@ -243,7 +243,7 @@ internal fun ComposerModelAssistChip(
                         ),
                         color = colors.inkReading,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        overflow = TextOverflow.MiddleEllipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (!targetParts.effort.isNullOrBlank()) {
