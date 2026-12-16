@@ -704,7 +704,7 @@ public struct AgentsHomeViewController: View {
                         .padding(.leading, PocketIonSpacing.s12)
                         .padding(.trailing, PocketIonSpacing.s8)
                         .frame(height: 28)
-                        .antigravityAdaptiveGlass(in: Capsule(), isInteractive: true)
+                        .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: true)
                     }
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                     .accessibilityIdentifier("btn-approve-all-home")
