@@ -227,7 +227,7 @@ final class HomeApprovalResolutionTests: XCTestCase {
         XCTAssertTrue(store.isWaitingApprovalHighRisk(for: riskySummary))
     }
 
-    func testBatchResolveRunsUpToFourInParallelAndSilentlyRetriesTransportFailureOnce() async {
+    func testBatchResolveRunsUpToFourInParallelWithoutAutoRetry() async {
         let store = AntigravitySessionStore.makeESDDVerificationStore()
         var inFlight = 0
         var peakInFlight = 0
@@ -243,14 +243,9 @@ final class HomeApprovalResolutionTests: XCTestCase {
             inFlight -= 1
 
             switch target.cascadeId {
-            case "cas-transient-1":
-                // First attempt hits a transport timeout -> silent retry succeeds
-                return attempt == 1 ? .failed("504 Gateway Timeout") : .approved
-            case "cas-hard-fail":
-                // Both attempts hit transport timeout -> stays failed
+            case "cas-timeout-fail":
                 return .failed("504 Gateway Timeout")
-            case "cas-non-retryable":
-                // 403 error must NOT retry
+            case "cas-forbidden-fail":
                 return .failed("HTTP 403 forbidden")
             default:
                 return .approved
@@ -262,9 +257,9 @@ final class HomeApprovalResolutionTests: XCTestCase {
             "cas-ok-1",
             "cas-ok-2",
             "cas-ok-3",
-            "cas-transient-1",
-            "cas-hard-fail",
-            "cas-non-retryable",
+            "cas-ok-4",
+            "cas-timeout-fail",
+            "cas-forbidden-fail",
         ].map {
             BatchApprovalTarget(cascadeId: $0, expectedStepIndex: 1, expectedCommandPreview: "echo ok")
         }
@@ -279,14 +274,14 @@ final class HomeApprovalResolutionTests: XCTestCase {
         XCTAssertEqual(resolvedOrder.count, targets.count)
 
         XCTAssertEqual(outcomes["cas-ok-1"], .approved)
-        XCTAssertEqual(outcomes["cas-transient-1"], .approved)
-        XCTAssertEqual(attemptsByCascade["cas-transient-1"], 2)
+        XCTAssertEqual(outcomes["cas-ok-4"], .approved)
 
-        XCTAssertEqual(outcomes["cas-hard-fail"], .failed("504 Gateway Timeout"))
-        XCTAssertEqual(attemptsByCascade["cas-hard-fail"], 2)
+        // Failed items must NOT auto-retry (surface Retry on the Home row instead)
+        XCTAssertEqual(outcomes["cas-timeout-fail"], .failed("504 Gateway Timeout"))
+        XCTAssertEqual(attemptsByCascade["cas-timeout-fail"], 1)
 
-        XCTAssertEqual(outcomes["cas-non-retryable"], .failed("HTTP 403 forbidden"))
-        XCTAssertEqual(attemptsByCascade["cas-non-retryable"], 1)
+        XCTAssertEqual(outcomes["cas-forbidden-fail"], .failed("HTTP 403 forbidden"))
+        XCTAssertEqual(attemptsByCascade["cas-forbidden-fail"], 1)
 
         XCTAssertEqual(
             AntigravitySessionStore.conciseBatchApprovalFailureReason("504 Gateway Timeout", isChinese: false),

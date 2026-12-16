@@ -330,8 +330,20 @@ public enum CapabilitySupportState: String, ResilientStringEnum, Equatable {
     public static var unknownFallback: CapabilitySupportState { .unknown }
 }
 
+/// Runtime-observed server behavior when `RequestAgentStatePageUpdate` requests an earlier step window.
+public enum AgentStatePageUpdateSemantics: String, ResilientStringEnum, Equatable {
+    case unknown = "UNKNOWN"
+    case deltaOnly = "DELTA_ONLY"
+    case replaceWindow = "REPLACE_WINDOW"
+    case cumulativeSnapshot = "CUMULATIVE_SNAPSHOT"
+    case unsupported = "UNSUPPORTED"
+
+    public static var unknownFallback: AgentStatePageUpdateSemantics { .unknown }
+}
+
 /// Per-host runtime compatibility profile tracking version, Bridge polyfills,
-/// positive/negative RPC method caches, stripped unknown proto fields, and enum downgrades.
+/// positive/negative RPC method caches, stripped unknown proto fields, enum downgrades,
+/// and verified paging semantics.
 public struct HostCapabilityProfile: Codable, Sendable, Equatable {
     public var hostKey: String
     /// Raw version advertised by `ListInstances`, Companion Bridge headers, or upstream status RPC. `nil` if unknown.
@@ -348,6 +360,12 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
     public var learnedJsonStepCeiling: Int?
     /// `true` if this host explicitly rejected `Content-Type: application/proto` for trajectory steps.
     public var binaryProtobufStepsUnsupported: Bool
+    /// Runtime-observed `RequestAgentStatePageUpdate` response semantics.
+    public var pageUpdateSemantics: AgentStatePageUpdateSemantics
+    /// Whether `StreamAgentStateUpdates` accepts negative `initialStepsPageBounds.startIndex` (`nil` = unverified).
+    public var supportsNegativeStreamStartIndex: Bool?
+    /// `true` when `GetCascadeTrajectorySteps` was observed ignoring `stepOffset` and returning from 0.
+    public var stepOffsetIgnored: Bool
     public var updatedAt: Date
 
     public init(
@@ -362,6 +380,9 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
         passiveSignals: [HostCapability: CapabilitySupportState] = [:],
         learnedJsonStepCeiling: Int? = nil,
         binaryProtobufStepsUnsupported: Bool = false,
+        pageUpdateSemantics: AgentStatePageUpdateSemantics = .unknown,
+        supportsNegativeStreamStartIndex: Bool? = nil,
+        stepOffsetIgnored: Bool = false,
         updatedAt: Date = Date()
     ) {
         self.hostKey = hostKey
@@ -375,6 +396,9 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
         self.passiveSignals = passiveSignals
         self.learnedJsonStepCeiling = (learnedJsonStepCeiling ?? 0) > 0 ? learnedJsonStepCeiling : nil
         self.binaryProtobufStepsUnsupported = binaryProtobufStepsUnsupported
+        self.pageUpdateSemantics = pageUpdateSemantics
+        self.supportsNegativeStreamStartIndex = supportsNegativeStreamStartIndex
+        self.stepOffsetIgnored = stepOffsetIgnored
         self.updatedAt = updatedAt
     }
 
@@ -390,6 +414,9 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
         case passiveSignals
         case learnedJsonStepCeiling
         case binaryProtobufStepsUnsupported
+        case pageUpdateSemantics
+        case supportsNegativeStreamStartIndex
+        case stepOffsetIgnored
         case updatedAt
     }
 
@@ -409,6 +436,9 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
         let rawCeiling = try container.decodeIfPresent(Int.self, forKey: .learnedJsonStepCeiling)
         self.learnedJsonStepCeiling = (rawCeiling ?? 0) > 0 ? rawCeiling : nil
         self.binaryProtobufStepsUnsupported = try container.decodeIfPresent(Bool.self, forKey: .binaryProtobufStepsUnsupported) ?? false
+        self.pageUpdateSemantics = try container.decodeIfPresent(AgentStatePageUpdateSemantics.self, forKey: .pageUpdateSemantics) ?? .unknown
+        self.supportsNegativeStreamStartIndex = try container.decodeIfPresent(Bool.self, forKey: .supportsNegativeStreamStartIndex)
+        self.stepOffsetIgnored = try container.decodeIfPresent(Bool.self, forKey: .stepOffsetIgnored) ?? false
         self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
     }
 
@@ -449,6 +479,9 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
             passiveSignals.removeAll()
             learnedJsonStepCeiling = nil
             binaryProtobufStepsUnsupported = false
+            pageUpdateSemantics = .unknown
+            supportsNegativeStreamStartIndex = nil
+            stepOffsetIgnored = false
         }
         reportedVersion = normalized
         updatedAt = Date()
@@ -522,6 +555,97 @@ public struct HostCapabilityProfile: Codable, Sendable, Equatable {
     public mutating func recordBinaryProtobufStepsUnsupported() {
         binaryProtobufStepsUnsupported = true
         updatedAt = Date()
+    }
+
+    public mutating func recordPageUpdateSemantics(_ semantics: AgentStatePageUpdateSemantics) {
+        pageUpdateSemantics = semantics
+        updatedAt = Date()
+    }
+
+    public mutating func recordNegativeStreamStartSupport(_ supported: Bool) {
+        supportsNegativeStreamStartIndex = supported
+        updatedAt = Date()
+    }
+
+    public mutating func recordStepOffsetIgnored(_ ignored: Bool = true) {
+        stepOffsetIgnored = ignored
+        updatedAt = Date()
+    }
+
+    /// Merges runtime capability observations from another client (e.g., KMP into Swift store)
+    /// without discarding previously observed positive/negative signals.
+    public mutating func merge(from other: HostCapabilityProfile) {
+        if let ver = other.reportedVersion, !ver.isEmpty {
+            updateReportedVersion(ver)
+        }
+        if other.isCompanionBridge {
+            isCompanionBridge = true
+        }
+        if !other.bridgeSupportedMethods.isEmpty {
+            recordBridgeCapabilities(other.bridgeSupportedMethods)
+        }
+        for method in other.supportedMethods {
+            recordMethodSupported(method)
+        }
+        for method in other.unsupportedMethods where !supportedMethods.contains(method) {
+            recordMethodUnsupported(method)
+        }
+        for (method, fields) in other.strippedFieldsByMethod {
+            for field in fields {
+                recordStrippedField(field, forMethod: method)
+            }
+        }
+        for (method, downgrades) in other.downgradedEnumsByMethod {
+            for (from, to) in downgrades {
+                recordDowngradedEnum(from: from, to: to, forMethod: method)
+            }
+        }
+        for (cap, state) in other.passiveSignals where state != .unknown {
+            if passiveSignals[cap] == nil || passiveSignals[cap] == .unknown {
+                passiveSignals[cap] = state
+            }
+        }
+        if let ceiling = other.learnedJsonStepCeiling {
+            recordJsonStepCeiling(ceiling)
+        }
+        if other.binaryProtobufStepsUnsupported {
+            recordBinaryProtobufStepsUnsupported()
+        }
+        if other.pageUpdateSemantics != .unknown {
+            recordPageUpdateSemantics(other.pageUpdateSemantics)
+        }
+        if let negSupport = other.supportsNegativeStreamStartIndex {
+            recordNegativeStreamStartSupport(negSupport)
+        }
+        if other.stepOffsetIgnored {
+            recordStepOffsetIgnored(true)
+        }
+    }
+
+    public static func classifyPageUpdateResponse(
+        requestedStart: Int,
+        requestedEndExclusive: Int?,
+        previousMinIndex: Int?,
+        previousMaxIndex: Int?,
+        returnedIndices: [Int]
+    ) -> AgentStatePageUpdateSemantics {
+        guard let minRet = returnedIndices.min(), let maxRet = returnedIndices.max() else {
+            return .unknown
+        }
+        let effectiveEnd = requestedEndExclusive ?? previousMinIndex
+        if let previousMinIndex, let previousMaxIndex, requestedStart < previousMinIndex {
+            let overlapsOldTail = returnedIndices.contains { $0 >= previousMinIndex }
+            if overlapsOldTail && maxRet >= previousMaxIndex && minRet <= requestedStart {
+                return .cumulativeSnapshot
+            }
+            if !overlapsOldTail, let effectiveEnd, maxRet < effectiveEnd {
+                return .deltaOnly
+            }
+        }
+        if let effectiveEnd, minRet >= requestedStart, maxRet < effectiveEnd {
+            return .replaceWindow
+        }
+        return .unknown
     }
 
     /// Returns `true` only when this host has previously demonstrated a JSON step ceiling at or below `knownStepCount`.

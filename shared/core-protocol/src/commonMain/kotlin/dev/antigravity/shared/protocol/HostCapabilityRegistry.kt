@@ -348,9 +348,28 @@ public object CapabilitySupportStateSerializer : ResilientEnumSerializer<Capabil
 )
 
 /**
+ * Runtime-observed server behavior when `RequestAgentStatePageUpdate` requests an earlier step window.
+ * Verified dynamically against actual returned indices rather than assumed from prose docs.
+ */
+@Serializable(with = AgentStatePageUpdateSemanticsSerializer::class)
+public enum class AgentStatePageUpdateSemantics {
+    UNKNOWN,
+    DELTA_ONLY,
+    REPLACE_WINDOW,
+    CUMULATIVE_SNAPSHOT,
+    UNSUPPORTED,
+}
+
+public object AgentStatePageUpdateSemanticsSerializer : ResilientEnumSerializer<AgentStatePageUpdateSemantics>(
+    serialName = "dev.antigravity.shared.protocol.AgentStatePageUpdateSemantics",
+    entriesProvider = { AgentStatePageUpdateSemantics.entries },
+    fallbackProvider = { AgentStatePageUpdateSemantics.UNKNOWN },
+)
+
+/**
  * Immutable per-host runtime compatibility profile tracking version, Bridge polyfills,
  * positive/negative RPC method caches, stripped unknown proto fields, enum downgrades,
- * and runtime-discovered trajectory step ceilings.
+ * runtime-discovered trajectory step ceilings, and verified paging semantics.
  */
 @Serializable
 public data class HostCapabilityProfile(
@@ -365,6 +384,9 @@ public data class HostCapabilityProfile(
     public val passiveSignals: Map<HostCapability, CapabilitySupportState> = emptyMap(),
     public val learnedJsonStepCeiling: Int? = null,
     public val binaryProtobufStepsUnsupported: Boolean = false,
+    public val pageUpdateSemantics: AgentStatePageUpdateSemantics = AgentStatePageUpdateSemantics.UNKNOWN,
+    public val supportsNegativeStreamStartIndex: Boolean? = null,
+    public val stepOffsetIgnored: Boolean = false,
     public val updatedAtEpochMs: Long = currentTimeMillis(),
 ) {
     public val parsedVersion: AntigravitySemVer?
@@ -393,6 +415,9 @@ public data class HostCapabilityProfile(
                 passiveSignals = emptyMap(),
                 learnedJsonStepCeiling = null,
                 binaryProtobufStepsUnsupported = false,
+                pageUpdateSemantics = AgentStatePageUpdateSemantics.UNKNOWN,
+                supportsNegativeStreamStartIndex = null,
+                stepOffsetIgnored = false,
                 updatedAtEpochMs = currentTimeMillis(),
             )
         } else {
@@ -511,6 +536,32 @@ public data class HostCapabilityProfile(
         updatedAtEpochMs = currentTimeMillis(),
     )
 
+    public fun recordPageUpdateSemantics(semantics: AgentStatePageUpdateSemantics): HostCapabilityProfile = copy(
+        pageUpdateSemantics = semantics,
+        updatedAtEpochMs = currentTimeMillis(),
+    )
+
+    public fun recordNegativeStreamStartSupport(supported: Boolean): HostCapabilityProfile = copy(
+        supportsNegativeStreamStartIndex = supported,
+        updatedAtEpochMs = currentTimeMillis(),
+    )
+
+    public fun recordStepOffsetIgnored(ignored: Boolean = true): HostCapabilityProfile = copy(
+        stepOffsetIgnored = ignored,
+        updatedAtEpochMs = currentTimeMillis(),
+    )
+
+    public fun formatPagingCapabilitySummary(): String {
+        val neg = when (supportsNegativeStreamStartIndex) {
+            true -> "yes"
+            false -> "no"
+            null -> "unverified"
+        }
+        return "pageUpdate=${pageUpdateSemantics.name.lowercase()} negStreamStart=$neg " +
+            "stepOffsetIgnored=$stepOffsetIgnored protoUnsupported=$binaryProtobufStepsUnsupported " +
+            "jsonCeiling=${learnedJsonStepCeiling ?: "none"}"
+    }
+
     /**
      * Returns `true` only when this host has previously demonstrated a JSON step ceiling at or below [knownStepCount].
      */
@@ -574,6 +625,37 @@ public data class HostCapabilityProfile(
             val lower = trimmed.lowercase()
             if (lower == "unknown" || lower == "n/a" || lower == "none") return null
             return trimmed
+        }
+
+        /**
+         * Classifies whether a `RequestAgentStatePageUpdate` response delivered only the newly
+         * requested delta, replaced the window with `[requestedStart, requestedEndExclusive)`, or
+         * re-sent a cumulative snapshot containing previously received tail steps.
+         */
+        public fun classifyPageUpdateResponse(
+            requestedStart: Int,
+            requestedEndExclusive: Int?,
+            previousMinIndex: Int?,
+            previousMaxIndex: Int?,
+            returnedIndices: List<Int>,
+        ): AgentStatePageUpdateSemantics {
+            if (returnedIndices.isEmpty()) return AgentStatePageUpdateSemantics.UNKNOWN
+            val minRet = returnedIndices.min()
+            val maxRet = returnedIndices.max()
+            val effectiveEnd = requestedEndExclusive ?: previousMinIndex
+            if (previousMinIndex != null && previousMaxIndex != null && requestedStart < previousMinIndex) {
+                val overlapsOldTail = returnedIndices.any { it >= previousMinIndex }
+                if (overlapsOldTail && maxRet >= previousMaxIndex && minRet <= requestedStart) {
+                    return AgentStatePageUpdateSemantics.CUMULATIVE_SNAPSHOT
+                }
+                if (!overlapsOldTail && effectiveEnd != null && maxRet < effectiveEnd) {
+                    return AgentStatePageUpdateSemantics.DELTA_ONLY
+                }
+            }
+            if (effectiveEnd != null && minRet >= requestedStart && maxRet < effectiveEnd) {
+                return AgentStatePageUpdateSemantics.REPLACE_WINDOW
+            }
+            return AgentStatePageUpdateSemantics.UNKNOWN
         }
     }
 }

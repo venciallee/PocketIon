@@ -5,6 +5,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -12,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -103,6 +105,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -324,6 +327,7 @@ fun AgentsHomeScreen(
     var isBatchApproving by remember { mutableStateOf(false) }
     var approvingCascadeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val failedApprovalReasons = remember { mutableStateMapOf<String, String>() }
+    val collapsingApprovedRows = remember { mutableStateMapOf<String, CascadeSummary>() }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var overrideDraftText by rememberSaveable(composerDraftOverride) {
         mutableStateOf(composerDraftOverride ?: "")
@@ -1277,7 +1281,8 @@ fun AgentsHomeScreen(
             ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         val approvalCount = waitingApprovalSummaries.size
-                        val isBusyManyWaiting = showNeedsApprovalBanner && approvalCount >= 2
+                        val isBusyManyWaiting = showNeedsApprovalBanner &&
+                            (approvalCount >= 2 || (approvalCount == 1 && runningSummaries.size >= 2))
 
                         // Board 027 (Calm) & Board 033 (Many Waiting) Hero Canvas
                         Box(
@@ -1427,6 +1432,7 @@ fun AgentsHomeScreen(
                                     isBatchApproving = true
                                 }
                                 val targetIds = targets.map { it.cascadeId }.toSet()
+                                val snapshotById = targetSummaries.associateBy { it.cascadeId }
                                 approvingCascadeIds = approvingCascadeIds + targetIds
                                 targetIds.forEach { failedApprovalReasons.remove(it) }
                                 val isZh = lang == AppLanguage.ZH_HANS
@@ -1443,6 +1449,11 @@ fun AgentsHomeScreen(
                                                 BatchApprovalItemOutcome.Approved -> {
                                                     approvedCount += 1
                                                     failedApprovalReasons.remove(cid)
+                                                    if (!style.reducedMotion) {
+                                                        snapshotById[cid]?.let { snapshot ->
+                                                            collapsingApprovedRows[cid] = snapshot
+                                                        }
+                                                    }
                                                 }
                                                 is BatchApprovalItemOutcome.Failed -> {
                                                     failedCount += 1
@@ -1464,7 +1475,6 @@ fun AgentsHomeScreen(
                                     }
                                     approvingCascadeIds = approvingCascadeIds - targetIds
 
-                                    // UE v3 Simple (`v2-ds-approve-all`): the list is the feedback — haptics only, no toast/Snackbar.
                                     if (failedCount > 0) {
                                         performBatchHaptic(isSuccess = false)
                                     } else if (approvedCount > 0) {
@@ -1473,9 +1483,13 @@ fun AgentsHomeScreen(
                                 }
                             }
 
-                            if (isBusyManyWaiting || isBatchApproving) {
+                            if (isBusyManyWaiting || isBatchApproving || collapsingApprovedRows.isNotEmpty()) {
                                 // Board 033 + v2-ds-approve-all: Many waiting (>= 2) -> oldest-first top 3 + overflow row + Running
                                 val topWaiting = waitingApprovalSummaries.take(3)
+                                val activeWaitingIds = waitingApprovalSummaries.mapTo(HashSet()) { it.cascadeId }
+                                val collapsingVisibleRows = collapsingApprovedRows.values.filter {
+                                    it.cascadeId !in activeWaitingIds
+                                }
                                 val overflowItems = waitingApprovalSummaries.drop(topWaiting.size)
                                 val overflowCount = overflowItems.size
                                 val totalWaitingRows = topWaiting.size + if (overflowCount > 0) 1 else 0
@@ -1490,66 +1504,68 @@ fun AgentsHomeScreen(
                                         !coordinator.isWaitingConversationQuestionOnly(it)
                                     }
                                     val showApproveAll = (approvableCount >= 2 && isCurrentHostOnline) || isBatchApproving
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = spacing.s4),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = tr("Needs you", "待你处理"),
-                                            style = style.typography.titleSmall,
-                                            color = colors.inkSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                    if (totalWaitingRows > 0 || showApproveAll || collapsingVisibleRows.isNotEmpty()) {
+                                        Row(
                                             modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .testTag("home-needs-approval-count"),
-                                        )
-                                        if (showApproveAll) {
-                                            Spacer(modifier = Modifier.width(spacing.s8))
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = colors.tonalButtonBackground,
-                                                contentColor = colors.tonalButtonForeground,
+                                                .fillMaxWidth()
+                                                .padding(horizontal = spacing.s4),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = tr("Needs you", "待你处理"),
+                                                style = style.typography.titleSmall,
+                                                color = colors.inkSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier
-                                                    .height(40.dp)
-                                                    .alpha(if (isBatchApproving) 0.38f else 1f)
-                                                    .clip(CircleShape)
-                                                    .clickable(enabled = !isBatchApproving) {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        launchBatchApprovals(
-                                                            targetSummaries = waitingApprovalSummaries,
-                                                            isSingleRetry = false,
+                                                    .weight(1f, fill = false)
+                                                    .testTag("home-needs-approval-count"),
+                                            )
+                                            if (showApproveAll) {
+                                                Spacer(modifier = Modifier.width(spacing.s8))
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = colors.tonalButtonBackground,
+                                                    contentColor = colors.tonalButtonForeground,
+                                                    modifier = Modifier
+                                                        .height(36.dp)
+                                                        .clip(CircleShape)
+                                                        .alpha(if (isBatchApproving) 0.42f else 1f)
+                                                        .clickable(enabled = !isBatchApproving) {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                            launchBatchApprovals(
+                                                                targetSummaries = waitingApprovalSummaries,
+                                                                isSingleRetry = false,
+                                                            )
+                                                        }
+                                                        .testTag("btn-approve-all-home"),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(start = 12.dp, end = 16.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = colors.tonalButtonForeground,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Text(
+                                                            text = tr("Approve all", "全部批准"),
+                                                            style = style.typography.labelLarge.copy(
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                            ),
+                                                            color = colors.tonalButtonForeground,
                                                         )
                                                     }
-                                                    .testTag("btn-approve-all-home"),
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(start = 12.dp, end = 16.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = colors.tonalButtonForeground,
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                    Text(
-                                                        text = tr("Approve all", "全部批准"),
-                                                        style = style.typography.labelLarge.copy(
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                        ),
-                                                        color = colors.tonalButtonForeground,
-                                                    )
                                                 }
                                             }
                                         }
                                     }
-                                    if (totalWaitingRows > 0) {
+                                    if (totalWaitingRows > 0 || collapsingVisibleRows.isNotEmpty()) {
                                         PocketIonSegmentedGroup(
                                             modifier = Modifier.animateContentSize(
                                                 animationSpec = tween(
@@ -1558,58 +1574,94 @@ fun AgentsHomeScreen(
                                             ),
                                         ) {
                                             topWaiting.forEachIndexed { idx, summary ->
-                                                val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
-                                                val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
-                                                val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
-                                                val waitingReason = coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
-                                                    ?: summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
-                                                    ?: if (isQuestionOnly) {
-                                                        tr("Answer a question", "回答问题")
-                                                    } else {
-                                                        tr("Approve action", "等待审批")
-                                                    }
-                                                val isHighRisk = coordinator.isWaitingApprovalHighRisk(summary)
-                                                val failureReason = failedApprovalReasons[summary.cascadeId]
-                                                val subtitleText = when {
-                                                    !isCurrentHostOnline -> tr("Host offline", "主机离线")
-                                                    failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
-                                                    isHighRisk -> "$waitingReason · ${tr("risky", "有风险")}"
-                                                    relTime.isNotBlank() -> "$waitingReason · $relTime"
-                                                    else -> waitingReason
-                                                }
-                                                HomeNeedsYouSegmentedRow(
-                                                    title = coordinator.displayTitleForSummary(summary),
-                                                    subtitle = subtitleText,
-                                                    isWaiting = true,
-                                                    waitingIcon = waitingIconForSummary(summary),
-                                                    animated = !coordinator.isVerificationMode,
-                                                    segmentPosition = pos,
-                                                    isHighRisk = isHighRisk,
-                                                    isOffline = !isCurrentHostOnline,
-                                                    isApproving = summary.cascadeId in approvingCascadeIds,
-                                                    failureReason = failureReason,
-                                                    onRetryClick = if (failureReason != null && isCurrentHostOnline) {
-                                                        {
-                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                            launchBatchApprovals(
-                                                                targetSummaries = listOf(summary),
-                                                                isSingleRetry = true,
-                                                            )
+                                                key(summary.cascadeId) {
+                                                    val pos = PocketIonSegmentedPosition.forIndex(idx, totalWaitingRows)
+                                                    val relTime = AppLocalizationFormatter.localizeRelativeTime(summary.relativeTimeLabel, lang)
+                                                    val isQuestionOnly = coordinator.isWaitingConversationQuestionOnly(summary)
+                                                    val waitingReason = coordinator.waitingApprovalPreview(summary)?.takeIf { it.isNotBlank() }
+                                                        ?: summary.pendingInteractionTitle?.takeIf { it.isNotBlank() }
+                                                        ?: if (isQuestionOnly) {
+                                                            tr("Answer a question", "回答问题")
+                                                        } else {
+                                                            tr("Approve action", "等待审批")
                                                         }
-                                                    } else {
-                                                        null
-                                                    },
-                                                    cascadeIdForTags = summary.cascadeId,
-                                                    onClick = {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                                        onOpenConversation(summary.cascadeId)
-                                                    },
-                                                    modifier = if (idx == 0) {
-                                                        Modifier.testTag("home-needs-approval-banner")
-                                                    } else {
-                                                        Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
-                                                    },
-                                                )
+                                                    val isHighRisk = coordinator.isWaitingApprovalHighRisk(summary)
+                                                    val failureReason = failedApprovalReasons[summary.cascadeId]
+                                                    val subtitleText = when {
+                                                        !isCurrentHostOnline -> tr("Host offline", "主机离线")
+                                                        failureReason != null -> tr("Failed · $failureReason", "失败 · $failureReason")
+                                                        isHighRisk -> "$waitingReason · ${tr("risky", "有风险")}"
+                                                        relTime.isNotBlank() -> "$waitingReason · $relTime"
+                                                        else -> waitingReason
+                                                    }
+                                                    HomeNeedsYouSegmentedRow(
+                                                        title = coordinator.displayTitleForSummary(summary),
+                                                        subtitle = subtitleText,
+                                                        isWaiting = true,
+                                                        waitingIcon = waitingIconForSummary(summary),
+                                                        animated = !coordinator.isVerificationMode,
+                                                        segmentPosition = pos,
+                                                        isHighRisk = isHighRisk,
+                                                        isOffline = !isCurrentHostOnline,
+                                                        isApproving = summary.cascadeId in approvingCascadeIds,
+                                                        failureReason = failureReason,
+                                                        onRetryClick = if (failureReason != null && isCurrentHostOnline) {
+                                                            {
+                                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                                launchBatchApprovals(
+                                                                    targetSummaries = listOf(summary),
+                                                                    isSingleRetry = true,
+                                                                )
+                                                            }
+                                                        } else {
+                                                            null
+                                                        },
+                                                        cascadeIdForTags = summary.cascadeId,
+                                                        onClick = {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                                            onOpenConversation(summary.cascadeId)
+                                                        },
+                                                        modifier = if (idx == 0) {
+                                                            Modifier.testTag("home-needs-approval-banner")
+                                                        } else {
+                                                            Modifier.testTag("home-needs-approval-item-${summary.cascadeId}")
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                            collapsingVisibleRows.forEach { collapsingSummary ->
+                                                key("collapsing-${collapsingSummary.cascadeId}") {
+                                                    val visibleState = remember {
+                                                        MutableTransitionState(true).apply { targetState = false }
+                                                    }
+                                                    LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
+                                                        if (visibleState.isIdle && !visibleState.currentState) {
+                                                            collapsingApprovedRows.remove(collapsingSummary.cascadeId)
+                                                        }
+                                                    }
+                                                    AnimatedVisibility(
+                                                        visibleState = visibleState,
+                                                        exit = fadeOut(animationSpec = tween(250)) +
+                                                            shrinkVertically(animationSpec = tween(250)),
+                                                    ) {
+                                                        HomeNeedsYouSegmentedRow(
+                                                            title = coordinator.displayTitleForSummary(collapsingSummary),
+                                                            subtitle = coordinator.waitingApprovalPreview(collapsingSummary)
+                                                                ?.takeIf { it.isNotBlank() }
+                                                                ?: collapsingSummary.pendingInteractionTitle
+                                                                    ?.takeIf { it.isNotBlank() }
+                                                                ?: tr("Approve action", "等待审批"),
+                                                            isWaiting = true,
+                                                            waitingIcon = waitingIconForSummary(collapsingSummary),
+                                                            animated = false,
+                                                            segmentPosition = PocketIonSegmentedPosition.MIDDLE,
+                                                            isHighRisk = coordinator.isWaitingApprovalHighRisk(collapsingSummary),
+                                                            isOffline = false,
+                                                            isApproving = true,
+                                                            onClick = {},
+                                                        )
+                                                    }
+                                                }
                                             }
                                             if (overflowCount > 0) {
                                                 PocketIonListRow(

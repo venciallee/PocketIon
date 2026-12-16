@@ -590,7 +590,7 @@ public enum WatchApprovalRiskClassifier {
     }
 }
 
-/// Snapshot of a single pending item presented in the Approve All sheet.
+/// Snapshot of a single pending item resolved by Home one-tap Approve all.
 public struct BatchApprovalItem: Identifiable, Sendable, Equatable {
     public let cascadeId: String
     public let title: String

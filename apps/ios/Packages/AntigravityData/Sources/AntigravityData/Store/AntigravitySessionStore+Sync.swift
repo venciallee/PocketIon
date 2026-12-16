@@ -4860,7 +4860,12 @@ extension AntigravitySessionStore {
 
         // Pause background silent preloads during weak-network / high-EWMA-RTT VPN congestion
         // so 100% of tunnel bandwidth stays reserved for active chat and message sends.
-        if let client = rpcClient, await client.isWeakNetworkLink() {
+        // Consult KMP transport telemetry first when KMP owns live traffic (avoiding stale Swift RTT).
+        if let engine = kmpEngine {
+            if await engine.isWeakNetworkLink() {
+                return
+            }
+        } else if let client = rpcClient, await client.isWeakNetworkLink() {
             return
         }
 

@@ -298,7 +298,7 @@ public struct AgentsHomeViewController: View {
         let isAutocompleteOpen = draftState.isAutocompletePopupVisible
         let pendingApprovals = waitingApprovalConversations
         let runningConversations = runningHomeConversations
-        let isCompactManyPending = pendingApprovals.count >= 2
+        let isCompactManyPending = pendingApprovals.count >= 2 || (pendingApprovals.count == 1 && runningConversations.count >= 2)
         let hasActiveHomeCards = !pendingApprovals.isEmpty || !runningConversations.isEmpty
 
         VStack(spacing: 0) {
@@ -724,10 +724,10 @@ public struct AgentsHomeViewController: View {
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s8) {
             HStack(alignment: .center, spacing: PocketIonSpacing.s8) {
                 Text(lang.t("Needs you", "待你处理"))
-                    .pocketIonFont(.eyebrow, maxPointSize: 16)
-                    .foregroundStyle(AntigravityTheme.inkSecondary)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("banner-needs-approval-count")
+                .pocketIonFont(.eyebrow, maxPointSize: 16)
+                .foregroundStyle(AntigravityTheme.inkSecondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("banner-needs-approval-count")
 
                 Spacer(minLength: PocketIonSpacing.s8)
 
@@ -748,7 +748,7 @@ public struct AgentsHomeViewController: View {
                         .padding(.horizontal, PocketIonSpacing.s12)
                         .frame(height: 30)
                         .antigravityFlatLiquidGlass(in: Capsule(), isInteractive: !isBatchApproving)
-                        .opacity(isBatchApproving ? 0.4 : 1.0)
+                        .opacity(isBatchApproving ? 0.42 : 1.0)
                     }
                     .disabled(isBatchApproving)
                     .buttonStyle(AntigravityTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))

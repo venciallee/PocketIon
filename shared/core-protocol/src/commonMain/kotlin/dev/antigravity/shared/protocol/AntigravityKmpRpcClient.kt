@@ -1224,6 +1224,8 @@ public class AntigravityKmpRpcClient(
      */
     @kotlin.concurrent.Volatile
     public var relayNetworkTrace: RelayNetworkTrace = RelayNetworkTrace.shared
+    @kotlin.concurrent.Volatile
+    public var operationTrace: OperationDiagnosticTrace = OperationDiagnosticTrace.shared
     private val relaySegmentProbeScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
             logProtocolDiagnostic("Relay segment probe failed: ${error.message ?: error::class.simpleName}")
@@ -1459,6 +1461,18 @@ public class AntigravityKmpRpcClient(
             runCatching { stale.close() }
         }
         if (didReset) {
+            operationTrace.recordPoolReset(reason = reason, includeStreaming = includeStreaming)
+            operationTrace.record(
+                DiagnosticEventRecord(
+                    opId = operationTrace.nextOperationId(),
+                    timestampEpochMs = nowMs,
+                    operationKind = DiagnosticOperationKind.POOL_RESET,
+                    channel = DiagnosticChannel.from(channel),
+                    method = "resetTransportConnectionPool",
+                    timings = DiagnosticPhaseTimings(totalMs = 0L),
+                    stateTransition = "reason=$reason stream=$includeStreaming",
+                ),
+            )
             logProtocolDiagnostic(
                 "Transport pool reset reason=$reason includeStreaming=$includeStreaming owns=$ownsHttpClients count=$transportPoolResetCount",
             )
@@ -1581,6 +1595,10 @@ public class AntigravityKmpRpcClient(
         }
     }
 
+    @kotlin.concurrent.Volatile
+    public var lastActiveCapabilitySummaryForDiagnostics: String? = null
+        private set
+
     private suspend fun mutateCapabilityProfile(
         instanceUuidOverride: String? = null,
         transform: (HostCapabilityProfile) -> HostCapabilityProfile,
@@ -1591,6 +1609,9 @@ public class AntigravityKmpRpcClient(
             val current = getOrCreateProfileLocked(key)
             val updated = transform(current)
             capabilityProfilesByHost[key] = updated
+            if (key == hostCapabilityKey(null)) {
+                lastActiveCapabilitySummaryForDiagnostics = updated.formatPagingCapabilitySummary()
+            }
             if (onStrippedFieldLearned != null && updated.strippedFieldsByMethod != current.strippedFieldsByMethod) {
                 val diffs = mutableListOf<Triple<String, String, String>>()
                 for ((method, fields) in updated.strippedFieldsByMethod) {
@@ -6176,19 +6197,70 @@ public class AntigravityKmpRpcClient(
         perCallTimeoutMs: Long? = null,
         onDecodedBeforeRepair: (suspend (List<CascadeStep>) -> Unit)? = null,
     ): List<CascadeStep> {
+        val reqStartMs = currentTimeMillis()
+        val opId = operationTrace.nextOperationId()
         val reqBytes = ProtobufStepCodec.encodeGetStepsRequest(cascadeId, startIndex, endIndex)
         if (channel == RemoteConnectionChannel.CLOUD_RELAY) {
-            val (rawBytes, respHeaders) = callCloudRelayProxyCommand(
-                method = "GetCascadeTrajectorySteps",
-                payload = reqBytes,
-                contentType = "application/proto",
-                instanceUuidOverride = instanceUuidOverride,
-                allowCrossHostFailover = allowCrossHostFailover,
-                perCallTimeoutMs = perCallTimeoutMs,
-            )
+            val (rawBytes, respHeaders) = try {
+                callCloudRelayProxyCommand(
+                    method = "GetCascadeTrajectorySteps",
+                    payload = reqBytes,
+                    contentType = "application/proto",
+                    instanceUuidOverride = instanceUuidOverride,
+                    allowCrossHostFailover = allowCrossHostFailover,
+                    perCallTimeoutMs = perCallTimeoutMs,
+                )
+            } catch (e: Throwable) {
+                val (cat, status) = OperationDiagnosticTrace.classifyThrowable(e)
+                operationTrace.record(
+                    DiagnosticEventRecord(
+                        opId = opId,
+                        timestampEpochMs = currentTimeMillis(),
+                        operationKind = if (startIndex > 0) DiagnosticOperationKind.PAGE_EARLIER else DiagnosticOperationKind.OPEN_CHAT,
+                        channel = DiagnosticChannel.CLOUD_RELAY,
+                        method = "GetCascadeTrajectorySteps(proto)",
+                        conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                        hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                        timings = DiagnosticPhaseTimings(totalMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)),
+                        stepRange = DiagnosticStepRange(
+                            requestedStart = startIndex,
+                            requestedEndExclusive = endIndex.takeIf { it > startIndex },
+                        ),
+                        failureCategory = cat,
+                        httpStatus = status,
+                    ),
+                )
+                throw e
+            }
+            val decodeStartMs = currentTimeMillis()
             val unwrapped = unwrapConnectFramedPayloadIfNeeded(rawBytes)
             extractProxyProtobufError(unwrapped, respHeaders, "GetCascadeTrajectorySteps")?.let { throw it }
             val decoded = ProtobufStepCodec.decodeStepsResponse(unwrapped, cascadeId, startingIndex = startIndex)
+            val nowMs = currentTimeMillis()
+            operationTrace.record(
+                DiagnosticEventRecord(
+                    opId = opId,
+                    timestampEpochMs = nowMs,
+                    operationKind = if (startIndex > 0) DiagnosticOperationKind.PAGE_EARLIER else DiagnosticOperationKind.OPEN_CHAT,
+                    channel = DiagnosticChannel.CLOUD_RELAY,
+                    method = "GetCascadeTrajectorySteps(proto)",
+                    conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                    hostTag = OperationDiagnosticTrace.anonymizeTag("h", instanceUuidOverride ?: host.instanceId),
+                    timings = DiagnosticPhaseTimings(
+                        totalMs = (nowMs - reqStartMs).coerceAtLeast(0L),
+                        decodeMs = (nowMs - decodeStartMs).coerceAtLeast(0L),
+                    ),
+                    stepRange = DiagnosticStepRange(
+                        requestedStart = startIndex,
+                        requestedEndExclusive = endIndex.takeIf { it > startIndex },
+                        returnedStart = decoded.firstOrNull()?.stepIndex,
+                        returnedEndExclusive = decoded.lastOrNull()?.stepIndex?.plus(1),
+                        returnedCount = decoded.size,
+                    ),
+                    wireBytes = rawBytes.size,
+                    decodedBytes = unwrapped.size,
+                ),
+            )
             if (!repairUnknownSteps) {
                 if (decoded.isEmpty()) return decoded
                 val hostKey = stateMutex.withLock { hostCapabilityKey(instanceUuidOverride) }
@@ -6763,6 +6835,27 @@ public class AntigravityKmpRpcClient(
 
         if (looksLikeFullUnfilteredResponse) {
             stateMutex.withLock { stepOffsetIgnoredHosts.add(hostKey) }
+            mutateCapabilityProfile(targetUuid) { it.recordStepOffsetIgnored(true) }
+            operationTrace.record(
+                DiagnosticEventRecord(
+                    opId = operationTrace.nextOperationId(),
+                    timestampEpochMs = currentTimeMillis(),
+                    operationKind = DiagnosticOperationKind.PAGE_EARLIER,
+                    channel = DiagnosticChannel.from(channel),
+                    method = "GetCascadeTrajectorySteps(delta)",
+                    conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                    hostTag = OperationDiagnosticTrace.anonymizeTag("h", hostKey),
+                    stepRange = DiagnosticStepRange(
+                        requestedStart = deltaOffset,
+                        requestedEndExclusive = knownStepCount.takeIf { it > deltaOffset },
+                        returnedStart = 0,
+                        returnedEndExclusive = deltaSteps.size,
+                        returnedCount = deltaSteps.size,
+                        totalLength = knownStepCount.takeIf { it > 0 },
+                    ),
+                    stateTransition = "step-offset-ignored",
+                ),
+            )
             return deltaSteps.mapIndexed { idx, step ->
                 if (step.stepIndex == idx) step else step.copy(stepIndex = idx)
             }
@@ -10349,8 +10442,26 @@ public class AntigravityKmpRpcClient(
         }
         return try {
             sendWithBoundsKey(primaryKey)
+            val elapsedMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)
+            operationTrace.record(
+                DiagnosticEventRecord(
+                    opId = operationTrace.nextOperationId(),
+                    timestampEpochMs = currentTimeMillis(),
+                    operationKind = DiagnosticOperationKind.PAGE_EARLIER,
+                    channel = DiagnosticChannel.from(channel, isDirectCloud = isRemoteCloud),
+                    method = "RequestAgentStatePageUpdate",
+                    conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                    hostTag = OperationDiagnosticTrace.anonymizeTag("h", targetUuid ?: hostCapabilityKey(targetUuid)),
+                    timings = DiagnosticPhaseTimings(totalMs = elapsedMs),
+                    stepRange = DiagnosticStepRange(
+                        requestedStart = startIndex,
+                        requestedEndExclusive = endIndexExclusive,
+                    ),
+                    stateTransition = "requested:$primaryKey",
+                ),
+            )
             logStepSyncDiag(
-                "StepSync PageUpdate cid=$cidTag target=$targetTag range=$startIndex..${endIndexExclusive ?: -1} ok=true t=${currentTimeMillis() - reqStartMs}ms"
+                "StepSync PageUpdate cid=$cidTag target=$targetTag range=$startIndex..${endIndexExclusive ?: -1} ok=true t=${elapsedMs}ms"
             )
             true
         } catch (e: AntigravityRpcError.Unauthorized) {
@@ -10358,8 +10469,12 @@ public class AntigravityKmpRpcClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            val (failCat, failStatus) = OperationDiagnosticTrace.classifyThrowable(e)
             if (ProtocolCompatibilityEngine.isMethodUnimplementedError(e)) {
-                mutateCapabilityProfile(targetUuid) { it.recordMethodUnsupported("RequestAgentStatePageUpdate") }
+                mutateCapabilityProfile(targetUuid) {
+                    it.recordMethodUnsupported("RequestAgentStatePageUpdate")
+                        .recordPageUpdateSemantics(AgentStatePageUpdateSemantics.UNSUPPORTED)
+                }
             } else if (primaryKey == "stepPageBounds" && e is AntigravityRpcError.HttpError) {
                 val unknownField = ProtocolCompatibilityEngine.extractUnknownProtoFieldName(e.body)
                 if (unknownField != null &&
@@ -10371,15 +10486,53 @@ public class AntigravityKmpRpcClient(
                     }
                     val retriedOk = runCatching { sendWithBoundsKey("stepsPageBounds") }.isSuccess
                     if (retriedOk) {
+                        val elapsedMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)
+                        operationTrace.record(
+                            DiagnosticEventRecord(
+                                opId = operationTrace.nextOperationId(),
+                                timestampEpochMs = currentTimeMillis(),
+                                operationKind = DiagnosticOperationKind.PAGE_EARLIER,
+                                channel = DiagnosticChannel.from(channel, isDirectCloud = isRemoteCloud),
+                                method = "RequestAgentStatePageUpdate",
+                                attempt = 2,
+                                conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                                hostTag = OperationDiagnosticTrace.anonymizeTag("h", targetUuid ?: hostCapabilityKey(targetUuid)),
+                                timings = DiagnosticPhaseTimings(totalMs = elapsedMs),
+                                stepRange = DiagnosticStepRange(
+                                    requestedStart = startIndex,
+                                    requestedEndExclusive = endIndexExclusive,
+                                ),
+                                stateTransition = "requested:stepsPageBounds",
+                            ),
+                        )
                         logStepSyncDiag(
-                            "StepSync PageUpdate cid=$cidTag target=$targetTag range=$startIndex..${endIndexExclusive ?: -1} ok=true key=stepsPageBounds t=${currentTimeMillis() - reqStartMs}ms"
+                            "StepSync PageUpdate cid=$cidTag target=$targetTag range=$startIndex..${endIndexExclusive ?: -1} ok=true key=stepsPageBounds t=${elapsedMs}ms"
                         )
                         return true
                     }
                 }
             }
+            val elapsedMs = (currentTimeMillis() - reqStartMs).coerceAtLeast(0L)
+            operationTrace.record(
+                DiagnosticEventRecord(
+                    opId = operationTrace.nextOperationId(),
+                    timestampEpochMs = currentTimeMillis(),
+                    operationKind = DiagnosticOperationKind.PAGE_EARLIER,
+                    channel = DiagnosticChannel.from(channel, isDirectCloud = isRemoteCloud),
+                    method = "RequestAgentStatePageUpdate",
+                    conversationTag = OperationDiagnosticTrace.anonymizeTag("c", cascadeId),
+                    hostTag = OperationDiagnosticTrace.anonymizeTag("h", targetUuid ?: hostCapabilityKey(targetUuid)),
+                    timings = DiagnosticPhaseTimings(totalMs = elapsedMs),
+                    stepRange = DiagnosticStepRange(
+                        requestedStart = startIndex,
+                        requestedEndExclusive = endIndexExclusive,
+                    ),
+                    failureCategory = failCat,
+                    httpStatus = failStatus,
+                ),
+            )
             logStepSyncDiag(
-                "StepSync PageUpdate cid=$cidTag target=$targetTag range=$startIndex..${endIndexExclusive ?: -1} ok=false err=${e.message?.take(80)} t=${currentTimeMillis() - reqStartMs}ms"
+                "StepSync PageUpdate cid=$cidTag target=$targetTag range=$startIndex..${endIndexExclusive ?: -1} ok=false err=${e.message?.take(80)} t=${elapsedMs}ms"
             )
             false
         }
