@@ -137,8 +137,12 @@ public object StepDisplayPathFormatter {
         val matches = inlinePathRegex.findAll(text).toList()
         if (matches.isEmpty()) return text
 
-        val sb = StringBuilder(text)
-        for (match in matches.asReversed()) {
+        val sb = StringBuilder(text.length)
+        var cursor = 0
+        for (match in matches) {
+            if (match.range.first > cursor) {
+                sb.append(text.substring(cursor, match.range.first))
+            }
             val token = match.value
             val isWholeString = match.range.first == 0 && match.range.last == text.lastIndex
             val replacement = if (isWholeString) {
@@ -147,7 +151,11 @@ public object StepDisplayPathFormatter {
             } else {
                 cleanDisplayPath(token, workspacePath = workspacePath)
             }
-            sb.replace(match.range.first, match.range.last + 1, replacement)
+            sb.append(replacement)
+            cursor = match.range.last + 1
+        }
+        if (cursor < text.length) {
+            sb.append(text.substring(cursor))
         }
         return sb.toString()
     }
