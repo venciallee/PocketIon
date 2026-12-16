@@ -52,7 +52,7 @@ class HostCapabilityRegistryAndCompatTest {
 
     @Test
     fun hostCapabilityRegistryCoversCoreAndOptionalMethods() {
-        assertEquals(22, HostCapability.entries.size)
+        assertEquals(23, HostCapability.entries.size)
         assertEquals(HostCapability.TURN_DIFF, HostCapability.capabilityForMethod("GetTurnDiff"))
         assertEquals(HostCapability.GIT_VCS, HostCapability.capabilityForMethod("GitCommit"))
         assertEquals(HostCapability.GIT_VCS, HostCapability.capabilityForMethod("GitStage"))
@@ -68,6 +68,8 @@ class HostCapabilityRegistryAndCompatTest {
         assertEquals(HostCapability.REMOTE_DIRECTORY_BROWSER, HostCapability.capabilityForMethod("StatUri"))
         assertEquals(HostCapability.REMOTE_DIRECTORY_BROWSER, HostCapability.capabilityForMethod("CreateDirectory"))
         assertEquals(HostCapability.FORK_CONVERSATION, HostCapability.capabilityForMethod("ForkConversation"))
+        assertEquals(HostCapability.REPO_BRANCHES, HostCapability.capabilityForMethod("GetRepoInfos"))
+        assertEquals(HostCapability.REPO_BRANCHES, HostCapability.capabilityForMethod("CreateWorktree"))
         assertEquals(HostCapability.SLASH_COMMANDS, HostCapability.capabilityForMethod("GetSlashCommands"))
         assertEquals(HostCapability.SLASH_COMMANDS, HostCapability.capabilityForMethod("GetAllWorkflows"))
         assertEquals(HostCapability.SLASH_COMMANDS, HostCapability.capabilityForMethod("ListMcpPrompts"))
