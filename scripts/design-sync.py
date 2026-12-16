@@ -39,6 +39,7 @@ USAGE (from anywhere inside the repo)
     python3 scripts/design-sync.py PACKAGE.zip  a specific package
     python3 scripts/design-sync.py --watch      keep running; apply each new package as it lands
     python3 scripts/design-sync.py --pr         also push the branch and open a PR with gh
+    python3 scripts/design-sync.py --current-branch  apply onto the current branch (for worktrees)
     python3 scripts/design-sync.py --no-commit  copy files only
     python3 scripts/design-sync.py --list       show packages found and whether they are applied
 
@@ -153,7 +154,7 @@ def downloads_dir(cfg: dict | None) -> Path:
 
 
 def applied_log() -> Path:
-    return Path(git('rev-parse', '--git-dir', capture=True)).resolve() / 'design-sync-applied'
+    return Path(git('rev-parse', '--git-common-dir', capture=True)).resolve() / 'design-sync-applied'
 
 
 def applied_ids() -> set[str]:
@@ -212,17 +213,21 @@ def apply(zpath: Path, manifest: dict, args: argparse.Namespace) -> bool:
             say(f'✗ {len(bad)} file(s) do not match the manifest (e.g. {bad[0]}) — re-download the package')
             return False
 
-        # 2. keep local work safe; branch from <remote>/<baseBranch>
-        if git('status', '--porcelain', capture=True):
-            git('stash', 'push', '-u', '-q', '-m', f'before-{pid}')
-            say(f'→ Uncommitted work stashed as "before-{pid}" (git stash list / git stash pop)')
-        git('fetch', '-q', remote)
-        say(f'→ Switching to {branch} (repo git hooks such as post-checkout may run now and take a while)')
-        has_branch = subprocess.run(['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'], cwd=ROOT).returncode == 0
-        if has_branch:
-            git('switch', '-q', branch)
+        # 2. keep local work safe; branch from <remote>/<baseBranch> unless --current-branch
+        if args.current_branch:
+            branch = git('rev-parse', '--abbrev-ref', 'HEAD', capture=True)
+            say(f'→ Applying on current branch {branch}')
         else:
-            git('switch', '-q', '-c', branch, f'{remote}/{base_branch}')
+            if git('status', '--porcelain', capture=True):
+                git('stash', 'push', '-u', '-q', '-m', f'before-{pid}')
+                say(f'→ Uncommitted work stashed as "before-{pid}" (git stash list / git stash pop)')
+            git('fetch', '-q', remote)
+            say(f'→ Switching to {branch} (repo git hooks such as post-checkout may run now and take a while)')
+            has_branch = subprocess.run(['git', 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}'], cwd=ROOT).returncode == 0
+            if has_branch:
+                git('switch', '-q', branch)
+            else:
+                git('switch', '-q', '-c', branch, f'{remote}/{base_branch}')
 
         # 3. never silently overwrite upstream edits made after the package's base
         if base and not args.force:
@@ -305,6 +310,7 @@ def main() -> int:
     ap.add_argument('package', nargs='?', help='package zip (default: newest unapplied one in Downloads)')
     ap.add_argument('--watch', action='store_true', help='keep running; apply each new package as it lands')
     ap.add_argument('--pr', action='store_true', help='push the branch and open a PR (gh) after committing')
+    ap.add_argument('--current-branch', action='store_true', help='apply onto the current branch without fetching or switching (for worktrees)')
     ap.add_argument('--no-commit', action='store_true', help='copy files only')
     ap.add_argument('--force', action='store_true', help='overwrite files changed upstream since the package base')
     ap.add_argument('--list', action='store_true', help='list packages found in Downloads')

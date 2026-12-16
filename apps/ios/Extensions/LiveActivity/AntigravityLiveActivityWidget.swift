@@ -8,17 +8,20 @@ import ActivityKit
 import WidgetKit
 #endif
 
-// MARK: - Live Activity AppIntents (Foreground Approve, Background Deny & Stop)
+// MARK: - Live Activity AppIntents (In-Place Approve, Deny & Stop)
 
-/// `LiveActivityIntent` approving a waiting command from Dynamic Island / Lock Screen (Board `141`).
-/// `openAppWhenRun = true` unlocks and foregrounds PocketIon before dispatching approval (preventing
-/// accidental lock-screen taps without requiring `LocalAuthentication` / `NSFaceIDUsageDescription`).
+/// `LiveActivityIntent` approving a waiting command directly from Dynamic Island / Lock Screen (Board `141`).
+/// Uses `openAppWhenRun = false` so the intent executes cleanly in the main app process without
+/// breaking ActivityKit's expanded Dynamic Island presentation or discarding the transient `Allowed`
+/// checkmark feedback; iOS natively requires device unlock before running any `LiveActivityIntent`
+/// control from a locked screen (zero `LocalAuthentication` / `NSFaceIDUsageDescription` dependency).
 public struct ApproveWaitingStepIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Approve Waiting Step"
     public static let description = IntentDescription(
-        "Opens PocketIon to approve the waiting command."
+        "Approves the waiting command directly from the Live Activity."
     )
-    public static let openAppWhenRun: Bool = true
+    public static let openAppWhenRun: Bool = false
+    public static let isDiscoverable: Bool = false
 
     @Parameter(title: "Cascade ID")
     public var cascadeId: String
@@ -50,6 +53,7 @@ public struct ApproveWaitingStepIntent: LiveActivityIntent {
 public struct DenyWaitingStepIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Deny Waiting Step"
     public static let openAppWhenRun: Bool = false
+    public static let isDiscoverable: Bool = false
 
     @Parameter(title: "Cascade ID")
     public var cascadeId: String
@@ -81,6 +85,7 @@ public struct DenyWaitingStepIntent: LiveActivityIntent {
 public struct StopCascadeTurnIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Stop Agent Turn"
     public static let openAppWhenRun: Bool = false
+    public static let isDiscoverable: Bool = false
 
     @Parameter(title: "Cascade ID")
     public var cascadeId: String
@@ -200,6 +205,20 @@ private struct LiveActivitySegmentedBar: View {
     }
 }
 
+private enum DynamicIslandExpandedLayout {
+    static let stackSpacing: CGFloat = 6
+    static let headerSpacing: CGFloat = 1
+    static let titleFontSize: CGFloat = 14
+    static let subtitleFontSize: CGFloat = 11.5
+    static let commandFontSize: CGFloat = 11.5
+    static let commandHorizontalPadding: CGFloat = 9
+    static let commandVerticalPadding: CGFloat = 4
+    static let commandCornerRadius: CGFloat = 9
+    static let buttonFontSize: CGFloat = 13.5
+    static let buttonHeight: CGFloat = 31
+    static let denyButtonWidth: CGFloat = 82
+}
+
 private struct LiveActivityElapsedLabel: View {
     let state: AntigravityActivityAttributes.ContentState
     let isStale: Bool
@@ -207,7 +226,9 @@ private struct LiveActivityElapsedLabel: View {
     var body: some View {
         Group {
             if state.shouldShowLiveTimer(isStale: isStale), let startedAt = state.startedAt {
-                Text(timerInterval: startedAt...Date.distantFuture, countsDown: false)
+                // Bound the interval to ActivityKit's 12-hour lifespan instead of `Date.distantFuture`.
+                let boundedEnd = startedAt.addingTimeInterval(12 * 3600)
+                Text(timerInterval: startedAt...boundedEnd, countsDown: false)
                     .multilineTextAlignment(.trailing)
             } else {
                 Text(state.formattedElapsed)
@@ -449,15 +470,15 @@ public struct AntigravityLiveActivityWidget: Widget {
             .padding(.horizontal, PocketIonSpacing.s4)
             .padding(.bottom, PocketIonSpacing.s4)
         } else if state.phase == .waitingApproval && !isJustAllowed {
-            // Board 141: Expanded · needs you (<= 160pt tall)
-            VStack(alignment: .leading, spacing: 9) {
-                VStack(alignment: .leading, spacing: 1) {
+            // Board 141: Expanded · needs you (strictly <= 160pt total Dynamic Island height, CJK-safe)
+            VStack(alignment: .leading, spacing: DynamicIslandExpandedLayout.stackSpacing) {
+                VStack(alignment: .leading, spacing: DynamicIslandExpandedLayout.headerSpacing) {
                     Text(focusTitle)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: DynamicIslandExpandedLayout.titleFontSize, weight: .semibold))
                         .foregroundStyle(LiveActivityStyle.inkPrimary)
                         .lineLimit(1)
                     Text(subtitleLine)
-                        .font(.system(size: 12))
+                        .font(.system(size: DynamicIslandExpandedLayout.subtitleFontSize))
                         .foregroundStyle(LiveActivityStyle.inkSecondary)
                         .lineLimit(1)
                 }
@@ -465,40 +486,43 @@ public struct AntigravityLiveActivityWidget: Widget {
 
                 if let visibleCommand = state.dynamicIslandVisibleCommand {
                     Text(visibleCommand)
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .font(.system(size: DynamicIslandExpandedLayout.commandFontSize, weight: .regular, design: .monospaced))
                         .foregroundStyle(LiveActivityStyle.inkBody)
                         .lineLimit(1)
-                        .padding(.horizontal, PocketIonSpacing.s10)
-                        .padding(.vertical, PocketIonSpacing.s6)
+                        .padding(.horizontal, DynamicIslandExpandedLayout.commandHorizontalPadding)
+                        .padding(.vertical, DynamicIslandExpandedLayout.commandVerticalPadding)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(LiveActivityStyle.commandBoxFill)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: DynamicIslandExpandedLayout.commandCornerRadius, style: .continuous))
                 } else {
                     Text(LiveActivityLocale.t(
                         "Run a command? · Open PocketIon to inspect",
                         "需要执行命令 · 打开 PocketIon 查看详情",
                         isChinese: isZh
                     ))
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.system(size: DynamicIslandExpandedLayout.commandFontSize, weight: .regular))
                     .foregroundStyle(LiveActivityStyle.inkSecondary)
                     .lineLimit(1)
-                    .padding(.horizontal, PocketIonSpacing.s10)
-                    .padding(.vertical, PocketIonSpacing.s6)
+                    .padding(.horizontal, DynamicIslandExpandedLayout.commandHorizontalPadding)
+                    .padding(.vertical, DynamicIslandExpandedLayout.commandVerticalPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(LiveActivityStyle.commandBoxFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: DynamicIslandExpandedLayout.commandCornerRadius, style: .continuous))
                 }
 
-                // Board 141 CTA row: Deny (84pt #232427) + Allow (flex #F4F5F6 / #08090A)
+                // Board 141 CTA row: Deny (82pt #232427) + Allow (flex #F4F5F6 / #08090A)
                 HStack(spacing: PocketIonSpacing.s8) {
                     Button(intent: DenyWaitingStepIntent(
                         cascadeId: focusCascadeId,
                         stepIndex: state.pendingApprovalStepIndex ?? -1
                     )) {
                         Text(LiveActivityLocale.t("Deny", "拒绝", isChinese: isZh))
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: DynamicIslandExpandedLayout.buttonFontSize, weight: .semibold))
                             .foregroundStyle(LiveActivityStyle.inkPrimary)
-                            .frame(width: 84, height: PocketIonMetrics.Button.compactHeight)
+                            .frame(
+                                width: DynamicIslandExpandedLayout.denyButtonWidth,
+                                height: DynamicIslandExpandedLayout.buttonHeight
+                            )
                             .background(LiveActivityStyle.denyButtonFill)
                             .clipShape(Capsule())
                             .contentShape(Capsule())
@@ -509,14 +533,18 @@ public struct AntigravityLiveActivityWidget: Widget {
                         cascadeId: focusCascadeId,
                         stepIndex: state.pendingApprovalStepIndex ?? -1
                     )) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: PocketIonSpacing.s6) {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: 12.5, weight: .bold))
                             Text(LiveActivityLocale.t("Allow", "允许", isChinese: isZh))
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: DynamicIslandExpandedLayout.buttonFontSize, weight: .semibold))
                         }
                         .foregroundStyle(LiveActivityStyle.allowButtonInk)
-                        .frame(maxWidth: .infinity, minHeight: PocketIonMetrics.Button.compactHeight, maxHeight: PocketIonMetrics.Button.compactHeight)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: DynamicIslandExpandedLayout.buttonHeight,
+                            maxHeight: DynamicIslandExpandedLayout.buttonHeight
+                        )
                         .background(LiveActivityStyle.allowButtonFill)
                         .clipShape(Capsule())
                         .contentShape(Capsule())
@@ -525,8 +553,9 @@ public struct AntigravityLiveActivityWidget: Widget {
                     .accessibilityLabel(LiveActivityLocale.t("Allow command", "允许执行命令", isChinese: isZh))
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, PocketIonSpacing.s4)
-            .padding(.bottom, PocketIonSpacing.s4)
+            .padding(.bottom, PocketIonSpacing.s2)
         } else if state.phase == .running || isJustAllowed {
             // Board 141: Expanded · running ("Stop lives in the app, not on the island")
             VStack(alignment: .leading, spacing: PocketIonSpacing.s10) {
