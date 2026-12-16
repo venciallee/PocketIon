@@ -251,6 +251,7 @@ internal fun CascadeStepItemView(
     onOpenFullScreenCommand: ((CommandOutputFullScreenPreview) -> Unit)? = null,
     hostLabel: String? = null,
     workspacePath: String? = null,
+    onOpenActivity: (() -> Unit)? = null,
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
@@ -345,6 +346,11 @@ internal fun CascadeStepItemView(
                         },
                     )
                 }
+            } else if (!isActiveWaiting) {
+                ResolvedAskHistoryRow(
+                    step = step,
+                    requested = step.requestedInteraction,
+                )
             } else {
                 CommandApprovalCard(
                     step = step,
@@ -359,13 +365,33 @@ internal fun CascadeStepItemView(
 
         // 2. Unified Inline Approval Gate (Board 089)
         isActiveWaiting && effectiveInteraction != null -> {
-            GenericFallbackInteractionCard(
+            if (effectiveInteraction.isUnrecognizedWireMember && effectiveInteraction.rawMemberKey.isNullOrBlank()) {
+                ProcessLayerStepRow(
+                    text = tr(
+                        "This ask can only be answered on your computer",
+                        "此确认仅可在电脑端处理",
+                    ),
+                    textColor = colors.inkMuted,
+                    modifier = Modifier.testTag("card-generic-gate-${step.stepIndex}"),
+                )
+            } else {
+                GenericFallbackInteractionCard(
+                    step = step,
+                    requested = effectiveInteraction,
+                    onResolve = onResolveInteraction,
+                    onRefresh = onRefreshStep,
+                    onExpandCommandDetail = onOpenCommandDetail,
+                    isDocked = false,
+                )
+            }
+        }
+
+        // 2b. Resolved Ask History -> plain muted/secondary grey process-layer line (UE v3 Simple)
+        !isActiveWaiting && step.requestedInteraction != null &&
+            (step.status == CortexStepStatus.DONE || step.status == CortexStepStatus.CANCELLED || isSupersededWaiting) -> {
+            ResolvedAskHistoryRow(
                 step = step,
-                requested = effectiveInteraction,
-                onResolve = onResolveInteraction,
-                onRefresh = onRefreshStep,
-                onExpandCommandDetail = onOpenCommandDetail,
-                isDocked = false,
+                requested = step.requestedInteraction,
             )
         }
 
@@ -412,22 +438,26 @@ internal fun CascadeStepItemView(
             }
         }
 
-        // 4b. Multi-Agent / Tool / Voice Summary Cards (Boards 087, 088)
+        // 4b. Multi-Agent / Tool / Voice Summary Rows (UE v3 Simple folded process rows)
         step.subagent != null -> {
             SubagentStepCard(
                 subagent = requireNotNull(step.subagent),
+                onOpenActivity = onOpenActivity ?: onOpenSwarmBoard,
                 onStop = { onStopSubagent(step.subagent!!.subagentId) },
             )
         }
 
         step.dynamicWorkflow != null -> {
-            DynamicWorkflowStepCard(workflow = requireNotNull(step.dynamicWorkflow))
+            DynamicWorkflowStepCard(
+                workflow = requireNotNull(step.dynamicWorkflow),
+                onOpenActivity = onOpenActivity ?: onOpenSwarmBoard,
+            )
         }
 
         step.swarmBoard != null -> {
             SwarmStepCard(
                 board = requireNotNull(step.swarmBoard),
-                onOpenBoard = onOpenSwarmBoard,
+                onOpenBoard = onOpenActivity ?: onOpenSwarmBoard,
             )
         }
 
@@ -2878,37 +2908,43 @@ private fun StepPlanStatusIcon(
     val colors = style.colors
     when (status) {
         StepPlanStatus.DONE -> {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = tr("Done", "已完成"),
-                tint = colors.statusDone,
-                modifier = Modifier.size(15.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .border(width = 1.4.dp, color = colors.inkMuted, shape = CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = tr("Done", "已完成"),
+                    tint = colors.inkMuted,
+                    modifier = Modifier.size(10.dp),
+                )
+            }
         }
         StepPlanStatus.IN_PROGRESS -> {
-            if (isLive) {
-                PocketIonBrandRingSpinner(size = 14.dp)
-            } else {
-                StatusDot(color = PocketIonAccentSlot.ION_BLUE.fillColor(colors), size = 8.dp)
-            }
+            PocketIonBrandRingSpinner(
+                size = 16.dp,
+                strokeWidth = 1.8.dp,
+                tint = colors.inkReading,
+                trackColor = colors.inkMuted.copy(alpha = 0.28f),
+                animated = isLive,
+            )
         }
         StepPlanStatus.FAILED -> {
             Icon(
                 imageVector = Icons.Rounded.ErrorOutline,
                 contentDescription = tr("Failed", "失败"),
                 tint = colors.statusError,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
         StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> {
-            // Board 088: 10dp hollow circle for pending plan items
-            Canvas(modifier = Modifier.size(14.dp)) {
-                drawCircle(
-                    color = colors.inkMuted.copy(alpha = 0.55f),
-                    radius = 5.dp.toPx(),
-                    style = Stroke(width = 1.5.dp.toPx()),
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .border(width = 1.4.dp, color = colors.inkMuted, shape = CircleShape),
+            )
         }
     }
 }
@@ -2921,82 +2957,53 @@ private fun StepPlanCard(
     groupId: String,
     onOpenPlanReview: (() -> Unit)? = null,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
+    val colors = LocalPocketIonStyle.current.colors
+    val shape = RoundedCornerShape(14.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(shape)
+            .then(
+                if (onOpenPlanReview != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onOpenPlanReview)
+                } else {
+                    Modifier
+                },
+            )
             .testTag("card-step-plan-$groupId"),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
+        shape = shape,
+        color = Color.Transparent,
         border = BorderStroke(1.dp, colors.cardBorder),
+        tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            // v2-ds-turn-states: while live, Plan card displays checklist + optional Open only;
-            // progress bar and "N of M done" live exclusively in the top status strip.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = tr("Plan", "计划"),
-                    style = style.typography.titleSmall,
-                    color = colors.inkReading,
-                )
-                if (!isLive) {
-                    Text(
-                        text = "${plan.completedCount}/${plan.totalCount}",
-                        style = style.typography.mono.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                        color = colors.inkSecondary,
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                if (onOpenPlanReview != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 28.dp)
-                            .clickable(role = Role.Button, onClick = onOpenPlanReview),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("Open", "打开"),
-                                style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = colors.inkReading,
-                            )
-                        }
-                    }
-                }
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = colors.subtleDivider)
             plan.steps.forEach { stepItem ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 28.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     StepPlanStatusIcon(status = stepItem.status, isLive = isAnimated)
                     Text(
                         text = stepItem.title,
-                        style = style.typography.secondary.copy(
-                            fontWeight = if (stepItem.status == StepPlanStatus.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal,
-                            textDecoration = if (stepItem.status == StepPlanStatus.SKIPPED) TextDecoration.LineThrough else TextDecoration.None,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                            textDecoration = if (stepItem.status == StepPlanStatus.SKIPPED) {
+                                TextDecoration.LineThrough
+                            } else {
+                                TextDecoration.None
+                            },
                         ),
                         color = when (stepItem.status) {
-                            StepPlanStatus.DONE, StepPlanStatus.SKIPPED -> colors.inkSecondary
-                            StepPlanStatus.IN_PROGRESS, StepPlanStatus.PENDING -> colors.inkReading
+                            StepPlanStatus.IN_PROGRESS -> colors.inkReading
                             StepPlanStatus.FAILED -> colors.statusError
+                            StepPlanStatus.DONE, StepPlanStatus.PENDING, StepPlanStatus.SKIPPED -> colors.inkMuted
                         },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -4998,219 +5005,206 @@ private fun TaskBoundaryProgressCard(taskBoundary: TaskBoundaryPayload) {
 }
 
 @Composable
-private fun SubagentStepCard(
-    subagent: SubagentPayload,
-    onStop: () -> Unit,
+private fun ProcessLayerStepRow(
+    text: String,
+    modifier: Modifier = Modifier,
+    showChevron: Boolean = false,
+    textColor: Color = LocalPocketIonStyle.current.colors.inkSecondary,
+    onClick: (() -> Unit)? = null,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    val isActive = subagent.status == CortexStepStatus.IN_PROGRESS || subagent.status == CortexStepStatus.WAITING
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.Groups,
-                    slot = PocketIonAccentSlot.VIOLET,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = subagent.role,
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${subagent.typeName} · ${subagent.modelLabel}",
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (isActive) {
-                    PocketIonBrandRingSpinner(size = 16.dp)
+    val colors = LocalPocketIonStyle.current.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
                 } else {
-                    Text(
-                        text = subagent.status.displayBadgeText,
-                        style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = colors.statusColorFor(subagent.status),
-                    )
-                }
-            }
-            if (subagent.summary.isNotBlank()) {
-                Text(
-                    text = subagent.summary,
-                    style = style.typography.secondary,
-                    color = colors.inkBody,
-                )
-            }
-            if (isActive) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colors.surfaceWell,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 32.dp)
-                            .clickable(role = Role.Button, onClick = onStop),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = tr("Stop Subagent", "停止子智能体"),
-                                style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = colors.statusError,
-                            )
-                        }
-                    }
-                }
-            }
+                    Modifier
+                },
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            ),
+            color = textColor,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.inkMuted,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun DynamicWorkflowStepCard(workflow: DynamicWorkflowPayload) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    var showScript by remember { mutableStateOf(false) }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PocketIonLeadingIconBox(
-                    icon = Icons.Rounded.AccountTree,
-                    slot = PocketIonAccentSlot.ION_BLUE,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = tr("Dynamic Workflow", "动态工作流"),
-                        style = style.typography.titleSmall,
-                        color = colors.inkReading,
-                    )
-                    Text(
-                        text = workflow.currentPhase,
-                        style = style.typography.bodySmall,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = "${workflow.completedAgents}/${workflow.totalAgents.coerceAtLeast(1)}",
-                    style = style.typography.mono.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
-                    color = colors.inkSecondary,
-                )
-            }
-            if (workflow.description.isNotBlank()) {
-                Text(
-                    text = workflow.description,
-                    style = style.typography.secondary,
-                    color = colors.inkReading,
-                )
-            }
-            if (workflow.phases.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    workflow.phases.forEach { phase ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (phase.isCompleted) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = colors.statusDone,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            } else {
-                                StatusDot(color = PocketIonAccentSlot.ION_BLUE.fillColor(colors), size = 7.dp)
-                            }
-                            Text(
-                                text = phase.name,
-                                style = style.typography.secondary,
-                                color = if (phase.isCompleted) colors.inkSecondary else colors.inkReading,
-                            )
-                        }
-                    }
-                }
-            }
-            if (workflow.pythonScript.isNotBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.surfaceWell,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.clickable(role = Role.Button) { showScript = !showScript },
-                ) {
-                    Text(
-                        text = if (showScript) tr("Hide Python Script", "隐藏 Python 脚本") else tr("Inspect Python Script", "查看 Python 脚本"),
-                        style = style.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = colors.inkReading,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                    )
-                }
-                AnimatedVisibility(
-                    visible = showScript,
-                    enter = AntigravityMotion.Disclosure.expandEnterTransition(style.profile, style.reducedMotion),
-                    exit = AntigravityMotion.Disclosure.collapseExitTransition(style.reducedMotion),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.surfaceCodeBlock,
-                        border = BorderStroke(1.dp, colors.cardBorder),
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = workflow.pythonScript,
-                            style = style.typography.mono.copy(fontSize = 11.5.sp),
-                            color = colors.inkSecondary,
-                            modifier = Modifier.padding(10.dp),
-                        )
-                    }
-                }
-            }
+private fun ResolvedAskHistoryRow(
+    step: CascadeStep,
+    requested: RequestedInteraction?,
+) {
+    val colors = LocalPocketIonStyle.current.colors
+    val isDesktopOnly = requested != null &&
+        requested.isUnrecognizedWireMember &&
+        requested.rawMemberKey.isNullOrBlank()
+    val text = if (isDesktopOnly) {
+        tr(
+            "This ask can only be answered on your computer",
+            "此确认仅可在电脑端处理",
+        )
+    } else {
+        val subject = resolveAskHistorySubject(step = step, requested = requested)
+        val isDenied = step.status == CortexStepStatus.CANCELLED
+        val isQuestion = requested?.kind == RequestedInteraction.MemberKind.ASK_QUESTION
+        when {
+            isQuestion && isDenied && subject.isNotEmpty() ->
+                tr("You skipped $subject", "你已跳过 $subject")
+            isQuestion && isDenied ->
+                tr("You skipped this question", "你已跳过此问题")
+            isQuestion && subject.isNotEmpty() ->
+                tr("You answered $subject", "你已回答 $subject")
+            isQuestion ->
+                tr("You answered this question", "你已回答此问题")
+            isDenied && subject.isNotEmpty() ->
+                tr("You denied $subject", "你已拒绝 $subject")
+            isDenied ->
+                tr("You denied this request", "你已拒绝此请求")
+            subject.isNotEmpty() ->
+                tr("You allowed $subject", "你已允许 $subject")
+            else ->
+                tr("You allowed this request", "你已允许此请求")
         }
     }
+    ProcessLayerStepRow(
+        text = text,
+        textColor = if (isDesktopOnly) colors.inkMuted else colors.inkSecondary,
+        modifier = Modifier.testTag("row-ask-history-${step.stepIndex}"),
+    )
+}
+
+private fun resolveAskHistorySubject(
+    step: CascadeStep,
+    requested: RequestedInteraction?,
+): String {
+    val raw = when (requested?.kind) {
+        RequestedInteraction.MemberKind.RUN_COMMAND ->
+            requested.runCommand?.proposedCommandLine
+                ?: step.runCommand?.proposedCommandLine
+                ?: step.runCommand?.commandLine
+        RequestedInteraction.MemberKind.PERMISSION -> {
+            val perm = requested.permission
+            if (perm != null) {
+                ApprovalDisplayFormatter.formattedPermissionTarget(
+                    action = perm.action,
+                    target = perm.target,
+                ).ifBlank { perm.actionDescription ?: perm.reason }
+            } else {
+                requested.rawSummary
+            }
+        }
+        RequestedInteraction.MemberKind.FILE_PERMISSION -> {
+            val path = requested.filePermission?.absolutePathUri.orEmpty()
+            ApprovalDisplayFormatter.abbreviateHomePath(path).ifBlank { path }
+        }
+        RequestedInteraction.MemberKind.MCP -> {
+            listOfNotNull(
+                requested.mcpServerName?.takeIf { it.isNotBlank() },
+                requested.mcpToolName?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ").ifBlank { requested.rawSummary }
+        }
+        RequestedInteraction.MemberKind.EXECUTE_URL ->
+            requested.executeUrl?.url?.takeIf { it.isNotBlank() }
+                ?: requested.executeUrl?.domain
+        RequestedInteraction.MemberKind.DOWNLOAD_URL ->
+            requested.downloadUrl?.url?.takeIf { it.isNotBlank() }
+                ?: requested.downloadUrl?.fileName
+        RequestedInteraction.MemberKind.BROWSER_UPLOAD ->
+            requested.browserUpload?.fileNames?.joinToString(", ")?.takeIf { it.isNotBlank() }
+                ?: requested.browserUpload?.origin
+        RequestedInteraction.MemberKind.WORKFLOW_SCRIPT ->
+            requested.workflowScript?.title
+        RequestedInteraction.MemberKind.ASK_QUESTION ->
+            requested.askQuestion?.question
+        else ->
+            step.runCommand?.proposedCommandLine
+                ?: step.runCommand?.commandLine
+                ?: requested?.rawSummary
+                ?: step.displayToolSummary
+    }
+    return raw
+        ?.replace('\r', ' ')
+        ?.replace('\n', ' ')
+        ?.trim()
+        .orEmpty()
+}
+
+@Composable
+private fun SubagentStepCard(
+    subagent: SubagentPayload,
+    onOpenActivity: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER")
+    onStop: () -> Unit = {},
+) {
+    val doneCount = if (subagent.status == CortexStepStatus.DONE) 1 else 0
+    val label = tr(
+        "1 agent split the work · $doneCount done",
+        "1 位代理协作 · 已完成 $doneCount 项",
+    )
+    ProcessLayerStepRow(
+        text = label,
+        showChevron = true,
+        onClick = onOpenActivity,
+        modifier = Modifier.testTag("row-subagent-${subagent.subagentId}"),
+    )
+}
+
+@Composable
+private fun DynamicWorkflowStepCard(
+    workflow: DynamicWorkflowPayload,
+    onOpenActivity: () -> Unit = {},
+) {
+    val cleanName = workflow.description
+        .trim()
+        .removeSuffix(" workflow")
+        .removeSuffix(" Workflow")
+        .trim()
+        .ifBlank { workflow.currentPhase.trim() }
+        .ifBlank { workflow.workflowId.trim() }
+    val phaseCount = if (workflow.phases.isNotEmpty()) {
+        workflow.phases.size
+    } else {
+        workflow.totalAgents.coerceAtLeast(1)
+    }
+    val label = if (cleanName.isNotEmpty()) {
+        tr(
+            "Ran the $cleanName workflow · $phaseCount ${if (phaseCount == 1) "phase" else "phases"}",
+            "已运行 $cleanName 工作流 · $phaseCount 阶段",
+        )
+    } else {
+        tr(
+            "Ran workflow · $phaseCount ${if (phaseCount == 1) "phase" else "phases"}",
+            "已运行工作流 · $phaseCount 阶段",
+        )
+    }
+    ProcessLayerStepRow(
+        text = label,
+        showChevron = true,
+        onClick = onOpenActivity,
+        modifier = Modifier.testTag("row-workflow-${workflow.workflowId}"),
+    )
 }
 
 @Composable
@@ -5218,49 +5212,18 @@ private fun SwarmStepCard(
     board: SwarmBoardPayload,
     onOpenBoard: () -> Unit,
 ) {
-    val style = LocalPocketIonStyle.current
-    val colors = style.colors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(style.radii.card),
-        color = colors.surfaceElevated,
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 0.dp,
+    val totalAgents = board.members.size.coerceAtLeast(1)
+    val doneAgents = board.members.count { it.status == CortexStepStatus.DONE }
+    val label = tr(
+        "$totalAgents ${if (totalAgents == 1) "agent" else "agents"} split the work · $doneAgents done",
+        "$totalAgents 位代理协作 · 已完成 $doneAgents 项",
+    )
+    ProcessLayerStepRow(
+        text = label,
+        showChevron = true,
         onClick = onOpenBoard,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            PocketIonLeadingIconBox(
-                icon = Icons.Rounded.DeviceHub,
-                slot = PocketIonAccentSlot.ION_BLUE,
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = tr("Agent Swarm · ${board.title}", "智能体协作群 · ${board.title}"),
-                    style = style.typography.titleSmall,
-                    color = colors.inkReading,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = tr("${board.members.size} specialists", "${board.members.size} 位专家"),
-                    style = style.typography.bodySmall,
-                    color = colors.inkSecondary,
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = colors.inkMuted,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
+        modifier = Modifier.testTag("row-swarm-${board.swarmId}"),
+    )
 }
 
 @Composable
