@@ -19,4 +19,9 @@ class AntigravityApplication : Application() {
             }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        AppGraph.handleTrimMemory(level)
+    }
 }

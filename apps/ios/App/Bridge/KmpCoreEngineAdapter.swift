@@ -838,6 +838,10 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
         return weak?.boolValue ?? false
     }
 
+    public func handleMemoryPressure(levelCode: Int) {
+        coordinator.handleMemoryPressure(levelCode: Int32(levelCode))
+    }
+
     public var hasActiveBackendClient: Bool {
         coordinator.hasActiveBackendClient()
     }
@@ -1420,6 +1424,7 @@ public final class KmpCoreEngineAdapter: AntigravityKmpEnginePort, @unchecked Se
     public var connectionDiagnosticsReport: String { "" }
     public func allCapabilityProfiles() async -> [String: AntigravityData.HostCapabilityProfile] { [:] }
     public func isWeakNetworkLink() async -> Bool { false }
+    public func handleMemoryPressure(levelCode: Int) {}
     public var hasActiveBackendClient: Bool { false }
     public func resolveEmbedResource(uri: String, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }
     public func fetchEmbedResourceChunk(uri: String, offset: Int64, cascadeId: String?) async -> AntigravityData.ResolvedEmbedResource? { nil }

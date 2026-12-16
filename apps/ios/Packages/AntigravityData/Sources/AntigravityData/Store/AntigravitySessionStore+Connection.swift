@@ -135,15 +135,17 @@ extension AntigravitySessionStore {
         }
 
         let localHostsSnapshot = pairedLocalHosts
-        let projectsSnapshot = nonFixtureProjects
-        let summariesSnapshot = nonFixtureSummaries
         let storeRef = projectionStore
         await storeRef.saveHostProjections(shardsToSave)
         if !localHostsSnapshot.isEmpty {
             await storeRef.saveKnownHosts(localHostsSnapshot)
         }
-        await storeRef.saveProjects(projectsSnapshot)
-        await storeRef.saveProjectedSummaries(summariesSnapshot)
+        // Avoid redundant global double-writes when per-host shards already persisted cleanly;
+        // cold-start hydration reads per-host shards directly.
+        if shardsToSave.isEmpty {
+            await storeRef.saveProjects(nonFixtureProjects)
+            await storeRef.saveProjectedSummaries(nonFixtureSummaries)
+        }
     }
 
     /// Instantly hydrates cached per-host conversations, projects, and paired host roster from disk (`<10ms`)

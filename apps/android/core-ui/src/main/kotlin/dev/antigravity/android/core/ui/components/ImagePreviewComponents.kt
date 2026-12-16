@@ -161,10 +161,35 @@ data class ImagePreviewItem(
 
 object AntigravityAndroidImageCache {
     private const val MAX_REMOTE_IMAGE_BYTES = 8 * 1024 * 1024
+    private const val THUMBNAIL_CACHE_MAX_KB = 12 * 1024
+    private const val FULL_CACHE_MAX_KB = 24 * 1024
 
-    private val thumbnailCache = LruCache<String, ImageBitmap>(64)
-    private val thumbnailByIdentityCache = LruCache<String, ImageBitmap>(128)
-    private val fullCache = LruCache<String, ImageBitmap>(16)
+    private fun imageSizeKb(bitmap: ImageBitmap): Int {
+        val bytes = bitmap.width.toLong() * bitmap.height.toLong() * 4L
+        return (bytes / 1024L).toInt().coerceAtLeast(1)
+    }
+
+    private val thumbnailCache = object : LruCache<String, ImageBitmap>(THUMBNAIL_CACHE_MAX_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = imageSizeKb(value)
+    }
+    private val thumbnailByIdentityCache = object : LruCache<String, ImageBitmap>(THUMBNAIL_CACHE_MAX_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = imageSizeKb(value)
+    }
+    private val fullCache = object : LruCache<String, ImageBitmap>(FULL_CACHE_MAX_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = imageSizeKb(value)
+    }
+
+    fun trimMemory(clearAll: Boolean) {
+        if (clearAll) {
+            thumbnailCache.evictAll()
+            thumbnailByIdentityCache.evictAll()
+            fullCache.evictAll()
+        } else {
+            fullCache.evictAll()
+            thumbnailCache.trimToSize(THUMBNAIL_CACHE_MAX_KB / 2)
+            thumbnailByIdentityCache.trimToSize(THUMBNAIL_CACHE_MAX_KB / 2)
+        }
+    }
 
     private fun normalizedIdentityUri(rawUri: String?): String? {
         val trimmed = rawUri?.trim()?.takeIf { it.isNotEmpty() } ?: return null

@@ -429,7 +429,46 @@ public class AntigravityCoreCoordinator(
             conversationSyncStore.setActiveViewedCascadeId(cid)
         },
         workDispatcher = workDispatcher,
-    )
+    ).also { store ->
+        store.summaryCacheMetadataProvider = { cid ->
+            val summary = conversationSyncStore.state.value.summaries.firstOrNull {
+                it.cascadeId == cid || AntigravityCloudDetector.matchesCascadeIdentifier(it.cascadeId, cid)
+            }
+            if (summary != null) {
+                CascadeChatDomainStore.SummaryCacheMetadata(
+                    status = summary.status,
+                    isUnread = summary.isUnread,
+                    isPinned = summary.isPinned,
+                    isArchived = summary.isArchived,
+                )
+            } else {
+                null
+            }
+        }
+        projectionStorage.setProtectedCascadeIdsProvider {
+            store.protectedHighValueCascadeIds()
+        }
+    }
+
+    /**
+     * Handles OS memory pressure (`0` normal, `1` moderate, `2` critical) by dropping rebuildable
+     * caches first (markdown AST, embed resources) and running value-tiered step-window trimming
+     * while protecting Running, Waiting, Unread, Active, and Pending Outbox sessions.
+     */
+    public fun handleMemoryPressure(levelCode: Int) {
+        val level = MemoryPressureLevel.fromCode(levelCode)
+        if (level != MemoryPressureLevel.NORMAL) {
+            scope.launch(workDispatcher) {
+                embedResourceCacheMutex.withLock {
+                    embedResourceCache.clear()
+                }
+            }
+        }
+        chatStore.enforceMemoryBudget(level)
+    }
+
+    public fun protectedHighValueCascadeIds(): Set<String> =
+        chatStore.protectedHighValueCascadeIds()
 
     public val workspaceStore: WorkspaceAndAutomationStore = WorkspaceAndAutomationStore(
         preferencesStore = preferencesStore,

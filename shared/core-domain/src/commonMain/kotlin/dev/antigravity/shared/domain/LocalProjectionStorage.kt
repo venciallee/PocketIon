@@ -121,6 +121,18 @@ public interface ProjectionStoragePort {
     public suspend fun saveFailedSend(request: FailedSendRequest) {}
     public suspend fun removeFailedSend(cascadeId: String) {}
     public suspend fun clearAll()
+
+    /**
+     * Optional memory-pressure trim hook for platform projection stores; default is no-op.
+     * Protected cascade IDs (active, waiting, running, unread, outbox) are never evicted first.
+     */
+    public fun trimInMemorySteps(protectedCascadeIds: Set<String> = emptySet(), maxEntries: Int = 24) {}
+
+    /**
+     * Optional provider supplying high-value cascade IDs that disk/memory pruning should protect
+     * (Running, Waiting, Unread, Pending Outbox).
+     */
+    public fun setProtectedCascadeIdsProvider(provider: (() -> Set<String>)?) {}
 }
 
 /**
@@ -252,6 +264,10 @@ public interface SyncFileBlobStore {
 public class FileBackedProjectionStorage(
     private val blobStore: SyncFileBlobStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val maxInMemoryStepCascades: Int = DEFAULT_MAX_IN_MEMORY_STEP_CASCADES,
+    private val maxPersistedStepFiles: Int = DEFAULT_MAX_PERSISTED_STEP_FILES,
+    private val maxPersistedStepsBytes: Long = DEFAULT_MAX_PERSISTED_STEPS_BYTES,
+    private val maxStepCacheAgeMs: Long = DEFAULT_MAX_STEP_CACHE_AGE_MS,
 ) : ProjectionStoragePort {
     private val mutex = Mutex()
     private val json = Json {
@@ -262,10 +278,113 @@ public class FileBackedProjectionStorage(
     private val shards = linkedMapOf<String, HostProjectionShard>()
     private var hosts: List<RemoteHostInstance> = emptyList()
     private val stepsByCascade = linkedMapOf<String, List<CascadeStep>>()
+    private val persistedStepMetaByCascade = linkedMapOf<String, PersistedStepFileMeta>()
+    private var stepIndexLoaded: Boolean = false
+    @kotlin.concurrent.Volatile
+    private var protectedCascadeIdsProvider: (() -> Set<String>)? = null
     private var outboxLoaded: Boolean = false
     private val outbox = mutableListOf<DurableOutboxEntry>()
     private var failedLoaded: Boolean = false
     private val failedSendsByCascade = linkedMapOf<String, FailedSendRequest>()
+
+    @Serializable
+    private data class PersistedStepFileMeta(
+        val byteSize: Long = 0L,
+        val lastAccessEpochMs: Long = 0L,
+    )
+
+    override fun setProtectedCascadeIdsProvider(provider: (() -> Set<String>)?) {
+        protectedCascadeIdsProvider = provider
+    }
+
+    override fun trimInMemorySteps(protectedCascadeIds: Set<String>, maxEntries: Int) {
+        val cap = maxEntries.coerceAtLeast(1)
+        if (stepsByCascade.size <= cap) return
+        val protected = protectedCascadeIds + (protectedCascadeIdsProvider?.invoke().orEmpty())
+        val victims = stepsByCascade.keys.filter { it !in protected }
+        var toDrop = stepsByCascade.size - cap
+        for (cid in victims) {
+            if (toDrop <= 0) break
+            stepsByCascade.remove(cid)
+            toDrop -= 1
+        }
+    }
+
+    private fun ensureStepIndexLoadedLocked() {
+        if (stepIndexLoaded) return
+        stepIndexLoaded = true
+        val raw = runCatching { blobStore.readTextSync(FILE_STEP_CACHE_INDEX) }.getOrNull() ?: return
+        val decoded = runCatching {
+            json.decodeFromString<Map<String, PersistedStepFileMeta>>(raw)
+        }.getOrNull().orEmpty()
+        persistedStepMetaByCascade.clear()
+        persistedStepMetaByCascade.putAll(decoded)
+    }
+
+    private fun persistStepIndexLocked() {
+        if (persistedStepMetaByCascade.isEmpty()) {
+            runCatching { blobStore.deleteSync(FILE_STEP_CACHE_INDEX) }
+        } else {
+            runCatching {
+                blobStore.writeTextSync(FILE_STEP_CACHE_INDEX, json.encodeToString(persistedStepMetaByCascade.toMap()))
+            }
+        }
+    }
+
+    private fun pruneInMemoryStepsLocked(protectingCascadeId: String) {
+        if (stepsByCascade.size <= maxInMemoryStepCascades) return
+        val protected = (protectedCascadeIdsProvider?.invoke().orEmpty()) + protectingCascadeId
+        val victims = stepsByCascade.keys.filter { it !in protected }
+        var toDrop = stepsByCascade.size - maxInMemoryStepCascades
+        for (cid in victims) {
+            if (toDrop <= 0) break
+            stepsByCascade.remove(cid)
+            toDrop -= 1
+        }
+    }
+
+    private fun prunePersistedStepsLocked(protectingCascadeId: String, nowMs: Long) {
+        ensureStepIndexLoadedLocked()
+        val protected = (protectedCascadeIdsProvider?.invoke().orEmpty()) + protectingCascadeId
+        var changed = false
+        if (maxStepCacheAgeMs > 0L) {
+            val expiredIds = persistedStepMetaByCascade.entries
+                .filter { (cid, meta) ->
+                    cid != protectingCascadeId &&
+                        meta.lastAccessEpochMs > 0L &&
+                        (nowMs - meta.lastAccessEpochMs) > maxStepCacheAgeMs
+                }
+                .map { it.key }
+            for (cid in expiredIds) {
+                runCatching { blobStore.deleteSync(sanitizedStepsFileName(cid)) }
+                persistedStepMetaByCascade.remove(cid)
+                stepsByCascade.remove(cid)
+                changed = true
+            }
+        }
+        var totalBytes = persistedStepMetaByCascade.values.sumOf { it.byteSize.coerceAtLeast(0L) }
+        var remainingCount = persistedStepMetaByCascade.size
+        if (remainingCount > maxPersistedStepFiles || totalBytes > maxPersistedStepsBytes) {
+            val sorted = persistedStepMetaByCascade.entries.sortedWith(
+                compareBy<Map.Entry<String, PersistedStepFileMeta>> { it.key in protected }
+                    .thenBy { it.value.lastAccessEpochMs }
+                    .thenBy { it.key },
+            )
+            for ((cid, meta) in sorted) {
+                if (remainingCount <= maxPersistedStepFiles && totalBytes <= maxPersistedStepsBytes) break
+                if (cid == protectingCascadeId) continue
+                if (cid in protected && totalBytes <= maxPersistedStepsBytes) continue
+                runCatching { blobStore.deleteSync(sanitizedStepsFileName(cid)) }
+                persistedStepMetaByCascade.remove(cid)
+                remainingCount -= 1
+                totalBytes = (totalBytes - meta.byteSize).coerceAtLeast(0L)
+                changed = true
+            }
+        }
+        if (changed) {
+            persistStepIndexLocked()
+        }
+    }
 
     private fun sanitizedStepsFileName(cascadeId: String): String {
         val safe = cascadeId.replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -333,6 +452,11 @@ public class FileBackedProjectionStorage(
         mutex.withLock { this.hosts = hosts }
     }
 
+    override fun peekCachedSteps(cascadeId: String): List<CascadeStep>? {
+        if (cascadeId.isBlank()) return null
+        return stepsByCascade[cascadeId]?.takeIf { it.isNotEmpty() }
+    }
+
     override suspend fun loadSteps(cascadeId: String): List<CascadeStep> = withContext(ioDispatcher) {
         mutex.withLock {
             stepsByCascade[cascadeId]?.let { return@withLock it }
@@ -351,11 +475,25 @@ public class FileBackedProjectionStorage(
         if (cascadeId.isBlank()) return
         withContext(ioDispatcher) {
             mutex.withLock {
-                stepsByCascade[cascadeId] = steps
+                val nowMs = dev.antigravity.shared.protocol.currentTimeMillis()
+                ensureStepIndexLoadedLocked()
+                stepsByCascade.remove(cascadeId)
                 if (steps.isEmpty()) {
                     runCatching { blobStore.deleteSync(sanitizedStepsFileName(cascadeId)) }
+                    persistedStepMetaByCascade.remove(cascadeId)
+                    persistStepIndexLocked()
                 } else {
-                    runCatching { blobStore.writeTextSync(sanitizedStepsFileName(cascadeId), json.encodeToString(steps)) }
+                    stepsByCascade[cascadeId] = steps
+                    val encoded = json.encodeToString(steps)
+                    val byteLen = encoded.encodeToByteArray().size.toLong()
+                    runCatching { blobStore.writeTextSync(sanitizedStepsFileName(cascadeId), encoded) }
+                    persistedStepMetaByCascade[cascadeId] = PersistedStepFileMeta(
+                        byteSize = byteLen,
+                        lastAccessEpochMs = nowMs,
+                    )
+                    persistStepIndexLocked()
+                    pruneInMemoryStepsLocked(protectingCascadeId = cascadeId)
+                    prunePersistedStepsLocked(protectingCascadeId = cascadeId, nowMs = nowMs)
                 }
             }
         }
@@ -365,8 +503,11 @@ public class FileBackedProjectionStorage(
         if (cascadeId.isBlank()) return
         withContext(ioDispatcher) {
             mutex.withLock {
+                ensureStepIndexLoadedLocked()
                 stepsByCascade.remove(cascadeId)
+                persistedStepMetaByCascade.remove(cascadeId)
                 runCatching { blobStore.deleteSync(sanitizedStepsFileName(cascadeId)) }
+                persistStepIndexLocked()
             }
         }
     }
@@ -452,6 +593,8 @@ public class FileBackedProjectionStorage(
                 shards.clear()
                 hosts = emptyList()
                 stepsByCascade.clear()
+                persistedStepMetaByCascade.clear()
+                stepIndexLoaded = true
                 outbox.clear()
                 outboxLoaded = true
                 failedSendsByCascade.clear()
@@ -461,8 +604,13 @@ public class FileBackedProjectionStorage(
         }
     }
 
-    private companion object {
+    public companion object {
         private const val FILE_PENDING_OUTBOX = "kmp_pending_outbox.json"
         private const val FILE_FAILED_SENDS = "kmp_failed_sends.json"
+        private const val FILE_STEP_CACHE_INDEX = "kmp_step_index.json"
+        public const val DEFAULT_MAX_IN_MEMORY_STEP_CASCADES: Int = 48
+        public const val DEFAULT_MAX_PERSISTED_STEP_FILES: Int = 80
+        public const val DEFAULT_MAX_PERSISTED_STEPS_BYTES: Long = 40L * 1024L * 1024L
+        public const val DEFAULT_MAX_STEP_CACHE_AGE_MS: Long = 7L * 24L * 60L * 60L * 1000L
     }
 }

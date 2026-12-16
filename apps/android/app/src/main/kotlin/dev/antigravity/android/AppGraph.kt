@@ -54,6 +54,25 @@ object AppGraph {
     @Volatile
     var isAppInForeground: Boolean = false
 
+    /**
+     * Maps Android `ComponentCallbacks2.onTrimMemory` levels into KMP + Android image/projection
+     * cache trimming without evicting Running, Waiting, Unread, Active, or Outbox sessions.
+     */
+    fun handleTrimMemory(level: Int) {
+        val pressureCode = when {
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> 2
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> 1
+            else -> return
+        }
+        dev.antigravity.android.core.ui.components.AntigravityAndroidImageCache.trimMemory(
+            clearAll = pressureCode >= 2,
+        )
+        coordinatorInstance?.handleMemoryPressure(pressureCode)
+    }
+
     @Volatile
     private var appContext: Context? = null
 

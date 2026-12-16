@@ -133,6 +133,10 @@ public struct AntigravityApp: App {
                         fallbackSuspend: { store.suspendNetworkingForBackground() }
                     )
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    AntigravityImageCache.clearAll()
+                    store.handleMemoryWarning()
+                }
                 #endif
                 .onOpenURL { url in
                     handleOpenURL(url)

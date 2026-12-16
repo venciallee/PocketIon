@@ -323,7 +323,9 @@ public actor LocalProjectionStore {
         var isNewDir: ObjCBool = false
         let newDirExists = fm.fileExists(atPath: storageDirectory.path, isDirectory: &isNewDir) && isNewDir.boolValue
         let existingItems = (try? fm.contentsOfDirectory(atPath: storageDirectory.path)) ?? []
-        let meaningfulExisting = existingItems.filter { $0 != ".DS_Store" && $0 != "hosts" && $0 != ".migrated_from_caches" }
+        let meaningfulExisting = existingItems.filter {
+            $0 != ".DS_Store" && $0 != "hosts" && $0 != ".migrated_from_caches" && $0 != "kmp_storage"
+        }
         let existingHostItems = (try? fm.contentsOfDirectory(atPath: hostsDirectory.path)) ?? []
         guard !newDirExists || (meaningfulExisting.isEmpty && existingHostItems.isEmpty) else {
             try? Data().write(to: markerFile, options: .atomic)
@@ -562,7 +564,38 @@ public actor LocalProjectionStore {
     private static func sanitizedFileKey(for cascadeId: String) -> String {
         cascadeId
             .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "..", with: "_")
             .replacingOccurrences(of: ":", with: "_")
+    }
+
+    private var protectedCascadeIds: Set<String> = []
+    private var lastDiskTouchAtByCascade: [String: Date] = [:]
+
+    /// Updates high-value cascade IDs (Active, Waiting, Running, Unread, Pending Outbox)
+    /// that memory and disk pruning protect before evicting ordinary read history.
+    public func updateProtectedCascadeIds(_ ids: Set<String>) {
+        protectedCascadeIds = ids
+    }
+
+    /// Trims in-memory step cache under OS memory pressure while protecting high-value cascades.
+    public func trimInMemoryCache(protectedIds: Set<String> = [], maxEntries: Int = 16) {
+        let cap = max(1, maxEntries)
+        let allProtected = protectedCascadeIds.union(protectedIds)
+        guard cachedStepsAccessOrder.count > cap else { return }
+        let remaining = cachedStepsAccessOrder
+        var kept: [String] = []
+        var toDrop = remaining.count - cap
+        for cid in remaining {
+            if toDrop > 0 && !allProtected.contains(cid) {
+                cachedStepsByCascade.removeValue(forKey: cid)
+                stepReadMirror.remove(cid)
+                toDrop -= 1
+            } else {
+                kept.append(cid)
+            }
+        }
+        cachedStepsAccessOrder = kept
     }
 
     private func recordInMemoryStepCache(_ steps: [CascadeStep], for cascadeId: String) {
@@ -570,10 +603,28 @@ public actor LocalProjectionStore {
         stepReadMirror.set(steps, for: cascadeId)
         cachedStepsAccessOrder.removeAll { $0 == cascadeId }
         cachedStepsAccessOrder.append(cascadeId)
-        while cachedStepsAccessOrder.count > maxInMemoryStepCascades {
-            let evicted = cachedStepsAccessOrder.removeFirst()
-            cachedStepsByCascade.removeValue(forKey: evicted)
-            stepReadMirror.remove(evicted)
+        if cachedStepsAccessOrder.count > maxInMemoryStepCascades {
+            let overflow = cachedStepsAccessOrder.count - maxInMemoryStepCascades
+            var dropped = 0
+            // Evict unprotected oldest-accessed entries first so Running/Waiting/Unread stay pinned.
+            cachedStepsAccessOrder.removeAll { cid in
+                guard dropped < overflow, cid != cascadeId, !protectedCascadeIds.contains(cid) else {
+                    return false
+                }
+                cachedStepsByCascade.removeValue(forKey: cid)
+                stepReadMirror.remove(cid)
+                dropped += 1
+                return true
+            }
+            while cachedStepsAccessOrder.count > maxInMemoryStepCascades {
+                let evicted = cachedStepsAccessOrder.removeFirst()
+                if evicted == cascadeId {
+                    cachedStepsAccessOrder.append(evicted)
+                    break
+                }
+                cachedStepsByCascade.removeValue(forKey: evicted)
+                stepReadMirror.remove(evicted)
+            }
         }
     }
 
@@ -655,7 +706,13 @@ public actor LocalProjectionStore {
         guard entries.count > maxPersistedStepFiles || totalBytes > maxPersistedStepsBytes else {
             return
         }
+        let protectedFileNames = Set(protectedCascadeIds.map { "steps_\(Self.sanitizedFileKey(for: $0)).json" })
         entries.sort { lhs, rhs in
+            let lhsProtected = protectedFileNames.contains(lhs.name)
+            let rhsProtected = protectedFileNames.contains(rhs.name)
+            if lhsProtected != rhsProtected {
+                return !lhsProtected
+            }
             if lhs.modifiedAt != rhs.modifiedAt {
                 return lhs.modifiedAt < rhs.modifiedAt
             }
@@ -683,6 +740,17 @@ public actor LocalProjectionStore {
         migrateFromLegacyCachesIfNeeded()
         if let cached = cachedStepsByCascade[cascadeId] {
             recordInMemoryStepCache(cached, for: cascadeId)
+            let now = Date()
+            if let lastTouch = lastDiskTouchAtByCascade[cascadeId] {
+                if now.timeIntervalSince(lastTouch) >= 3600 {
+                    lastDiskTouchAtByCascade[cascadeId] = now
+                    let fileName = "steps_\(Self.sanitizedFileKey(for: cascadeId)).json"
+                    let file = storageDirectory.appendingPathComponent(fileName)
+                    try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+                }
+            } else {
+                lastDiskTouchAtByCascade[cascadeId] = now
+            }
             return cached
         }
         let safeKey = Self.sanitizedFileKey(for: cascadeId)
@@ -1027,8 +1095,11 @@ public actor LocalProjectionStore {
         persistedStepFileBytesByName = nil
         cachedModelCatalog = nil
         cachedUsageQuota = nil
+        cachedCustomizations = nil
         failedSendsByCascade.removeAll()
         hasLoadedFailedSendsFromDisk = true
+        lastDiskTouchAtByCascade.removeAll()
+        protectedCascadeIds.removeAll()
 
         let fm = FileManager.default
         let fixedFiles = [
@@ -1038,6 +1109,7 @@ public actor LocalProjectionStore {
             "automations_projection.json",
             "model_catalog.json",
             "usage_quota.json",
+            "customizations_catalog.json",
             "failed_sends.json"
         ]
         for name in fixedFiles {

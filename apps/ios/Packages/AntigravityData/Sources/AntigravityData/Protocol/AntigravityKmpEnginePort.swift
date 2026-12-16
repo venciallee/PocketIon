@@ -457,6 +457,10 @@ public protocol AntigravityKmpEnginePort: Sendable {
     /// `true` when KMP's active transport client observes weak-network EWMA RTT / congestion.
     func isWeakNetworkLink() async -> Bool
 
+    /// Notifies KMP of OS memory pressure (`0` normal, `1` moderate, `2` critical) so rebuildable
+    /// caches drop first and value-tiered step-window trimming runs without evicting Running/Unread.
+    func handleMemoryPressure(levelCode: Int)
+
     /// Indicates whether the KMP `ConnectionDomainStore` currently holds an initialized transport client.
     /// When `false` after an interrupted/timed-out handshake, iOS recovery paths must re-establish via
     /// `restoreSavedBackendSession()` instead of probing a nil KMP client.
@@ -1094,6 +1098,7 @@ public extension AntigravityKmpEnginePort {
     var connectionDiagnosticsReport: String { "" }
     func allCapabilityProfiles() async -> [String: HostCapabilityProfile] { [:] }
     func isWeakNetworkLink() async -> Bool { false }
+    func handleMemoryPressure(levelCode: Int) {}
     var hasActiveBackendClient: Bool { true }
     func ensureSummaryStreamRunning(forceRestart: Bool) async -> Bool { false }
     func stopSummaryStream() {}

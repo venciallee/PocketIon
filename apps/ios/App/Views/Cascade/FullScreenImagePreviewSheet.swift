@@ -99,6 +99,7 @@ internal enum AntigravityImageCache {
     private static let thumbnailCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 96
+        cache.totalCostLimit = 12 * 1024 * 1024
         return cache
     }()
 
@@ -108,20 +109,30 @@ internal enum AntigravityImageCache {
     private static let thumbnailByIdentityCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 128
+        cache.totalCostLimit = 12 * 1024 * 1024
         return cache
     }()
 
     private static let fullImageCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 24
+        cache.totalCostLimit = 24 * 1024 * 1024
         return cache
     }()
 
     private static let remoteFullImageCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 24
+        cache.totalCostLimit = 24 * 1024 * 1024
         return cache
     }()
+
+    static func clearAll() {
+        thumbnailCache.removeAllObjects()
+        thumbnailByIdentityCache.removeAllObjects()
+        fullImageCache.removeAllObjects()
+        remoteFullImageCache.removeAllObjects()
+    }
 
     /// O(1) string length for cache-key fingerprinting across both native UTF-8 Swift strings and
     /// bridged ObjC/Kotlin `__NSCFString` payloads (avoids O(N) `String.count` grapheme iteration

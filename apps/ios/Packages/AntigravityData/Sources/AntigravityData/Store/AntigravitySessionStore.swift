@@ -3793,4 +3793,89 @@ public final class AntigravitySessionStore {
         }
         return store
     }
+
+    // MARK: - Value-Tiered Memory Budget & OS Memory Warning Governance (P0-3)
+
+    /// Returns high-value cascade IDs (Active, Waiting, Running, Completed/Failed Unread,
+    /// Pending Outbox, and Failed Sends) that must be protected ahead of ordinary read history.
+    public func protectedHighValueCascadeIds() -> Set<String> {
+        var ids = Set<String>()
+        if !activeCascadeId.isEmpty {
+            ids.insert(activeCascadeId)
+        }
+        for summary in summaries {
+            let isWaiting = summary.status == .waiting || summary.status == .blocked
+            let isRunning = summary.status == .inProgress || summary.status == .pending
+            if isWaiting || isRunning || summary.isUnread {
+                ids.insert(summary.cascadeId)
+            }
+        }
+        for (cid, steps) in stepsByCascadeId {
+            if steps.contains(where: {
+                $0.isQueuedInOutbox ||
+                    $0.status == .waiting ||
+                    $0.status == .blocked ||
+                    $0.status == .inProgress ||
+                    $0.status == .pending
+            }) {
+                ids.insert(cid)
+            }
+        }
+        for cid in lastFailedSendByCascadeId.keys {
+            ids.insert(cid)
+        }
+        for cid in pendingOptimisticTurnsByCascadeId.keys where !(pendingOptimisticTurnsByCascadeId[cid]?.isEmpty ?? true) {
+            ids.insert(cid)
+        }
+        return ids
+    }
+
+    /// Enforces a bounded in-memory step footprint on `AntigravitySessionStore` while keeping
+    /// Active, Waiting, Running, Unread, and Pending Outbox sessions protected ahead of read history.
+    public func enforceInMemoryStepBudget(maxSessions: Int = 48) {
+        let protected = protectedHighValueCascadeIds()
+        let storeRef = projectionStore
+        Task(priority: .utility) {
+            await storeRef.updateProtectedCascadeIds(protected)
+        }
+        guard stepsByCascadeId.count > maxSessions else { return }
+        let summaryById = Dictionary(uniqueKeysWithValues: summaries.map { ($0.cascadeId, $0) })
+        let evictable = stepsByCascadeId.keys
+            .filter { !protected.contains($0) }
+            .sorted { lhs, rhs in
+                let lPin = summaryById[lhs]?.isPinned ?? false
+                let rPin = summaryById[rhs]?.isPinned ?? false
+                if lPin != rPin { return !lPin }
+                let lTime = summaryById[lhs]?.updatedAt.timeIntervalSince1970 ?? 0
+                let rTime = summaryById[rhs]?.updatedAt.timeIntervalSince1970 ?? 0
+                if lTime != rTime { return lTime < rTime }
+                return lhs < rhs
+            }
+        var overflow = stepsByCascadeId.count - maxSessions
+        for cid in evictable where overflow > 0 {
+            stepsByCascadeId.removeValue(forKey: cid)
+            confirmedServerStepsByCascadeId.removeValue(forKey: cid)
+            displayItemsCacheByCascadeId.removeValue(forKey: cid)
+            overflow -= 1
+        }
+    }
+
+    /// Responds to iOS memory warnings by dropping rebuildable embed/display caches first and
+    /// trimming non-active low-value sessions across Swift `SessionStore`, `LocalProjectionStore`,
+    /// and KMP `CascadeChatDomainStore` without losing Running, Waiting, Unread, or Outbox state.
+    public func handleMemoryWarning() {
+        resolvedEmbedCache.removeAll()
+        let protected = protectedHighValueCascadeIds()
+        enforceInMemoryStepBudget(maxSessions: 12)
+        // Drop rebuildable display-item caches for every non-active conversation.
+        for cid in Array(displayItemsCacheByCascadeId.keys) where cid != activeCascadeId {
+            displayItemsCacheByCascadeId.removeValue(forKey: cid)
+        }
+        let storeRef = projectionStore
+        Task(priority: .utility) {
+            await storeRef.updateProtectedCascadeIds(protected)
+            await storeRef.trimInMemoryCache(protectedIds: protected, maxEntries: 12)
+        }
+        kmpEngine?.handleMemoryPressure(levelCode: 2)
+    }
 }
