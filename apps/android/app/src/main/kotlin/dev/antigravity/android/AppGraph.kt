@@ -11,7 +11,9 @@ import dev.antigravity.android.core.platform.AndroidProjectionStorage
 import dev.antigravity.android.core.platform.AndroidSecretStore
 import dev.antigravity.android.core.platform.CloudRelayCookieBridge
 import dev.antigravity.android.core.platform.LiveUpdateDismissTracker
+import dev.antigravity.android.ui.pairing.detectAndroidDistributionChannel
 import dev.antigravity.shared.domain.AntigravityCoreCoordinator
+import dev.antigravity.shared.model.AppDistributionChannel
 import dev.antigravity.shared.protocol.PlatformRelayUserAgentRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -130,6 +132,10 @@ object AppGraph {
                 }
                 init(ctx)
                 val coordinator = coordinatorInstance ?: return@launch
+                // Hop probing sends two extra small requests after a slow request, so it stays off on Play builds.
+                coordinator.setRelaySegmentProbeEnabled(
+                    detectAndroidDistributionChannel(ctx) != AppDistributionChannel.ANDROID_GOOGLE_PLAY,
+                )
                 onCoordinatorReady?.invoke(coordinator)
                 try {
                     AndroidLiveUpdateBuilder.ensureChannels(ctx)

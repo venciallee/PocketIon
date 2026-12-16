@@ -77,6 +77,7 @@ import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
+import dev.antigravity.shared.protocol.RelayNetworkTrace
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import dev.antigravity.shared.protocol.TlsEngineConfig
 import dev.antigravity.shared.protocol.currentTimeMillis
@@ -442,6 +443,15 @@ public class AntigravityCoreCoordinator(
             isStreamHealthy = conversationSyncStore.state.value.isStreamHealthy,
             isUsingShortPollingFallback = conversationSyncStore.state.value.isUsingShortPollingFallback,
         )
+
+    /**
+     * Turns on active hop probing for slow or failed Cloud Relay requests. Request timings are
+     * always recorded; probing sends two extra small requests, so host apps enable it only on
+     * non-store builds.
+     */
+    public fun setRelaySegmentProbeEnabled(enabled: Boolean) {
+        RelayNetworkTrace.shared.isSegmentProbeEnabled = enabled
+    }
 
     public fun hasActiveBackendClient(): Boolean =
         connectionStore.hasActiveBackendClient()

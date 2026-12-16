@@ -1,0 +1,307 @@
+package dev.antigravity.shared.protocol
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
+
+/** How one Cloud Relay HTTP attempt ended, as observed from this device. */
+public enum class RelayRequestOutcome(public val label: String) {
+    OK("ok"),
+    SERVER_ERROR("server-error"),
+    CLIENT_TIMEOUT("client-timeout"),
+    TRANSPORT_ERROR("transport-error"),
+}
+
+/**
+ * One measured Cloud Relay HTTP attempt.
+ *
+ * [httpStatus] is only set when the relay actually answered, so a deadline enforced on this device
+ * ([RelayRequestOutcome.CLIENT_TIMEOUT]) is never confused with a gateway `504` the relay returned.
+ */
+public data class RelayRequestSample(
+    public val method: String,
+    public val startedAtEpochMs: Long,
+    public val durationMs: Long,
+    public val outcome: RelayRequestOutcome,
+    public val httpStatus: Int? = null,
+    public val requestBytes: Int = 0,
+    public val responseBytes: Int = 0,
+    public val inFlightAtStart: Int = 0,
+    public val isHostTunnelUnavailable: Boolean = false,
+)
+
+/** Which hop a slow or failed relay request should be attributed to. */
+public enum class RelaySegmentVerdict(public val label: String, public val explanation: String) {
+    PHONE_TO_RELAY_SLOW(
+        "phone-relay-slow",
+        "phone <-> Google is slow or unreachable",
+    ),
+    HOST_TUNNEL_DOWN(
+        "host-tunnel-down",
+        "Google answered, but the desktop tunnel is not connected",
+    ),
+    HOST_TUNNEL_SLOW(
+        "host-tunnel-slow",
+        "Google is fast; Google <-> desktop is slow or not answering",
+    ),
+    REQUEST_HEAVY_OR_QUEUED(
+        "request-heavy-or-queued",
+        "both hops are fast; the request itself was heavy or queued",
+    ),
+}
+
+/**
+ * Result of probing both hops right after a slow or failed request.
+ *
+ * [relayRttMs] times a control-plane call that never leaves Google. [hostRttMs] times the smallest
+ * round trip through the desktop tunnel. Their difference approximates the Google <-> desktop hop.
+ */
+public data class RelaySegmentProbeResult(
+    public val trigger: RelayRequestSample,
+    public val probedAtEpochMs: Long,
+    public val relayRttMs: Long?,
+    public val relayHostStatus: RelayInstanceStatus?,
+    public val hostRttMs: Long?,
+    public val isHostTunnelUnavailable: Boolean,
+    public val verdict: RelaySegmentVerdict,
+)
+
+/**
+ * Bounded in-memory record of Cloud Relay request timings plus on-demand hop probes, so a slow or
+ * failed request can be attributed to the phone <-> Google hop, the Google <-> desktop tunnel, or
+ * the request itself instead of being reported as an undifferentiated "network problem".
+ *
+ * Recording is passive and always on. Active probing costs two extra small requests and stays off
+ * unless [isSegmentProbeEnabled] is set by the host app.
+ */
+public class RelayNetworkTrace(
+    private val maxSamples: Int = DEFAULT_MAX_SAMPLES,
+    private val maxProbes: Int = DEFAULT_MAX_PROBES,
+) {
+    private data class TraceState(
+        val samples: List<RelayRequestSample> = emptyList(),
+        val probes: List<RelaySegmentProbeResult> = emptyList(),
+        val inFlight: Int = 0,
+        val lastProbeStartedAtMs: Long = NEVER_PROBED,
+        val isProbeRunning: Boolean = false,
+        val isSegmentProbeEnabled: Boolean = false,
+    )
+
+    private val state = MutableStateFlow(TraceState())
+
+    public var isSegmentProbeEnabled: Boolean
+        get() = state.value.isSegmentProbeEnabled
+        set(value) {
+            state.update { it.copy(isSegmentProbeEnabled = value) }
+        }
+
+    public val inFlightCount: Int
+        get() = state.value.inFlight
+
+    public fun samplesSnapshot(): List<RelayRequestSample> = state.value.samples
+
+    public fun probesSnapshot(): List<RelaySegmentProbeResult> = state.value.probes
+
+    /** Marks an attempt as started and returns how many other attempts were already in flight. */
+    public fun onAttemptStarted(): Int =
+        state.getAndUpdate { it.copy(inFlight = it.inFlight + 1) }.inFlight
+
+    public fun onAttemptFinished(sample: RelayRequestSample) {
+        state.update { prev ->
+            prev.copy(
+                samples = (prev.samples + sample).takeLast(maxSamples),
+                inFlight = (prev.inFlight - 1).coerceAtLeast(0),
+            )
+        }
+    }
+
+    /** Releases the in-flight slot of an attempt that was cancelled before it produced a result. */
+    public fun onAttemptAbandoned() {
+        state.update { it.copy(inFlight = (it.inFlight - 1).coerceAtLeast(0)) }
+    }
+
+    /**
+     * Claims the single probe slot when [sample] warrants a probe. A claim that was never released
+     * (for example because its owner was torn down) expires after [PROBE_STALE_AFTER_MS].
+     */
+    public fun tryBeginProbe(sample: RelayRequestSample, nowMs: Long): Boolean {
+        if (!shouldProbe(sample)) return false
+        val previous = state.getAndUpdate { prev ->
+            if (canClaimProbe(prev, nowMs)) {
+                prev.copy(isProbeRunning = true, lastProbeStartedAtMs = nowMs)
+            } else {
+                prev
+            }
+        }
+        return canClaimProbe(previous, nowMs)
+    }
+
+    /** Releases the probe slot, recording [result] when the probe completed. */
+    public fun finishProbe(result: RelaySegmentProbeResult?) {
+        state.update { prev ->
+            prev.copy(
+                isProbeRunning = false,
+                probes = if (result == null) prev.probes else (prev.probes + result).takeLast(maxProbes),
+            )
+        }
+    }
+
+    /** Human-readable lines for the diagnostics report; empty until something has been recorded. */
+    public fun formatReportLines(nowMs: Long): List<String> {
+        val snapshot = state.value
+        if (snapshot.samples.isEmpty() && snapshot.probes.isEmpty()) return emptyList()
+        return buildList {
+            add(
+                "Relay Requests (${snapshot.samples.size} recent, slow>=${SLOW_REQUEST_THRESHOLD_MS}ms, " +
+                    "in-flight=${snapshot.inFlight}):",
+            )
+            addAll(formatMethodLines(snapshot.samples))
+            val probeState = if (snapshot.isSegmentProbeEnabled) "on" else "off"
+            add("Relay Segment Probes (${snapshot.probes.size}, probe=$probeState):")
+            for (probe in snapshot.probes.asReversed()) {
+                add("  ${formatProbeLine(probe, nowMs)}")
+            }
+            if (snapshot.probes.isNotEmpty()) {
+                add("  Verdicts: ${formatVerdictTally(snapshot.probes)}")
+            }
+        }
+    }
+
+    private fun canClaimProbe(snapshot: TraceState, nowMs: Long): Boolean {
+        if (!snapshot.isSegmentProbeEnabled) return false
+        if (snapshot.lastProbeStartedAtMs == NEVER_PROBED) return true
+        val sinceLastMs = nowMs - snapshot.lastProbeStartedAtMs
+        if (snapshot.isProbeRunning && sinceLastMs < PROBE_STALE_AFTER_MS) return false
+        return sinceLastMs >= MIN_PROBE_SPACING_MS
+    }
+
+    private fun formatMethodLines(samples: List<RelayRequestSample>): List<String> =
+        samples.groupBy { it.method }
+            .map { (method, group) -> MethodStats.of(method, group) }
+            .sortedWith(compareByDescending<MethodStats> { it.problemCount }.thenByDescending { it.maxMs })
+            .take(MAX_REPORTED_METHODS)
+            .map { "  ${it.format()}" }
+
+    private fun formatProbeLine(probe: RelaySegmentProbeResult, nowMs: Long): String {
+        val ageSec = (nowMs - probe.probedAtEpochMs).coerceAtLeast(0L) / 1_000L
+        val trigger = probe.trigger
+        val triggerStatus = trigger.httpStatus?.let { "http-$it" } ?: trigger.outcome.label
+        val relayLeg = probe.relayRttMs?.let { "${it}ms" } ?: "no-answer"
+        val hostStatus = probe.relayHostStatus?.name ?: "UNLISTED"
+        val hostLeg = when {
+            probe.isHostTunnelUnavailable -> "tunnel-unavailable"
+            probe.hostRttMs == null -> "no-answer"
+            probe.relayRttMs == null -> "${probe.hostRttMs}ms"
+            else -> "${probe.hostRttMs}ms (hop~${(probe.hostRttMs - probe.relayRttMs).coerceAtLeast(0L)}ms)"
+        }
+        return "[-${ageSec}s] ${trigger.method} ${trigger.durationMs}ms $triggerStatus " +
+            "inflight=${trigger.inFlightAtStart} | phone-relay=$relayLeg host=$hostStatus | " +
+            "via-tunnel=$hostLeg => ${probe.verdict.label}: ${probe.verdict.explanation}"
+    }
+
+    private fun formatVerdictTally(probes: List<RelaySegmentProbeResult>): String =
+        RelaySegmentVerdict.entries.joinToString(" ") { verdict ->
+            "${verdict.label}=${probes.count { it.verdict == verdict }}"
+        }
+
+    private data class MethodStats(
+        val method: String,
+        val count: Int,
+        val p50Ms: Long,
+        val p95Ms: Long,
+        val maxMs: Long,
+        val slowCount: Int,
+        val clientTimeoutCount: Int,
+        val transportErrorCount: Int,
+        val serverErrorCount: Int,
+        val tunnelUnavailableCount: Int,
+        val averageResponseBytes: Long,
+    ) {
+        val problemCount: Int
+            get() = slowCount + clientTimeoutCount + transportErrorCount + serverErrorCount
+
+        fun format(): String = buildString {
+            append("$method n=$count p50=${p50Ms}ms p95=${p95Ms}ms max=${maxMs}ms")
+            if (slowCount > 0) append(" slow=$slowCount")
+            if (clientTimeoutCount > 0) append(" client-timeout=$clientTimeoutCount")
+            if (transportErrorCount > 0) append(" transport=$transportErrorCount")
+            if (serverErrorCount > 0) append(" http-error=$serverErrorCount")
+            if (tunnelUnavailableCount > 0) append(" tunnel-unavailable=$tunnelUnavailableCount")
+            append(" resp~${averageResponseBytes / BYTES_PER_KB}KB")
+        }
+
+        companion object {
+            fun of(method: String, group: List<RelayRequestSample>): MethodStats {
+                val sortedDurations = group.map { it.durationMs }.sorted()
+                return MethodStats(
+                    method = method,
+                    count = group.size,
+                    p50Ms = percentile(sortedDurations, 50),
+                    p95Ms = percentile(sortedDurations, 95),
+                    maxMs = sortedDurations.last(),
+                    slowCount = group.count { it.durationMs >= SLOW_REQUEST_THRESHOLD_MS },
+                    clientTimeoutCount = group.count { it.outcome == RelayRequestOutcome.CLIENT_TIMEOUT },
+                    transportErrorCount = group.count { it.outcome == RelayRequestOutcome.TRANSPORT_ERROR },
+                    serverErrorCount = group.count { it.outcome == RelayRequestOutcome.SERVER_ERROR },
+                    tunnelUnavailableCount = group.count { it.isHostTunnelUnavailable },
+                    averageResponseBytes = group.sumOf { it.responseBytes.toLong() } / group.size,
+                )
+            }
+        }
+    }
+
+    public companion object {
+        /** Process-wide trace that survives client rebuilds on reconnect or host switch. */
+        public val shared: RelayNetworkTrace = RelayNetworkTrace()
+
+        public const val SLOW_REQUEST_THRESHOLD_MS: Long = 1_000L
+        public const val SLOW_SEGMENT_THRESHOLD_MS: Long = 1_000L
+        public const val MIN_PROBE_SPACING_MS: Long = 10_000L
+        public const val PROBE_STALE_AFTER_MS: Long = 30_000L
+        public const val DEFAULT_MAX_SAMPLES: Int = 120
+        public const val DEFAULT_MAX_PROBES: Int = 12
+        private const val MAX_REPORTED_METHODS: Int = 8
+        private const val FIRST_SERVER_FAULT_STATUS: Int = 500
+        private const val BYTES_PER_KB: Long = 1_024L
+        private const val NEVER_PROBED: Long = Long.MIN_VALUE
+
+        /**
+         * A probe is worthwhile when the request was slow or failed in a way that could be a hop
+         * problem. A fast, definite application answer (for example a `404`) is not.
+         */
+        public fun shouldProbe(sample: RelayRequestSample): Boolean = when (sample.outcome) {
+            RelayRequestOutcome.CLIENT_TIMEOUT, RelayRequestOutcome.TRANSPORT_ERROR -> true
+            RelayRequestOutcome.SERVER_ERROR ->
+                sample.isHostTunnelUnavailable ||
+                    (sample.httpStatus ?: 0) >= FIRST_SERVER_FAULT_STATUS ||
+                    sample.durationMs >= SLOW_REQUEST_THRESHOLD_MS
+            RelayRequestOutcome.OK -> sample.durationMs >= SLOW_REQUEST_THRESHOLD_MS
+        }
+
+        /**
+         * Attributes a slow or failed request to one hop. Direct evidence from the tunnel round
+         * trip outranks the relay's instance list, which can lag behind a reconnect.
+         */
+        public fun classify(
+            relayRttMs: Long?,
+            relayHostStatus: RelayInstanceStatus?,
+            hostRttMs: Long?,
+            isHostTunnelUnavailable: Boolean,
+        ): RelaySegmentVerdict = when {
+            relayRttMs == null || relayRttMs >= SLOW_SEGMENT_THRESHOLD_MS ->
+                RelaySegmentVerdict.PHONE_TO_RELAY_SLOW
+            isHostTunnelUnavailable ||
+                (hostRttMs == null && relayHostStatus == RelayInstanceStatus.DISCONNECTED) ->
+                RelaySegmentVerdict.HOST_TUNNEL_DOWN
+            hostRttMs == null || (hostRttMs - relayRttMs) >= SLOW_SEGMENT_THRESHOLD_MS ->
+                RelaySegmentVerdict.HOST_TUNNEL_SLOW
+            else -> RelaySegmentVerdict.REQUEST_HEAVY_OR_QUEUED
+        }
+
+        internal fun percentile(sortedAscending: List<Long>, percent: Int): Long {
+            if (sortedAscending.isEmpty()) return 0L
+            val rank = ((percent * sortedAscending.size) + 99) / 100
+            return sortedAscending[(rank - 1).coerceIn(0, sortedAscending.lastIndex)]
+        }
+    }
+}

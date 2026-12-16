@@ -24,6 +24,7 @@ import dev.antigravity.shared.protocol.HostReachabilityProbeResult
 import dev.antigravity.shared.protocol.ProtocolCompatibilityEngine
 import dev.antigravity.shared.protocol.RelayInstanceInfo
 import dev.antigravity.shared.protocol.RelayInstanceStatus
+import dev.antigravity.shared.protocol.RelayNetworkTrace
 import dev.antigravity.shared.protocol.RelayResolutionResult
 import dev.antigravity.shared.protocol.SapisidHashGenerator
 import dev.antigravity.shared.protocol.TlsEngineConfig
@@ -557,6 +558,10 @@ public class ConnectionDomainStore(
                     val ageSec = ((nowMs - ev.timestampEpochMs).coerceAtLeast(0L)) / 1_000L
                     appendLine("  [-${ageSec}s] ${ev.code}: ${ev.detail}")
                 }
+            }
+            val relayTrace = client?.relayNetworkTrace ?: RelayNetworkTrace.shared
+            for (line in relayTrace.formatReportLines(nowMs)) {
+                appendLine(line)
             }
             val protocolTrace = client?.recentProtocolDiagnosticsSnapshot(nowMs).orEmpty()
             if (protocolTrace.isNotEmpty()) {
