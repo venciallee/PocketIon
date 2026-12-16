@@ -87,10 +87,14 @@ def _is_blank_screenshot(shot_path: Path) -> bool:
             body = rgb.crop((0, int(h * 0.08), w, int(h * 0.96)))
             if max(ImageStat.Stat(body).stddev) < 3.0:
                 return True
-            # Detect white UILaunchScreen splash (centered app icon surrounded by pure-white bands)
+            # Detect UILaunchScreen splash (legacy white OR Obsidian Dark):
+            # Centered app icon surrounded by uniform solid bands above and below it.
             upper = rgb.crop((0, int(h * 0.10), w, int(h * 0.28)))
+            mid_lower = rgb.crop((0, int(h * 0.60), w, int(h * 0.78)))
             lower = rgb.crop((0, int(h * 0.72), w, int(h * 0.90)))
-            u_stat, l_stat = ImageStat.Stat(upper), ImageStat.Stat(lower)
+            u_stat = ImageStat.Stat(upper)
+            ml_stat = ImageStat.Stat(mid_lower)
+            l_stat = ImageStat.Stat(lower)
             if (
                 max(u_stat.stddev) < 2.0
                 and max(l_stat.stddev) < 2.0
@@ -98,12 +102,19 @@ def _is_blank_screenshot(shot_path: Path) -> bool:
                 and min(l_stat.mean) > 245.0
             ):
                 return True
+            if (
+                max(u_stat.stddev) < 2.5
+                and max(ml_stat.stddev) < 2.5
+                and max(u_stat.mean) < 22.0
+                and max(ml_stat.mean) < 22.0
+            ):
+                return True
             return False
     except Exception:
         return shot_path.stat().st_size < 85_000
 
 
-def _capture_non_blank_screenshot(udid: str, shot_path: Path, settle_sec: float = 2.0, retries: int = 3) -> None:
+def _capture_non_blank_screenshot(udid: str, shot_path: Path, settle_sec: float = 2.5, retries: int = 8) -> None:
     """Waits for SwiftUI to finish rendering past UILaunchScreen before committing the screenshot."""
     time.sleep(settle_sec)
     for attempt in range(retries + 1):
@@ -114,8 +125,8 @@ def _capture_non_blank_screenshot(udid: str, shot_path: Path, settle_sec: float 
         if not _is_blank_screenshot(shot_path):
             return
         if attempt < retries:
-            print(f"  [RETRY] {shot_path.name} looked blank (attempt {attempt + 1}/{retries}); waiting 1.2s...", flush=True)
-            time.sleep(1.2)
+            print(f"  [RETRY] {shot_path.name} looked blank/splash (attempt {attempt + 1}/{retries}); waiting 1.5s...", flush=True)
+            time.sleep(1.5)
 
 # Side-by-side Dark vs Light comparison pairs: (pair_title, dark_stem, light_stem)
 LIGHT_DARK_COMPARISON_PAIRS: list[tuple[str, str, str]] = [
@@ -944,7 +955,7 @@ def main() -> None:
                 check=True,
             )
             shot_path = out_dir / f"{state_id}.png"
-            _capture_non_blank_screenshot(udid, shot_path, settle_sec=2.0)
+            _capture_non_blank_screenshot(udid, shot_path, settle_sec=2.5)
             print(f"  [CAPTURED] {state_id} -> {shot_path}", flush=True)
 
         build_overview_sheet(
@@ -991,7 +1002,7 @@ def main() -> None:
                     check=True,
                 )
                 shot_path = out_dir / f"{variant_id}.png"
-                _capture_non_blank_screenshot(udid, shot_path, settle_sec=2.2)
+                _capture_non_blank_screenshot(udid, shot_path, settle_sec=2.5)
                 print(
                     f"  [APPEARANCE] {variant_id} (--ui-verify {verify_target} --ui-appearance {appearance_mode}) -> {shot_path}",
                     flush=True,
@@ -1026,7 +1037,7 @@ def main() -> None:
                     check=True,
                 )
                 shot_path = out_dir / f"{showcase_stem}.png"
-                _capture_non_blank_screenshot(udid, shot_path, settle_sec=2.2)
+                _capture_non_blank_screenshot(udid, shot_path, settle_sec=2.5)
                 print(f"  [SHOWCASE] {showcase_stem} -> {shot_path}", flush=True)
 
             # Real System Dynamic Island (Compact + Expanded on SpringBoard Home Screen) via opt-in XCUITest
