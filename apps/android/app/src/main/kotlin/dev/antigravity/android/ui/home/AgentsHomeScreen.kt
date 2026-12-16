@@ -1484,7 +1484,7 @@ fun AgentsHomeScreen(
                                         if (overflowCount > 0) {
                                             PocketIonListRow(
                                                 title = tr("$overflowCount more waiting", "还有 $overflowCount 项等待处理"),
-                                                subtitle = tr("Review all waiting", "查看全部待处理项"),
+                                                subtitle = tr("See all in Activity", "在动态中查看全部"),
                                                 rhythm = PocketIonRowRhythm.ANDROID_M3,
                                                 segmentPosition = PocketIonSegmentedPosition.BOTTOM,
                                                 showChevron = true,

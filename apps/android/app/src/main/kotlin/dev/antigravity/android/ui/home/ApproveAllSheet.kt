@@ -62,6 +62,7 @@ import dev.antigravity.shared.domain.ApprovalRiskLevel
 import dev.antigravity.shared.domain.BatchApprovalItem
 import dev.antigravity.shared.domain.BatchApprovalItemOutcome
 import dev.antigravity.shared.model.CascadeSummary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private sealed interface ApproveAllRowState {
@@ -109,6 +110,7 @@ internal fun ApproveAllSheet(
         mutableStateMapOf<String, ApproveAllRowState>()
     }
     var isRunningBatch by remember { mutableStateOf(false) }
+    var completedAllowedCount by remember { mutableStateOf<Int?>(null) }
 
     val selectedItems = items.filter { item ->
         !item.isQuestionOnly &&
@@ -154,7 +156,9 @@ internal fun ApproveAllSheet(
             }
             isRunningBatch = false
             if (!anyIncomplete) {
+                completedAllowedCount = targets.size
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                delay(800L)
                 onDismiss()
             }
         }
@@ -201,17 +205,29 @@ internal fun ApproveAllSheet(
             bottom = spacing.s16,
         ),
         footer = {
-            val enabled = !isRunningBatch && selectedCount > 0
+            val allowedDoneCount = completedAllowedCount
+            val isCompleted = allowedDoneCount != null
+            val enabled = !isRunningBatch && !isCompleted && selectedCount > 0
+            val footerText = if (allowedDoneCount != null) {
+                tr("Allowed $allowedDoneCount", "已允许 $allowedDoneCount 项")
+            } else {
+                allowLabel
+            }
+            val footerCd = if (allowedDoneCount != null) {
+                footerText
+            } else {
+                allowAccessibilityLabel
+            }
             Surface(
                 shape = CircleShape,
-                color = colors.monochromeCtaBackground.copy(alpha = if (enabled) 1f else 0.35f),
+                color = colors.monochromeCtaBackground.copy(alpha = if (enabled || isCompleted) 1f else 0.35f),
                 contentColor = colors.monochromeCtaForeground,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
                     .clip(CircleShape)
                     .semantics {
-                        contentDescription = allowAccessibilityLabel
+                        contentDescription = footerCd
                     }
                     .clickable(enabled = enabled, role = Role.Button) {
                         val snapshot = selectedItems.toList()
@@ -230,7 +246,14 @@ internal fun ApproveAllSheet(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (isRunningBatch) {
+                    if (isCompleted) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = colors.monochromeCtaForeground,
+                        )
+                    } else if (isRunningBatch) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
@@ -246,7 +269,7 @@ internal fun ApproveAllSheet(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = allowLabel,
+                        text = footerText,
                         style = style.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                         color = colors.monochromeCtaForeground,
                     )
