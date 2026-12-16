@@ -3824,11 +3824,65 @@ public struct AgentsSidebarDrawerPanelView: View {
         }
     }
 
+    private struct DrawerStatusFlowLayout: Layout {
+        var horizontalSpacing: CGFloat = 2
+        var verticalSpacing: CGFloat = 4
+
+        func sizeThatFits(
+            proposal: ProposedViewSize,
+            subviews: Subviews,
+            cache: inout ()
+        ) -> CGSize {
+            let itemSizes = subviews.map { subview -> DrawerStatusFlowItemSize in
+                let size = subview.sizeThatFits(.unspecified)
+                return DrawerStatusFlowItemSize(width: Double(size.width), height: Double(size.height))
+            }
+            let result = DrawerStatusFlowLayoutMath.layout(
+                items: itemSizes,
+                maxWidth: proposal.width.map(Double.init),
+                horizontalSpacing: Double(horizontalSpacing),
+                verticalSpacing: Double(verticalSpacing)
+            )
+            let resolvedWidth = proposal.width ?? CGFloat(result.totalWidth)
+            return CGSize(width: resolvedWidth, height: CGFloat(result.totalHeight))
+        }
+
+        func placeSubviews(
+            in bounds: CGRect,
+            proposal: ProposedViewSize,
+            subviews: Subviews,
+            cache: inout ()
+        ) {
+            let itemSizes = subviews.map { subview -> DrawerStatusFlowItemSize in
+                let size = subview.sizeThatFits(.unspecified)
+                return DrawerStatusFlowItemSize(width: Double(size.width), height: Double(size.height))
+            }
+            let result = DrawerStatusFlowLayoutMath.layout(
+                items: itemSizes,
+                maxWidth: Double(bounds.width),
+                horizontalSpacing: Double(horizontalSpacing),
+                verticalSpacing: Double(verticalSpacing)
+            )
+            for (subview, placement) in zip(subviews, result.placements) {
+                subview.place(
+                    at: CGPoint(
+                        x: bounds.minX + CGFloat(placement.x),
+                        y: bounds.minY + CGFloat(placement.y)
+                    ),
+                    proposal: ProposedViewSize(
+                        width: CGFloat(placement.width),
+                        height: CGFloat(placement.height)
+                    )
+                )
+            }
+        }
+    }
+
     private func drawerStatusSummaryBar(
         counts: SidebarTaskStatusCounts,
         activeFilter: SidebarQuickStatusFilter?
     ) -> some View {
-        HStack(spacing: 6) {
+        DrawerStatusFlowLayout(horizontalSpacing: 2, verticalSpacing: 4) {
             if counts.failedCount > 0 {
                 drawerStatusSummaryChip(
                     filter: .failed,
@@ -3886,7 +3940,6 @@ public struct AgentsSidebarDrawerPanelView: View {
                         .frame(width: 6.5, height: 6.5)
                 }
             }
-            Spacer(minLength: 4)
             if activeFilter != nil {
                 Button {
                     AntigravityHaptics.selection()
@@ -3895,15 +3948,17 @@ public struct AgentsSidebarDrawerPanelView: View {
                     Text(lang.t("All", "全部"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(AntigravityTheme.textMuted)
+                        .lineLimit(1)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
-                        .contentShape(Rectangle())
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("sidebar-status-filter-clear")
             }
         }
-        .padding(.leading, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 12)
         .padding(.trailing, 12)
         .padding(.top, 1)
         .padding(.bottom, 6)
@@ -3925,21 +3980,20 @@ public struct AgentsSidebarDrawerPanelView: View {
             AntigravityHaptics.selection()
             updateStatusFilter(isSelected ? nil : filter)
         } label: {
-            HStack(spacing: 4.5) {
+            HStack(spacing: 4) {
                 icon()
                 Text("\(count) \(label)")
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium).monospacedDigit())
                     .foregroundStyle(isDimmed ? AntigravityTheme.textMuted : tint)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background(
                 Capsule()
                     .fill(isSelected ? tint.opacity(0.12) : Color.clear)
             )
             .opacity(isDimmed ? 0.55 : 1.0)
-            .fixedSize()
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -27,6 +27,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -4894,6 +4896,7 @@ private fun DrawerCollapsedStatusSignals(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DrawerStatusSummaryBar(
     counts: SidebarTaskStatusCounts,
@@ -4904,13 +4907,14 @@ private fun DrawerStatusSummaryBar(
 ) {
     val colors = MaterialTheme.antigravityColors
     val view = LocalView.current
-    Row(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 14.dp, end = 12.dp, top = 1.dp, bottom = 6.dp)
             .testTag("sidebar-status-summary-bar"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         if (counts.failedCount > 0) {
             DrawerStatusSummaryChip(
@@ -4983,7 +4987,6 @@ private fun DrawerStatusSummaryBar(
                 },
             )
         }
-        Spacer(modifier = Modifier.weight(1f))
         if (activeFilter != null) {
             Text(
                 text = tr("All", "全部"),
@@ -4992,6 +4995,7 @@ private fun DrawerStatusSummaryBar(
                     fontWeight = FontWeight.Medium,
                 ),
                 color = colors.inkMuted,
+                maxLines = 1,
                 modifier = Modifier
                     .clip(RoundedCornerShape(100.dp))
                     .clickable {
@@ -5021,13 +5025,13 @@ private fun DrawerStatusSummaryChip(
     val isDimmed = activeFilter != null && !isSelected
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(100.dp))
             .background(if (isSelected) tint.copy(alpha = 0.12f) else Color.Transparent)
             .clickable(onClick = onClick)
             .graphicsLayer { alpha = if (isDimmed) 0.55f else 1f }
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
             .semantics { selected = isSelected }
             .testTag(testTag),
     ) {
@@ -5041,6 +5045,7 @@ private fun DrawerStatusSummaryChip(
             ),
             color = if (isDimmed) colors.inkMuted else tint,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

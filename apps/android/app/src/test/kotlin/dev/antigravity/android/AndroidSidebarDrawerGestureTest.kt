@@ -2,6 +2,9 @@ package dev.antigravity.android
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -1128,5 +1131,150 @@ class AndroidSidebarDrawerGestureTest {
         composeRule.onNodeWithTag("sidebar-section-projects").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation-row-cas-done-1").assertIsDisplayed()
         kotlinx.coroutines.runBlocking { coordinator.close() }
+    }
+
+    @Test
+    fun drawerStatusSummaryBarWrapsAllFourStatusesWithoutClippingInNarrowDrawer() {
+        val storage = dev.antigravity.shared.domain.InMemoryProjectionStorage()
+        val coordinator = AntigravityCoreCoordinator(
+            projectionStorage = storage,
+            autoPreloadConversations = false,
+            enableForegroundHeartbeatLoop = false,
+        )
+        coordinator.isVerificationMode = false
+        val project = ProjectWorkspace(
+            id = "sample-svc",
+            name = "sample-svc",
+            pathDisplay = "/Users/dev/sample-svc",
+            workspaceUri = "file:///Users/dev/sample-svc",
+            runtime = ProjectRuntimeTarget.MAC_BOOK_PRO,
+            hostName = "dev-mac",
+            activeBranch = "main",
+        )
+        val failedCid = "cas-status-failed"
+        val runningCid = "cas-status-running"
+        val waitingCid = "cas-status-waiting"
+        val doneCid = "cas-status-done"
+        coordinator.conversationSyncStore.seedFixtureData(
+            workspaces = emptyList(),
+            projects = listOf(project),
+            summaries = listOf(
+                CascadeSummary(
+                    cascadeId = failedCid,
+                    title = "Failed send task",
+                    projectSlug = project.id,
+                    workspaceUri = project.workspaceUri,
+                    status = CortexStepStatus.ERROR,
+                    stepCount = 1,
+                    updatedAtEpochMs = 2_000_004L,
+                ),
+                CascadeSummary(
+                    cascadeId = runningCid,
+                    title = "Running task",
+                    projectSlug = project.id,
+                    workspaceUri = project.workspaceUri,
+                    status = CortexStepStatus.IN_PROGRESS,
+                    stepCount = 3,
+                    updatedAtEpochMs = 2_000_003L,
+                ),
+                CascadeSummary(
+                    cascadeId = waitingCid,
+                    title = "Waiting approval task",
+                    projectSlug = project.id,
+                    workspaceUri = project.workspaceUri,
+                    status = CortexStepStatus.WAITING,
+                    stepCount = 2,
+                    updatedAtEpochMs = 2_000_002L,
+                ),
+                CascadeSummary(
+                    cascadeId = doneCid,
+                    title = "Newly completed task",
+                    projectSlug = project.id,
+                    workspaceUri = project.workspaceUri,
+                    status = CortexStepStatus.DONE,
+                    stepCount = 4,
+                    updatedAtEpochMs = 2_000_001L,
+                    isUnread = true,
+                ),
+            ),
+        )
+        kotlinx.coroutines.runBlocking {
+            storage.saveFailedSend(
+                dev.antigravity.shared.domain.FailedSendRequest(
+                    cascadeId = failedCid,
+                    stepIndex = 0,
+                    message = "Failed send task",
+                    workspaceUri = project.workspaceUri,
+                    isOptimisticDraft = true,
+                    errorMessage = "dev-mac is offline",
+                    attemptCount = 2,
+                ),
+            )
+            coordinator.hydratePersistedDeliveryState()
+        }
+
+        try {
+            composeRule.setContent {
+                dev.antigravity.android.core.ui.theme.AntigravityTheme {
+                    Box(
+                        modifier = Modifier.width(280.dp),
+                    ) {
+                        dev.antigravity.android.ui.home.AgentsSidebarDrawerContent(
+                            coordinator = coordinator,
+                            onNewConversation = {},
+                            onOpenAutomations = {},
+                            onOpenCustomizations = {},
+                            onOpenDisplayOptions = {},
+                            onOpenNewProject = {},
+                            onOpenConversation = {},
+                            onLongPressConversation = {},
+                            onOpenSettings = {},
+                            activeHighlightCascadeId = null,
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            val barBounds = composeRule.onNodeWithTag("sidebar-status-summary-bar")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+
+            val fourTags = listOf(
+                "sidebar-status-filter-failed",
+                "sidebar-status-filter-running",
+                "sidebar-status-filter-waiting",
+                "sidebar-status-filter-done",
+            )
+            fourTags.forEach { tag ->
+                val chipBounds = composeRule.onNodeWithTag(tag)
+                    .assertIsDisplayed()
+                    .getUnclippedBoundsInRoot()
+                assertTrue(
+                    "Expected $tag left (${chipBounds.left}) >= bar left (${barBounds.left})",
+                    chipBounds.left >= barBounds.left - 1.dp,
+                )
+                assertTrue(
+                    "Expected $tag right (${chipBounds.right}) <= bar right (${barBounds.right}) without clipping",
+                    chipBounds.right <= barBounds.right + 1.dp,
+                )
+            }
+
+            // Activating a filter also renders the "All" clear chip cleanly within bounds.
+            composeRule.onNodeWithTag("sidebar-status-filter-running").performClick()
+            composeRule.waitForIdle()
+            val barBoundsWithClear = composeRule.onNodeWithTag("sidebar-status-summary-bar")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            val clearBounds = composeRule.onNodeWithTag("sidebar-status-filter-clear")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+            assertTrue(
+                "Expected clear button right (${clearBounds.right}) <= bar right (${barBoundsWithClear.right})",
+                clearBounds.right <= barBoundsWithClear.right + 1.dp,
+            )
+        } finally {
+            kotlinx.coroutines.runBlocking { coordinator.close() }
+        }
     }
 }
