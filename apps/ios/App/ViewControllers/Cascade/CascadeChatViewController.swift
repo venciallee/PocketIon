@@ -1233,6 +1233,14 @@ public struct CascadeChatViewController: View {
             assistantFooterEligibleCount: assistantFooterEligibleStepIds.count,
             inlineSubagentWaitingsCount: inlineSubagentWaitings.count
         )
+        let liveLineEntryId: String? = timelineEntries.last(where: { entry in
+            if case .evidenceGroupHeader(
+                _, _, _, _, let currentStep, _, let isExpanded, let isTrailing, _, _, let isActivelyStreamingTrailing
+            ) = entry {
+                return isTrailing && isActivelyStreamingTrailing && !isExpanded && currentStep != nil
+            }
+            return false
+        })?.id
         return ChatTimelineCollectionView(
             cascadeId: store.activeCascadeId,
             entries: timelineEntries,
@@ -1243,6 +1251,7 @@ public struct CascadeChatViewController: View {
             hiddenPrefixCount: hiddenPrefixCount,
             hasUnloadedServerHistoryPrefix: hasUnloadedServerHistoryPrefix,
             firstRenderedItemId: renderedItems.first?.id,
+            liveLineItemId: liveLineEntryId,
             isAutoScrollPinnedToBottom: store.isAutoScrollPinnedToBottom,
             scrollToBottomNonce: store.userScrollToBottomNonce,
             onAttachController: { controller in
@@ -1259,6 +1268,11 @@ public struct CascadeChatViewController: View {
                 )
                 if scrollOverlayState.isContentOccludedBelowComposer != occluded {
                     scrollOverlayState.isContentOccludedBelowComposer = occluded
+                }
+            },
+            onLiveLineVisibilityChanged: { isVisible in
+                if scrollOverlayState.isLiveLineVisible != isVisible {
+                    scrollOverlayState.isLiveLineVisible = isVisible
                 }
             },
             onUserScrollingChanged: { userDriving in
