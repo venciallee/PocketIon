@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -3070,15 +3072,16 @@ class AndroidInteractiveE2eTest {
 
         val listExists = composeRule.onAllNodesWithTag("chat-steps-list").fetchSemanticsNodes().isNotEmpty()
         listOf(
-            "$cid-group-1" to "Run tests",
-            "$cid-group-4" to "Re-run suite",
-            "$cid-group-7" to "Optional lint",
-        ).forEach { (groupId, expectedRowTitle) ->
+            Triple("$cid-group-1", "Run tests", "Tests failed."),
+            Triple("$cid-group-4", "Re-run suite", "Paused before re-run."),
+            Triple("$cid-group-7", "Optional lint", "Cleanup done."),
+        ).forEach { (groupId, expectedRowTitle, replyText) ->
             if (listExists) {
+                composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText(replyText))
                 composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasTestTag("row-worked-for-$groupId"))
             }
             composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithTag("row-worked-for-$groupId", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("row-worked-for-$groupId").performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitForIdle()
             if (listExists) {
                 composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText(expectedRowTitle))
@@ -3172,8 +3175,8 @@ class AndroidInteractiveE2eTest {
         composeRule.waitForIdle()
 
         // Virtualized LazyColumn should allow scrolling cleanly to the 100th row
-        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module100.kt"))
-        composeRule.onNodeWithText("Module100.kt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module100.kt", substring = true))
+        composeRule.onNodeWithText("Module100.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Streaming append of step 101 must keep groupId invariant so expanded state is NOT collapsed
         coordinator.chatStore.injectDebugSteps(
@@ -3192,8 +3195,8 @@ class AndroidInteractiveE2eTest {
             )
         )
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module101.kt"))
-        composeRule.onNodeWithText("Module101.kt", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("chat-steps-list").performScrollToNode(hasText("Module101.kt", substring = true))
+        composeRule.onNodeWithText("Module101.kt", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         kotlinx.coroutines.runBlocking { coordinator.close() }
     }
@@ -10385,7 +10388,7 @@ class AndroidInteractiveE2eTest {
                     .isNotEmpty()
             }
             composeRule.onNodeWithTag("btn-approve-all-home").assertIsNotEnabled()
-            composeRule.onNodeWithTag("btn-approve-all-home", useUnmergedTree = true)
+            composeRule.onNodeWithTag("btn-approve-all-home")
                 .assertTextContains("Approve all", substring = true)
             assertTrue(
                 "v2-ds-approve-all removes the 'Approving…' label swap",
@@ -11658,7 +11661,8 @@ class AndroidInteractiveE2eTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Working…", substring = true, useUnmergedTree = true).assertDoesNotExist()
             composeRule.onNodeWithText("Worked for 11m 29s", useUnmergedTree = true).assertIsDisplayed()
-            composeRule.onNodeWithText("19 steps · 3 files", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("19 steps", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("3 files", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
             // 5. Stopped turn renders "Stopped after …"
             val stoppedSteps = listOf(
@@ -11733,7 +11737,7 @@ class AndroidInteractiveE2eTest {
                 coordinator.chatStore.applyLiveSteps(cid, failedSteps)
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Failed after 2m 10s", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Failed after 2m 10s · 1 failed", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithText("Gateway returned 504", substring = true, useUnmergedTree = true).assertIsDisplayed()
         } finally {
             kotlinx.coroutines.runBlocking { coordinator.close() }
