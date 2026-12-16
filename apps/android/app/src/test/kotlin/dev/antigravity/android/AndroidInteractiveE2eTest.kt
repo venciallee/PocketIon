@@ -1148,6 +1148,15 @@ class AndroidInteractiveE2eTest {
         composeRule.onNodeWithText("版本 2.33.1").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
 
+        // Open Notifications & Live Progress subpage — verify no duplicate Mid-turn messages section
+        composeRule.onNodeWithTag("row-settings-notifications").performScrollTo().performClick()
+        composeRule.onNodeWithTag("settings-subpage-notifications").assertIsDisplayed()
+        composeRule.onNodeWithTag("switch-notif-approval").assertIsDisplayed()
+        composeRule.onNodeWithTag("switch-notif-live-updates").performScrollTo().assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("运行中消息").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("Mid-turn messages").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("btn-settings-subpage-back").performClick()
+
         // Open Mid-Turn Messages subpage
         composeRule.onNodeWithTag("row-settings-midturn").performScrollTo().performClick()
         composeRule.onNodeWithTag("settings-subpage-midturn").assertIsDisplayed()

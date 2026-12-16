@@ -1562,9 +1562,6 @@ public struct RemotePairingViewController: View {
 
     private var notificationsSubpageContent: some View {
         let alertsEnabled = store.appearancePreferences.notificationsEnabled
-        let selectedDelivery = store.appearancePreferences.queuedMessageDeliveryStrategy == .nextInvocation
-            ? MessageDeliveryStrategy.nextInvocation
-            : MessageDeliveryStrategy.whenIdle
 
         return VStack(alignment: .leading, spacing: PocketIonSpacing.s14) {
             // 1. Alerts Card
@@ -1677,38 +1674,6 @@ public struct RemotePairingViewController: View {
                 }
                 .opacity(liveActivitiesEnabled ? 1.0 : 0.45)
             }
-
-            // 3. Mid-Turn Messages Segmented Control (Board 127)
-            PocketIonSectionEyebrow(lang.t("Mid-turn messages", "运行中消息"))
-
-            AntigravitySegmentedPill(
-                options: [MessageDeliveryStrategy.whenIdle, MessageDeliveryStrategy.nextInvocation],
-                selected: selectedDelivery,
-                minItemHeight: 34,
-                cornerRadius: 19,
-                label: { strategy in
-                    strategy == .nextInvocation
-                        ? lang.t("Steer now", "立即插话")
-                        : lang.t("Queue", "排队等待")
-                },
-                accessibilityId: { strategy in
-                    "option-midturn-\(strategy == .nextInvocation ? "steer" : "queue")"
-                },
-                onSelect: { strategy in
-                    store.appearancePreferences.queuedMessageDeliveryStrategy = strategy
-                    store.saveAppearancePreferences()
-                }
-            )
-
-            Text(
-                lang.t(
-                    "Default when you send while the agent is running. Long-press Send to pick the other one for a single message.",
-                    "代理运行时发送消息的默认行为。长按发送按钮可为单条消息临时切换另一种方式。"
-                )
-            )
-            .pocketIonFont(.footnote, maxPointSize: 16)
-            .foregroundStyle(AntigravityTheme.inkSecondary)
-            .padding(.horizontal, PocketIonSpacing.s4)
         }
     }
 

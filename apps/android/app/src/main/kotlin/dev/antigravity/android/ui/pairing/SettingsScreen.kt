@@ -101,7 +101,6 @@ import dev.antigravity.android.core.ui.components.PocketIonDestructiveButton
 import dev.antigravity.android.core.ui.components.PocketIonLeadingIconBox
 import dev.antigravity.android.core.ui.components.PocketIonListRow
 import dev.antigravity.android.core.ui.components.PocketIonSecondaryButton
-import dev.antigravity.android.core.ui.components.PocketIonSegmentedControl
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedGroup
 import dev.antigravity.android.core.ui.components.PocketIonSegmentedPosition
 import dev.antigravity.android.core.ui.components.PocketIonStatusBanner
@@ -1894,7 +1893,7 @@ private fun PermissionScopeSegmentedControl(
  * - Segmented Alerts group (Coral bell + Neutral bell + Emerald M3 Expressive switches)
  * - Segmented Live progress group with Android-native copy (`Live Updates` / `Status bar & Lock Screen progress` —
  *   fixes Board 138 iOS `"Live Activities"` / `"Dynamic Island"` leakage, and omits unbacked `"Show commands"` switch!)
- * - Embedded `Mid-turn messages` M3 Connected Segmented Control (`Queue` | `Steer now`).
+ * - Mid-turn messages lives exclusively in its dedicated top-level Settings subpage (`SettingsMidTurnSubpage`).
  */
 @Composable
 private fun SettingsNotificationsSubpage(
@@ -1906,7 +1905,6 @@ private fun SettingsNotificationsSubpage(
 ) {
     val style = LocalPocketIonStyle.current
     val colors = style.colors
-    val spacing = style.spacing
 
     SettingsSubpageScaffold(
         title = tr("Notifications", "通知与实时进度"),
@@ -2003,39 +2001,6 @@ private fun SettingsNotificationsSubpage(
                 },
             )
         }
-
-        // Group 3: Mid-turn messages (Board 138 M3 Connected Segmented Control)
-        SettingsSectionHeader(tr("Mid-turn messages", "运行中消息"))
-        val steerNowLabel = tr("Steer now", "立即插话")
-        val queueLabel = tr("Queue", "排队等待")
-        PocketIonSegmentedControl(
-            options = listOf(
-                MessageDeliveryStrategy.WHEN_IDLE,
-                MessageDeliveryStrategy.NEXT_INVOCATION,
-            ),
-            selectedOption = appearance.queuedMessageDeliveryStrategy,
-            labelFor = { strategy ->
-                if (strategy == MessageDeliveryStrategy.NEXT_INVOCATION) {
-                    steerNowLabel
-                } else {
-                    queueLabel
-                }
-            },
-            onSelect = { strategy ->
-                coordinator.settingsStore.updateAppearance {
-                    it.copy(queuedMessageDeliveryStrategy = strategy)
-                }
-            },
-        )
-        Text(
-            text = tr(
-                "Default when you send while the agent is running. Long-press Send to pick the other one for a single message.",
-                "代理运行时发送追问的默认方式；长按发送按钮可为单条消息切换另一种方式。",
-            ),
-            style = style.typography.secondary,
-            color = colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = spacing.s4),
-        )
     }
 }
 
